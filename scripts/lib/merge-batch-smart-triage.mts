@@ -2,9 +2,11 @@
  * SMART-TRIAGE (a + b) for scripts/merge-batch.mjs: when a batch gate fails and the failure is not main-red, a
  * triage model reads the failing tests + every member's diff BEFORE blame / solo fan-out and only decides who is
  * ejected. The model never lands anything:
- *  - each `culprit` (with cited evidence) is ejected: its ticket fails with the triage note as its failure summary;
- *  - every other member re-gates together ONCE; only that passing gate lands them, and a red re-gate falls back to
- *    today's path (blame -> solo fan-out -> bisect) on the re-gate's own result;
+ *  - each `culprit` (with cited evidence) leaves the batch; every other member re-gates together ONCE; only that
+ *    passing gate lands them, and a red re-gate falls back to today's path (blame -> solo fan-out -> bisect) on the
+ *    re-gate's own result;
+ *  - the model's claim is never a verdict: the culprits then gate together on their own and settle like any gate
+ *    (land on pass, today's path on that red gate's own log), so a ticket fails only on a red gate it rode in;
  *  - no culprit, every member a culprit (nothing left to prove), a malformed reply, a timeout or a spawn error:
  *    today's path unchanged on the original red batch.
  * A gate whose every failed phase is typecheck / a static check never asks the model: that log names its culprits
@@ -219,7 +221,8 @@ Rules:
 - Name a branch "culprit" ONLY when you can cite the failing test (with its assertion) AND the line of that
   branch's diff that causes it. Put both in "evidence".
 - Name a branch "safe" when its diff cannot affect the failing tests; otherwise "unsure".
-- A culprit is ejected from the batch; every other branch is re-gated together and lands only if that gate passes.
+- A culprit leaves the batch; every other branch is re-gated together and lands only if that gate passes; the
+  culprits are then gated on their own.
 - Tests also red on main (base-red) or with an open flaky record are not caused by any branch.
 
 ## Failing test files
@@ -344,15 +347,13 @@ export interface SmartTriageIo<M extends TriageMember, R> {
   /** The batch id (the red batch's gated tip) for the ledger + telemetry. */
   readonly batch: string
   readonly triage: (group: readonly M[]) => Promise<TriageReply>
-  /** Fail an ejected culprit's ticket with this note as its failure summary. */
-  readonly eject: (member: M, note: string) => void
-  /** Gate `rest` together, once, on the current base. */
-  readonly regate: (rest: readonly M[]) => Promise<R>
+  /** Gate `members` together, once, on the current base (the rest, then the model-named culprits). */
+  readonly regate: (members: readonly M[]) => Promise<R>
   /** Did the re-gate pass with >= 1 gated member? */
   readonly isPass: (result: R) => boolean
-  /** Land the passing re-gate. */
+  /** Land a passing re-gate. */
   readonly land: (result: R) => Promise<void>
-  /** Today's path (blame -> solo fan-out -> bisect) on the red re-gate's own result. */
+  /** Today's path (blame -> solo fan-out -> bisect, or a solo GATE_FAILED) on a red re-gate's own result. */
   readonly regateFailed: (result: R) => Promise<void>
   /** Today's path on the original red batch. */
   readonly fallback: () => Promise<void>
@@ -361,13 +362,10 @@ export interface SmartTriageIo<M extends TriageMember, R> {
   readonly say: (line: string) => void
 }
 
-/** The triage note an ejected culprit's ticket fails with. */
-export const triageEjectNote = (v: CulpritVerdict) =>
-  `smart triage ejected (${v.confidence} confidence): ${v.evidence}`
-
 /**
- * Red batch triage: ledger every verdict, then eject the culprits and re-gate the rest once (land on PASS, today's
- * path on the re-gate's result when red), or take today's path on the original batch. Never lands without a pass.
+ * Red batch triage: ledger every verdict, then take the culprits out and re-gate the rest once (land on PASS, today's
+ * path on the re-gate's result when red), or take today's path on the original batch. Never lands without a pass and
+ * never fails a ticket on the model's word: the culprits always gate on their own next and settle on that gate.
  */
 export async function runSmartTriage<M extends TriageMember, R>(
   group: readonly M[],
@@ -400,21 +398,34 @@ export async function runSmartTriage<M extends TriageMember, R>(
           branch: c.member.name,
           evidence: c.verdict.evidence,
         })
-        io.eject(c.member, triageEjectNote(c.verdict))
       }
-      const again = await io.regate(plan.rest)
-      const pass = io.isPass(again)
-      io.record({
-        kind: 'triage_regate',
-        batch: io.batch,
-        branches: regate,
-        outcome: pass ? 'pass' : 'fail',
-      })
-      return pass ? io.land(again) : io.regateFailed(again)
+      await gateAndSettle(plan.rest, io)
+      // A red rest re-gate proves nothing against the culprits and a green one only that the set holds the cause (or
+      // the first red was a flake): each culprit's verdict comes from a gate it actually rode in.
+      return gateAndSettle(
+        plan.culprits.map(c => c.member),
+        io,
+      )
     }
     default:
       return assertNever(plan)
   }
+}
+
+/** Gate `members` together once and settle on that gate: land on PASS, today's path on its own red result. */
+async function gateAndSettle<M extends TriageMember, R>(
+  members: readonly M[],
+  io: SmartTriageIo<M, R>,
+): Promise<void> {
+  const again = await io.regate(members)
+  const pass = io.isPass(again)
+  io.record({
+    kind: 'triage_regate',
+    batch: io.batch,
+    branches: members.map(m => m.name),
+    outcome: pass ? 'pass' : 'fail',
+  })
+  return pass ? io.land(again) : io.regateFailed(again)
 }
 
 /** merge-batch.mjs wiring: the red result's members, gate log and the batch's re-gate / land / fallback hooks. */
