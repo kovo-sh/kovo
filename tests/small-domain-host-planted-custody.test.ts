@@ -587,7 +587,7 @@ async function settleHost(t: HostTwin = {}) {
     onCounter: (name: string) => counters.push(name),
   } as unknown as ProveHostCore
   const probe = exchanges.find(e => e.exchangeId === 'probe')!
-  const settled = await settleCanarylessCausalWrite(core, state, probe, ROW_PATH, 'legacy hint')
+  const settled = await settleCanarylessCausalWrite(core, state, probe, ROW_PATH)
   return { settled, captured, counters }
 }
 

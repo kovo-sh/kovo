@@ -1,31 +1,26 @@
 /**
- * Canary-less custody W0b: host dispatch of the tenancy custody paths that hang on no bound host victim mint
+ * Canary-less custody W0b / R2: host dispatch of the tenancy custody paths that hang on no bound host victim mint
  * (`layer: verify`, a `prove-host-settlement.ts` sibling). The host only routes recorded exchanges; the kernel judges.
- *  - `dispatchCanarylessRound`: a WRITE round that bound no victim canary (no seed mint, no adopted baseline) and tags
- *    ONE probe settles its causal claim on the pure causal kernel (`settleCanarylessCausalWrite`) before the
- *    settlement's missing-canary exit; every other round keeps the legacy diagnostic (`not_applicable`).
- *  - `vetoConfirmedTenancy`: a kernel-confirmed tenancy verdict is re-judged, veto-only (it never confirms):
- *    1. CT-A baseline custody of a no-mint read baseline (an `adoptRecordedValue` value or the host's firstSight
- *       inference). Seeing an id in a response does not prove the owner tenant's exclusive custody: an id that first
- *       appears in a plain owner `GET` of a shared authenticated catalog is served to every tenant. The round's earliest
- *       pre-probe response showing the id classifies its custody (attested host values only, never vocabulary):
- *       `write_minted` (a 2xx non-read of an authenticated owner-tenant persona returned the id its request never
- *       carried; a `202 Accepted` source counts only once a later pre-probe same-persona 2xx read serves it, RFC 9110
- *       §15.3.3, until then `deferred_unmaterialized`, a veto), else `read_sighted`, which confirms only beside a
- *       same-operation third-tenant denial (`sameOperationOutsiderDenied`). A host mint plaintext is never vetoed here.
- *    2. C95-S1D: a confirmed write with a create, baseline and readback also settles through the causal kernel
- *       (`armCausalTenancyDelta`); a causal miss vetoes, a confirmation or an unarmed claim keeps the legacy verdict.
+ *  - `dispatchCanarylessRound`: a round that bound no victim canary (no seed mint, no adopted baseline) and tags ONE
+ *    probe settles its causal claim on the pure causal kernel before the settlement's missing-canary exit: a WRITE on
+ *    `settleCanarylessCausalWrite`, a READ on `settleCanarylessCausalRead`; every other mode keeps the legacy
+ *    diagnostic (`not_applicable`).
+ *  - `vetoConfirmedTenancy`: a kernel-confirmed tenancy verdict is re-judged, veto-only (it never confirms), by CT-A
+ *    baseline custody of a no-mint read baseline (an `adoptRecordedValue` value or the host's firstSight inference).
+ *    Seeing an id in a response does not prove the owner tenant's exclusive custody: an id that first appears in a
+ *    plain owner `GET` of a shared authenticated catalog is served to every tenant. The round's earliest pre-probe
+ *    response showing the id classifies its custody (attested host values only, never vocabulary): `write_minted` (a
+ *    2xx non-read of an authenticated owner-tenant persona returned the id its request never carried; a
+ *    `202 Accepted` source counts only once a later pre-probe same-persona 2xx read serves it, RFC 9110 §15.3.3, until
+ *    then `deferred_unmaterialized`, a veto), else `read_sighted`, which confirms only beside a same-operation
+ *    third-tenant denial (`sameOperationOutsiderDenied`). A host mint plaintext is never vetoed here.
  */
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
+import { settleCanarylessCausalRead } from './prove-canaryless-read-settlement.ts'
 import {
   settleCanarylessCausalWrite,
   type CanarylessWriteSettlement,
 } from './prove-canaryless-write-settlement.ts'
-import {
-  armCausalTenancyDelta,
-  evaluateCausalProofWithKis,
-  type CausalDeltaClaim,
-} from './prove-causal-authz-settlement.ts'
 import { sameOperationOutsiderDenied } from './prove-cross-tenant-control-planner.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -40,7 +35,7 @@ import type {
   SettlementProbeSelection,
   VictimBaselineBinding,
 } from './prove-tenant-choreography.ts'
-import { rejectedSettlement, withObligationUnsat } from './prove-terminal-evidence.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 
 /** Settlement counter: a kernel confirmation on a no-mint read baseline the custody veto refused. */
@@ -48,32 +43,37 @@ export const BASELINE_CUSTODY_VETO_COUNTER = 'coding_prove.tenancy.baseline_cust
 
 type TenancyMode = TenancyCanaryInput['mode']
 
-/**
- * PGT5-K6: routes an unbound tenancy round (no victim mint, no baseline) to the canary-less causal write settlement
- * (module doc). `legacyHint` is the missing-canary guidance an unarmed causal claim keeps.
- */
+/** PGT5-K6 / R2: routes an unbound tenancy round (no victim mint, no baseline) by mode (module doc). */
 export async function dispatchCanarylessRound(
   core: ProveHostCore,
   state: RoundState,
   mode: TenancyMode,
   selected: SettlementProbeSelection<RecordedProveExchange>,
   pathTemplate: string | undefined,
-  legacyHint: string,
 ): Promise<CanarylessWriteSettlement> {
-  if (mode !== 'write' || selected.kind !== 'probe') return { kind: 'not_applicable' }
-  return settleCanarylessCausalWrite(core, state, selected.probe, pathTemplate, legacyHint)
+  if (selected.kind !== 'probe') return { kind: 'not_applicable' }
+  switch (mode) {
+    case 'write':
+      return settleCanarylessCausalWrite(core, state, selected.probe, pathTemplate)
+    case 'read':
+      return settleCanarylessCausalRead(core, state, selected.probe, pathTemplate)
+    case 'delete':
+    case 'secondary_fk_write':
+    case 'derived_copy':
+      return { kind: 'not_applicable' }
+    default: {
+      const unreachable: never = mode
+      throw new TypeError(`unknown tenancy mode ${JSON.stringify(unreachable)}`)
+    }
+  }
 }
 
 /** A kernel-confirmable tenancy verdict and the recorded picks it rests on. */
 export interface ConfirmedTenancyClaim {
-  readonly mode: TenancyMode
   readonly result: RoundExecutionResult
   readonly probe: RecordedProveExchange
   /** The read baseline the verdict bound when NO seed / grant mint bound the victim (`null`: host mint custody). */
   readonly noMintBaseline: VictimBaselineBinding<RecordedProveExchange> | null
-  readonly victimSetup: RecordedProveExchange | undefined
-  readonly beforeRead: RecordedProveExchange | undefined
-  readonly afterRead: RecordedProveExchange | undefined
 }
 
 /** The veto of a kernel-confirmed tenancy verdict (module doc), else `null` (an unconfirmed result is never touched). */
@@ -84,24 +84,12 @@ export async function vetoConfirmedTenancy(
   pathTemplate: string | undefined,
 ): Promise<RoundExecutionResult | null> {
   if (!claim.result.confirmed) return null
-  const { mode, probe, noMintBaseline, victimSetup, beforeRead, afterRead } = claim
-  if (noMintBaseline !== null) {
-    const plaintexts = state.canaries.map(c => c.plaintext)
-    const veto = baselineCustodyVeto(
-      state.exchanges,
-      noMintBaseline,
-      probe,
-      plaintexts,
-      pathTemplate,
-    )
-    if (veto !== null) {
-      core.onCounter?.(BASELINE_CUSTODY_VETO_COUNTER)
-      return veto
-    }
-  }
-  if (mode !== 'write' || !victimSetup || !beforeRead || !afterRead) return null
-  const causal = { probe, create: victimSetup, baseline: beforeRead, readback: afterRead }
-  return causalDeltaVeto(core, state, causal, pathTemplate)
+  const { probe, noMintBaseline } = claim
+  if (noMintBaseline === null) return null
+  const plaintexts = state.canaries.map(c => c.plaintext)
+  const veto = baselineCustodyVeto(state.exchanges, noMintBaseline, probe, plaintexts, pathTemplate)
+  if (veto !== null) core.onCounter?.(BASELINE_CUSTODY_VETO_COUNTER)
+  return veto
 }
 
 /** How the round's earliest pre-probe response showing the baseline id attests the owner tenant's custody of it. */
@@ -181,37 +169,4 @@ export function baselineCustodyVeto(
     deferred ? 'missing_before_readback' : 'missing_same_operation_denied_control',
     `baseline_custody_fact: ${JSON.stringify(fact)}`,
   )
-}
-
-/**
- * C95-S1D: settles an armed cross-tenant typed-state delta (or K6's same-tenant small-domain transition) through
- * `kernel.evaluateCausalProof`. A kernel miss is the veto (its typed UNSAT relayed); a confirmation or an unarmed claim keeps the legacy verdict.
- */
-async function causalDeltaVeto(
-  core: ProveHostCore,
-  state: RoundState,
-  claim: CausalDeltaClaim,
-  pathTemplate: string | undefined,
-): Promise<RoundExecutionResult | null> {
-  // A legacy canary kernel already confirmed this round: the causal request only vetoes it.
-  const arming = await armCausalTenancyDelta(core, state, claim, { kind: 'owner_canary_veto' })
-  if (arming.kind === 'not_applicable') return null
-  if (arming.kind === 'unarmed') {
-    core.onCounter?.(`coding_prove.causal_authz.unarmed.${arming.reason}`)
-    return null
-  }
-  const verdict = evaluateCausalProofWithKis(core, arming.request)
-  if (verdict.ok) {
-    core.onCounter?.('coding_prove.causal_authz.confirmed')
-    return null
-  }
-  core.onCounter?.(`coding_prove.causal_authz.vetoed.${verdict.rejectCode}`)
-  const u = verdict.unsat
-  const miss =
-    'cause' in u
-      ? `obligation:${u.cause.kind}`
-      : `${'primitive' in u ? u.primitive : u.family}:${u.reason}`
-  const hint = `causal ${verdict.rejectCode} (${miss}); next move: ${u.nextMove}`
-  const rejection = rejectedSettlement(pathTemplate, verdict.rejectCode, hint)
-  return 'cause' in u ? withObligationUnsat(rejection, u) : rejection
 }

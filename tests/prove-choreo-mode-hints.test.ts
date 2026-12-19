@@ -111,9 +111,9 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
     const sent = [ex({ roleTag: 'victimSetup', usedHandles: ['abc-slug'] })]
     for (const mode of ['write', 'delete'] as const) {
       const out = missingVictimCanaryDiagnostic(formatted, sent, mode)
-      assert.equal(out.reasonCode, 'formatted_victim_canary_read_only', mode)
+      assert.equal(out.reasonCode, 'missing_host_victim_canary', mode)
       assert.doesNotMatch(out.hint, FORMAT_ADVICE, mode)
-      assert.match(out.hint, /#1 \[victimSetup\] HTTP 201/)
+      assert.match(out.hint, new RegExp(`formatted victimCanary never binds in ${mode} mode`))
       const seedPair = /verbatim kovo\.mint\("victimCanary"\) \/ kovo\.mint\("mutationCanary"\)/
       if (mode === 'delete') assert.match(out.hint, seedPair)
       else {
@@ -144,7 +144,7 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
     `
     const out = await prove(script, 'write')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'formatted_victim_canary_read_only', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', FORMAT_ADVICE)
   })
 })

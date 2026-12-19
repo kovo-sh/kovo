@@ -164,7 +164,7 @@ async function settle(entity: Record<string, unknown>) {
     onCounter: (name: string) => counters.push(name),
   } as unknown as ProveHostCore
   const probe = exchanges.find(e => e.exchangeId === 'probe')!
-  const settled = await settleCanarylessCausalWrite(core, state, probe, NOTE, 'legacy hint')
+  const settled = await settleCanarylessCausalWrite(core, state, probe, NOTE)
   return { settled, counters }
 }
 
@@ -174,7 +174,7 @@ describe('canary-less typed-delta write settlement requires the entity tenant', 
     assert.ok(settled.kind === 'settled', JSON.stringify(settled))
     assert.equal(settled.result.confirmed, false, JSON.stringify(settled.result))
     assert.equal(settled.result.reasonCode, 'causal_write_unarmed')
-    assert.match(settled.result.hint ?? '', /entity_tenant_unbound.*legacy hint/)
+    assert.match(settled.result.hint ?? '', /entity_tenant_unbound/)
     assert.ok(!counters.includes('coding_prove.causal_write.confirmed'))
   })
 

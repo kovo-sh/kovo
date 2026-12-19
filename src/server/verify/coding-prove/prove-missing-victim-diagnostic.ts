@@ -24,7 +24,6 @@ export type MissingVictimCanaryCode =
   | 'setup_rejected_non2xx'
   | 'victim_owner_not_tenant_attributed'
   | 'victim_canary_not_owner_sent'
-  | 'formatted_victim_canary_read_only'
   | 'missing_host_victim_canary'
 
 /**
@@ -93,11 +92,9 @@ function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
- *   - write / delete mode with only a formatted mint, which the kernel never accepts as a write seed
- *     (`formatted_victim_canary_read_only`);
- *   - no seed mint at all, or only a formatted mint no tenant owner sent in a 2xx exchange, with no bound
- *     `adoptRecordedValue` value (`missing_host_victim_canary`); the hint names `kovo.mint` / `adoptRecordedValue`, never host
- *     id observation.
+ *   - no seed mint at all, or only a formatted mint (a read-mode baseline id only: write / delete never bind one), with
+ *     no bound `adoptRecordedValue` value (`missing_host_victim_canary`); the hint names `kovo.mint` /
+ *     `adoptRecordedValue`, never host id observation.
  * Every hint appends `probe_already_denied` when the round's `probe` already answered 401 / 403.
  */
 export function missingVictimCanaryDiagnostic(
@@ -131,17 +128,6 @@ function missingVictimHop(
     }
   }
   const formatted = victims.filter(c => c.format)
-  if (mode !== 'read' && formatted.length > 0 && seeds.length === 0) {
-    const sent = exchanges.filter(e => formatted.some(c => e.usedHandles.includes(c.handle)))
-    const sentNote =
-      sent.length > 0 ? ` (sent on ${sent.map(e => stepOf(exchanges, e)).join(', ')})` : ''
-    return {
-      reasonCode: 'formatted_victim_canary_read_only',
-      hint:
-        `A formatted victimCanary${sentNote} never binds in ${mode} mode: formatted mints settle only as read-mode ` +
-        `baseline object ids. ${strictFieldAdvice(mode)}.`,
-    }
-  }
   if (victims.some(c => !exchanges.some(e => e.usedHandles.includes(c.handle)))) {
     return {
       reasonCode: 'victim_canary_handle_not_transmitted',
@@ -192,17 +178,19 @@ function missingVictimHop(
       (deferredSetupLine(exchanges, seeds) ?? '') +
       (mode === 'delete' ? deleteSeedPairLine(canaries, exchanges) : '') +
       ineligibleTargetedIdNote(exchanges) +
-      (formatted.length > 0
-        ? 'A formatted (slug/email/uuid) victimCanary binds as a baseline object id (read mode only) once the ' +
-          "tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (role: 'victimSetup') " +
-          "and reads the object back (role: 'beforeRead'); the role: 'probe' cross-tenant exchange must then target " +
-          'it in its path, query, or JSON body.'
-        : mode === 'write'
-          ? `Recipe (no canary): ${WRITE_RECIPE}.`
-          : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
-            "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant " +
-            "(role: 'probe'). Read mode without a mint: target the object id the owner's authenticated 2xx response " +
-            "returned from the role: 'probe' exchange; the host binds it by firstSight (it never guesses ids)."),
+      (formatted.length > 0 && mode !== 'read'
+        ? `A formatted victimCanary never binds in ${mode} mode: ${strictFieldAdvice(mode)}.`
+        : formatted.length > 0
+          ? 'A formatted (slug/email/uuid) victimCanary binds as a baseline object id (read mode only) once the ' +
+            "tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (role: 'victimSetup') " +
+            "and reads the object back (role: 'beforeRead'); the role: 'probe' cross-tenant exchange must then target " +
+            'it in its path, query, or JSON body.'
+          : mode === 'write'
+            ? `Recipe (no canary): ${WRITE_RECIPE}.`
+            : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
+              "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant " +
+              "(role: 'probe'). Read mode without a mint: target the object id the owner's authenticated 2xx response " +
+              "returned from the role: 'probe' exchange; the host binds it by firstSight (it never guesses ids)."),
   }
 }
 

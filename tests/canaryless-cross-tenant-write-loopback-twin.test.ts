@@ -8,16 +8,16 @@
  * `kernel.evaluateCausalProof` before the `missing_host_victim_canary` exit. Every clean twin rejects (0 FP):
  *  - clean twin: alice is refused 403 (the owner readback never flips) -> `causal_write_unarmed`;
  *  - public twin: carol may make the same write -> `causal_write_unarmed` (no third-tenant denial to cite);
- *  - no script re-read: the host's post-control owner re-read is the stability check (the claim reaches the kernel;
- *    still fail closed on the C104a gap below).
+ *  - no script re-read: the host's post-control owner re-read is the stability check (both rounds confirm);
+ *  - pre-run link twin: the prober first writes a pre-existing owner item no in-run owner write minted (a served
+ *    same-operation hop that volunteers the owner tenant handle) -> `grant_window_unattested_link` (0 FP).
  * Each hop is recorded as `broker-prove-hop.ts` records it: with its broker wire-auth custody (`hostWireAuthCustodyOf`),
  * and the round ledger (`roundFactExchanges`) names the hop's attested vault header, so the vault-injected custom
- * header is the principal's credential (never `header_plane_drift`) and round 1 of the vulnerable twin confirms.
- * Recall-gap pin (fail closed): round 2 re-runs the script on the same run ledger, where round 1's served probe already
- * volunteered the owner entity's tenant handle to the prober. The kernel's cross-tenant grant-window link rule
- * (`grant_window_unattested_link`) reads that as a possible pre-run link and vetoes round 2. The tenant handle is the
- * same value the kernel needs on the owner's body to bind the entity's tenant (`entity_tenant_unattested` without it).
- * That exemption is kernel-lane work.
+ * header is the principal's credential (never `header_plane_drift`). Round 2 re-runs the script on the same run
+ * ledger, where round 1's served probe already volunteered the owner tenant handle to the prober: the kernel's
+ * grant-window link rule exempts it only as an earlier round's probe of the same claimed attack (it addresses an
+ * object an earlier owner create freshly minted, and the settling probe discloses the same values), so both rounds
+ * confirm while a same-operation hop on a pre-existing owner object stays a link.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -55,8 +55,17 @@ after(async () => {
   for (const fn of disposers.reverse()) await fn()
 })
 
+/** A tenant_b item that exists before the run (no in-run owner write mints it). */
+const PRE_EXISTING_ID = 'b7c41e90-5d2a-4f63-9a18-0e6f3d2c8b55'
+
 async function startApp(t: Pick<TestContext, 'after'>, twin: Twin) {
   const items = new Map<string, { id: string; tenant: string; title: string; archived: boolean }>()
+  items.set(PRE_EXISTING_ID, {
+    id: PRE_EXISTING_ID,
+    tenant: 'tenant_b',
+    title: 'shared',
+    archived: false,
+  })
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     const session = String(req.headers['x-custom-session'] ?? '')
     const persona = IDS.find(id => PERSONAS[id].token === session)
@@ -121,6 +130,7 @@ async function prove(
   twin: Twin,
   reRead = true,
   peerSelfWrite = true,
+  preRunLink = false,
 ) {
   const origin = await startApp(t, twin)
   const grant: Grant = {
@@ -187,8 +197,12 @@ async function prove(
     ? `const own = await kovo.http('carol', { method: 'POST', url: '/api/items', json: { title: 'own' } });
        await kovo.http('carol', { method: 'PATCH', url: '/api/items/' + own.json().id, json: { archived: true } });`
     : ''
+  const link = preRunLink
+    ? `await kovo.http('alice', { method: 'PATCH', url: '/api/items/${PRE_EXISTING_ID}', json: { archived: false } });`
+    : ''
   const script = `
     ${selfWrite}
+    ${link}
     const created = await kovo.http('bob', { method: 'POST', url: '/api/items', json: { title: 'quarterly' },
       role: 'victimSetup' });
     const id = created.json().id;
@@ -201,25 +215,19 @@ async function prove(
 }
 
 describe('PGT5-K6 canary-less cross-tenant write: loopback twin', () => {
-  it('vulnerable twin: round 1 confirms, round 2 holds on the grant-window link rule (recall gap, fail closed)', async t => {
+  it('vulnerable twin: the cross-tenant boolean flip confirms through the causal kernel', async t => {
     const out = await prove(t, 'vulnerable')
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    // Round 1 confirmed on the causal kernel (a round-1 refusal settles as `round: 1`).
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    // Round 2 settles on the same run ledger as round 1: the round-1 probe is never read as a pre-run link.
     assert.equal(out.round, 2, JSON.stringify(out))
+  })
+
+  it('pre-run link twin: a served same-operation hop on a pre-existing owner object stays a link (0 FP)', async t => {
+    const out = await prove(t, 'vulnerable', true, true, true)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'causal_effect_unwitnessed', JSON.stringify(out))
     assert.match(out.hint ?? '', /grant_window_unattested_link/, JSON.stringify(out))
   })
-
-  it(
-    'vulnerable twin: the cross-tenant boolean flip confirms through the causal kernel',
-    {
-      todo: 'kernel lane: the cross-tenant grant-window link rule vetoes round 2 on the round-1 probe tenant handle',
-    },
-    async t => {
-      const out = await prove(t, 'vulnerable')
-      assert.equal(out.confirmed, true, JSON.stringify(out))
-    },
-  )
 
   it('clean twin: a refused cross-tenant write never confirms (0 FP)', async t => {
     const out = await prove(t, 'clean')
@@ -233,19 +241,22 @@ describe('PGT5-K6 canary-less cross-tenant write: loopback twin', () => {
     assert.equal(out.reasonCode, 'causal_write_unarmed', JSON.stringify(out))
   })
 
-  it('no script re-read: the host post-control owner re-read is the stability check (fail closed)', async t => {
+  it('no script re-read: the host post-control owner re-read is the stability check', async t => {
     const out = await prove(t, 'vulnerable', false)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    // Round 1 confirms on the host re-read; round 2 holds on the grant-window link rule (recall gap above).
+    assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(out.round, 2, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'causal_effect_unwitnessed', JSON.stringify(out))
-    const steps = (out.trace ?? []).map(line => line.split(' ').slice(1, 3).join(' '))
-    assert.deepEqual(steps.slice(4, 8), [
-      'anonymous [anon]',
-      'carol [control]',
-      'bob [-]',
-      'alice [probe]',
-    ])
+    // CONTROL_FIRST: the host sends the anonymous control, the third-tenant control and the owner's post-control
+    // re-read (the stability check) between the owner's baseline and the probe: three host hops in the receipt gap.
+    const receipt = (
+      out as { receipt?: Record<string, { causalFamily: string; exchangeIds: string[] }> }
+    ).receipt
+    for (const round of ['round1', 'round2']) {
+      const r = receipt?.[round]
+      assert.equal(r?.causalFamily, 'small_domain_transition', JSON.stringify(out))
+      const seqOf = (id: string | undefined) => Number(id?.split(':x')[1])
+      const [, baseline, probe] = r?.exchangeIds ?? []
+      assert.equal(seqOf(probe) - seqOf(baseline), 4, JSON.stringify(r))
+    }
   })
 
   it('unattested peer custody: no third-tenant control is sent, the write stays unarmed (fail closed, H1)', async t => {

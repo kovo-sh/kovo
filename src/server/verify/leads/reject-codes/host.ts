@@ -15,7 +15,6 @@ export const HOST_REJECT_CODES: OracleRejectCodes = {
     victim_canary_handle_not_transmitted: 'glue',
     victim_owner_not_tenant_attributed: 'glue',
     victim_canary_not_owner_sent: 'glue',
-    formatted_victim_canary_read_only: 'glue',
     missing_host_victim_canary: 'glue',
     settlement_transport_error: 'glue',
     // The settlement-phase clock (operator timeout, a shorter exclusive barrier hold, a lost hold, or the run's

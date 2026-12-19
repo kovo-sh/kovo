@@ -13,12 +13,13 @@
  *    read of a WRITE probe's object);
  *  - each anonymous control is the latest recorded anonymous send of the exposure's own request after the victim arm;
  *  - `otherWrites` is every other non-read exchange of the round's ledger.
- * Canary-less custody W2: a `secret_mint` whose plant a principal of ANOTHER tenant sent (host persona custody) arms
- * the `cross_tenant` boundary instead: `victim_tenancy` on the plant (the planting principal owns the value) under a
- * `peer_denied` control, the shared third-tenant broker's denial of the exposure's exact request
- * (`armThirdTenantDenialControl`: recorded after the plant, else replayed once; a served third tenant voids it). A
- * cross-tenant `projection_differential` is unarmed (`cross_tenant_projection_unowned`): a privileged reader of a
- * projection need not own the entity it reads, so no victim tenancy is attributable (the kernel refuses it alike).
+ * Canary-less custody W2 / R2: a victim arm (a `secret_mint` plant, or a `projection_differential` first privileged
+ * read) a principal of ANOTHER tenant sent (host persona custody) arms the `cross_tenant` boundary instead:
+ * `victim_tenancy` on the victim arm under a `peer_denied` control, the shared third-tenant broker's denial of the
+ * exposure's exact request (`armThirdTenantDenialControl`: recorded after the victim arm, else replayed once; a served
+ * third tenant voids it). Whether the victim arm owns the disclosed target is the kernel's call alone: a privileged
+ * reader of a projection need not own the entity it reads, so the kernel refuses a cross-tenant projection
+ * (`victim_not_target_owner`); the host never pre-judges it.
  * The host never judges a status, a body or a leaf: the kernel seals the ledger, mints every arm and decides. Each
  * producer miss is a typed `unarmed` reason.
  */
@@ -115,7 +116,6 @@ export type SensitiveDisclosureUnarmedReason =
   | { readonly kind: 'outranked_peer_denial_missing' }
   | { readonly kind: 'withheld_pair_untagged' }
   | { readonly kind: 'anon_control_missing'; readonly exposure: string }
-  | { readonly kind: 'cross_tenant_projection_unowned' }
   | { readonly kind: 'third_tenant_control_missing'; readonly reason: ThirdTenantControlGap }
 
 export type SensitiveDisclosureBindResult =
@@ -260,10 +260,8 @@ async function bindOrThrow(
   const victimTenancy = derivePersonaTenancy(core.personaMap, viewer, victim.actorPersona)
   if (!victimTenancy.ok)
     return unarmed({ kind: 'victim_tenancy_unattested', reason: victimTenancy.reason })
-  if (victimTenancy.tenancy === 'cross_tenant') {
-    if (spec.mode !== 'secret_mint') return unarmed({ kind: 'cross_tenant_projection_unowned' })
+  if (victimTenancy.tenancy === 'cross_tenant')
     return { boundary: await crossTenantBoundary(core, state, probe, victim), disclosure }
-  }
   const tenant = personaInfoOf(core, viewer).tenant
   const order = settlementPersonaOrder({
     roleWitnesses: core.roleWitnesses,
@@ -291,23 +289,23 @@ async function bindOrThrow(
 }
 
 /**
- * The `cross_tenant` boundary of a secret another tenant's principal planted (module doc): `victim_tenancy` on the plant
- * under the third-tenant broker's `peer_denied` control of the exposure's exact request after the plant.
+ * The `cross_tenant` boundary of a victim arm another tenant's principal sent (module doc): `victim_tenancy` on that arm
+ * under the third-tenant broker's `peer_denied` control of the exposure's exact request after it.
  */
 async function crossTenantBoundary(
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedProveExchange,
-  plant: RecordedProveExchange,
+  victim: RecordedProveExchange,
 ): Promise<SensitiveDisclosureBinding['boundary']> {
-  const ownerTenantId = personaInfoOf(core, plant.actorPersona).tenant
+  const ownerTenantId = personaInfoOf(core, victim.actorPersona).tenant
   if (ownerTenantId === null || ownerTenantId === '')
     return unarmed({ kind: 'victim_tenancy_unattested', reason: 'missing_tenant' })
   const peer = await armThirdTenantDenialControl(core, state, {
     ownerTenantId,
     proberPersona: probe.actorPersona,
     probe,
-    anchorSeq: plant.seq,
+    anchorSeq: victim.seq,
     recorded: state.exchanges,
   })
   if (!peer.ok) return unarmed({ kind: 'third_tenant_control_missing', reason: peer.reason })
@@ -315,7 +313,7 @@ async function crossTenantBoundary(
     dimension: 'cross_tenant',
     probe: probe.exchangeId,
     control: { kind: 'peer_denied', ctrl: peer.exchangeId, tenancy: peer.tenancy },
-    entitlement: { kind: 'victim_tenancy', victim: plant.exchangeId, tenancy: 'cross_tenant' },
+    entitlement: { kind: 'victim_tenancy', victim: victim.exchangeId, tenancy: 'cross_tenant' },
   }
 }
 

@@ -1,8 +1,8 @@
 /**
  * Canary-less custody W0b host dispatch (<1s, `$0`, pure): the routing and veto seams the tenancy settlement delegates
  * to, the cross-tenant control planner's side-effect-free legs and the transition entity target.
- *   - `dispatchCanarylessRound` only ever routes an unbound WRITE round with ONE tagged probe (every other round keeps
- *     the legacy diagnostic, without touching host custody);
+ *   - `dispatchCanarylessRound` only ever routes an unbound WRITE or READ round with ONE tagged probe (every other round
+ *     keeps the legacy diagnostic, without touching host custody; a read with no planted host secret is unclaimed);
  *   - `vetoConfirmedTenancy` never touches an unconfirmed verdict, vetoes a read-sighted no-mint baseline (counted), and
  *     leaves a host-mint or third-tenant-denied baseline to the kernel's own confirmation;
  *   - `planCrossTenantControls` fails closed before any replay when no anonymous control was recorded;
@@ -90,6 +90,7 @@ const stateOf = (exchanges: RecordedProveExchange[], plaintexts: string[] = []):
   ({
     exchanges,
     canaries: plaintexts.map(p => ({ handle: `h-${p}`, kind: 'victimCanary', plaintext: p })),
+    deltaMints: new Map(),
   }) as unknown as RoundState
 
 const confirmedResult = { confirmed: true } as RoundExecutionResult
@@ -113,26 +114,23 @@ const third = ex({
 const baseline = { canary: ID, anchor: listing, ownerPersona: 'org_a', ownerTenant: 'tenant-a' }
 
 const claimOf = (over: Partial<ConfirmedTenancyClaim>): ConfirmedTenancyClaim => ({
-  mode: 'read',
   result: confirmedResult,
   probe,
   noMintBaseline: baseline as ConfirmedTenancyClaim['noMintBaseline'],
-  victimSetup: listing,
-  beforeRead: undefined,
-  afterRead: undefined,
   ...over,
 })
 
 describe('dispatchCanarylessRound', () => {
-  it('routes only a write round with one tagged probe; others keep the legacy diagnostic untouched', async () => {
+  it('routes only a write or read round with one tagged probe; others keep the legacy diagnostic untouched', async () => {
     const state = stateOf([listing, probe])
     const tagged = { kind: 'probe', probe } as const
+    // A read with no host string mint planted by another persona is no disclosure claim (host custody untouched).
     for (const mode of ['read', 'delete'] as const) {
-      const out = await dispatchCanarylessRound(untouchableCore, state, mode, tagged, '/d/:id', 'h')
+      const out = await dispatchCanarylessRound(untouchableCore, state, mode, tagged, '/d/:id')
       assert.deepEqual(out, { kind: 'not_applicable' }, mode)
     }
     const untagged = { kind: 'missing_probe_tag', candidates: [probe] } as const
-    const out = await dispatchCanarylessRound(untouchableCore, state, 'write', untagged, '/d', 'h')
+    const out = await dispatchCanarylessRound(untouchableCore, state, 'write', untagged, '/d')
     assert.deepEqual(out, { kind: 'not_applicable' })
   })
 })
@@ -162,12 +160,6 @@ describe('vetoConfirmedTenancy', () => {
     const denied = stateOf([listing, third, probe])
     assert.equal(await vetoConfirmedTenancy(core, denied, claimOf({}), '/d/:id'), null)
     assert.deepEqual(counters, [])
-  })
-
-  it('a confirmed write missing its owner readback never reaches the causal arming', async () => {
-    const state = stateOf([listing, probe])
-    const claim = claimOf({ mode: 'write', noMintBaseline: null, beforeRead: listing })
-    assert.equal(await vetoConfirmedTenancy(untouchableCore, state, claim, '/d/:id'), null)
   })
 })
 
