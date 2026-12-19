@@ -253,7 +253,7 @@ export function responseShowsKey(view: BindingView, x: BindingExchange, key: str
   const body = responseTextOf(view, x)
   if (body.kind !== 'text') return body.kind === 'absent' ? 'absent' : 'unreadable'
   const shown = isDecimalIntKey(key)
-    ? responseShowsIntKey(view, x.ref, body.text, key)
+    ? responseShowsIntKey(body.text, key)
     : carriesCanaryBytes(body.text, key)
   return shown ? 'present' : 'absent'
 }

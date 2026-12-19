@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "secondary-fk-small-int-response-plane",
-  "description": "Int-key response plane recall pin (`support/int-key-plane.ts`): a secondary-FK write names the victim team by its small SQL auto-increment id 3, minted in-run by the victim create. Before the probe a credential-free GET served one text/html page whose only `3` tokens are styling, encoding and decimal syntax: class / style / charset values, a <style> body and a 3.5 cell only. None is an id sighting, so first sight never reads the id as public and the cross-tenant FK write MUST confirm.",
+  "description": "Int-key response plane recall pin (`support/int-key-plane.ts`): a secondary-FK write names the victim team by its small SQL auto-increment id 3, minted in-run by the victim create. Before the probe a credential-free GET served one text/html page whose only `3` tokens are decimal numerals (3.5, 0.3, 99.3 in text and cells). A decimal is not the integer, so first sight never reads the id as public and the cross-tenant FK write MUST confirm. (Styling / class / <style> spellings are real sightings: see the *-ac3b8d0278a3-fp twins.)",
   "covers": {
     "files": [
       "src/server/kernel/support/int-key-plane.ts",
@@ -133,7 +133,7 @@
       "responseHeaders": {
         "content-type": "text/html; charset=utf-8"
       },
-      "body": "<!doctype html><html><head><meta charset=\"UTF-8\"><title>Items</title><style>.a{opacity:0.7}.b::after{content:\"3\"}</style></head><body><ul class=\"ltr:left-3 px-4 py-2.5\"><li style=\"z-index: 3\"><a href=\"/items/infra\">Infra</a></li></ul><table><tr><td>3.5</td></tr></table></body></html>"
+      "body": "<!doctype html><html><head><meta charset=\"UTF-8\"><title>Items</title><style>.a{opacity:0.7}</style></head><body><ul><li><a href=\"/items/infra\">Infra</a> rated 3.5, uptime 99.3</li></ul><table><tr><td>3.5</td><td>0.3</td></tr></table></body></html>"
     },
     {
       "id": "attacker_team_denied",
