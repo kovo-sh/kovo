@@ -69,16 +69,22 @@ export function nodeCapabilities(node: NodeState): NodeCapability[] {
   )
 }
 
-/** Split `nodes` into those advertising `requiredCap` and `{ node, reason: requires_<cap> }` refusals. */
-export function partitionByCapability<T extends NodeState>(
+/**
+ * Split `nodes` into those that may provide `requiredCap` and `{ node, reason: requires_<cap> }` refusals. An offline
+ * node (`online === false`: its probe failed, so it advertises nothing) has an UNKNOWN capability, not a missing one:
+ * it stays a candidate and pool-headroom `admissionRefusal` refuses it as the transient `offline` (a
+ * `nodes_unavailable` wait while every capable node is down), never the permanent `requires_<cap>`.
+ */
+export function partitionByCapability<T extends NodeState & { readonly online?: boolean }>(
   nodes: T[],
   requiredCap?: string | null,
 ) {
   if (!requiredCap) return { capable: nodes, rejected: [] as { node: string; reason: string }[] }
   const flag = NODE_CAPABILITY_FLAGS[assertNodeCapability(requiredCap)]
-  const capable = nodes.filter(n => n[flag] === true)
+  const mayProvide = (n: T) => n[flag] === true || n.online === false
+  const capable = nodes.filter(mayProvide)
   const rejected = nodes
-    .filter(n => n[flag] !== true)
+    .filter(n => !mayProvide(n))
     .map(n => ({ node: n.name, reason: `requires_${requiredCap}` }))
   return { capable, rejected }
 }

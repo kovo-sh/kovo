@@ -1,0 +1,267 @@
+/**
+ * Real process: `pool-scheduler.mjs remote-exec` end to end over PATH-shim `ssh` / `scp` (KOVO_SSH_BIN /
+ * KOVO_SCP_BIN) that run the "remote" side on this host, pinning the power-cut recovery P1 paths:
+ *   - G1: the job ran, the ssh session died (exit 255) and the node answered the re-probe with a NEW boot id (a power
+ *     cut shorter than the ssh keepalive): `node_lost` exit 75, retried elsewhere, never a job failure;
+ *   - G6: the remote preflight starts the detached GC, which removes provably dead `kovo-remote-*` dirs (prior boot,
+ *     dead owner, pre-record dirs older than the boot) with their git worktrees and keeps live / young / held /
+ *     stranded / in-use ones;
+ *   - G7: a result stranded by a failed pull-back (REMOTE_BUNDLE_KEPT, exit 76) is recorded and fetched by the next
+ *     job's preflight on that node.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const NODE = 'kovo-test-a'
+const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
+const BOOT = readFileSync(BOOT_ID_PATH, 'utf8').trim()
+const OTHER_BOOT = '00000000-1111-2222-3333-444444444444'
+const HOURS = 3600 * 1000
+const BRANCH = 'agents/p1-job'
+
+function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout.trim()
+}
+
+/** A pid that existed and is gone now (a reaped child). */
+function deadPid(): number {
+  const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+    encoding: 'utf8',
+  })
+  return Number(r.stdout)
+}
+
+function sandbox(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'powercut-p1-exec-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const local = join(dir, 'local')
+  mkdirSync(local)
+  git(local, 'init', '-q', '-b', 'main')
+  writeFileSync(join(local, 'a.txt'), 'a\n')
+  symlinkSync(join(ROOT, 'scripts'), join(local, 'scripts'))
+  git(local, 'add', '-A')
+  git(local, 'commit', '-qm', 'base')
+  const remote = join(dir, 'remote-repo')
+  git(dir, 'clone', '-q', local, remote)
+  const ctl = join(dir, 'ctl') // control files: drop (session dies after the job), fake-boot, fail-pull
+  mkdirSync(ctl)
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  const ssh = join(bin, 'ssh')
+  writeFileSync(
+    ssh,
+    [
+      '#!/bin/sh',
+      'while [ "$1" != -- ]; do shift; done',
+      'shift 2',
+      `case "$*" in *job.sh*) sh -c "$*"; rc=$?; if [ -e '${ctl}/drop' ]; then exit 255; fi; exit $rc ;; esac`,
+      // After the "reboot" the node answers with a new boot id.
+      `case "$*" in *__KOVO_NODE_IDENTITY__*) if [ -e '${ctl}/fake-boot' ]; then`,
+      `  exec sh -c "$(printf '%s' "$*" | sed "s#${BOOT_ID_PATH}#${ctl}/fake-boot#g")"; fi ;; esac`,
+      'exec sh -c "$*"',
+      '',
+    ].join('\n'),
+  )
+  const scp = join(bin, 'scp')
+  writeFileSync(
+    scp,
+    [
+      '#!/bin/sh',
+      'while [ "$1" != -- ]; do shift; done',
+      'shift',
+      `case "$1" in ${NODE}:*out.bundle) if [ -e '${ctl}/fail-pull' ]; then echo 'Connection reset' >&2; exit 1; fi ;; esac`,
+      `exec cp "\${1#${NODE}:}" "\${2#${NODE}:}"`,
+      '',
+    ].join('\n'),
+  )
+  chmodSync(ssh, 0o755)
+  chmodSync(scp, 0o755)
+  const kt = join(dir, 'tmp')
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: dir,
+    KOVO_STATE_DIR: join(dir, 'state'),
+    KOVO_TMPDIR: kt,
+    KOVO_POOL_LEASES_PATH: join(dir, 'leases.json'),
+    KOVO_TSC_CACHE_FILE: join(dir, 'no-seed'),
+    KOVO_STRICT_CACHE_FILE: join(dir, 'no-strict-seed'),
+    KOVO_COMPUTE_POOL: JSON.stringify({
+      nodes: [
+        { name: 'local', disabled: true },
+        { name: NODE, repoDir: remote },
+      ],
+    }),
+    KOVO_SSH_BIN: ssh,
+    KOVO_SCP_BIN: scp,
+  }
+  delete env.NODE_TEST_CONTEXT
+  const run = (cmd: string) => {
+    const argv = [
+      'remote-exec',
+      '--host',
+      NODE,
+      '--node-name',
+      NODE,
+      '--branch',
+      BRANCH,
+      '--cmd',
+      cmd,
+      '--json',
+    ]
+    const r = spawnSync(process.execPath, [join(ROOT, 'scripts/pool-scheduler.mjs'), ...argv], {
+      cwd: local,
+      env,
+      encoding: 'utf8',
+    })
+    const out = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') as Record<string, unknown>
+    return { ...r, out }
+  }
+  const ledger = () =>
+    existsSync(join(dir, 'state', 'remote-stranded-bundles.jsonl'))
+      ? readFileSync(join(dir, 'state', 'remote-stranded-bundles.jsonl'), 'utf8')
+          .trim()
+          .split('\n')
+          .map(l => JSON.parse(l) as Record<string, string>)
+      : []
+  return { dir, local, remote, kt, ctl, run, ledger }
+}
+
+test('G1 real process: a node that rebooted under the job reports node_lost exit 75, not a job failure', t => {
+  const { ctl, run } = sandbox(t)
+  writeFileSync(join(ctl, 'drop'), '')
+  // Same boot: the job's own trap ran (exit record, REMOTE_TMP removed), so the 255 is the job's.
+  const own = run('true')
+  assert.equal(own.out.reason, 'job_failed', own.stderr)
+  assert.notEqual(own.out.exitCode, 75)
+  assert.doesNotMatch(own.stderr, /REMOTE_NODE_LOST/)
+  // The node is back (sshd answers) with a new boot id before the re-probe: node_lost, retried on a sibling.
+  writeFileSync(join(ctl, 'fake-boot'), `${OTHER_BOOT}\n`)
+  const lost = run('true')
+  assert.equal(lost.status, 75, lost.stderr)
+  assert.equal(lost.out.exitCode, 75)
+  assert.equal(lost.out.reason, 'node_lost')
+  assert.match(
+    lost.stderr,
+    /REMOTE_NODE_LOST host=kovo-test-a exit=75 detail=".*rebooted \(boot_id /,
+  )
+})
+
+test('G6 real process: the preflight GC removes dead kovo-remote-* dirs + worktrees and keeps every live one', async t => {
+  const { remote, kt, run } = sandbox(t)
+  mkdirSync(kt)
+  const btimeMs = Number(/^btime (\d+)$/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1]) * 1000
+  const make = (
+    name: string,
+    owner: string | null,
+    o: { mtimeMs?: number; bundle?: boolean } = {},
+  ) => {
+    const d = join(kt, `kovo-remote-${name}`)
+    mkdirSync(d)
+    git(remote, 'worktree', 'add', '-q', '-b', `kovo-job-${name}`, join(d, 'wt'), 'HEAD')
+    if (owner !== null) writeFileSync(join(d, 'kovo-owner'), `${owner}\n`)
+    if (o.bundle) writeFileSync(join(d, 'out.bundle'), 'bundle')
+    const when = new Date(o.mtimeMs ?? Date.now() - 3 * HOURS)
+    utimesSync(d, when, when)
+    return d
+  }
+  const dead = {
+    PRIOR1: make('PRIOR1', `${OTHER_BOOT} 4242`),
+    DEAD01: make('DEAD01', `${BOOT} ${deadPid()}`),
+    LEGACY: make('LEGACY', null, { mtimeMs: btimeMs - 3 * HOURS }), // written before owner records existed
+  }
+  const kept = {
+    LIVE01: make('LIVE01', `${BOOT} ${process.pid}`),
+    YOUNG1: make('YOUNG1', `${OTHER_BOOT} 4242`, { mtimeMs: Date.now() - 60_000 }),
+    STRAND: make('STRAND', `${OTHER_BOOT} 4242`, { bundle: true }), // a stranded result: G7 collects it
+    HELD01: make('HELD01', `${BOOT} -`), // preflight allocated it, the coordinator is still shipping
+    CWDIN1: make('CWDIN1', `${OTHER_BOOT} 4242`),
+  }
+  // A live process (this test) works inside CWDIN1: never collected, whatever its record says.
+  const home = process.cwd()
+  process.chdir(join(kept.CWDIN1, 'wt'))
+  t.after(() => process.chdir(home))
+  const r = run('true')
+  assert.equal(r.out.reason, 'pass', r.stderr)
+  const log = join(kt, '.kovo-remote-gc.log')
+  for (let i = 0; i < 100 && !existsSync(log); i++) await new Promise(res => setTimeout(res, 50))
+  const report = readFileSync(log, 'utf8')
+  process.chdir(home)
+  assert.match(report, /^remote-tmp-gc: scanned=\d+ removed=3 .*stranded=1 failed=0 boot=/m)
+  assert.match(report, /removed .*kovo-remote-PRIOR1 \(prior boot 00000000-/)
+  assert.match(report, /removed .*kovo-remote-DEAD01 \(owner pid \d+ dead\)/)
+  assert.match(
+    report,
+    /removed .*kovo-remote-LEGACY \(no owner record, last modified before this boot\)/,
+  )
+  for (const d of Object.values(dead)) assert.equal(existsSync(d), false, `${d} collected`)
+  for (const d of Object.values(kept))
+    assert.ok(existsSync(join(d, 'wt', 'a.txt')), `${d} kept intact`)
+  const list = git(remote, 'worktree', 'list', '--porcelain')
+  for (const name of Object.keys(dead))
+    assert.ok(!list.includes(`kovo-remote-${name}`), `${name} pruned`)
+  for (const name of Object.keys(kept))
+    assert.ok(list.includes(`kovo-remote-${name}/wt`), `${name} registered`)
+  assert.equal(
+    readFileSync(join(kt, '.kovo-remote-gc.err'), 'utf8'),
+    '',
+    'the GC wrote no crash output',
+  )
+})
+
+test("G7 real process: a REMOTE_BUNDLE_KEPT result is recorded and fetched on the node's next preflight", t => {
+  const { local, ctl, run, ledger } = sandbox(t)
+  writeFileSync(join(ctl, 'fail-pull'), '')
+  const first = run("git -c user.name=t -c user.email=t@t commit -q --allow-empty -m 'job result'")
+  assert.equal(first.out.reason, 'pull_bundle_failed', first.stderr)
+  assert.equal(first.out.exitCode, 76)
+  assert.match(first.stderr, /REMOTE_BUNDLE_KEPT /)
+  const [row] = ledger()
+  assert.equal(row?.kind, 'kept')
+  assert.equal(row?.branch, BRANCH)
+  assert.ok(existsSync(join(row?.remoteTmp ?? '', 'out.bundle')), 'the only copy stays on the node')
+  assert.equal(
+    spawnSync('git', ['-C', local, 'rev-parse', '-q', '--verify', `refs/heads/${BRANCH}`]).status,
+    1,
+  )
+
+  // The node answers again: the next job's preflight collects the stranded result before shipping its own.
+  rmSync(join(ctl, 'fail-pull'))
+  const second = run('true')
+  assert.equal(second.out.reason, 'pass', second.stderr)
+  assert.match(
+    second.stderr,
+    /REMOTE_BUNDLE_RECOVERED host=kovo-test-a .* outcome=fetched ref=refs\/heads\/agents\/p1-job/,
+  )
+  assert.equal(git(local, 'rev-parse', `refs/heads/${BRANCH}`), row?.sha)
+  assert.equal(existsSync(row?.remoteTmp ?? ''), false, 'the remote dir is removed after the fetch')
+  assert.deepEqual(
+    ledger().map(r => [r.kind, r.runId, r.outcome]),
+    [
+      ['kept', row?.runId, undefined],
+      ['resolved', row?.runId, 'fetched'],
+    ],
+  )
+  // Exactly once: a third visit finds nothing pending.
+  assert.doesNotMatch(run('true').stderr, /REMOTE_BUNDLE_RECOVERED/)
+})

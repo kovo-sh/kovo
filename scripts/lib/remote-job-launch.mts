@@ -11,8 +11,9 @@
  * A remote run that ends before the job script reached its launch point (ssh spawn error, unreachable host,
  * truncated script, bundle fetch / worktree setup failure) is an infra fault (merge-infra-verdict `inconclusive`):
  * the caller reports the cause and retries elsewhere instead of recording a job failure. A run that DID launch the job
- * but whose ssh stream then exits 255 on a node that no longer answers a probe (preempted / unreachable) is the same
- * infra class (`node_lost`, INFRA_FAULT_EXIT): see `attributePostStartExit`.
+ * but whose ssh stream then exits 255 on a node that no longer answers a probe (preempted / unreachable), or that
+ * answers with a new boot id (power-cycled under the job), is the same infra class (`node_lost`, INFRA_FAULT_EXIT):
+ * see `attributePostStartExit`.
  */
 import { constants as osConstants } from 'node:os'
 import {
@@ -23,6 +24,7 @@ import {
   exitStatus,
 } from './merge-infra-verdict.mts'
 import type { ChildExit, InfraVerdict } from './merge-infra-verdict.mts'
+import { classifyPostStartIdentity, parseNodeIdentity } from './node-boot-identity.mts'
 import { shellQuote } from './pool-remote-run.mts'
 import type { StreamResult } from './pool-remote-run.mts'
 
@@ -127,23 +129,37 @@ export type PostStartAttribution =
 
 /**
  * Attribute a launched job's ssh exit. Only a post-start SSH_TRANSPORT_EXIT is ambiguous (ssh's own failure vs the
- * job exiting 255), so only then is the node re-probed: an unreachable node is `node_lost` (INFRA_FAULT_EXIT, never a
- * job failure; run-batch retries it once on a healthy sibling), a reachable one leaves the job's own 255 standing.
- * Every other exit (0, 1, 2, ...) is the job's verdict and is never probed. `started` is false for a run that never
- * launched the job or already announced a result (those have their own paths).
+ * job exiting 255), so only then is the node re-probed with `buildNodeIdentityProbeScript` (node-boot-identity.mts):
+ * an unreachable node is `node_lost` (INFRA_FAULT_EXIT, never a job failure; run-batch retries it once on a healthy
+ * sibling), and so is a reachable one that rebooted since `preflightBootId` (a power cut shorter than the ssh
+ * keepalive) or whose job owner died without an exit record. Otherwise the job's own 255 stands. Every other exit
+ * (0, 1, 2, ...) is the job's verdict and is never probed. `started` is false for a run that never launched the job
+ * or already announced a result (those have their own paths).
  */
 export async function attributePostStartExit(
   run: StreamResult,
   started: boolean,
   host: string,
-  probe: () => Promise<{ readonly code: number | null; readonly error?: string }>,
+  probe: () => Promise<{
+    readonly code: number | null
+    readonly stdout: string
+    readonly error?: string
+  }>,
+  preflightBootId: string | null,
 ): Promise<PostStartAttribution> {
   if (!started || run.code !== SSH_TRANSPORT_EXIT) return { kind: 'job_exit' }
-  const reprobe = await probe() // any answer from the remote shell (even a non-zero one) proves the node is alive
-  if (reprobe.code !== null && reprobe.code !== SSH_TRANSPORT_EXIT) return { kind: 'job_exit' }
-  const why = reprobe.error ?? `exit=${reprobe.code}`
-  const detail = `ssh exit ${SSH_TRANSPORT_EXIT} after job start; ${host} unreachable on re-probe (${why})`
-  return { kind: 'node_lost', exitCode: INFRA_FAULT_EXIT, detail }
+  const reprobe = await probe()
+  const lost = (detail: string): PostStartAttribution => ({
+    kind: 'node_lost',
+    exitCode: INFRA_FAULT_EXIT,
+    detail: `ssh exit ${SSH_TRANSPORT_EXIT} after job start; ${host} ${detail}`,
+  })
+  if (reprobe.code === null || reprobe.code === SSH_TRANSPORT_EXIT) {
+    return lost(`unreachable on re-probe (${reprobe.error ?? `exit=${reprobe.code}`})`)
+  }
+  // Any answer from the remote shell proves the node is up NOW; its boot id / owner evidence says whether it stayed up.
+  const owner = classifyPostStartIdentity(preflightBootId, parseNodeIdentity(reprobe.stdout))
+  return owner.kind === 'node_lost' ? lost(owner.why) : { kind: 'job_exit' }
 }
 
 /** `exit=` / `signal=` fields of a launch-fault report, from the typed ChildExit only. */
