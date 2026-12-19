@@ -251,7 +251,10 @@ export function renderAutoSettlePlan(id: string, plan: AutoSettlePlan): readonly
       const head = `auto_settle: ambiguous ${ops}: ${why}; not promoted`
       // No registry fit: no concrete proof command to cite (never a placeholder `--prove` line).
       if (candidates.length === 0) return [head]
-      return [`${head}, pass one explicitly:`, ...candidates.map(c => `  ${autoSettleProveOf(id, c)}`)]
+      return [
+        `${head}, pass one explicitly:`,
+        ...candidates.map(c => `  ${autoSettleProveOf(id, c)}`),
+      ]
     }
     default:
       return assertNever(plan, 'AutoSettlePlan')

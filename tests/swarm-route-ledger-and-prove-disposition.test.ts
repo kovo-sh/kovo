@@ -235,8 +235,7 @@ describe('(b) foldExploreRound host notes', () => {
       },
       {
         label: 'host.round_facts',
-        detail:
-          '[r2 facts] personas=member · role_tags=none',
+        detail: '[r2 facts] personas=member · role_tags=none',
       },
     ])
     const bare = outcome([])
