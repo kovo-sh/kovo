@@ -142,6 +142,13 @@ test('the spawn ceiling: 0 and the constant pass, one more fails, a pinned debt 
   assert.equal(spawnCeilingBreach('scripts/check-oxfmt-changed.mjs', 676), null)
 })
 
+test('a scoped-mode-only registered check is debt-exempt: kernel review spawns past the ceiling outside full mode', () => {
+  // worker-gate.sh registers `check-kernel-review.ts --base "$SCOPE_BASE"` only when SCOPE_MODE != full; measured
+  // in-process with this meter it launches 7 git processes for a 1-commit range and 10 for a 40-commit range.
+  assert.equal(spawnCeilingBreach('scripts/check-kernel-review.ts', 7), null)
+  assert.equal(spawnCeilingBreach('scripts/check-kernel-review.ts', 10), null)
+})
+
 test('the parse-key monitor flags a jsDoc / parent-pointer divergence, never a parent-less repeat', () => {
   const monitor = createParseKeyMonitor(ts.createSourceFile, '/r')
   const parse = (target: ts.ScriptTarget | ts.CreateSourceFileOptions, parents: boolean) =>
