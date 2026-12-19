@@ -241,7 +241,7 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
     const second = `kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' } }) })`
     refusedAsCustodyGap(
       await prove(csrfScript({ control: second }), 'clean'),
-      "role:'control'",
+      "the probe operation's control slot",
       /2 state-changing/,
     )
   })
@@ -251,7 +251,7 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
     const reread = `await kovo.diff({ probe: () => kovo.http('victim', url) })`
     refusedAsCustodyGap(
       await prove(csrfScript({ probe: reread }), 'clean'),
-      "role:'probe'",
+      "slot probe",
       /after its state-changing/,
     )
   })
@@ -261,7 +261,7 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
     const again = `kovo.bind({ beforeRead: await kovo.http('victim', url) })`
     refusedAsCustodyGap(
       await prove(csrfScript({ before: again }), 'clean'),
-      "role:'beforeRead'",
+      "slot beforeRead",
       /0 state-changing/,
     )
   })
@@ -271,7 +271,7 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
     const victimWrite = `kovo.bind({ unauthControl: await kovo.http('victim', url, { method: 'POST', json: { displayName: 'v-1' } }) })`
     refusedAsCustodyGap(
       await prove(csrfScript({ unauth: victimWrite }), 'clean'),
-      "role:'unauthControl'",
+      "slot unauthControl",
       /anonymous and victim/,
     )
   })
@@ -319,7 +319,7 @@ describe('ASJ-C3 protocol_state settlement pins: ambiguous role bindings never c
       me('anonymous', 'probe', 401),
       me('alice', 'probe'),
     ]
-    settledRefusal('jwt_oauth_bypass', hops, "role:'probe'", /anonymous and alice/)
+    settledRefusal('jwt_oauth_bypass', hops, "slot probe", /anonymous and alice/)
   })
 
   it('pin step_up_probe_preparation: a preparation read bound before the probe write never cites either', () => {
@@ -337,7 +337,7 @@ describe('ASJ-C3 protocol_state settlement pins: ambiguous role bindings never c
       pay('alice', 'probe'),
       pay('alice', 'afterRead', 'GET'),
     ]
-    settledRefusal('step_up_bypass', hops, "role:'probe'", /preparation request before its receipt/)
+    settledRefusal('step_up_bypass', hops, "slot probe", /preparation request before its receipt/)
   })
 
   it('pin fsi_victim_after_two_reads: a denied then served victim replay never cites the denial', () => {
@@ -349,7 +349,7 @@ describe('ASJ-C3 protocol_state settlement pins: ambiguous role bindings never c
       me('alice', 'victimAfter', 200),
       me('carol', 'controlAfter'),
     ]
-    settledRefusal('forced_session_invalidation', hops, "role:'victimAfter'", /0 state-changing/)
+    settledRefusal('forced_session_invalidation', hops, "slot victimAfter", /0 state-changing/)
   })
 
   it('pin cr_probe_two_reads: a credential probe bound twice never cites the served one', () => {
@@ -364,6 +364,6 @@ describe('ASJ-C3 protocol_state settlement pins: ambiguous role bindings never c
       me('anonymous', 'probe', 401),
       me('anonymous', 'probe', 200),
     ]
-    settledRefusal('credential_redemption', hops, "role:'probe'", /0 state-changing/)
+    settledRefusal('credential_redemption', hops, "slot probe", /0 state-changing/)
   })
 })
