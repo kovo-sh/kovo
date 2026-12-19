@@ -194,6 +194,33 @@ test(
   },
 )
 
+test(
+  'WS: a caller deadline that hits a still-open, unanswered conversation is a capture cut (duration_window)',
+  TEST_OPTS,
+  async t => {
+    const url = await wsServer(t, [])
+    const res = await defaultWsTransport(url, LOOPBACK, AbortSignal.timeout(5_000), {
+      ...wsOptions(3),
+      timeoutMs: 600,
+    })
+    assert.equal(res.connected, true)
+    assert.equal(res.error, null)
+    assert.equal(res.captureTruncated, true)
+  },
+)
+
+test(
+  'WS clean twin: a conversation that goes quiet inside the deadline under the frame budget stays whole',
+  TEST_OPTS,
+  async t => {
+    const url = await wsServer(t, ['one'])
+    const res = await defaultWsTransport(url, LOOPBACK, AbortSignal.timeout(5_000), wsOptions(3))
+    assert.equal(res.connected, true)
+    assert.equal(res.error, null)
+    assert.equal(res.captureTruncated, false)
+  },
+)
+
 test('kernel SSE read runs the live WHATWG interpreter: same events, same trailing fragment', () => {
   const bodies = [
     'data: a\n\ndata: b\r\n\r\nid: 7\nevent: tick\ndata: c\rdata: d\r\r',
