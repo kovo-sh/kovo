@@ -449,10 +449,14 @@ test('contract-change: kernel edit fails without corpus/trailer; JSON names the 
   assert.equal(badId.status, 1)
   assert.ok(badId.stderr.includes('fabricated-id-999'), badId.stderr)
 
+  // The retired `Kernel-move:` lane authorizes nothing (R3-05 no longer verifies move claims).
+  git('commit', '--amend', '-m', 'edit kernel\n\nKernel-move: ARCH-W4-01')
+  const retiredMove = runCheckContractCli(repo, base)
+  assert.equal(retiredMove.status, 1, String(retiredMove.stdout))
+
   for (const trailer of [
     'Parity-case: known-case-fp',
     'Kernel-cosmetic: comment-only rewording',
-    'Kernel-move: ARCH-W4-01',
     'Contract-change: KERNEL_A intentional verdict change',
   ]) {
     git('commit', '--amend', '-m', `edit kernel\n\n${trailer}`)

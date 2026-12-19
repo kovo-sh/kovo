@@ -5,9 +5,8 @@
  * When merge-base(<base>, HEAD)..HEAD changes a confirmation-kernel file (`scripts/kernel-manifest.json`
  * membership at HEAD, plus base membership when the manifest itself changed), the range must ALSO add or
  * modify a `tests/parity/corpus/*.json` case, OR carry one authorizing commit trailer:
- *   `Parity-case: <existing corpus id>` | `Kernel-cosmetic: <reason>` | `Kernel-move: <ticket>` |
- *   `Contract-change: <id> <reason>`.
- * Kernel-cosmetic / Kernel-move claims are AST-verified by `check-kernel-review.ts` (R3-05), not here.
+ *   `Parity-case: <existing corpus id>` | `Kernel-cosmetic: <reason>` | `Contract-change: <id> <reason>`.
+ * Kernel-cosmetic claims are compiler-proven by `check-kernel-review.ts` (R3-05), not here.
  *
  * Cost: ONE `git diff --name-status` decides the common case; `git log` (and the base manifest read, only
  * when the manifest changed) runs only when kernel files changed. Git-read failures fail closed (exit 3);
@@ -37,7 +36,7 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CORPUS_DIR = 'tests/parity/corpus/'
 const ZERO_SHA_RE = /^0+$/
 /** `<Key>: <value>` authorizing trailers; the value needs >= 5 chars (a ticket, case id, or reason). */
-const AUTHORIZING_TRAILER_RE = /^[ \t]*(Parity-case|Kernel-cosmetic|Kernel-move|Contract-change):[ \t]*(\S.{4,})$/gim
+const AUTHORIZING_TRAILER_RE = /^[ \t]*(Parity-case|Kernel-cosmetic|Contract-change):[ \t]*(\S.{4,})$/gim
 
 export function isParityCorpusFile(relPath: string): boolean {
   const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '')
@@ -244,7 +243,7 @@ function evaluateRange(rootDir: string, headKernel: ReadonlySet<string>, baseRef
   const reason = ok
     ? null
     : `${kernelFilesTouched.length} confirmation-kernel file(s) changed (${kernelFilesTouched.join(', ')}) without a ` +
-      `${CORPUS_DIR}*.json case or a "Parity-case: <id>" / "Kernel-cosmetic: <reason>" / "Kernel-move: <ticket>" / ` +
+      `${CORPUS_DIR}*.json case or a "Parity-case: <id>" / "Kernel-cosmetic: <reason>" / ` +
       `"Contract-change: <id> <reason>" commit trailer${unknownNote}`
   return { ...base, required: true, ok, authorizingTrailers, unknownParityCaseIds, reason }
 }
