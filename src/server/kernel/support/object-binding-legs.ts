@@ -85,9 +85,9 @@ function nestedEntityValues(c: ObjectBindingLegsCase, x: BindingExchange): reado
   if (doc.kind !== 'unique') return []
   const chains = canaryAncestors(doc.value, c.canary) ?? []
   const records = new Set(chains.flat())
-  return [...records].flatMap(r => directScalars(r as Readonly<Record<string, unknown>>)).flatMap(
-    v => foldIdentityText(v) ?? [],
-  )
+  return [...records]
+    .flatMap(r => directScalars(r as Readonly<Record<string, unknown>>))
+    .flatMap(v => foldIdentityText(v) ?? [])
 }
 
 /** The owner exchange `value` first-sights at as the owner's own server mint before the probe (`null`: it does not). */
@@ -129,10 +129,7 @@ function ledgerContainment(c: ObjectBindingLegsCase): ScopeAnchorClaim | null {
 /** The node's scope-anchor claims from the four legs (see the module header); every claim is graph-verified. */
 export function resolveObjectBindingLegs(c: ObjectBindingLegsCase): readonly ScopeAnchorClaim[] {
   const named = new Set<string>([
-    ...c.shows.flatMap(x => [
-      ...nestedEntityValues(c, x),
-      ...htmlPageLegs(c.view, x, c.node),
-    ]),
+    ...c.shows.flatMap(x => [...nestedEntityValues(c, x), ...htmlPageLegs(c.view, x, c.node)]),
     ...(c.nodeMint === null ? [] : prgLocationLegs(c.view, c.nodeMint, c.node)),
   ])
   const scopes: ScopeAnchorClaim[] = []

@@ -401,7 +401,9 @@ const fmtDerived = (d: DerivedRow): string =>
   `${fmt(d.row)}; derived ${JSON.stringify(d.derived)} -> graph ${d.graph}`
 
 test('OB-W2A derived legs: host-derived scope anchors bind 0 clean twins (strict 0.0% FP)', () => {
-  const falsePositives = derivedRows.filter(d => d.row.pin.side === 'fp' && d.graph.startsWith('bound:'))
+  const falsePositives = derivedRows.filter(
+    d => d.row.pin.side === 'fp' && d.graph.startsWith('bound:'),
+  )
   assert.deepEqual(falsePositives.map(fmtDerived), [])
 })
 
@@ -417,7 +419,12 @@ test('OB-W2A derived legs: every pinned parent_scope anchor of a TP pin is re-de
     .filter(d => d.row.pin.side === 'tp')
     .flatMap(d =>
       d.row.pin.anchors
-        .filter(a => !d.derived.some(x => x.kind === 'parent_scope' && x.value.toLowerCase() === a.value.toLowerCase()))
+        .filter(
+          a =>
+            !d.derived.some(
+              x => x.kind === 'parent_scope' && x.value.toLowerCase() === a.value.toLowerCase(),
+            ),
+        )
         .map(a => `${fmtDerived(d)}: pinned ${a.value} not derived`),
     )
   assert.deepEqual(missing, [])

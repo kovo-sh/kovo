@@ -218,7 +218,14 @@ function containmentLedger(
 
 test('ledger leg: containment edges chain the node mint to its containers as ONE contained_in claim', () => {
   const arms: Arm[] = [
-    { id: 'org', who: 'alice', method: 'POST', target: '/orgs', status: 201, response: '{"id":"org5"}' },
+    {
+      id: 'org',
+      who: 'alice',
+      method: 'POST',
+      target: '/orgs',
+      status: 201,
+      response: '{"id":"org5"}',
+    },
     { id: 'prj', who: 'alice', method: 'POST', target: '/orgs/org5/projects', status: 201 },
     { id: 'mint', who: 'alice', method: 'POST', target: '/projects/prj8/items', status: 201 },
     probe('/items/itm3'),
@@ -227,7 +234,12 @@ test('ledger leg: containment edges chain the node mint to its containers as ONE
     { container: 'prj', containerId: 'prj8', child: 'mint' },
     { container: 'org', containerId: 'org5', child: 'prj' },
   ])
-  const { claims, ref } = legsOf(arms, { node: 'itm3', mint: 'mint', shows: ['mint'], bindingLedger })
+  const { claims, ref } = legsOf(arms, {
+    node: 'itm3',
+    mint: 'mint',
+    shows: ['mint'],
+    bindingLedger,
+  })
   assert.deepEqual(claims, [
     {
       kind: 'contained_in',

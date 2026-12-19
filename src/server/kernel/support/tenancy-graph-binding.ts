@@ -245,7 +245,12 @@ function graphRefutation(
     probe: probeRow.ref,
     owner,
     // The graph never reads a wire-created node's slot role; the id is the legacy-bound victim id.
-    origin: { kind: 'wire_created', mintRef: mintRow.ref, slot: { plane: 'body_json', slotPath: '' }, mintedId },
+    origin: {
+      kind: 'wire_created',
+      mintRef: mintRow.ref,
+      slot: { plane: 'body_json', slotPath: '' },
+      mintedId,
+    },
     canary: input.victimCanary,
     anchors,
     effect,
