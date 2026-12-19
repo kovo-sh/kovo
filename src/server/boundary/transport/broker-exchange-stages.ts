@@ -388,7 +388,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     const { isolatedKey, personaHeaders: sessionHeaders } = s.effectivePersona
     const hop = {
       ...{ runKey: this.resolveScopeRunKey(req, grant), isolatedKey, sessionHeaders },
-      ...{ personaHandle: s.personaHandle ?? '', origin: s.initialOrigin, pathname: s.url.pathname },
+      ...{
+        personaHandle: s.personaHandle ?? '',
+        origin: s.initialOrigin,
+        pathname: s.url.pathname,
+      },
       hostCustody: this.hopHostCustody(s, req, grant),
     }
     const deps = { isolatedSessions: this.isolatedSessions, authCustody: this.authCustody }

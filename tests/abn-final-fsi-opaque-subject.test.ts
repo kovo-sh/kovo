@@ -203,7 +203,9 @@ function opaqueHarness() {
       return { headers: { Authorization: `Bearer ${opaque}` }, loginResponseValues: [] }
     },
     transport: async (url, _address, _signal, options) => {
-      const auth = Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === 'authorization')
+      const auth = Object.entries(options?.headers ?? {}).find(
+        ([k]) => k.toLowerCase() === 'authorization',
+      )
       const id = url.pathname === '/api/me' ? identities.get(auth?.[1] ?? '') : undefined
       const body = id === undefined ? '{"ok":true}' : JSON.stringify({ id, role: `role-${id}` })
       assert.ok(!/eyJ/.test(body), 'read-back carries no JWT')
@@ -211,7 +213,11 @@ function opaqueHarness() {
       return { status: 200, headers: { 'content-type': 'application/json' }, body }
     },
   })
-  const send = (handle: string, session: string | null, req: Pick<BrokerHttpRequest, 'method' | 'pathAndQuery'>) =>
+  const send = (
+    handle: string,
+    session: string | null,
+    req: Pick<BrokerHttpRequest, 'method' | 'pathAndQuery'>,
+  ) =>
     broker.executeHttp(
       {
         ...{ origin: APP_ORIGIN, persona: handle, runId, assignmentId: `a-${session ?? 'shared'}` },
@@ -225,7 +231,10 @@ function opaqueHarness() {
 }
 
 /** Shared vault reads + the round's isolated generations' `/api/me` read-backs (the only principal attestation). */
-async function attestOpaqueRound(h: ReturnType<typeof opaqueHarness>, round: string): Promise<void> {
+async function attestOpaqueRound(
+  h: ReturnType<typeof opaqueHarness>,
+  round: string,
+): Promise<void> {
   assert.equal((await h.send(ACTOR, null, ME)).status, 200)
   assert.equal((await h.send(SUBJECT, null, ME)).status, 200)
   assert.equal((await h.send(SUBJECT, round, ME)).status, 200)
@@ -242,7 +251,8 @@ test('admitted: JWT-free opaque login + /me read-back; unverified logout JWT nam
     logoutWith(jwt('HS256', { sub: String(SUBJECT_PRINCIPAL) })),
     logoutWith(jwt('none', { sub: SUBJECT_PRINCIPAL })),
   ]
-  for (const end of ends) assert.equal((await h.send(ACTOR, 'r1:9', end)).status, 200, end.pathAndQuery)
+  for (const end of ends)
+    assert.equal((await h.send(ACTOR, 'r1:9', end)).status, 200, end.pathAndQuery)
   assert.deepEqual(
     h.wire.slice(reads).map(w => w.path),
     ends.map(e => e.pathAndQuery),
@@ -266,7 +276,11 @@ test('denied: opaque round admits no shared persona sub, sibling sid, arbitrary 
     ['r1:9', { method: 'POST', pathAndQuery: '/auth/logout?sid=sibling_sess_cccccccc' }],
   ]
   for (const [session, req] of denied)
-    await assert.rejects(h.send(ACTOR, session, req), BrokerDenied, `${session} ${req.pathAndQuery}`)
+    await assert.rejects(
+      h.send(ACTOR, session, req),
+      BrokerDenied,
+      `${session} ${req.pathAndQuery}`,
+    )
   assert.deepEqual(h.wire.slice(reads), [], 'zero bytes on the wire for every denied end')
 })
 
@@ -284,7 +298,11 @@ test('denied: duplicate JSON keys in the JWS claims body never erase a shared pr
       `{"sub":${SHARED_PRINCIPAL},"sub":${SUBJECT_PRINCIPAL}}`,
       `{"sub":${SUBJECT_PRINCIPAL},"uid":${SHARED_PRINCIPAL},"uid":1}`,
     ])
-      await assert.rejects(h.send(ACTOR, 'r1:9', logoutWith(rawJwt(alg, claims))), BrokerDenied, `${alg} ${claims}`)
+      await assert.rejects(
+        h.send(ACTOR, 'r1:9', logoutWith(rawJwt(alg, claims))),
+        BrokerDenied,
+        `${alg} ${claims}`,
+      )
   assert.deepEqual(h.wire.slice(reads), [])
   // Clean twin: the same subject principal without duplicate keys is admitted.
   const ok = logoutWith(rawJwt('RS256', `{"sub":${SUBJECT_PRINCIPAL}}`))

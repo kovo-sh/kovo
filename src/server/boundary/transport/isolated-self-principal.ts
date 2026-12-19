@@ -24,7 +24,10 @@ const roundScope = (runKey: string, isolatedKey: string): string => `${runKey}\0
  * The isolated session key an isolated persona key (`personaSessionKeeperKey`) was built from, verified by round trip;
  * `null` for a shared key or one that does not re-encode (nothing is learned from it).
  */
-function isolatedKeyOf(x: Pick<SelfPrincipalExchange, 'runKey' | 'handle'>, personaKey: string): string | null {
+function isolatedKeyOf(
+  x: Pick<SelfPrincipalExchange, 'runKey' | 'handle'>,
+  personaKey: string,
+): string | null {
   const probe = personaSessionKeeperKey(x.runKey, x.handle, '_')
   const candidate = personaKey.slice(probe.length - 1)
   if (candidate.length === 0 || !personaKey.startsWith(probe.slice(0, -1))) return null
@@ -56,7 +59,12 @@ export class IsolatedSelfPrincipalLedger {
   }
 
   /** The own-principal mutation veto over ids `handle`'s isolated generations attested in any round of the run. */
-  ownPrincipalMutationDenial(runKey: string, handle: string, method: string, pathname: string): string | null {
+  ownPrincipalMutationDenial(
+    runKey: string,
+    handle: string,
+    method: string,
+    pathname: string,
+  ): string | null {
     for (const isolatedKey of this.rounds.get(runKey) ?? []) {
       const scope = roundScope(runKey, isolatedKey)
       const denial = this.ledger.ownPrincipalMutationDenial(scope, handle, method, pathname)
@@ -68,7 +76,10 @@ export class IsolatedSelfPrincipalLedger {
   /** Whether `pathname` names any persona's isolated-attested own principal id of run `runKey` (any round). */
   principalAddressedBy(runKey: string, pathname: string): SharedPrincipalAddress {
     for (const isolatedKey of this.rounds.get(runKey) ?? []) {
-      const address = this.ledger.sharedPrincipalAddressedBy(roundScope(runKey, isolatedKey), pathname)
+      const address = this.ledger.sharedPrincipalAddressedBy(
+        roundScope(runKey, isolatedKey),
+        pathname,
+      )
       if (address.kind === 'addressed') return address
     }
     return UNADDRESSED_SHARED_PRINCIPAL

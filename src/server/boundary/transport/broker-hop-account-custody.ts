@@ -28,7 +28,10 @@ export interface HopCustodyView {
  * round-owned, carrying whether its path names a shared or isolated-attested own principal id.
  */
 export function brokerHopAccountCustody(
-  deps: { readonly isolatedSessions: IsolatedSessionCache; readonly authCustody: PersonaAuthCustody },
+  deps: {
+    readonly isolatedSessions: IsolatedSessionCache
+    readonly authCustody: PersonaAuthCustody
+  },
   grant: Grant,
   hop: HopCustodyView,
   request: SessionEndRequest,
@@ -39,16 +42,22 @@ export function brokerHopAccountCustody(
   if (!carriesPersona) {
     const shared = authCustody.selfPrincipals.sharedPrincipalAddressedBy(runKey, hop.pathname)
     const address =
-      shared.kind === 'addressed' ? shared : authCustody.isolatedPrincipals.principalAddressedBy(runKey, hop.pathname)
+      shared.kind === 'addressed'
+        ? shared
+        : authCustody.isolatedPrincipals.principalAddressedBy(runKey, hop.pathname)
     return unboundRequestAccountCustody(request, hop.hostCustody, address)
   }
   const generationOf = (handle: string): SessionGeneration | null =>
-    isolatedKey && handle ? isolatedSessions.generationOf(runKey, isolatedKey, handle, origin) : null
+    isolatedKey && handle
+      ? isolatedSessions.generationOf(runKey, isolatedKey, handle, origin)
+      : null
   return personaHopAccountCustody({
     generation: generationOf(personaHandle),
     ...{ personaHandle, sessionHeaders: hop.sessionHeaders, hostCustody: hop.hostCustody },
     sharedPrincipalIds: authCustody.selfPrincipals.attestedPrincipalIds(runKey),
-    roundPrincipalIds: isolatedKey ? authCustody.isolatedPrincipals.roundPrincipalIds(runKey, isolatedKey) : new Set(),
+    roundPrincipalIds: isolatedKey
+      ? authCustody.isolatedPrincipals.roundPrincipalIds(runKey, isolatedKey)
+      : new Set(),
     roundGenerations: [...(grant.personas?.keys() ?? [])]
       .filter(handle => handle !== personaHandle)
       .flatMap(handle => generationOf(handle) ?? []),
