@@ -1,0 +1,242 @@
+/**
+ * Typed no-commits outcome (scripts/lib/no-commits-outcome.mts): an exit-0 implement job whose branch carries no own
+ * content settles `already-on-main` (exit 0, DAG dependents unlock) ONLY on host-verified git facts, and every other
+ * stop surfaces a typed reason with exit 1. Real git repos; the job-done case spawns the real
+ * `kovo-dispatch.mjs job-done` hook end to end.
+ */
+import { after, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import {
+  ALREADY_ON_MAIN_DETAIL,
+  classifyNoCommits,
+  noCommitsResult,
+  type NoCommitsJob,
+} from '../scripts/lib/no-commits-outcome.mts'
+import { isEmptyImplementBranch } from '../scripts/lib/empty-implement-branch.mts'
+import { nodeReadiness } from '../scripts/lib/kovo-dispatch-dag-order.mts'
+import { formatPreExitChecklist } from '../scripts/lib/dispatch-preflight.mts'
+
+const REPO_ROOT = join(import.meta.dirname, '..')
+const roots: string[] = []
+after(() => {
+  for (const d of roots) rmSync(d, { recursive: true, force: true })
+})
+function scratch(): string {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-no-commits-')))
+  roots.push(d)
+  return d
+}
+const GIT_ENV = {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t.test',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t.test',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+const sh = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...GIT_ENV },
+  }).trim()
+const git = (cwd: string, args: string[]) => {
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, ...GIT_ENV } })
+  return { code: r.status ?? 1, stdout: String(r.stdout ?? '').trim() }
+}
+function write(repo: string, rel: string, body: string): void {
+  mkdirSync(dirname(join(repo, rel)), { recursive: true })
+  writeFileSync(join(repo, rel), body)
+}
+function commit(repo: string, rel: string, body: string, msg: string): string {
+  write(repo, rel, body)
+  sh(repo, 'add', '-A')
+  sh(repo, 'commit', '-q', '-m', msg)
+  return sh(repo, 'rev-parse', 'HEAD')
+}
+
+/** main at `base` (README + src/a.ts) and `agents/feat` branched there; returns the paths + base sha. */
+function fixture() {
+  const root = scratch()
+  const repo = join(root, 'repo')
+  mkdirSync(repo)
+  sh(repo, 'init', '-q', '-b', 'main')
+  commit(repo, 'src/a.ts', 'export const a = 1\n', 'init')
+  const base = sh(repo, 'rev-parse', 'HEAD')
+  sh(repo, 'branch', 'agents/feat')
+  return { root, repo, base, tmp: join(root, 'kovo-tmp') }
+}
+function brief(root: string, manifest: object | null): string {
+  const p = join(root, `brief-${Math.random().toString(16).slice(2)}.md`)
+  const block = manifest ? `\n## Deliverable Check\n\n\`\`\`json\n${JSON.stringify(manifest)}\n\`\`\`\n` : ''
+  writeFileSync(p, `# Stream: feat\n\nDo the thing.\n${block}`)
+  return p
+}
+const job = (base: string, promptFile: string | null): NoCommitsJob => ({
+  branch: 'agents/feat',
+  baseSha: base,
+  promptFile,
+})
+const deps = (f: ReturnType<typeof fixture>) => ({ repoRoot: f.repo, git, env: { KOVO_TMPDIR: f.tmp } })
+
+describe('no-commits outcome', () => {
+  it('(a) a merge repair resolving to main settles already_on_main and unlocks the downstream DAG node', async () => {
+    const f = fixture()
+    sh(f.repo, 'checkout', '-q', 'agents/feat')
+    commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'feat: b')
+    sh(f.repo, 'checkout', '-q', 'main')
+    commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'feat: b (landed by a sibling stream)')
+    sh(f.repo, 'checkout', '-q', 'agents/feat')
+    sh(f.repo, 'merge', '-q', '--no-edit', 'main')
+    sh(f.repo, 'checkout', '-q', 'main')
+    const j = job(f.base, brief(f.root, { must_exist: [{ kind: 'file', path: 'src/b.ts' }], must_not_exist: [] }))
+    assert.equal(isEmptyImplementBranch(j, f.repo, git), true)
+    const out = await classifyNoCommits(j, null, deps(f))
+    assert.equal(out.kind, 'already_on_main')
+    assert.equal(out.kind === 'already_on_main' && out.verifiedBy, 'merge_resolved_to_main')
+    const r = noCommitsResult(out)
+    assert.deepEqual(r, { exit: 0, detail: ALREADY_ON_MAIN_DETAIL })
+    const results = new Map([['up', { status: r.exit === 0 ? 'ok' : 'failed' }]])
+    assert.deepEqual(nodeReadiness({ id: 'down', dependsOn: ['up'] }, results), { kind: 'ready' })
+
+    // The same merge repair whose declared deliverable is absent on that tree fails closed.
+    const missing = brief(f.root, { must_exist: [{ kind: 'file', path: 'src/nope.ts' }], must_not_exist: [] })
+    const bad = await classifyNoCommits(job(f.base, missing), null, deps(f))
+    assert.equal(bad.kind, 'empty_unexpected')
+    assert.equal(noCommitsResult(bad).exit, 1)
+  })
+
+  it('(a) a merge-in with no own commits is not a merge repair: empty_unexpected', async () => {
+    const f = fixture()
+    commit(f.repo, 'src/c.ts', 'export const c = 3\n', 'main moves')
+    sh(f.repo, 'checkout', '-q', 'agents/feat')
+    sh(f.repo, 'merge', '-q', '--no-edit', '--no-ff', 'main')
+    sh(f.repo, 'checkout', '-q', 'main')
+    const out = await classifyNoCommits(job(f.base, brief(f.root, null)), null, deps(f))
+    assert.equal(out.kind, 'empty_unexpected')
+    const r = noCommitsResult(out)
+    assert.equal(r.exit, 1)
+    assert.match(r.detail, /^empty-unexpected: no-own-commits/)
+    const results = new Map([['up', { status: 'failed' }]])
+    assert.deepEqual(nodeReadiness({ id: 'down', dependsOn: ['up'] }, results), { kind: 'skip', upstream: 'up' })
+  })
+
+  it('(b) ALREADY_ON_MAIN passes only on an ancestor sha whose deliverable manifest holds at base', async () => {
+    const f = fixture()
+    const landed = commit(f.repo, 'src/d.ts', 'export const d = 4\n', 'feat: d already landed')
+    const base = landed // dispatched after the landing
+    sh(f.repo, 'branch', '-f', 'agents/feat', base)
+    const pass = brief(f.root, { must_exist: [{ kind: 'export', file: 'src/d.ts', name: 'd' }], must_not_exist: [] })
+    const text = `Work is already on main.\n\n\`ALREADY_ON_MAIN: ${landed.slice(0, 12)}\``
+    const ok = await classifyNoCommits(job(base, pass), text, deps(f))
+    assert.deepEqual(ok, { kind: 'already_on_main', verifiedBy: 'cited_ancestor_and_deliverable', citedSha: landed })
+
+    // Failing deliverable check: fail closed.
+    const fail = brief(f.root, { must_exist: [{ kind: 'export', file: 'src/d.ts', name: 'e' }], must_not_exist: [] })
+    const failed = await classifyNoCommits(job(base, fail), text, deps(f))
+    assert.equal(failed.kind, 'empty_unexpected')
+    assert.match(noCommitsResult(failed).detail, /DELIVERABLE_MISSING/)
+
+    // A real commit that is NOT an ancestor of base (a side branch): fail closed.
+    sh(f.repo, 'checkout', '-q', '-b', 'side')
+    const side = commit(f.repo, 'src/x.ts', 'export const x = 0\n', 'side')
+    sh(f.repo, 'checkout', '-q', 'main')
+    const notAncestor = await classifyNoCommits(job(base, pass), `ALREADY_ON_MAIN: ${side}`, deps(f))
+    assert.equal(notAncestor.kind, 'empty_unexpected')
+    assert.match(noCommitsResult(notAncestor).detail, /not an ancestor/)
+
+    // Bogus sha, ambiguous claims, unreadable brief: all fail closed with exit 1.
+    for (const [t, pf] of [
+      ['ALREADY_ON_MAIN: deadbeefdeadbeef', pass],
+      ['ALREADY_ON_MAIN: HEAD', pass],
+      [`ALREADY_ON_MAIN: ${landed}\nALREADY_ON_MAIN: ${side}`, pass],
+      [`ALREADY_ON_MAIN: ${landed}`, join(f.root, 'missing-brief.md')],
+      [`ALREADY_ON_MAIN: ${landed}`, null],
+    ] as const) {
+      const out = await classifyNoCommits(job(base, pf), t, deps(f))
+      assert.equal(out.kind, 'empty_unexpected', t)
+      assert.equal(noCommitsResult(out).exit, 1)
+    }
+  })
+
+  it('(c) blocked_lease / blocked_missing_prereq / non_repro surface typed reasons, exit 1', async () => {
+    const f = fixture()
+    const d = deps(f)
+    const j = job(f.base, brief(f.root, null))
+    const lease = await classifyNoCommits(j, 'Need more files.\nLEASE_WIDEN: src/x.ts, src/y.ts', d)
+    assert.deepEqual(lease, { kind: 'blocked_lease', requestedPaths: ['src/x.ts', 'src/y.ts'] })
+    assert.deepEqual(noCommitsResult(lease), { exit: 1, detail: 'blocked-lease: src/x.ts,src/y.ts' })
+    const prereq = await classifyNoCommits(j, '- `BLOCKED_MISSING_PREREQ: scripts/lib/new-port.mts`', d)
+    assert.deepEqual(prereq, { kind: 'blocked_missing_prereq', missing: ['scripts/lib/new-port.mts'] })
+    assert.deepEqual(noCommitsResult(prereq), {
+      exit: 1,
+      detail: 'blocked-missing-prereq: scripts/lib/new-port.mts',
+    })
+    const nr = await classifyNoCommits(j, 'NON_REPRO: clean twin already rejects the probe', d)
+    assert.equal(noCommitsResult(nr).detail, 'non-repro-fp-guard: clean twin already rejects the probe')
+    const none = await classifyNoCommits(j, 'All done!', d)
+    assert.equal(none.kind, 'empty_unexpected')
+    assert.match(noCommitsResult(none).detail, /^empty-unexpected: /)
+  })
+
+  it('every implement worker preamble documents the stop markers', () => {
+    const text = formatPreExitChecklist()
+    for (const m of ['ALREADY_ON_MAIN:', 'BLOCKED_MISSING_PREREQ:', 'LEASE_WIDEN:', 'NON_REPRO:'])
+      assert.ok(text.includes(m), m)
+  })
+
+  it('real job-done hook: verified ALREADY_ON_MAIN settles exit 0, a bogus one fails closed', () => {
+    const f = fixture()
+    const landed = commit(f.repo, 'src/d.ts', 'export const d = 4\n', 'feat: d already landed')
+    sh(f.repo, 'branch', '-f', 'agents/feat', landed)
+    const state = join(f.root, 'state')
+    const resultsDir = join(f.root, 'results')
+    mkdirSync(state, { recursive: true })
+    mkdirSync(resultsDir, { recursive: true })
+    const run = (resultText: string) => {
+      const ctxJob = {
+        stream: 'feat',
+        mode: 'implement',
+        branch: 'agents/feat',
+        baseSha: landed,
+        localWorktree: null,
+        promptFile: brief(f.root, { must_exist: [{ kind: 'file', path: 'src/d.ts' }], must_not_exist: [] }),
+        out: null,
+        autoMerge: false,
+        deferMerge: false,
+      }
+      const ctxFile = join(f.root, 'ctx.json')
+      writeFileSync(ctxFile, JSON.stringify({ repoRoot: f.repo, resultsDir, jobs: { feat: ctxJob } }))
+      const log = join(f.root, 'job.log')
+      writeFileSync(log, `[kovo-dispatch] RESULT b64=${Buffer.from(resultText).toString('base64')}\n`)
+      const r = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/kovo-dispatch.mjs'), 'job-done', '--ctx', ctxFile], {
+        cwd: f.repo,
+        encoding: 'utf8',
+        timeout: 30_000,
+        env: {
+          HOME: process.env.HOME,
+          PATH: process.env.PATH,
+          ...GIT_ENV,
+          KOVO_STATE_DIR: state,
+          KOVO_TMPDIR: f.tmp,
+          JOB_NAME: 'feat',
+          JOB_LOG: log,
+          JOB_EXIT: '0',
+          JOB_NODE: 'local',
+        },
+      })
+      assert.equal(r.status, 0, r.stderr)
+      return { stderr: r.stderr, result: JSON.parse(readFileSync(join(resultsDir, 'feat.json'), 'utf8')) }
+    }
+    const ok = run(`ALREADY_ON_MAIN: ${landed}`)
+    assert.equal(ok.result.exit, 0)
+    assert.equal(ok.result.detail, ALREADY_ON_MAIN_DETAIL)
+    assert.match(ok.stderr, /NO_COMMITS_OUTCOME job=feat kind=already_on_main exit=0 verified_by=cited_ancestor/)
+    const bad = run('ALREADY_ON_MAIN: 0123456789abcdef')
+    assert.equal(bad.result.exit, 1)
+    assert.match(bad.result.detail, /^empty-unexpected: already-on-main claim: unknown commit/)
+  })
+})

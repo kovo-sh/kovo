@@ -52,6 +52,7 @@ import { runEnqueueAutofix } from './enqueue-autofix.mts'
 import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
+import { classifyNoCommits, formatNoCommitsLine, noCommitsResult } from './no-commits-outcome.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
 import {
@@ -648,14 +649,19 @@ export async function runJobDone(argv, deps = {}) {
   if (result.exit === 0 && !syncLocalJobHead(job, headAt).ok)
     Object.assign(result, { exit: 1, detail: TARGET_REF_NOT_FF_DETAIL })
 
-  // An exit-0 implement job with no branch (remote pulled nothing back) or zero commits ahead of its base is a
-  // silent no-op: fail closed (BH43) so the merge is never skipped as "clean" and DAG dependents never unlock.
+  // An exit-0 implement job with no own content is a typed NoCommitsOutcome (no-commits-outcome.mts): only a
+  // host-verified `already-on-main` settles exit 0 (no merge: the tree is already there); the rest fail closed (BH43).
   const branchMissing =
     job.mode === 'implement' &&
     result.exit === 0 &&
     job.branch &&
     isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
-  if (branchMissing) Object.assign(result, { exit: 1, detail: 'no-commits' })
+  if (branchMissing) {
+    const ncDeps = { repoRoot: ctx.repoRoot, git: deps.git ?? defaultGit, env }
+    const outcome = await classifyNoCommits({ ...job, promptFile: job.promptFile ?? null }, markers.resultText, ncDeps)
+    say(formatNoCommitsLine(job.stream, outcome))
+    Object.assign(result, noCommitsResult(outcome))
+  }
 
   // Warm-farm sniper check (sniperVerify): the branch head must confirm live BEFORE R3-05 / pre-enqueue / merge.
   if (result.exit === 0 && job.mode === 'implement' && job.branch && job.sniperVerify) {
