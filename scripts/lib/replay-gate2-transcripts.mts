@@ -315,8 +315,17 @@ type ReplayJob = readonly [path: string, role: PairRole]
 
 /** How the replay ran (reported, never silent): serial, or a local `node:worker_threads` fold. */
 export type ReplayExecution =
-  | { readonly kind: 'serial'; readonly reason: 'single_worker' | 'worker_permission_denied' }
+  | {
+      readonly kind: 'serial'
+      readonly reason: 'single_worker' | 'worker_permission_denied' | 'caller_requested'
+    }
   | { readonly kind: 'worker_threads'; readonly workers: number }
+
+/**
+ * The caller's required execution choice: `parallel` folds over local worker threads when the host allows them;
+ * `serial` replays on the calling thread (same byte-identical tallies, no worker boot cost).
+ */
+export type ReplayExecutionPolicy = 'parallel' | 'serial'
 
 const SHARD_KIND = 'replay-gate2-shard'
 interface ShardData {
@@ -366,7 +375,15 @@ function runShard(data: ShardData): void {
 
 if (!isMainThread && isShardData(workerData)) runShard(workerData)
 
-function executionFor(jobs: number): ReplayExecution {
+function executionFor(jobs: number, policy: ReplayExecutionPolicy): ReplayExecution {
+  switch (policy) {
+    case 'serial':
+      return { kind: 'serial', reason: 'caller_requested' }
+    case 'parallel':
+      break
+    default:
+      return assertNever(policy)
+  }
   const workers = Math.min(availableParallelism(), jobs)
   if (workers < 2) return { kind: 'serial', reason: 'single_worker' }
   if (process.permission && !process.permission.has('worker')) {
@@ -509,7 +526,11 @@ function isIncomplete(completeness: ReplayCompleteness): boolean {
   }
 }
 
-export function replayGate2Transcripts(runDir: string, requestedApps: readonly string[] = []) {
+export function replayGate2Transcripts(
+  runDir: string,
+  requestedApps: readonly string[],
+  policy: ReplayExecutionPolicy,
+) {
   const root = resolve(runDir)
   const requested = new Set(requestedApps)
   const missing = new Set(requested)
@@ -523,7 +544,7 @@ export function replayGate2Transcripts(runDir: string, requestedApps: readonly s
     jobs.push([path, role])
     appOf.push(app)
   }
-  const execution = executionFor(jobs.length)
+  const execution = executionFor(jobs.length, policy)
   const byApp = new Map<string, Counts>()
   for (const [i, partial] of replayJobs(jobs, execution).entries()) {
     const app = appOf[i]!

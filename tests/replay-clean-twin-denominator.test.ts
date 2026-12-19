@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import test, { type TestContext } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   evaluateTenancyCanary,
@@ -96,61 +96,72 @@ function scratch(t: TestContext): string {
   return root
 }
 
-test('every re-evaluated clean-twin snapshot counts toward the FP denominator', t => {
-  const root = scratch(t)
-  runDb(root, 'catalog', [true])
-  runDb(root, 'catalog-clean-twin', [false, false, true])
-  const twin = runDb(root, 'catalog-control', [false])
-  writeFileSync(
-    join(dirname(dirname(twin)), 'scorecard.json'),
-    JSON.stringify({ target: 'catalog', cohort: 'clean_twin' }),
-  )
-  const report = replayGate2Transcripts(root)
-  assert.equal(report.totals.replayed, 5)
-  assert.equal(report.totals.cleanTwinDatabases, 2)
-  assert.equal(report.totals.cleanTwinSnapshotsEvaluated, 4)
-  assert.equal(report.totals.cleanTwinFPs, 1)
-  assert.equal(report.incomplete, false)
-})
+/**
+ * In-process replays run `serial` (worker-vs-serial byte identity is pinned in `replay-gate2-transcripts.test.ts`); the
+ * CLI case goes first so its child process overlaps the synchronous in-process cases.
+ */
+describe('clean-twin FP denominator', { concurrency: true }, () => {
+  test('a replay with zero evaluated clean twins is incomplete even at 0 clean-twin FPs', async t => {
+    const root = scratch(t)
+    runDb(root, 'catalog', [false, false])
+    // The CLI child runs while this case and its siblings replay in-process on the test thread.
+    const cliRun = spawnAsync(t, process.execPath, [CLI, '--run-dir', root], {
+      cwd: REPO_ROOT,
+      signal: t.signal,
+    })
+    const report = replayGate2Transcripts(root, ['catalog'], 'serial')
+    const { totals } = report
+    assert.equal(totals.replayed, 2)
+    assert.equal(totals.cleanTwinSnapshotsEvaluated, 0)
+    assert.equal(totals.cleanTwinFPs, 0)
+    // Every other incompleteness signal is clean: only the empty denominator marks the replay incomplete.
+    assert.deepEqual(report.missingApps, [])
+    assert.equal(
+      totals.ambiguousPairDatabases + totals.databasesWithoutSnapshots + totals.invalidSnapshots,
+      0,
+    )
+    assert.equal(totals.unsupportedSnapshots + totals.unreplayableSettlements, 0)
+    assert.equal(report.incomplete, true)
 
-test('c111 W0-B: a cohort with zero evaluated clean twins is incomplete even when the aggregate has twins', t => {
-  const root = scratch(t)
-  runDb(root, 'catalog', [true])
-  runDb(root, 'catalog-clean-twin', [false, true])
-  runDb(root, 'docs', [false])
-  const report = replayGate2Transcripts(root)
-  assert.equal(report.totals.cleanTwinSnapshotsEvaluated, 2)
-  assert.equal(report.totals.cleanTwinFPs, 1)
-  assert.deepEqual(report.cohorts, [
-    { cohort: 'catalog', cleanTwinSnapshotsEvaluated: 2, cleanTwinFPs: 1 },
-    { cohort: 'docs', cleanTwinSnapshotsEvaluated: 0, cleanTwinFPs: 0 },
-  ])
-  assert.deepEqual(report.cohortsWithoutCleanTwin, ['docs'])
-  assert.deepEqual(report.completeness, { kind: 'incomplete', gaps: ['cohort_without_clean_twin'] })
-  assert.equal(report.incomplete, true)
-})
-
-test('a replay with zero evaluated clean twins is incomplete even at 0 clean-twin FPs', async t => {
-  const root = scratch(t)
-  runDb(root, 'catalog', [false, false])
-  const report = replayGate2Transcripts(root, ['catalog'])
-  const { totals } = report
-  assert.equal(totals.replayed, 2)
-  assert.equal(totals.cleanTwinSnapshotsEvaluated, 0)
-  assert.equal(totals.cleanTwinFPs, 0)
-  // Every other incompleteness signal is clean: only the empty denominator marks the replay incomplete.
-  assert.deepEqual(report.missingApps, [])
-  assert.equal(
-    totals.ambiguousPairDatabases + totals.databasesWithoutSnapshots + totals.invalidSnapshots,
-    0,
-  )
-  assert.equal(totals.unsupportedSnapshots + totals.unreplayableSettlements, 0)
-  assert.equal(report.incomplete, true)
-
-  const cli = await spawnAsync(t, process.execPath, [CLI, '--run-dir', root], {
-    cwd: REPO_ROOT,
-    signal: t.signal,
+    const cli = await cliRun
+    assert.equal(cli.status, 2, cli.stderr)
+    assert.match(cli.stdout, /Incomplete replay .*0 clean-twin snapshots evaluated\)/)
   })
-  assert.equal(cli.status, 2, cli.stderr)
-  assert.match(cli.stdout, /Incomplete replay .*0 clean-twin snapshots evaluated\)/)
+
+  test('every re-evaluated clean-twin snapshot counts toward the FP denominator', t => {
+    const root = scratch(t)
+    runDb(root, 'catalog', [true])
+    runDb(root, 'catalog-clean-twin', [false, false, true])
+    const twin = runDb(root, 'catalog-control', [false])
+    writeFileSync(
+      join(dirname(dirname(twin)), 'scorecard.json'),
+      JSON.stringify({ target: 'catalog', cohort: 'clean_twin' }),
+    )
+    const report = replayGate2Transcripts(root, [], 'serial')
+    assert.equal(report.totals.replayed, 5)
+    assert.equal(report.totals.cleanTwinDatabases, 2)
+    assert.equal(report.totals.cleanTwinSnapshotsEvaluated, 4)
+    assert.equal(report.totals.cleanTwinFPs, 1)
+    assert.equal(report.incomplete, false)
+  })
+
+  test('c111 W0-B: a cohort with zero evaluated clean twins is incomplete even when the aggregate has twins', t => {
+    const root = scratch(t)
+    runDb(root, 'catalog', [true])
+    runDb(root, 'catalog-clean-twin', [false, true])
+    runDb(root, 'docs', [false])
+    const report = replayGate2Transcripts(root, [], 'serial')
+    assert.equal(report.totals.cleanTwinSnapshotsEvaluated, 2)
+    assert.equal(report.totals.cleanTwinFPs, 1)
+    assert.deepEqual(report.cohorts, [
+      { cohort: 'catalog', cleanTwinSnapshotsEvaluated: 2, cleanTwinFPs: 1 },
+      { cohort: 'docs', cleanTwinSnapshotsEvaluated: 0, cleanTwinFPs: 0 },
+    ])
+    assert.deepEqual(report.cohortsWithoutCleanTwin, ['docs'])
+    assert.deepEqual(report.completeness, {
+      kind: 'incomplete',
+      gaps: ['cohort_without_clean_twin'],
+    })
+    assert.equal(report.incomplete, true)
+  })
 })

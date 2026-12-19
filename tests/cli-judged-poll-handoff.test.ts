@@ -6,6 +6,10 @@
  * replacing `Execution.start` with the close tail's observable shape: `policy.tier2_judged.started` (pass deadline past the
  * CLI's hard stop), then, ~1s after the hard stop, `policy.tier2_judged.settled` and the run row settled `complete`.
  * The control run records no pass, so the CLI stops it at the hard stop as before.
+ *
+ * Virtual clock (same preload): `Date.now` is real time plus a skew, and each `timers/promises.setTimeout` (the CLI
+ * poll's 1 s `delay`) sleeps 50 ms real and advances the skew by the remainder, so the order start -> hard stop at
+ * 5 s virtual -> settle at 6 s virtual holds without waiting out the real seconds.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -32,7 +36,21 @@ const preload = join(dir, 'tier2-preload.mjs')
 writeFileSync(
   preload,
   `
+import { syncBuiltinESMExports } from 'node:module'
+import timersPromises from 'node:timers/promises'
 import { Execution } from ${JSON.stringify(pathToFileURL(join(REPO_ROOT, 'src/server/execution.ts')).href)}
+const realNow = Date.now
+const realSleep = timersPromises.setTimeout
+const REAL_SLEEP_MS = 50
+let skewMs = 0
+Date.now = () => realNow() + skewMs
+timersPromises.setTimeout = async (ms = 1, value, options) => {
+  const real = Math.min(Number(ms) || 0, REAL_SLEEP_MS)
+  const result = await realSleep(real, value, options)
+  skewMs += Math.max(0, (Number(ms) || 0) - real)
+  return result
+}
+syncBuiltinESMExports() // scripts/cli.ts's \`import { setTimeout as delay } from 'node:timers/promises'\` sees the patch
 Execution.prototype.wake = function () {} // the scheduler stays idle: only the stubbed close tail settles the run
 Execution.prototype.start = async function () {
   const [run] = this.storage.runnable()
@@ -42,10 +60,13 @@ Execution.prototype.start = async function () {
   this.storage.event(run.id, 'policy.tier2_judged.started', 'Tier 2 Judged pass started.', {
     deadlineMs: startedAt + ${TIMEOUT_SEC * 1000 + 3_000}, maxWallMs: ${TIMEOUT_SEC * 1000 + 3_000}, leads: 1,
   })
-  setTimeout(() => {
+  const settleAt = startedAt + ${TIMEOUT_SEC * 1000 + 1_000} // virtual: 1 s after the hard stop
+  const settle = setInterval(() => {
+    if (Date.now() < settleAt) return
+    clearInterval(settle)
     this.storage.event(run.id, 'policy.tier2_judged.settled', 'Tier 2 Judged pass settled.', { judged: 1 })
     this.storage.updateRun(run.id, { phase: 'complete', status: 'complete' })
-  }, ${TIMEOUT_SEC * 1000 + 1_000})
+  }, 5)
 }
 `,
 )

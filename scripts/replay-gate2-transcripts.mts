@@ -70,7 +70,7 @@ function main(): number {
   if (!values['run-dir']) throw new Error('--run-dir is required')
   const apps = values.apps === undefined ? [] : values.apps.split(',').map(app => app.trim())
   if (apps.includes('')) throw new Error('--apps must be a comma-separated list of app names')
-  const report = replayGate2Transcripts(values['run-dir'], apps)
+  const report = replayGate2Transcripts(values['run-dir'], apps, 'parallel')
   process.stdout.write(`${values.json ? JSON.stringify(report) : render(report)}\n`)
   if (
     report.totals.cleanTwinFPs > 0 ||
