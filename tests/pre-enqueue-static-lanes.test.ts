@@ -131,3 +131,37 @@ test('pre-enqueue static lanes: failures from two lanes report in registry order
   assert.ok(a >= 0 && b > a, `registry order:\n${r.stdout}`)
   assertLanes(rows)
 })
+
+/**
+ * Real-process settle wait (`scripts/lib/launch-signal-wait.mts`): a node driver opens a FIFO, runs `bodies` as real
+ * launch wrappers of the production shape (`bash` whose EXIT trap writes one byte to fd 3), then waits for one signal
+ * per launch until `deadlineMs` and prints the wait's verdict kind.
+ */
+function settleWait(name: string, bodies: string[], deadlineMs: number): string {
+  const fifo = join(scratch, name)
+  assert.equal(spawnSync('mkfifo', ['-m', '600', fifo]).status, 0)
+  const driver = join(scratch, `${name}.mts`)
+  writeFileSync(
+    driver,
+    "import { spawnSync } from 'node:child_process'\n" +
+      "import { openSync } from 'node:fs'\n" +
+      `import { waitForLaunchSignals } from ${JSON.stringify(join(REPO, 'scripts/lib/launch-signal-wait.mts'))}\n` +
+      `const fd = openSync(${JSON.stringify(fifo)}, 'r+')\n` +
+      `for (const body of ${JSON.stringify(bodies)})\n` +
+      "  spawnSync('bash', ['-c', `trap 'printf x >&3' EXIT\\n${body}`], { stdio: ['ignore', 'ignore', 'ignore', fd] })\n" +
+      `console.log(waitForLaunchSignals(fd, ${bodies.length}, Date.now() + ${deadlineMs}).kind)\n`,
+  )
+  const r = spawnSync(process.execPath, [driver], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return r.stdout.trim()
+}
+
+test('pre-enqueue static lanes: settle returns once every launch signalled the FIFO', () => {
+  assert.equal(settleWait('signalled', ['true', 'exit 3'], 10_000), 'signalled')
+})
+
+// pmr-33b6dca66cff: a SIGKILLed wrapper never runs its EXIT trap (nor does a hung in-process check or the daemon
+// client's untimed cold fallback ever exit), so the settle must fail closed at its derived deadline, never hang.
+test('pre-enqueue static lanes: a launch that never signals fails closed at the deadline', () => {
+  assert.equal(settleWait('killed', ['true', 'kill -KILL $$'], 300), 'timeout')
+})
