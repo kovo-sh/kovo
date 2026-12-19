@@ -19,10 +19,10 @@ import { SseStreamParser } from '../src/server/core/http/sse-parser.ts'
 import { egressRawHttp1 } from '../src/server/boundary/egress/gateway.ts'
 import {
   emitSseCaptureEvent,
-  type HostTick,
-  isEventStreamResponse,
   type SseTelemetryPort,
+  streamBodyCodecOf,
 } from '../src/server/boundary/egress/gateway-sse.ts'
+import type { HostTick } from '../src/server/core/http/stream-horizon.ts'
 import { collectH2Body } from '../src/server/boundary/transport/transport-h2.ts'
 import { normalizeH2ResponseHeaders } from '../src/server/boundary/transport/transport-h2.ts'
 
@@ -103,11 +103,12 @@ test('sse parser: a partial line or an unclosed event is a trailing fragment, no
   assert.equal(unclosed.hasTrailingFragment(), false)
 })
 
-test('isEventStreamResponse reads the media type, ignoring parameters and case', () => {
-  assert.equal(isEventStreamResponse({ 'content-type': 'Text/Event-Stream ; charset=utf-8' }), true)
-  assert.equal(isEventStreamResponse({ 'content-type': 'text/event-streamx' }), false)
-  assert.equal(isEventStreamResponse({ 'content-type': 'application/json' }), false)
-  assert.equal(isEventStreamResponse({}), false)
+test('streamBodyCodecOf reads the media type, ignoring parameters and case', () => {
+  assert.equal(streamBodyCodecOf({ 'content-type': 'Text/Event-Stream ; charset=utf-8' }), 'sse')
+  assert.equal(streamBodyCodecOf({ 'content-type': 'text/event-streamx' }), null)
+  assert.equal(streamBodyCodecOf({ 'content-type': 'application/json' }), null)
+  assert.equal(streamBodyCodecOf({ 'content-type': 'Application/X-NDJSON' }), 'ndjson')
+  assert.equal(streamBodyCodecOf({}), null)
 })
 
 test('H1: a server-ended stream settles complete_eof and its trailing fragment is flagged, never dispatched', async t => {

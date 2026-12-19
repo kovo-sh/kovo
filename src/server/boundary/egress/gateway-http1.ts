@@ -26,7 +26,7 @@ import {
   parseRawHeadersNullProto,
   responseHeadersFromRawHeaders,
 } from './gateway-headers.ts'
-import { isEventStreamResponse, readBoundedSseBody } from './gateway-sse.ts'
+import { readBoundedStreamBody, streamBodyCodecOf } from './gateway-sse.ts'
 import type { SseCaptureSummary } from './gateway-sse.ts'
 import { EgressDeniedError, HEADER_VALUE_CEILING_CHARS, socketEgressIp } from './gateway-types.ts'
 import type {
@@ -124,10 +124,11 @@ export interface CappedBodyRead {
 /**
  * Single bounded body reader for every Layer-1 transport (`R2-H-19`): decodes content-encoding, keeps at most `cap`
  * bytes losslessly (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort /
- * premature close. A `text/event-stream` body takes the bounded SSE capture ({@link readBoundedSseBody}).
+ * premature close. A streaming body (`text/event-stream`, NDJSON) takes the bounded capture ({@link readBoundedStreamBody}).
  */
 export function readCappedResponseBody(read: CappedBodyRead): void {
-  if (isEventStreamResponse(read.headers)) return readBoundedSseBody(read)
+  const streamCodec = streamBodyCodecOf(read.headers)
+  if (streamCodec !== null) return readBoundedStreamBody(read, streamCodec)
   const { wire, headers, cap, label, isDone } = read
   const decomp = createResponseDecompressor(headers['content-encoding'])
   read.trackDecomp?.(decomp?.decoder)
