@@ -5,15 +5,21 @@
  * reads of ONE list page: `L0` surely before the create, `L1` surely after it, both before the probe. The id binds
  * only when every leg holds on sealed wire facts:
  *   - order: `L0 < mint < L1 < probe` in host order (an `L0` after the mint never brackets it); `L0` / `L1` are 2xx
- *     replay-safe owner reads of the same origin and raw target on one recorded credential; the mint is an owner
- *     non-replay-safe request that typed the canary, answered 2xx / 3xx;
- *   - no intruding mutation: any other possibly-committed (non-4xx) non-replay-safe exchange, by anyone, not surely
- *     outside `(L0, L1)` refutes (it may have created the row the list shows);
+ *     replay-safe owner reads on ONE owner read plane (`sameOwnerReadPlane`: principal, tenant, origin, recorded
+ *     credential and the whole request equal); the mint is an owner non-replay-safe request that typed the canary,
+ *     answered 2xx or a Post-Redirect-Get (`prgLocation`: a same-origin, non-login-sink 302 / 303; any other 3xx,
+ *     or a redirect to a login page, never shows a create);
+ *   - no intruding mutation: ANY other non-replay-safe exchange, by anyone, whatever its status (a 4xx may still have
+ *     committed a row), not surely outside `(L0, L1)` refutes (it may have created the row the list shows);
+ *   - small integers: a per-role integer id (`isSmallIntKey`) binds only when the prober's tenant was never served it
+ *     (`perTenantCollision`) and the prober's same operation on a never-issued integer was refused
+ *     (`unissuedIntRefusal`), so the prober's own same-numbered row never stands in for the victim's;
  *   - freshness: `L0` shows neither the canary nor the id; no request before `L1` names the id; no response but the
  *     mint's and `L1`'s shows it before `L1`; no non-owner 2xx response shows it before the probe;
  *   - exactly one new id: every link (`href` / `action` / `src` / `formaction`, resolved against the page URL; a
  *     `<base>` or an unresolvable link fails closed) is read as an address, and in every slot role the id fills on
- *     `L1`, the values `L1` shows and `L0` did not are exactly `{ id }` (two new rows never bind either);
+ *     `L1`, `ids(L0) ⊆ ids(L1)` (a row that left the page means the list shifted or changed) and the values `L1` shows
+ *     and `L0` did not are exactly `{ id }` (two new rows never bind either);
  *   - no record bleed: the smallest `L1` element enclosing every link to the id and every canary occurrence
  *     ({@link enclosingSpan} over the balanced {@link htmlElementSpans} tree) holds no other value of those roles, so
  *     the canary sits in the new id's own record and never in a neighbouring one.
@@ -29,7 +35,14 @@ import type { PrincipalCustodyKey } from './first-sight.ts'
 import { enclosingSpan, htmlElementSpans } from './html-element-spans.ts'
 import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
 import { foldRequestHeaders } from './object-address-planes.ts'
-import { responseShowsKey } from './object-binding-scope.ts'
+import { prgLocation } from './object-binding-containment.ts'
+import { sameOwnerReadPlane } from './object-binding-controls.ts'
+import {
+  isSmallIntKey,
+  perTenantCollision,
+  responseShowsKey,
+  unissuedIntRefusal,
+} from './object-binding-scope.ts'
 import {
   exchangeOf,
   isSuccess,
@@ -171,16 +184,13 @@ function bracketWire(
   const ownerRead = (x: BindingExchange): boolean =>
     x.principal === c.owner && isReplaySafeReadMethod(x.request.method) && isSuccess(statusOf(v, x))
   if (!ownerRead(l0) || !ownerRead(l1)) return unbound('L0 / L1 are not 2xx owner reads')
-  if (l0.origin !== l1.origin || l0.request.target !== l1.request.target)
-    return unbound('L0 / L1 read different lists')
-  if (l0.credentialFingerprint === null || l0.credentialFingerprint !== l1.credentialFingerprint)
-    return unbound('L0 / L1 ride different credentials')
+  if (!sameOwnerReadPlane(v, c.ledger, l0, l1))
+    return unbound('L0 / L1 are not one owner read plane of one list')
   const s = statusOf(v, mint)
   if (
     mint.principal !== c.owner ||
     isReplaySafeReadMethod(mint.request.method) ||
-    s < 200 ||
-    s >= 400
+    (!isSuccess(s) && prgLocation(v, mint) === null)
   )
     return unbound('the mint is not an owner create')
   if (!surelyBefore(v, l0, mint)) return unbound('L0 is not surely before the mint')
@@ -198,7 +208,6 @@ function bracketWire(
       m !== mint &&
       m !== c.probe &&
       !isReplaySafeReadMethod(m.request.method) &&
-      !(statusOf(v, m) >= 400 && statusOf(v, m) < 500) &&
       !surelyBefore(v, m, l0) &&
       !surelyBefore(v, l1, m),
   )
@@ -217,7 +226,12 @@ function bracketWire(
     )
       return unbound('a non-owner was shown the id before the probe')
   }
-  return null
+  if (!isSmallIntKey(key)) return null
+  return (
+    perTenantCollision(v, c.ledger, c.probe, key) ??
+    unissuedIntRefusal(v, c.ledger, c.probe, key)?.rejection ??
+    null
+  )
 }
 
 /** Binds the bracketed create's id to the owner's canary, or names the failing leg (see the module header). */
@@ -238,9 +252,9 @@ export function bindCreationBracket(c: BracketCase): BracketProof | BindingRejec
   if (roles.size === 0) return unbound('no L1 link addresses the id')
   for (const role of roles) {
     const old = new Set(before.links.flatMap(l => (l.role === role ? [l.value] : [])))
-    const fresh = new Set(
-      after.links.flatMap(l => (l.role === role && !old.has(l.value) ? [l.value] : [])),
-    )
+    const now = new Set(after.links.flatMap(l => (l.role === role ? [l.value] : [])))
+    if ([...old].some(id => !now.has(id))) return unbound('an L0 id left the slot role on L1')
+    const fresh = new Set([...now].filter(id => !old.has(id)))
     if (fresh.size !== 1) return unbound(`${fresh.size} new ids fill the id's slot role on L1`)
   }
   const canaryAt = occurrences(after.text, c.canary)

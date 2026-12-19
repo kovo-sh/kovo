@@ -79,12 +79,15 @@ export interface ContainmentHop {
 }
 
 /**
- * A claimed container of the target; verified (never trusted) by the audience module (`tenant_ref` / `parent_scope`:
- * a slot of the probe address) or by `object-binding-containment.ts` (`contained_in`: an owner-attested multi-hop
- * chain node -> hops[0] -> hops[1] -> ..., which occupies no address slot).
+ * A claimed scope slot of the target; verified (never trusted) by the audience module (`tenant_ref` / `parent_scope` /
+ * `prober_scope`: a slot of the probe address) or by `object-binding-containment.ts` (`contained_in`: an
+ * owner-attested multi-hop chain node -> hops[0] -> hops[1] -> ..., which occupies no address slot). `prober_scope` is
+ * a swapped-scope slot holding the PROBER's own host-attested tenant (`/orgs/<prober org>/items/<victim item>`): it
+ * names the slot so the template and controls key it, and it proves nothing victim-owned (never a container mint).
  */
 export type ScopeAnchorClaim =
   | { readonly kind: 'tenant_ref'; readonly tenant: TenantHandle }
+  | { readonly kind: 'prober_scope'; readonly tenant: TenantHandle }
   | { readonly kind: 'parent_scope'; readonly value: string }
   | { readonly kind: 'contained_in'; readonly hops: readonly ContainmentHop[] }
 
@@ -123,7 +126,7 @@ export const isSmallIntKey = (t: unknown): t is string =>
   typeof t === 'string' && t.length <= 15 && isDecimalIntKey(t)
 
 const anchorKey = (a: SlottedAnchorClaim): string | null =>
-  a.kind === 'tenant_ref'
+  a.kind === 'tenant_ref' || a.kind === 'prober_scope'
     ? a.tenant.kind === 'host_attested'
       ? a.tenant.id
       : null

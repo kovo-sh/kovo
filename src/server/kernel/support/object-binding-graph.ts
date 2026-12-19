@@ -29,9 +29,7 @@
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import {
   dbPlantedObjectHandle,
   foldIdentityText,
@@ -53,7 +51,7 @@ import {
 } from './object-binding-audience.ts'
 import type { AnchorOrigin, ShareFlagPredicate } from './object-binding-audience.ts'
 import { bindCreationBracket } from './object-binding-bracket.ts'
-import { verifyContainment } from './object-binding-containment.ts'
+import { canonicalRecord, directScalars, verifyContainment } from './object-binding-containment.ts'
 import type { ContainmentProof } from './object-binding-containment.ts'
 import {
   copyDerives,
@@ -449,51 +447,6 @@ export interface OwnIdAliasCase {
 export type OwnIdAliasVerdict =
   | { readonly kind: 'alias_bound'; readonly alias: string; readonly at: AttestedExchangeRef }
   | BindingRejection
-
-type JsonRecord = Readonly<Record<string, unknown>>
-
-/** Direct scalar members of `rec` (booleans never name an object). */
-const directScalars = (rec: JsonRecord): string[] =>
-  Object.values(rec).flatMap(v =>
-    typeof v === 'string' || typeof v === 'number' ? [String(v)] : [],
-  )
-
-/** `rec`'s subtree spells `canary` in some scalar leaf (a walk past the budget never credits). */
-function recordCarries(rec: JsonRecord, canary: string): boolean {
-  let hit = false
-  const walk = walkJsonBounded(
-    rec,
-    leafVisitor(x => void (hit ||= typeof x !== 'boolean' && String(x).includes(canary))),
-  )
-  return hit && walk.kind === 'complete'
-}
-
-/**
- * The ONE record of `ref`'s complete, unique-key, numeral-exact JSON body holding `canonical` as a direct scalar member
- * and `canary` in its subtree; `null` on a cut / lossy / non-JSON body, a walk past the budget, or zero or >= 2 records.
- */
-function canonicalRecord(
-  view: BindingView,
-  ref: AttestedExchangeRef,
-  canonical: string,
-  canary: string,
-): JsonRecord | null {
-  const body = view.rawBodyText(ref, 'response')
-  if ('kind' in body) return null
-  const wire = parseWireJsonText(view.read(body))
-  if (wire.kind !== 'unique' || wire.exactNumerals.size > 0) return null
-  const holders: JsonRecord[] = []
-  const walk = walkJsonBounded(
-    wire.value,
-    leafVisitor(() => undefined, {
-      onObjectEnd: obj => {
-        if (directScalars(obj).some(v => foldIdentityText(v) === canonical)) holders.push(obj)
-      },
-    }),
-  )
-  if (walk.kind !== 'complete' || holders.length !== 1) return null
-  return recordCarries(holders[0]!, canary) ? holders[0]! : null
-}
 
 /** Binds the probe's addressed own-ID alias to the owner's canonical object id, or names why not (module header). */
 export function bindOwnIdAlias(c: OwnIdAliasCase): OwnIdAliasVerdict {

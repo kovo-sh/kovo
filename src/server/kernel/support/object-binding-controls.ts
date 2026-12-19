@@ -196,9 +196,11 @@ function ownerCredentialHonoured(
 }
 
 /**
- * The delete bracket's owner read pair: `after` replays `before` on the same principal, tenant, origin, recorded
- * credential value and request plane, and that credential is still honoured after `after` (`ownerCredentialHonoured`;
- * an after-read 404 / 410 on a rotated, expired or differently-shaped owner request never shows the node is gone).
+ * An owner read pair on one plane (the delete bracket's `before` / `after`, the creation bracket's `L0` / `L1`): `after`
+ * replays `before` on the same principal, tenant, origin, recorded credential value and request plane, and that
+ * credential is still honoured at `after`: a 2xx `after` was served on it, any other `after` needs
+ * `ownerCredentialHonoured` (an after-read 404 / 410 on a rotated, expired or differently-shaped owner request never
+ * shows the node is gone).
  */
 export function sameOwnerReadPlane(
   view: BindingView,
@@ -214,7 +216,7 @@ export function sameOwnerReadPlane(
     before.origin === after.origin &&
     sameAttestedTenant(before.tenant, after.tenant) === 'same' &&
     sameRequest(before, after) &&
-    ownerCredentialHonoured(view, ledger, before, after)
+    (isSuccess(statusOf(view, after)) || ownerCredentialHonoured(view, ledger, before, after))
   )
 }
 
@@ -423,8 +425,10 @@ function methodOrOriginContradicted(v: BindingExchange, x: BindingExchange): boo
 /**
  * The control's own principal was served (2xx) an exchange with the control's method and origin whose request names
  * the node in any plane, not surely before the denial and not surely after the probe: the 403 / 404 flipped in time
- * (another spelling, a cache-buster, the probe itself), so it never witnesses non-entitlement. Veto polarity: any
- * spelling counts, an unordered exchange counts, and only a decoded method or origin contradiction clears it.
+ * (another spelling, a cache-buster, the probe itself), so it never witnesses non-entitlement. A replay-safe read of
+ * the node served to it AFTER the probe vetoes too: nothing shows the denial outlived the probe (a write probe's own
+ * effect may explain the serve, which costs recall only, never a false confirmation). Veto polarity: any spelling
+ * counts, an unordered exchange counts, and only a decoded method or origin contradiction clears it.
  */
 function servedAfter(
   view: BindingView,
@@ -439,7 +443,7 @@ function servedAfter(
       !methodOrOriginContradicted(v, x) &&
       isSuccess(statusOf(view, v)) &&
       !surelyBefore(view, v, x) &&
-      !surelyBefore(view, q.probe, v) &&
+      (!surelyBefore(view, q.probe, v) || isReplaySafeReadMethod(v.request.method)) &&
       requestCarries(v.request, q.key) !== 'absent',
   )
 }
