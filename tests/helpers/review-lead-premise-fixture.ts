@@ -54,6 +54,8 @@ export function kx(
     actorTenant: persona ? 'tenant-a' : null,
     actorRole: role,
     requestHeaders: persona ? { 'x-persona': persona } : {},
+    // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
+    credentialFingerprint: persona ? `fp-${persona}` : null,
     ...(body !== undefined ? { responseBody: JSON.stringify(body), responseJson: body } : {}),
   }
 }

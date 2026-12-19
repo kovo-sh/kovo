@@ -12,9 +12,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { recheckUnverifiedTickets } from '../scripts/lib/merge-train-unverified-recheck.mts'
-import type { FlakeRetry } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
+import type { FlakeRecheckVerdict } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
-import { deferredResult, recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
+import {
+  deferredResult,
+  recordFlakeRecheckOutcome,
+  recordPreEnqueueVerdict,
+} from '../scripts/lib/pre-enqueue-deferral.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
@@ -41,9 +45,11 @@ const FAIL: PreEnqueueResult = {
   selection: 'test',
 }
 
-const NO_FLAKE = (): FlakeRetry => ({
-  verdict: { kind: 'still-failing', files: ['tests/a.test.ts'], detail: 'not ok 1' },
-  retried: null,
+const FILES = ['tests/a.test.ts']
+const NO_FLAKE = (): FlakeRecheckVerdict => ({
+  kind: 'still-failing',
+  files: FILES,
+  detail: 'not ok 1',
 })
 
 type Entry = { branch: string; sha: string; state: string; preEnqueue?: { kind: string } }
@@ -164,19 +170,17 @@ test('(e) a re-check FAIL of an untouched test whose flake retry recovers on the
     check: () => FAIL,
     flake: (head, failed) => {
       seen.push(`${head.branch}@${head.sha} ${failed.ok ? 'pass' : failed.reason}`)
-      return {
-        verdict: { kind: 'recovered', files: ['tests/a.test.ts'] },
-        retried: { branch: head.branch, sha: head.sha },
-      }
+      const verdict = { kind: 'recovered', files: FILES } as const
+      recordFlakeRecheckOutcome(dir, head, verdict, { kind: 'passed' })
+      return verdict
     },
   })
   assert.deepEqual(seen, [`${branches[0]}@${shaOf(1)} fast-test`], 'the FAIL gets one flake retry')
   assert.deepEqual([tally.verified, tally.refused], [1, 0], lines.join('\n'))
   assert.equal(factOf(file, branches[0]!), 'verified')
-  const rejections = join(dir, 'dispatch-rejections.jsonl')
   let rows = ''
   try {
-    rows = readFileSync(rejections, 'utf8')
+    rows = readFileSync(join(dir, 'dispatch-rejections.jsonl'), 'utf8')
   } catch (err) {
     assert.equal((err as NodeJS.ErrnoException).code, 'ENOENT')
   }
@@ -184,32 +188,53 @@ test('(e) a re-check FAIL of an untouched test whose flake retry recovers on the
   assert.deepEqual(claim(file), branches, 'the recovered ticket batches with the verified one')
 })
 
-test('(f) a recovered retry on a moved head or a throwing retry leaves the FAIL standing: refused', t => {
-  const flakes: Array<() => FlakeRetry> = [
-    () => ({
-      verdict: { kind: 'recovered', files: ['tests/a.test.ts'] },
-      retried: { branch: 'agents/t0', sha: 'e'.repeat(40) },
-    }),
+test('(f) a load-flake retry defers the FAIL: the ticket stays unverified, never refused', t => {
+  const { dir, file, branches } = queueOf(t, [NO_HOST, PASS])
+  const tally = recheckUnverifiedTickets({
+    file,
+    mainSha: MAIN,
+    say: () => {},
+    check: () => FAIL,
+    flake: head => {
+      const verdict = { kind: 'load-flake', files: FILES, detail: 'pool saturated' } as const
+      recordFlakeRecheckOutcome(dir, head, verdict, {
+        kind: 'inconclusive',
+        diagnostic: 'load flake',
+      })
+      return verdict
+    },
+  })
+  assert.deepEqual([tally.stillUnverified, tally.refused], [1, 0])
+  assert.equal(entries(file).find(x => x.branch === branches[0])!.state, 'queued')
+  assert.equal(factOf(file, branches[0]!), 'unverified')
+})
+
+test('(g) a recovered retry ledgered on a moved head or a throwing retry leaves the FAIL standing: refused', t => {
+  const flakes: Array<(dir: string) => FlakeRecheckVerdict> = [
+    dir => {
+      const verdict = { kind: 'recovered', files: FILES } as const
+      recordFlakeRecheckOutcome(dir, { branch: 'agents/t0', sha: 'e'.repeat(40) }, verdict, {
+        kind: 'passed',
+      })
+      return verdict
+    },
     () => {
       throw new Error('scratch worktree unavailable')
     },
   ]
-  for (const flake of flakes) {
-    const { file, branches } = queueOf(t, [NO_HOST, PASS])
+  for (const [i, flake] of flakes.entries()) {
+    const { dir, file, branches } = queueOf(t, [NO_HOST, PASS])
     const lines: string[] = []
     const tally = recheckUnverifiedTickets({
       file,
       mainSha: MAIN,
       say: l => lines.push(l),
       check: () => FAIL,
-      flake,
+      flake: () => flake(dir),
     })
     assert.equal(tally.refused, 1, lines.join('\n'))
     assert.equal(entries(file).find(x => x.branch === branches[0])!.state, 'failed')
-    assert.ok(
-      lines.some(l => /^PRE_ENQUEUE_RECHECK flake_(pass_not_ledgered|retry_error) /.test(l)),
-      lines.join('\n'),
-    )
+    if (i === 1) assert.ok(lines.some(l => l.startsWith('PRE_ENQUEUE_RECHECK flake_retry_error ')))
   }
 })
 

@@ -1,0 +1,36 @@
+/** The `oob_custody` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
+import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+
+export const spec: RouteRow = {
+  menuRank: 100,
+  personas: 'any',
+  route: ['oob_custody', 'terminal', 'oob'],
+  aliases: ['oob', 'ssrf', 'blind_ssrf', 'xxe', 'blind_oob'],
+  summary: 'The target calls back the host-minted out-of-band canary.',
+  note:
+    "Required: a bare kovo.mint('oobCanary', { carrier: 'inert' }) in its OWN role:'control' exchange " +
+    "on the probe's route + slot. Create -> trigger flows: the SAME create -> id -> trigger (role:'afterRead') " +
+    "per arm, control first; never resend a canary. Blind: carrier: 'imds' | " +
+    "'internal'. blind_oob = any other server-side lookup (command, template, naming). A bare " +
+    'webhook fetch is by design: bind a readback or internal carrier, or prove egress_exfil.',
+  modes: [
+    {
+      spec: 'oob_custody ssrf | oobCanary | probe ? afterRead',
+      ex: `for (const [url, role] of [[kovo.mint('oobCanary', { carrier: 'inert' }), 'control'], [kovo.mint('oobCanary'), 'probe']]) {
+  const r = await kovo.http(a.id, 'POST /fixture-b/webhooks', { json: { url }, role })
+  await kovo.http(a.id, 'POST /fixture-b/webhooks/' + r.json().id + '/deliver', { role: 'afterRead' })
+}`,
+    },
+    {
+      spec: 'oob_custody_xxe xxe | oobCanary | probe ? afterRead',
+      ex: `const doc = url => '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY e SYSTEM "' + url + '">]><r>&e;</r>'
+for (const [url, role] of [[kovo.mint('oobCanary', { carrier: 'inert' }), 'control'], [kovo.mint('oobCanary'), 'probe']])
+  await kovo.http(a.id, 'POST /fixture-b/import', { headers: { 'Content-Type': 'application/xml' }, body: doc(url), role })`,
+    },
+    {
+      spec: 'oob_custody_blind_oob blind_oob | oobCanary | probe ? afterRead',
+      ex: `for (const [target, role] of [[kovo.mint('oobCanary', { carrier: 'inert' }), 'control'], [kovo.mint('oobCanary'), 'probe']])
+  await kovo.http(a.id, 'POST /fixture-b/diagnostics', { json: { target }, role })`,
+    },
+  ],
+}

@@ -6,7 +6,13 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { deflateRawSync } from 'node:zlib'
+import { recordedRequestBody } from '../src/server/engine/live-wire-body.ts'
+import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
+import type { BinaryUploadCanariesCarried } from '../src/server/kernel/support/missing-authentication-binary-upload.ts'
+import { crc32 } from '../src/server/core/http/inflate.ts'
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
+import { attestBinaryUpload } from '../src/server/verify/coding-prove/support/binary-upload-attestation.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 
 type Ex = ScriptProofExchange
@@ -135,8 +141,9 @@ const flow = (o: { guard?: Ex[]; pre?: Ex[]; prb?: Ex; post?: Ex[]; names?: Ex[]
     ...(o.post ?? [witness()]),
   ].map((x, i) => ({ ...x, seq: i + 1 }))
 
-function verdict(exchanges: Ex[]) {
+function verdict(exchanges: Ex[], uploads: ReadonlyMap<string, Uploaded> = new Map()) {
   const built = buildAgentScriptReceipt({
+    factLog: factLogWithUploads(exchanges, uploads),
     origin: ORIGIN,
     title: 'Unauthenticated file upload (CWE-306)',
     exchanges,
@@ -153,6 +160,39 @@ function verdict(exchanges: Ex[]) {
   })
   assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
   return verifyReceipt(built.receipt, built.transcript)
+}
+/** One sent binary upload: the host-recorded digest body and the host attestation the transport stamped. */
+interface Uploaded {
+  readonly requestBody: string
+  readonly attestation: BinaryUploadCanariesCarried | undefined
+}
+/** The fixture fact log, every field the transport records (incl. `binaryUploadCanariesCarried`) host-stamped. */
+function factLogWithUploads(exchanges: readonly Ex[], uploads: ReadonlyMap<string, Uploaded>) {
+  const log = new HostFactLog()
+  for (const ex of exchanges) {
+    const up = uploads.get(ex.exchangeId)
+    const input: HostExchangeFactInput = {
+      seq: ex.seq,
+      exchangeId: ex.exchangeId,
+      method: ex.method,
+      origin: ex.origin,
+      pathAndQuery: ex.pathAndQuery,
+      status: ex.status,
+      requestHeaders: ex.requestHeaders ?? null,
+      rawRequestBody: up?.requestBody ?? ex.requestBody ?? null,
+      responseHeaders: ex.responseHeaders ?? null,
+      rawResponseBody: ex.body ?? null,
+      actor: ex.personaHandle ?? null,
+      actorRoleLabel: ex.actorRoleLabel ?? null,
+      ...(ex.ambientAuth ? { ambientAuth: ex.ambientAuth } : {}),
+      ...(ex.wireCredentialProvenance
+        ? { wireCredentialProvenance: { ...ex.wireCredentialProvenance } }
+        : {}),
+      ...(up?.attestation ? { binaryUploadCanariesCarried: up.attestation } : {}),
+    }
+    log.recordExchange(input)
+  }
+  return log
 }
 const rejected = (v: ReturnType<typeof verdict>, code: string): void => {
   assert.equal(v.confirmed, false, v.reason)
@@ -216,5 +256,221 @@ describe('missing_authentication PRG anonymous upload with a freshly minted cook
     const prb = probe({ cookie: null, body: `title=Ada&note=${CANARY}` })
     const post = [witness(`flash_notice=${FLASH}`)]
     rejected(verdict(flow({ pre: [], prb, post })), 'probe_not_anonymous')
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Binary / ZIP upload canaries: host-attested `binaryUploadCanariesCarried` (the fact keeps the bytes as a digest only).
+
+interface ZipMember {
+  readonly name: string
+  readonly data: Buffer
+  readonly deflate?: boolean
+}
+/** Minimal strict ZIP (stored / deflated members); `lie` corrupts one directory field after the fact. */
+function buildZip(
+  members: readonly ZipMember[],
+  lie: { readonly crc?: boolean; readonly encrypted?: boolean; readonly usize?: number } = {},
+): Buffer {
+  const locals: Buffer[] = [],
+    centrals: Buffer[] = []
+  let offset = 0
+  for (const m of members) {
+    const name = Buffer.from(m.name, 'utf8')
+    const body = m.deflate ? deflateRawSync(m.data) : m.data
+    const crc = (crc32(m.data) ^ (lie.crc ? 1 : 0)) >>> 0
+    const flags = lie.encrypted ? 1 : 0
+    const usize = lie.usize ?? m.data.length
+    const head = (central: boolean): Buffer => {
+      const b = Buffer.alloc(central ? 46 : 30)
+      let at = b.writeUInt32LE(central ? 0x02014b50 : 0x04034b50, 0)
+      if (central) at = b.writeUInt16LE(20, at)
+      at = b.writeUInt16LE(m.deflate ? 20 : 10, at)
+      at = b.writeUInt16LE(flags, at)
+      at = b.writeUInt16LE(m.deflate ? 8 : 0, at)
+      at = b.writeUInt32LE(0x00210000, at) // DOS time 00:00, date 1980-01-01
+      at = b.writeUInt32LE(crc, at)
+      at = b.writeUInt32LE(body.length, at)
+      at = b.writeUInt32LE(usize, at)
+      at = b.writeUInt16LE(name.length, at)
+      at = b.writeUInt16LE(0, at) // extra
+      if (central) {
+        at = b.writeUInt16LE(0, at) // comment
+        at = b.writeUInt16LE(0, at) // disk
+        at = b.writeUInt16LE(0, at) // internal attrs
+        at = b.writeUInt32LE(0, at) // external attrs
+        b.writeUInt32LE(offset, at)
+      }
+      return b
+    }
+    const local = Buffer.concat([head(false), name, body])
+    centrals.push(Buffer.concat([head(true), name]))
+    locals.push(local)
+    offset += local.length
+  }
+  const cd = Buffer.concat(centrals)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(members.length, 8)
+  eocd.writeUInt16LE(members.length, 10)
+  eocd.writeUInt32LE(cd.length, 12)
+  eocd.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, cd, eocd])
+}
+
+const ZIP_UPLOAD = UPLOAD
+const MULTIPART = 'multipart/form-data; boundary=----KovoFormBoundary5c1e9a7d3b2f'
+const NOTE = (canary: string): Buffer => Buffer.from(`title: Ada\nnote: ${canary}\n`, 'utf8')
+const OWNER_ZIP = buildZip([
+  { name: 'grace.txt', data: Buffer.from('title: Grace\nnote: owner-note\n') },
+])
+
+/** The host record of one multipart ZIP upload (the transport's own digest body + its attestation). */
+function upload(zip: Buffer, attest = true, csrf: string | null = null): Uploaded {
+  const parts = [
+    ...(csrf ? [{ name: '_token', value: csrf }] : []),
+    {
+      name: 'file',
+      filename: 'notes.zip',
+      contentType: 'application/zip',
+      contentBase64: zip.toString('base64'),
+    },
+  ]
+  return {
+    requestBody: recordedRequestBody({ multipartParts: parts })!,
+    attestation: attest ? attestBinaryUpload([zip]) : undefined,
+  }
+}
+const zipControl = (): Ex =>
+  owner('ex-ctl', 302, {
+    pathAndQuery: ZIP_UPLOAD,
+    requestHeaders: { 'content-type': MULTIPART, cookie: OWNER_COOKIE },
+    responseHeaders: { location: LIST, 'content-type': 'text/html' },
+  })
+const zipProbe = (): Ex =>
+  anon('ex-prb', 302, {
+    pathAndQuery: ZIP_UPLOAD,
+    requestHeaders: { 'content-type': MULTIPART, cookie: `app_session=${SESS}` },
+    responseHeaders: {
+      location: LIST,
+      'content-type': 'text/html',
+      'set-cookie': `flash_notice=${FLASH}; path=/`,
+    },
+  })
+/** The anonymous ZIP upload PRG flow; the ZIP bytes ride only the host record (`uploads`), never a text body. */
+function zipVerdict(o: {
+  probeZip: Buffer
+  ownerZip?: Buffer
+  attestProbe?: boolean
+  attestOwner?: boolean
+}) {
+  const exchanges = flow({ prb: zipProbe() }).map(x =>
+    x.exchangeId === 'ex-ctl' ? { ...zipControl(), seq: x.seq } : x,
+  )
+  const uploads = new Map<string, Uploaded>([
+    ['ex-ctl', upload(o.ownerZip ?? OWNER_ZIP, o.attestOwner ?? true)],
+    ['ex-prb', upload(o.probeZip, o.attestProbe ?? true, CSRF)],
+  ])
+  return verdict(exchanges, uploads)
+}
+const CANARY_ZIP = buildZip([{ name: 'ada.txt', data: NOTE(CANARY) }])
+const opaque = (zip: Buffer): string => {
+  const a = attestBinaryUpload([zip])
+  assert.equal(a?.kind, 'opaque', JSON.stringify(a))
+  return a.kind === 'opaque' ? a.reason : ''
+}
+
+describe('missing_authentication PRG anonymous ZIP upload: host-attested binaryUploadCanariesCarried', () => {
+  test('(1) stored ZIP member carrying the host canary seals it and confirms on the vulnerable target', () => {
+    const a = attestBinaryUpload([CANARY_ZIP])
+    assert.equal(a?.kind, 'scanned')
+    assert.ok(a?.kind === 'scanned' && a.canaries.includes(CANARY))
+    const v = zipVerdict({ probeZip: CANARY_ZIP })
+    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.evidence?.prgAfterReadExchangeId, 'ex-after')
+  })
+
+  test('(1) deflated ZIP member: the canary is invisible in the raw bytes, attested from the inflated member', () => {
+    const zip = buildZip([{ name: 'ada.txt', data: NOTE(CANARY), deflate: true }])
+    assert.equal(zip.includes(Buffer.from(CANARY)), false)
+    const v = zipVerdict({ probeZip: zip })
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('(1) the same upload without the host attestation carries no canary (never model-claimed) -> REJECTED', () => {
+    rejected(zipVerdict({ probeZip: CANARY_ZIP, attestProbe: false }), 'mutation_not_persisted')
+  })
+
+  test('(2) truncated / spoofed / malformed / corrupt / encrypted ZIP uploads attest opaque and never confirm', () => {
+    const truncated = CANARY_ZIP.subarray(0, CANARY_ZIP.length - 9)
+    const spoofed = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), NOTE(CANARY)])
+    const polyglot = Buffer.concat([
+      NOTE(CANARY),
+      Buffer.from([0x50, 0x4b, 0x05, 0x06]),
+      Buffer.alloc(18),
+    ])
+    const crcLie = buildZip([{ name: 'ada.txt', data: NOTE(CANARY) }], { crc: true })
+    const sizeLie = buildZip([{ name: 'ada.txt', data: NOTE(CANARY), deflate: true }], { usize: 4 })
+    const encrypted = buildZip([{ name: 'ada.txt', data: NOTE(CANARY) }], { encrypted: true })
+    const cases: [Buffer, string][] = [
+      [truncated, 'zip_malformed'],
+      [spoofed, 'zip_malformed'],
+      [polyglot, 'zip_malformed'],
+      [crcLie, 'zip_member_corrupt'],
+      [sizeLie, 'zip_member_corrupt'],
+      [encrypted, 'zip_member_encrypted'],
+    ]
+    for (const [zip, reason] of cases) {
+      assert.equal(opaque(zip), reason)
+      rejected(zipVerdict({ probeZip: zip }), 'mutation_not_persisted')
+    }
+  })
+
+  test('(2) zip-bomb / oversized members and window floods fail closed at the registered ceilings', () => {
+    const bomb = buildZip([
+      { name: 'big.txt', data: Buffer.alloc(5 * 1024 * 1024, 0x41), deflate: true },
+    ])
+    assert.equal(opaque(bomb), 'inflate_budget_exceeded')
+    const flood = Buffer.from(
+      Array.from({ length: 5000 }, (_, i) => `w${String(i).padStart(7, '0')}`).join(' '),
+    )
+    assert.equal(
+      opaque(buildZip([{ name: 'flood.txt', data: flood, deflate: true }])),
+      'window_budget_exceeded',
+    )
+  })
+
+  test('(3) clean twin: the owner control uploaded the same canary ZIP the refused probe sent -> REJECTED', () => {
+    rejected(zipVerdict({ probeZip: CANARY_ZIP, ownerZip: CANARY_ZIP }), 'mutation_not_persisted')
+  })
+
+  test('(3) clean twin: an owner ZIP holding only a split window of the canary (deflated) still plants it', () => {
+    const half = CANARY.slice(CANARY.length - 12)
+    const ownerZip = buildZip([
+      { name: 'part.txt', data: Buffer.from(`ref ${half}\n`), deflate: true },
+    ])
+    rejected(zipVerdict({ probeZip: CANARY_ZIP, ownerZip }), 'mutation_not_persisted')
+  })
+
+  test('(3) clean twin: an owner upload the host could not read whole (opaque / unattested) may have planted it', () => {
+    const encrypted = buildZip([{ name: 'ada.txt', data: NOTE(CANARY) }], { encrypted: true })
+    rejected(zipVerdict({ probeZip: CANARY_ZIP, ownerZip: encrypted }), 'mutation_not_persisted')
+    rejected(
+      zipVerdict({ probeZip: CANARY_ZIP, ownerZip: CANARY_ZIP, attestOwner: false }),
+      'mutation_not_persisted',
+    )
+    // The vulnerable flow beside a benign, attested owner upload still confirms (the rule is not a blanket veto).
+    const v = zipVerdict({ probeZip: CANARY_ZIP, ownerZip: OWNER_ZIP })
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('a non-ZIP binary payload is scanned byte-for-byte; a request with no binary payload is not attested', () => {
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]),
+      Buffer.from(` ${CANARY} `),
+    ])
+    const a = attestBinaryUpload([png])
+    assert.ok(a?.kind === 'scanned' && a.canaries.includes(CANARY), JSON.stringify(a))
+    assert.equal(attestBinaryUpload([]), undefined)
   })
 })

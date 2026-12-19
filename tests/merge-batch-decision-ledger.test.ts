@@ -191,7 +191,7 @@ describe('merge-batch decision ledger', () => {
       if (l.kind === 'rolling_land') assert.equal(l.landedSha, `tip-${l.branches.join('-')}`)
   })
 
-  test('blame_eject row carries the owner set; bisect row carries both halves; dry run writes nothing', async t => {
+  test('blame_eject row carries the owner set; binary_split row carries depth, halves and outcomes; dry run writes nothing', async t => {
     const dir = stateDir(t)
     const ledger = createBatchDecisionLedger({
       stateDir: dir,
@@ -206,7 +206,12 @@ describe('merge-batch decision ledger', () => {
       owners: [{ member: b!, tests: ['t1'], exclusive: ['t1'] }],
       tests: ['t1'],
     })
-    ledger.bisect([a!, b!, c!], [[a!, b!], [c!]])
+    ledger.binarySplit({
+      depth: 1,
+      group: [a!, b!, c!],
+      halves: [[a!, b!], [c!]],
+      outcomes: ['fail', 'pass'],
+    })
     const got = rows(dir).map(({ at: _at, ...r }) => r)
     assert.deepEqual(got, [
       {
@@ -217,9 +222,11 @@ describe('merge-batch decision ledger', () => {
         baseSha: 'm',
       },
       {
-        kind: 'bisect',
+        kind: 'binary_split',
+        depth: 1,
         group: ['a', 'b', 'c'],
         halves: [['a', 'b'], ['c']],
+        outcomes: ['fail', 'pass'],
         batchId: 'b-2',
         baseSha: 'm',
       },
@@ -231,7 +238,7 @@ describe('merge-batch decision ledger', () => {
       dryRun: true,
       now: () => 0,
       base: () => 'm',
-    }).bisect([a!], [[a!], []])
+    }).binarySplit({ depth: 0, group: [a!], halves: [[a!], []], outcomes: ['pass', 'dropped'] })
     assert.throws(() => readFileSync(join(dry, BATCH_DECISION_LEDGER_FILE)), /ENOENT/)
   })
 
@@ -247,9 +254,11 @@ describe('merge-batch decision ledger', () => {
     }) as typeof process.stderr.write
     try {
       appendBatchDecision(blocker, {
-        kind: 'bisect',
+        kind: 'binary_split',
+        depth: 0,
         group: ['a'],
         halves: [['a'], []],
+        outcomes: ['pass', 'dropped'],
         at: new Date(0).toISOString(),
         batchId: 'b-4',
         baseSha: 'm',
@@ -257,6 +266,6 @@ describe('merge-batch decision ledger', () => {
     } finally {
       process.stderr.write = write
     }
-    assert.match(err.join(''), /^BATCH_DECISION_LEDGER_WRITE_FAILED kind=bisect batch=b-4: /m)
+    assert.match(err.join(''), /^BATCH_DECISION_LEDGER_WRITE_FAILED kind=binary_split batch=b-4: /m)
   })
 })

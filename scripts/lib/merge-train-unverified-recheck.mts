@@ -13,8 +13,9 @@
  *        - a pass makes the ticket `verified` (it batches on the next claim);
  *        - no verdict again (no host) leaves it `unverified`: it gates alone, with the hold, as before;
  *        - a FAIL first gets the job-done path's ONE flake retry (kovo-dispatch-auto-merge `retryPreEnqueueFlake`:
- *          an isolated merged-tree re-run of failed test files the branch did not touch); a recovered retry on the
- *          same head ledgers a pass (`recordFlakeRecoveredPass`) and the ticket is `verified`;
+ *          an isolated merged-tree re-run of failed test files the branch did not touch), which ledgers its final
+ *          outcome on the head in this queue dir: a recovered retry is a pass (the ticket is `verified`), a load
+ *          flake an inconclusive deferral (it stays `unverified`);
  *        - a FAIL that stands against the current main refuses it as enqueue does
  *          (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`): the queued ticket settles `failed` (queued-only CAS) and a row lands
  *          on the `--status` dispatch-rejection ledger.
@@ -23,7 +24,7 @@
  */
 import { dirname } from 'node:path'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
-import type { FlakeRetry } from './kovo-dispatch-auto-merge.mts'
+import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import * as queueLib from './merge-train-queue.mjs'
@@ -34,7 +35,6 @@ import {
   type PreEnqueueFact,
   preEnqueueStanding,
   recheckOutcome,
-  recordFlakeRecoveredPass,
   recordPreEnqueueVerdict,
 } from './pre-enqueue-deferral.mts'
 
@@ -49,8 +49,11 @@ export interface RecheckHead {
 /** Runs the head's pre-enqueue check against the current main (production: `runPlacedPreEnqueueCheck`). */
 export type RecheckCheck = (head: RecheckHead) => PreEnqueueResult
 
-/** The flake retry of a failed re-check on the head (production: `retryPreEnqueueFlake` against the train main). */
-export type RecheckFlake = (head: RecheckHead, failed: PreEnqueueResult) => FlakeRetry
+/**
+ * The flake retry of a failed re-check on the head (production: `retryPreEnqueueFlake` against the train main): it
+ * ledgers its final outcome in the queue dir, read back through `preEnqueueStanding`.
+ */
+export type RecheckFlake = (head: RecheckHead, failed: PreEnqueueResult) => FlakeRecheckVerdict
 
 export interface RecheckTally {
   readonly started: number
@@ -115,35 +118,18 @@ function runCheck(check: RecheckCheck, head: RecheckHead): PreEnqueueResult {
   }
 }
 
-/**
- * A failed re-check's flake retry: a recovered retry on exactly the re-checked head turns the ledgered FAIL into a
- * pass. Anything else (ineligible, still failing, no capacity, a moved head, a retry that threw) leaves the FAIL
- * standing, with one line naming why.
- */
+/** A failed re-check's flake retry; a retry that threw leaves the FAIL standing, with one line naming why. */
 function retryFlake(
   flake: RecheckFlake,
-  queueDir: string,
   head: RecheckHead,
   failed: PreEnqueueResult,
   say: (line: string) => void,
-  now: () => Date,
-): void {
-  let retry: FlakeRetry
+) {
   try {
-    retry = flake(head, failed)
+    flake(head, failed)
   } catch (err) {
     say(`${TAG} flake_retry_error ${at(head)} error=${JSON.stringify((err as Error).message)}`)
-    return
   }
-  const { verdict, retried } = retry
-  if (verdict.kind !== 'recovered') return
-  if (!retried || retried.branch !== head.branch || retried.sha !== head.sha) {
-    say(`${TAG} flake_pass_not_ledgered ${at(head)} why=retried-head-moved`)
-    return
-  }
-  const ledger = recordFlakeRecoveredPass(queueDir, head, verdict, now)
-  if (ledger.kind === 'not-ledgered')
-    say(`${TAG} flake_pass_not_ledgered ${at(head)} why=${ledger.why}`)
 }
 
 /**
@@ -168,7 +154,7 @@ export function recheckUnverifiedTickets(o: {
   for (const head of heads) {
     const result = runCheck(o.check, head)
     recordPreEnqueueVerdict(queueDir, { branch: head.branch, sha: head.sha, result }, now)
-    if (!result.ok) retryFlake(o.flake, queueDir, head, result, o.say, now)
+    if (!result.ok) retryFlake(o.flake, head, result, o.say)
     const outcome = recheckOutcome(preEnqueueStanding(queueDir, head.branch, head.sha), head)
     switch (outcome.kind) {
       case 'refused': {

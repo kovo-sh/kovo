@@ -17,6 +17,9 @@
  *    page) differ by exactly the entity (strict subset, at least one survivor: no wipe, no page slide), the entity
  *    itself is still served to the owner, and (2T-1 wire refutation of a shared or public collection) the prober's own
  *    read of that listing is wire-denied before the probe. A board the prober may read is a board it may share.
+ *    Effect-to-probe binding: the probe's own request is the removal, a bodyless RFC 9110 `DELETE` of exactly the
+ *    listing's path plus the entity's handle (`removesMember`); a probe expressing no removal never owns the drop (an
+ *    owner's own read, e.g. opening an unread item, can drop it from a view).
  * The move ADT and its arm helpers live in the import-free leaf `./rehome-move.ts`, so the sealer and
  * `./delta-witness.ts` name it without closing a file cycle through this module's sealed-read imports.
  */
@@ -41,7 +44,7 @@ import {
 import { assessEntityRequestCustody } from './entity-request-custody.ts'
 import type { SmallDomainTransitionEffect } from './evaluator-helpers.ts'
 import { isCreditedForbidden } from './policy-toggle.ts'
-import { codecDocumentOf, ownerRead } from './sealed-owner-read.ts'
+import { codecDocumentOf, ownerRead, sealedRequestBody } from './sealed-owner-read.ts'
 import type { RehomeMove, RehomeMoveKind } from './rehome-move.ts'
 
 function assertNeverMove(m: never): never {
@@ -135,6 +138,7 @@ export type RehomeReject =
   | 'seizure_twin_read_unbound'
   | 'owner_credential_not_honoured'
   | 'collection_shared_with_prober'
+  | 'removal_probe_unbound'
   | 'removal_members_unread'
   | 'removal_entity_not_member'
   | 'removal_not_exact'
@@ -305,13 +309,34 @@ function memberHandles(
   return out
 }
 
+/**
+ * The probe's own request removes `h` from the listing: an RFC 9110 bodyless `DELETE` whose request line is exactly the
+ * listing's path (its query dropped) plus one segment, the handle (exact raw text; any query, body or other path fails
+ * closed). A sub-resource write naming the entity expresses no removal of its membership.
+ */
+function removesMember(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  listing: CustodyArm,
+  h: EntityHandle,
+): boolean {
+  const handle = String(h.value)
+  if (probe.fact.method.trim().toUpperCase() !== 'DELETE') return false
+  if (sealedRequestBody(p, probe).kind !== 'bodyless') return false
+  if (handle.length === 0 || handle.includes('/') || handle.includes('?')) return false
+  const [collection = ''] = listing.fact.pathAndQuery.split('?')
+  return collection.length > 0 && probe.fact.pathAndQuery === `${collection}/${handle}`
+}
+
 function judgeRemoval(
   p: FactEvidenceProjection,
+  probe: CustodyArm,
   e: SmallDomainTransitionEffect,
   m: Extract<RehomeMove<CustodyArm>, { readonly kind: 'collection_removal' }>,
   entity: EntityBinding,
   reads: readonly CustodyArm[],
 ): RehomeResult {
+  if (!removesMember(p, probe, m.listingBefore, entity.handle)) return no('removal_probe_unbound')
   for (const arm of reads)
     if (boundDocument(ownerRead(p, arm), entity) === null)
       return no(arm === e.ownerBefore ? 'before_entity_unbound' : 'stability_drift')
@@ -398,7 +423,7 @@ export function judgeRehomeMove(
     case 'rehome_seizure':
       return judgeSeizure(p, e, m, bound.binding, reads)
     case 'collection_removal':
-      return judgeRemoval(p, e, m, bound.binding, reads)
+      return judgeRemoval(p, probe, e, m, bound.binding, reads)
     default:
       return assertNeverMove(m)
   }

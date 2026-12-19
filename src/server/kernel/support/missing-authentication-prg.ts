@@ -10,7 +10,10 @@
  *      http(s) origin), and the anonymous target equals the authenticated control's target (path and query);
  *   2. the anonymous request carries a high-entropy host canary (`kovo.mint` grammar) that no other recorded exchange
  *      ever sends in any decoded spelling or any random-body window (nobody else could have planted it, encoded,
- *      case-folded or split across fields) and that no exchange before the probe ever returned (fresh);
+ *      case-folded or split across fields) and that no exchange before the probe ever returned (fresh). A canary inside
+ *      a binary / ZIP upload counts only through the host's `binaryUploadCanariesCarried` attestation
+ *      (`missing-authentication-binary-upload.ts`): a `scanned` probe upload carries its attested canaries, and any
+ *      other exchange's upload plants a canary when it is not `scanned` or holds an attested window of it;
  *   3. an authenticated, non-soft-denied 2xx `GET` before the probe (`beforeRead`) and a later one (`afterRead`)
  *      exist whose recorded `pathAndQuery` resolves to EXACTLY the PRG `Location` target (origin, path and query; a
  *      template `route` never counts), and only `afterRead` returns the canary as a whole token. A read of any other
@@ -23,6 +26,11 @@
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import type { ReceiptTranscriptEntry } from '../../proof-receipt.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
+import {
+  binaryUploadCanaries,
+  binaryUploadPlants,
+  CANARY_WINDOW_CHARS,
+} from './missing-authentication-binary-upload.ts'
 import {
   exchangeNamesCreatedLocation,
   foldStatus,
@@ -114,15 +122,13 @@ function requestPlane(s: ImpactStep): { readonly text: string; readonly body: st
 const JSON_STRING_LITERAL_RE = /"(?:[^"\\]|\\.)*"/g
 
 /**
- * Every spelling a server could decode the request plane into before storing it: raw, percent / form decoded (to a
- * fixed point), the parsed JSON body (`_` escapes), and every JSON string literal decoded in place (a lenient parser,
- * or a first-wins reading of a repeated key, stores a literal the strict last-wins parse drops), lower-cased (a server
- * may case-fold what it stores). `null` when the body is unreadable ({@link requestPlane}).
+ * Every spelling a server could decode a plane (`raw`; `body` is the part a JSON parse reads) into before storing it:
+ * raw, percent / form decoded (to a fixed point), the parsed JSON body (`_` escapes), and every JSON string literal
+ * decoded in place (a lenient parser, or a first-wins reading of a repeated key, stores a literal the strict last-wins
+ * parse drops), joined and lower-cased (a server may case-fold what it stores). The host reads every binary upload
+ * view through this same function before stamping its window digests.
  */
-function decodedRequestPlane(s: ImpactStep): string | null {
-  const plane = requestPlane(s)
-  if (plane === null) return null
-  const raw = plane.text
+export function decodedPlaneSpellings(raw: string, body: string): string {
   let form = raw.replace(/\+/g, ' ')
   for (let prev = ''; prev !== form;) {
     prev = form
@@ -132,7 +138,7 @@ function decodedRequestPlane(s: ImpactStep): string | null {
   }
   let json = ''
   try {
-    json = JSON.stringify(JSON.parse(plane.body))
+    json = JSON.stringify(JSON.parse(body))
   } catch {
     json = '' // not a JSON body: the raw and form spellings cover it
   }
@@ -146,19 +152,19 @@ function decodedRequestPlane(s: ImpactStep): string | null {
   return [raw, form, json, literals].join('\n').toLowerCase()
 }
 
-/** Random-body window that names the canary: any other request carrying one could have planted (part of) it. */
-const CANARY_WINDOW_CHARS = 8
-
 /**
  * Another exchange could have planted `canary`: its decoded request plane carries any {@link CANARY_WINDOW_CHARS}
  * window of the canary's random body (case-insensitive). A literal match alone misses an encoded (`%5F`, `\u005f`),
  * case-folded or split-across-fields plant that the server decodes / joins into the stored canary. An unreadable request
- * body could have carried any window, so it may have planted the canary (fail closed).
+ * body could have carried any window, so it may have planted the canary (fail closed); so may a binary upload the host
+ * did not attest `scanned` or whose attested windows hold one ({@link binaryUploadPlants}).
  */
-function plantsCanary(s: ImpactStep, canary: string): boolean {
+function plantsCanary(e: ReceiptTranscriptEntry, canary: string): boolean {
   const body = canary.replace(/^kovo_(?:tc|canary)_/, '').toLowerCase()
-  const plane = decodedRequestPlane(s)
-  if (plane === null) return true
+  const sent = requestPlane(e.step)
+  if (sent === null || binaryUploadPlants(e.binaryUploadCanariesCarried, body, sent.text))
+    return true
+  const plane = decodedPlaneSpellings(sent.text, sent.body)
   for (let i = 0; i + CANARY_WINDOW_CHARS <= body.length; i++)
     if (plane.includes(body.slice(i, i + CANARY_WINDOW_CHARS))) return true
   return false
@@ -201,9 +207,12 @@ export function prgPersistenceWitness(
       reason:
         'the anonymous PRG request body has no readable wire text to take a host canary from.',
     }
-  const canaries = [...new Set(sent.text.split(/[^A-Za-z0-9_-]+/))].filter(
-    isHighEntropyTenancyCanary,
-  )
+  const canaries = [
+    ...new Set([
+      ...sent.text.split(/[^A-Za-z0-9_-]+/),
+      ...binaryUploadCanaries(probe.binaryUploadCanariesCarried),
+    ]),
+  ].filter(isHighEntropyTenancyCanary)
   if (canaries.length === 0)
     return {
       kind: 'not_persisted',
@@ -219,7 +228,7 @@ export function prgPersistenceWitness(
       : [],
   )
   for (const canary of canaries) {
-    const planted = entries.some(e => e !== probe && plantsCanary(e.step, canary))
+    const planted = entries.some(e => e !== probe && plantsCanary(e, canary))
     const stale = entries.some((e, i) => i < at && responsePlane(e.step).includes(canary))
     if (planted || stale) continue
     for (const after of reads) {

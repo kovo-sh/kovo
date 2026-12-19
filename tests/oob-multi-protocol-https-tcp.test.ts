@@ -14,6 +14,7 @@
  * public-interface hit and a silent clean twin reject (0 FP). Runs every `oobBoundaryPins` entry of
  * `tests/parity/corpus/r305-oob-multi-protocol-tcp-public-fp.json` (DNS-only / public-interface / wrong-token rejects).
  */
+import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -438,10 +439,14 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     assert.throws(() => oobMintCarrierOf({ carrier: 'internal_udp' }))
     const port = bindBrokerOobCustody(loopback, 'oob-mp-shape', targetOrigin)
     assert.equal(port.kind, 'bound')
-    assert.ok(port.mintOobCallback('https').value.startsWith(`${loopback.httpsBaseUrl()}/r/`))
-    const ih = port.mintOobCallback('internal_https')
+    assert.ok(
+      port
+        .mintOobCallback('https', SECRET_READBACK_REPLY)
+        .value.startsWith(`${loopback.httpsBaseUrl()}/r/`),
+    )
+    const ih = port.mintOobCallback('internal_https', SECRET_READBACK_REPLY)
     assert.ok(ih.value.startsWith(`${loopback.internalHttpsBaseUrl()}/s/`), ih.value)
-    const tcp = port.mintOobCallback('internal_tcp')
+    const tcp = port.mintOobCallback('internal_tcp', SECRET_READBACK_REPLY)
     const match = TCP_CARRIER_RE.exec(tcp.value)
     assert.ok(match, tcp.value)
     assert.equal(match[3], tcp.token)
@@ -451,7 +456,7 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     const splitPort = bindBrokerOobCustody(split, 'oob-mp-split-shape', targetOrigin)
     assert.equal(split.httpsBaseUrl(), null)
     assert.equal(splitPort.kind, 'bound')
-    assert.throws(() => splitPort.mintOobCallback('https'), /TLS listener/)
+    assert.throws(() => splitPort.mintOobCallback('https', SECRET_READBACK_REPLY), /TLS listener/)
   })
 
   it('https Tier A: an echoed TLS readback confirms; the blind TLS callback rejects (0 FP)', async () => {

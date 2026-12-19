@@ -265,11 +265,11 @@ EXCLUDE_SPECS=(
 # --ui-only / --include-ui (CI e2e-ui job), never in the backend fast gate. Each entry names what blocks
 # its `git mv` into tests/ui/; move it (and drop the entry) once that lease frees.
 UI_TIER_PINNED=(
-  "ui-pinned|tests/ux-consent-sticky.test.ts|Playwright UI suite; git mv blocked on path-keyed scripts/check-test-shape.ts baselines"
-  "ui-pinned|tests/ux-round0-stepper.test.ts|Playwright UI suite; git mv blocked on path-keyed scripts/check-test-shape.ts baselines"
-  "ui-pinned|tests/ux-zero-persona-warn.test.ts|Playwright UI suite; git mv blocked on path-keyed scripts/check-test-shape.ts baselines"
-  "ui-pinned|tests/universal-browser-auth.test.ts|real Chromium via src browser-session helpers; git mv blocked on check-test-shape.ts baselines"
-  "ui-pinned|tests/ux-wave-settings-auth.test.ts|real Chromium via persona-auth adapters; git mv blocked on QUARANTINE.json entry + check-test-shape.ts baselines"
+  "ui-pinned|tests/ux-consent-sticky.test.ts|Playwright UI suite"
+  "ui-pinned|tests/ux-round0-stepper.test.ts|Playwright UI suite"
+  "ui-pinned|tests/ux-zero-persona-warn.test.ts|Playwright UI suite"
+  "ui-pinned|tests/universal-browser-auth.test.ts|real Chromium via src browser-session helpers"
+  "ui-pinned|tests/ux-wave-settings-auth.test.ts|real Chromium via persona-auth adapters; git mv blocked on its QUARANTINE.json entry"
   "ui-pinned|tests/v4-m2-broker-browser-probes.test.ts|real Chromium ScopedBrowser sessions; git mv blocked on QUARANTINE.json entries"
   "ui-pinned|tests/v3-protocol-browser.test.ts|real Chromium ScopedBrowser/browser_chain sessions (indirect launch via src/server, no Playwright import so tests/ui/ Playwright-suite guard blocks git mv)"
   "ui-pinned|tests/v7-cut3e-retire.test.ts|real Chromium browser_sink confirm/retest (indirect launch via src/server floor-recipe browserSessionSeam, no Playwright import so tests/ui/ guard blocks git mv)"
@@ -359,10 +359,10 @@ else
     echo "node-compile-cache: evicted $((used_kb - remaining_kb)) KiB at ${limit_kb}-KiB cap ($NODE_COMPILE_CACHE)" >&2
   ) 9>>"$NODE_COMPILE_CACHE/.kovo-prune.lock"
 fi
-# Per-file wall-time history (host-side, outside the repo) drives LPT scheduling; falls back to the
-# checked-in seed scripts/fast-test-timings.json. Disable updates with KOVO_FAST_TEST_TIMINGS=0.
-FAST_TEST_TIMINGS_PATH="${KOVO_FAST_TEST_TIMINGS:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/kovo/fast-test-timings.json}"
-export FAST_TEST_COMPILE_CACHE_DIR FAST_TEST_TIMINGS_PATH
+# Per-file wall-time history: the host-side live EMA overlay (scripts/lib/fast-test-timings-live.mts, default
+# ~/.cache/kovo/fast-test-timings-live.json) over the checked-in seed drives LPT scheduling; every run folds its
+# samples in. KOVO_FAST_TEST_TIMINGS=<path> relocates it, KOVO_FAST_TEST_TIMINGS=0 ignores and skips updating it.
+export FAST_TEST_COMPILE_CACHE_DIR
 export FAST_TEST_UPDATE_TIMINGS_SEED="$UPDATE_TIMINGS_SEED"
 
 EXCLUDED_JOINED="$(printf '%s\n' "${EXCLUDE_SPECS[@]}")"
@@ -736,8 +736,10 @@ if (checkOnly) {
 // unknown/new files are scheduled as if heavy (p90 estimate, or HEAVY_HINT_RE when no history).
 const HEAVY_HINT_RE = /(?:v6-auth|v8-concurrency-12|v4-m4-surface-orchestration|ux-inventory-batch|ux-consent-sticky|ux-zero-persona-warn|ux-approval-scopes|ux-round0-stepper|r3-node-hardening|v8-seam2-docs-mock-exec|v8-phasea-overlap|ux-workflow-list|fix-project-tabs|v7-exec-throughput|gb-planner-wiring|realism-mono|product-paging|phase0-paging|contract-canary|oob-engine|crawl-paging|killswitch-nav|universal-browser-auth|bench-cred-dir|proto-pollute|probe-split|egress-admit|static-fp|fixture-timing|realistic-harness)/
 const TIMINGS_SEED_PATH = resolve(repoRoot, 'scripts/fast-test-timings.json')
-const timingsPath = (process.env.FAST_TEST_TIMINGS_PATH || '').trim()
-const timingsDisabled = timingsPath === '0' || timingsPath === 'off'
+const liveTimingsMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-timings-live.mts')).href)
+const liveTimings = liveTimingsMod.liveTimingsLocation(process.env)
+const timingsDisabled = liveTimings.kind === 'disabled'
+const timingsPath = liveTimings.kind === 'enabled' ? liveTimings.path : ''
 function readTimingHistory(path) {
   let raw
   try {
@@ -752,7 +754,9 @@ function readTimingHistory(path) {
 }
 function readTimingsFile(path) { return readTimingHistory(path).files }
 const knownTimings = readTimingsFile(TIMINGS_SEED_PATH)
-const { files: wallHistory, cpuMs: cpuHistory } = readTimingHistory(timingsDisabled ? '' : timingsPath)
+const { files: wallHistory, cpuMs: cpuHistory } = timingsDisabled
+  ? { files: new Map(), cpuMs: new Map() }
+  : liveTimingsMod.readLiveTimings(timingsPath)
 for (const [file, ms] of wallHistory) knownTimings.set(file, ms)
 const knownMs = [...knownTimings.values()].sort((a, b) => a - b)
 const unknownEstimateMs = knownMs.length > 0 ? knownMs[Math.floor(knownMs.length * 0.9)] : 0
@@ -1688,6 +1692,7 @@ try {
   process.exit(1)
 } finally {
   await warmPool?.close()
+  testSlots?.releaseParked() // the pool drained: parked host slots go back to the host for other runners
 }
 const results = poolOutcome.results
 if (warmPool) console.error(`fast-test warm pool: ${JSON.stringify(warmPool.telemetry)}`)
@@ -1819,28 +1824,21 @@ for (const r of results) {
 // isolated-retry pass is printed as FLAKY_PASS, carried in --json `flakeRetry`, and appended to the
 // flake ledger so hygiene-and-retro can eliminate it; serial-run and mass failures are never retried.
 
-// Store paired CPU and wall samples. Serialize merges so concurrent shards keep each other's history.
-if (!timingsDisabled && timingsPath && isDefaultTestsDir && results.length > 0) {
+// Fold paired CPU and wall samples into the live EMA overlay (deleted tests pruned). Serialize merges so
+// concurrent shards keep each other's history.
+if (!timingsDisabled && isDefaultTestsDir && results.length > 0) {
   let lock
   try {
     if (flakeMod) lock = await flakeMod.createTestSlotPool({ dir: `${timingsPath}.lock`, slots: 1 }).acquire()
-    const { files, cpuMs } = readTimingHistory(timingsPath)
-    for (const r of results) {
-      if (!r.ok || r.timedOut) continue
-      files.set(r.file, r.ms)
-      if (Number.isFinite(r.cpuMs) && r.cpuMs >= 0) cpuMs.set(r.file, r.cpuMs)
-      else cpuMs.delete(r.file)
-    }
-    const sorted = record => Object.fromEntries([...record].sort(([a], [b]) => a.localeCompare(b)))
-    for (const file of files.keys()) {
-      if (existsSync(join(repoRoot, file))) continue
-      files.delete(file)
-      cpuMs.delete(file)
-    }
-    mkdirSync(dirname(timingsPath), { recursive: true })
-    const tmpPath = `${timingsPath}.tmp.${process.pid}`
-    writeFileSync(tmpPath, `${JSON.stringify({ version: 1, files: sorted(files), cpuMs: sorted(cpuMs) }, null, 1)}\n`)
-    renameSync(tmpPath, timingsPath)
+    const samples = results
+      .filter(r => r.ok && !r.timedOut)
+      .map(r => ({ file: r.file, ms: r.ms, cpuMs: Number.isFinite(r.cpuMs) ? r.cpuMs : null }))
+    const merged = liveTimingsMod.mergeLiveTimings(
+      liveTimingsMod.readLiveTimings(timingsPath),
+      samples,
+      f => existsSync(join(repoRoot, f)),
+    )
+    liveTimingsMod.writeLiveTimingsAtomic(timingsPath, merged)
   } catch (err) {
     console.error(`WARN: test timing history ${timingsPath}: ${err.message}`)
   } finally {

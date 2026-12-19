@@ -19,7 +19,7 @@ import { gateOutcome, logTailSince, runLogged, type GateOutcome } from './merge-
 import { shardFilesGateCmd, stageShardFilesList } from './merge-batch-shard-files.mts'
 import { markScopedGatePass } from './post-merge-full-sweep-mark.mts'
 import { INFRA_FAULT_EXIT, gateVerdict } from './merge-infra-verdict.mts'
-import { promoteMainSeed } from './tsc-seed.mts'
+import { promoteCheckoutSeeds } from './tsc-seed.mts'
 import { buildReusable, type BuildCache } from './merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './link-worktree-deps.mts'
 import { identityEnv, mergeGateCmd } from './merge-batch-landing.mts'
@@ -481,12 +481,12 @@ export function makeDefaultGate(
       const rc = await run(wt, env)
       const out = gateOutcome(rc, 'local') // exit 75 / a kill / a spawn failure: unavailable, never blame
       if (out.ok) {
-        const seed = promoteMainSeed(
-          { root: wt, from: join(wt, '.kovo', 'tsc.tsbuildinfo') },
-          tipSha,
-          opts.base,
-        )
-        if (seed.promoted) say(`merge-batch: promoted the green gate tsc buildinfo to ${seed.file}`)
+        const seeds = promoteCheckoutSeeds(wt, tipSha, opts.base)
+        for (const [slot, seed] of Object.entries(seeds))
+          if (seed.promoted)
+            say(`merge-batch: promoted the green gate ${slot} tsc buildinfo to ${seed.file}`)
+          else if (seed.reason !== 'non_main_base' && seed.reason !== 'no_buildinfo')
+            say(`merge-batch: ${slot} tsc seed not promoted (${seed.reason})`)
         // runMergeBatch owns the cache (promoted only once tipSha lands); bare makeDefaultGate callers never land.
         if (opts.buildCache && !opts.dryRun) opts.buildCache.stage(wt, tipSha)
       }

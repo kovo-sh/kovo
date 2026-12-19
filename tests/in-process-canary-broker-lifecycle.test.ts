@@ -6,6 +6,7 @@
  * callback origin raises one structured `canary.loopback_callback_origin` diagnostic naming the bind/advertise overrides;
  * a non-loopback advertised origin raises none.
  */
+import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -142,7 +143,7 @@ function mintLive(cell: InProcessExecutionSeam): { token: string; value: string 
   const custody = cell.seam.swarmRuntime?.oobCustody
   assert.ok(custody, 'seam exposes OOB custody')
   assert.equal(custody.kind, 'bound')
-  return custody.mintOobCallback('live')
+  return custody.mintOobCallback('live', SECRET_READBACK_REPLY)
 }
 
 describe('createInProcessExecutionSeam canary listener lifecycle', () => {

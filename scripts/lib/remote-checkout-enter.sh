@@ -77,12 +77,20 @@ kovo_pool_slot_enter() {
   KOVO_CHECKOUT_ERR=
   echo "pool_slot=$_kps_ev slot=$_kps_i dir=$_kps_wt sha=$3" >&2
 }
-# Prepare and verify one slot in a subshell to isolate cd and GIT_CEILING_DIRECTORIES: <wt> <repo-common-dir> <sha>.
+# Prepare and verify one slot in a subshell to isolate cd and GIT_CEILING_DIRECTORIES:
+# <wt> <repo-common-dir> <sha> [keep-build]. `keep-build` (gate slots only) also keeps a real build/ directory: the gate
+# reuses it only when its build-input stamp matches (scripts/lib/gate-build-reuse.sh). A build/ SYMLINK (the remote
+# shared build) is always dropped so remoteSharedBuildLinkLines re-validates its commit stamp.
 _kps_prepare() (
   kovo_checkout_enter "$1" || exit 1
   _c="$(git rev-parse --path-format=absolute --git-common-dir)" && _c="$(cd "$_c" && pwd -P)" && [ "$_c" = "$2" ] ||
     { echo "pool_slot=foreign-common-dir dir=$1 common=$_c" >&2; exit 1; }
-  git checkout --force --quiet --detach "$3" && git clean -fdxq -e /.kovo || exit 1
+  _k=
+  if [ "${4:-}" = keep-build ]; then
+    if [ -L build ]; then rm -f build || exit 1; fi
+    _k=/build
+  fi
+  git checkout --force --quiet --detach "$3" && git clean -fdxq -e /.kovo ${_k:+-e "$_k"} || exit 1
   [ "$(git rev-parse HEAD)" = "$3" ] || { echo "pool_slot=head-mismatch dir=$1" >&2; exit 1; }
   _s="$(git status --porcelain --untracked-files=all)" && [ -z "$_s" ] ||
     { echo "pool_slot=dirty-after-clean dir=$1" >&2; exit 1; }
@@ -90,7 +98,8 @@ _kps_prepare() (
 # kovo_gate_slot_checkout <wt> <sha>: check $REMOTE_REPO out (detached) at <sha> in a gate slot the CALLER already
 # leased (pool-scheduler remoteGateSlotLines flock), reusing the slot's warm checkout only when it verifies through
 # the same `_kps_prepare` clean + identity + common git dir + HEAD + empty `git status --porcelain` checks as
-# kovo_pool_slot_enter. One stderr line per outcome: `pool_slot=reuse` (verified warm checkout), `pool_slot=evict`
+# kovo_pool_slot_enter (plus `keep-build`: a real build/ survives for the gate's stamp-checked reuse). One stderr
+# line per outcome: `pool_slot=reuse` (verified warm checkout), `pool_slot=evict`
 # (any anomaly: the slot checkout is removed, then filled fresh), `pool_slot=fresh` (new checkout, verified).
 # Fails closed (code + $KOVO_CHECKOUT_ERR) when the eviction or the fresh checkout fails: the caller then gates in a
 # scratch worktree. Needs $REMOTE_REPO and the flock-serialised `remote_worktree` lifecycle.
@@ -100,7 +109,7 @@ kovo_gate_slot_checkout() {
   _kgs_rc="$(git -C "${REMOTE_REPO:?}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" &&
     _kgs_rc="$(cd "$_kgs_rc" && pwd -P)" || { _kce_fail pool-config-refused "$1"; return 9; }
   if [ -e "$1" ] || [ -L "$1" ]; then
-    if _kps_prepare "$1" "$_kgs_rc" "$2"; then
+    if _kps_prepare "$1" "$_kgs_rc" "$2" keep-build; then
       KOVO_CHECKOUT_ERR=
       echo "pool_slot=reuse dir=$1 sha=$2" >&2
       return 0
@@ -108,7 +117,7 @@ kovo_gate_slot_checkout() {
     echo "pool_slot=evict dir=$1 sha=$2" >&2
     remote_worktree remove "$1" >&2 || { _kce_fail pool-slot-corrupt "$1"; return 10; }
   fi
-  remote_worktree add --force --quiet --detach "$1" "$2" >&2 && _kps_prepare "$1" "$_kgs_rc" "$2" ||
+  remote_worktree add --force --quiet --detach "$1" "$2" >&2 && _kps_prepare "$1" "$_kgs_rc" "$2" keep-build ||
     { _kce_fail pool-slot-corrupt "$1"; return 10; }
   KOVO_CHECKOUT_ERR=
   echo "pool_slot=fresh dir=$1 sha=$2" >&2

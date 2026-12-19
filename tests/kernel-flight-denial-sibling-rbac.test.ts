@@ -73,6 +73,7 @@ test('next-flight: serverError denial fact is denied (anon control) and non-ok (
     actorPersona: persona,
     actorTenant: persona ? 'org-a' : null,
     actorRole: persona ? 'member' : null,
+    credentialFingerprint: persona ? `fp-${persona}` : null,
   })
   const anon = ex('anon', null, '{"serverError":"Not authorized"}', 1)
   const g = buildOracleFactGraph([anon])
@@ -232,6 +233,8 @@ const rx = (
   actorPersona: who?.actorPersona ?? null,
   actorTenant: who?.actorTenant ?? null,
   actorRole: who?.actorRole ?? null,
+  // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
+  credentialFingerprint: who ? `fp-${who.actorPersona}` : null,
 })
 function writeCase(
   path: string,

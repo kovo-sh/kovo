@@ -85,6 +85,7 @@ import { startAutoReplay } from './lib/post-merge-review.mts'
 import { collectFlakyStatus, flakyStatusLines } from './lib/flaky-test-ledger.mts'
 import { landingPushIncidentStatusLine, readLandingPushIncident } from './lib/merge-batch-push-incident.mts'
 import { heldBranches } from './lib/merge-train-operator.mts'
+import { hostHoldFacts, staleHoldLines } from './lib/merge-train-hold-sweep.mts'
 import { collectTrainStall, defaultFastLaneDeps, parseFastLaneBranches, runFastLane, trainStallLine } from './lib/merge-train-stall.mts'
 import { fastLaneWaitStatusLine, readFastLaneWait } from './lib/merge-train-fast-lane-wait.mts'
 import { criticalLaneStatusLines, readCriticalLaneRecord } from './lib/merge-train-critical-lane.mts'
@@ -477,14 +478,11 @@ export function extractBranchSegment(output, branch) {
 
 /** worker-gate.sh `FAILED: <label>` -> stable check id + suggested fix commands. */
 const CHECK_RULES = [
-  { re: /^function growth/i, check: 'check-function-growth' },
   { re: /^contract-change/i, check: 'contract-change' },
   { re: /^unwired-export/i, check: 'check-unwired' },
   { re: /^typecheck/i, check: 'typecheck' },
   { re: /^fast behavioral suites/i, check: 'test_failure' },
   { re: /^verdict-flip/i, check: 'verdict-flip' },
-  { re: /^test-shape/i, check: 'check-test-shape' },
-  { re: /^clone /i, check: 'check-clones' },
   { re: /^production dependency/i, check: 'check-prod-deps' },
 ]
 
@@ -519,13 +517,6 @@ function failingTestFiles(text) {
 function suggestedFixes(check, { base, text, worktree, branch }) {
   const inWt = (cmd) => (worktree ? `(cd ${shellQuote(worktree)} && ${cmd})` : cmd)
   switch (check) {
-    case 'check-function-growth': {
-      const cmds = [inWt('node scripts/check-function-growth.ts --suggest --json')]
-      if (/fingerprint|path-moves|ledger/i.test(text)) {
-        cmds.unshift(inWt(`node scripts/refresh-ledger-fingerprints.ts --only-changed --base ${base}`))
-      }
-      return cmds
-    }
     case 'contract-change': return [inWt(`node scripts/check-contract-change.ts --base ${base}`)]
     case 'verdict-flip': return [inWt(`node scripts/check-verdict-flip.ts --base ${base}`)]
     case 'check-unwired': return [inWt('node scripts/check-unwired.ts --json')]
@@ -974,6 +965,7 @@ export function collectStatus(opts) {
     fastLaneWait: readFastLaneWait(p.dir), // a live --fast-lane waiting for the running batch (consumers yield)
     lastClaim: queueDoc.lastClaim ?? null, // the last claim's lane + oldest-normal rider (merge-train-priority.mts)
     docsLane: openDocsLaneTickets(entries), // docs-only tickets on the fast lane (merge-batch-docs-lane.mts)
+    staleHolds: staleHoldLines(queueDoc, hostHoldFacts(opts.repo, process.env, Date.now())), // HOLD_STALE
     silentFailureCount: silent.silentFailureCount + stall.silentCount,
     firstE2l: firstEnqueueToLand(entries, Date.now() - FIRST_E2L_WINDOW_MS, Date.now()), // merge-train-first-enqueue.mts
   }
@@ -1014,6 +1006,7 @@ function printStatus(s) {
   if (lastClaim) lines.push(lastClaim)
   const docsLane = docsLaneStatusLine(s.docsLane)
   if (docsLane) lines.push(docsLane)
+  lines.push(...s.staleHolds.map((l) => `  ${l}`))
   process.stdout.write(`${lines.join('\n')}\n`)
 }
 

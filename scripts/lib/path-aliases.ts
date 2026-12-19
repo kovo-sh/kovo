@@ -3,7 +3,7 @@
  * Ratchet Move Ledger & Path-Alias Resolver (Wave 0 stream W0-A; decisions D3 = A, D4 = A).
  *
  * `scripts/path-moves.json` is the single append-only ledger of file moves/splits performed by the
- * architecture waves. Every path-keyed ratchet (`check-function-growth.ts`, `check-unwired.ts`,
+ * architecture waves. Every path-keyed ratchet (`check-unwired.ts`,
  * `check-direct-db-writes.ts`, `check-run-scoped-state.ts`, the WS-20 boundary lint) resolves its
  * baselines/allowlists through this module so a ledger-recorded move never silently drops or
  * duplicates a baseline entry, and an unrecorded move still fails closed.
@@ -813,18 +813,8 @@ export function validateLedgerEntries(
   return { ok: errors.length === 0, errors }
 }
 
-/** Fingerprint status of one ledger entry against the working tree (shared by validation + refresh). */
+/** Fingerprint status of one ledger entry against the working tree (`validateLedgerEntries`). */
 export type FingerprintStatus = 'none' | 'match' | 'stale' | 'superseded' | 'missing-target' | 'error'
-
-export interface FingerprintDrift {
-  /** Index of the entry in `ledger.moves` (stable key for in-place rewrites). */
-  readonly index: number
-  readonly entry: PathMoveEntry
-  readonly status: FingerprintStatus
-  /** Freshly computed fingerprint (only for `match` / `stale`). */
-  readonly actual: string | null
-  readonly error: string | null
-}
 
 function checkEntryFingerprint(
   repoRoot: string,
@@ -844,30 +834,6 @@ function checkEntryFingerprint(
   } catch (err) {
     return { status: 'error', actual: null, error: (err as Error).message }
   }
-}
-
-/**
- * Per-entry `astFingerprint` drift report for every fingerprinted ledger entry (entries without a
- * fingerprint are omitted). This is the single comparison path used by `validateLedgerEntries` and
- * `scripts/refresh-ledger-fingerprints.ts`.
- */
-export function computeFingerprintDrift(repoRoot: string, ledger: PathMoveLedger): FingerprintDrift[] {
-  const idx = indexOf(ledger)
-  const out: FingerprintDrift[] = []
-  ledger.moves.forEach((entry, index) => {
-    if (entry.astFingerprint === undefined) return
-    out.push({ index, entry, ...checkEntryFingerprint(repoRoot, entry, idx) })
-  })
-  return out
-}
-
-/** Return a new validated ledger with `astFingerprint` replaced on the given entry indexes. */
-export function withRefreshedFingerprints(ledger: PathMoveLedger, updates: ReadonlyMap<number, string>): PathMoveLedger {
-  const moves = ledger.moves.map((m, i) => {
-    const fp = updates.get(i)
-    return fp === undefined ? { ...m } : { ...m, astFingerprint: fp }
-  })
-  return parseMoveLedger({ version: 1, moves }, '(refreshed ledger)')
 }
 
 // ---- CLI ----

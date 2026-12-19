@@ -42,7 +42,7 @@ import {
   runLiftCellTwice,
   selectWorseLiftRun,
 } from '../scripts/smoke-agentic.ts'
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gradeRun as gradeRunFromScore, validateValidUnplantedEvidence } from '../benchmarks/realistic-bench/grader/score.ts'
@@ -70,10 +70,8 @@ import {
   validateTableRows,
 } from '../scripts/render-verification-tables.ts'
 import { fileURLToPath } from 'node:url'
-import { loadSizeBaseline, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
 import { isSqlWriteStatement, scanDirectDbWrites } from '../scripts/check-direct-db-writes.ts'
 import { scanRunScopedState } from '../scripts/check-run-scoped-state.ts'
-import { diffCloneGroupFiles, runCloneCheck } from '../scripts/check-clones.ts'
 import { runEmptyCatchCheck } from '../scripts/check-empty-catch.ts'
 import {
   type DerivedFixtureRules,
@@ -947,10 +945,9 @@ describe('cq-2 versioned results ledger and held-out seed hygiene', () => {
  *   2. Canonical / split / lineage alias resolution.
  *   3. Pure re-export shim detection.
  *   4. On-disk ledger validation (targets, shims, expiry, AST fingerprints).
- *   5. `check-function-growth.ts` conserved-mass move/split rule + `--write-baseline`.
- *   6. Alias resolution in `check-unwired.ts`, `check-direct-db-writes.ts`, `check-run-scoped-state.ts`.
- *   7. W0-A2 alias resolution in `check-v8-contamination.ts`, `check-security-optional.ts`,
- *      `check-clones.ts`, `check-fixture-contamination.ts`, `check-empty-catch.ts`.
+ *   5. Alias resolution in `check-unwired.ts`, `check-direct-db-writes.ts`, `check-run-scoped-state.ts`.
+ *   6. W0-A2 alias resolution in `check-v8-contamination.ts`, `check-security-optional.ts`,
+ *      `check-fixture-contamination.ts`, `check-empty-catch.ts`.
  */
 describe('W0-A ratchet move ledger and path aliases', () => {
   const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -1257,127 +1254,7 @@ describe('W0-A ratchet move ledger and path aliases', () => {
     })
   })
   // ---------------------------------------------------------------------------------------------
-  // 5. check-function-growth.ts conserved-mass rule
-  // ---------------------------------------------------------------------------------------------
-  describe('W0-A check-function-growth: conserved-mass move/split rule', () => {
-    const LIMITS = { dir: 'src/server', maxFileLines: 40, maxFnLines: 10, commitMessages: [] as string[] }
-    function bootstrap(prefix: string, files: Record<string, string>): string {
-      const root = tempRoot(prefix)
-      mkdirSync(join(root, 'scripts'), { recursive: true })
-      for (const [rel, src] of Object.entries(files)) put(root, rel, src)
-      const boot = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, writeBaseline: true })
-      assert.equal(boot.ok, true, boot.error ?? '')
-      return root
-    }
-    test('a baselined >limit function moved to a ledger-recorded target passes; unlisted target fails', () => {
-      const root = bootstrap('fg-move', { 'src/server/big.ts': fnSource('handler', 30) })
-      assert.equal(loadSizeBaseline(join(root, 'scripts/size-baseline.json'))?.functions['src/server/big.ts::handler'], 30)
-      rmSync(join(root, 'src/server/big.ts'))
-      put(root, 'src/server/moved.ts', fnSource('handler', 30))
-      const unlisted = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true })
-      assert.equal(unlisted.ok, false, 'moving to an UNLISTED file is unticketed growth')
-      assert.equal(unlisted.baselineEval?.unticketedGrowthCount, 1)
-      assert.equal(unlisted.baselineEval?.unprunedShrinkCount, 1)
-      writeLedger(root, entry('src/server/big.ts', 'src/server/moved.ts'))
-      const listed = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true })
-      assert.equal(listed.ok, true, JSON.stringify(listed.baselineEval))
-      assert.equal(listed.baselineEval?.unticketedGrowthCount, 0)
-      assert.equal(listed.baselineEval?.unprunedShrinkCount, 0)
-      const group = listed.baselineEval?.ledgerGroups?.find(g => g.dimension === 'function')
-      assert.deepEqual(group?.group, ['src/server/big.ts', 'src/server/moved.ts'])
-      assert.equal(group?.conserved, true)
-      assert.equal(group?.allowanceMass, 20)
-      assert.equal(group?.actualMass, 20)
-      assert.deepEqual(group?.absorbedKeys, ['src/server/big.ts::handler', 'src/server/moved.ts::handler'])
-      // Landing the function in a file OUTSIDE the ledger group is still unticketed growth.
-      put(root, 'src/server/moved.ts', fnSource('tiny', 5))
-      put(root, 'src/server/rogue.ts', fnSource('handler', 30))
-      const rogue = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true })
-      assert.equal(rogue.ok, false)
-      assert.deepEqual(rogue.baselineEval?.grownFunctions.map(d => d.key), ['src/server/rogue.ts::handler'])
-      assert.equal(rogue.baselineEval?.unprunedShrinkCount, 0, 'the ledger-recorded source removal itself is absorbed')
-    })
-    test('increasing total over-limit mass fails even when the move is ledger-recorded', () => {
-      const root = bootstrap('fg-grow', { 'src/server/big.ts': fnSource('handler', 30) })
-      rmSync(join(root, 'src/server/big.ts'))
-      put(root, 'src/server/moved.ts', fnSource('handler', 31))
-      writeLedger(root, entry('src/server/big.ts', 'src/server/moved.ts'))
-      const res = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true })
-      assert.equal(res.ok, false)
-      assert.equal(res.baselineEval?.unticketedGrowthCount, 1)
-      const group = res.baselineEval?.ledgerGroups?.find(g => g.dimension === 'function')
-      assert.equal(group?.conserved, false)
-      assert.equal(group?.actualMass, 21)
-      assert.equal(group?.allowanceMass, 20)
-    })
-    test('1:N split into ledger targets conserves mass; splitting into more over-limit mass fails', () => {
-      const root = bootstrap('fg-split', { 'src/server/big.ts': fnSource('handler', 40) })
-      put(root, 'src/server/big.ts', "export * from './big-a.ts'\nexport * from './big-b.ts'\n")
-      put(root, 'src/server/big-a.ts', fnSource('handlerA', 25))
-      put(root, 'src/server/big-b.ts', fnSource('handlerB', 20))
-      writeLedger(root, entry('src/server/big.ts', 'src/server/big-a.ts', 'split'), entry('src/server/big.ts', 'src/server/big-b.ts', 'split'))
-      const ok = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true })
-      assert.equal(ok.ok, true, JSON.stringify(ok.baselineEval))
-      const group = ok.baselineEval?.ledgerGroups?.find(g => g.dimension === 'function')
-      assert.equal(group?.allowanceMass, 30)
-      assert.equal(group?.actualMass, 25)
-      put(root, 'src/server/big-b.ts', fnSource('handlerB', 26))
-      const over = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true })
-      assert.equal(over.ok, false, 'split total 15 + 16 = 31 > 30 allowance')
-    })
-    test('shrinking a baselined file to a shim / removing the source function via a ledger move does not prune-fail', () => {
-      const big = `${fnSource('handler', 30)}${Array.from({ length: 20 }, (_, i) => `export const c${i} = ${i}`).join('\n')}\n`
-      const root = bootstrap('fg-prune', { 'src/server/big.ts': big })
-      const baseline = loadSizeBaseline(join(root, 'scripts/size-baseline.json'))
-      assert.equal(baseline?.files['src/server/big.ts'], 51)
-      put(root, 'src/server/big.ts', "export * from './moved.ts'\n")
-      put(root, 'src/server/moved.ts', big)
-      const noLedger = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true })
-      assert.equal(noLedger.ok, false)
-      assert.ok((noLedger.baselineEval?.unprunedShrinkCount ?? 0) >= 2, 'file + function prune-fail without ledger')
-      writeLedger(root, entry('src/server/big.ts', 'src/server/moved.ts'))
-      const res = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true })
-      assert.equal(res.ok, true, JSON.stringify(res.baselineEval))
-      assert.equal(res.baselineEval?.unprunedShrinkCount, 0)
-      assert.deepEqual(res.baselineEval?.ledgerGroups?.map(g => [g.dimension, g.conserved]), [['file', true], ['function', true]])
-      // Expired compatibility shim fails --baseline via ledger validation.
-      const expired = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true, currentWave: 'W5' })
-      assert.equal(expired.ok, false)
-      assert.match(expired.error ?? '', /expired at W4-D/)
-      // A malformed ledger fails closed.
-      put(root, 'scripts/path-moves.json', '{"version":1,"moves":[{"from":"../x.ts"}]}')
-      const malformed = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true })
-      assert.equal(malformed.ok, false)
-      assert.match(malformed.error ?? '', /Move ledger validation failed/)
-    })
-    test('--write-baseline honors move-ledger entries and Split-ticket trailers (and still refuses unticketed growth)', () => {
-      const root = bootstrap('fg-write', { 'src/server/big.ts': fnSource('handler', 30) })
-      rmSync(join(root, 'src/server/big.ts'))
-      put(root, 'src/server/moved.ts', fnSource('handler', 30))
-      const refused = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, writeBaseline: true })
-      assert.equal(refused.ok, false)
-      assert.match(refused.error ?? '', /shrink\/removal-only/)
-      writeLedger(root, entry('src/server/big.ts', 'src/server/moved.ts'))
-      const rekeyed = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, writeBaseline: true })
-      assert.equal(rekeyed.ok, true, rekeyed.error ?? '')
-      const written = loadSizeBaseline(join(root, 'scripts/size-baseline.json'))
-      assert.deepEqual(written?.functions, { 'src/server/moved.ts::handler': 30 })
-      assert.equal(runFunctionGrowthCheck({ rootDir: root, ...LIMITS, baseline: true }).ok, true)
-      put(root, 'src/server/moved.ts', fnSource('handler', 33))
-      const unticketed = runFunctionGrowthCheck({ rootDir: root, ...LIMITS, writeBaseline: true })
-      assert.equal(unticketed.ok, false)
-      const ticketed = runFunctionGrowthCheck({
-        rootDir: root,
-        ...LIMITS,
-        commitMessages: ['refactor: urgent fix\n\nSplit-ticket: W0-A-123 src/server/moved.ts'],
-        writeBaseline: true,
-      })
-      assert.equal(ticketed.ok, true, ticketed.error ?? '')
-      assert.equal(loadSizeBaseline(join(root, 'scripts/size-baseline.json'))?.functions['src/server/moved.ts::handler'], 33)
-    })
-  })
-  // ---------------------------------------------------------------------------------------------
-  // 6. Alias resolution in the other ratchets
+  // 5. Alias resolution in the other ratchets
   // ---------------------------------------------------------------------------------------------
   function emptyUnwiredBaseline(extra: Partial<UnwiredBaseline> = {}): UnwiredBaseline {
     return { version: 1, allowedCycles: [], keepUnwired: [], baselinedExports: [], ...extra }
@@ -1577,17 +1454,16 @@ describe('W0-A ratchet move ledger and path aliases', () => {
     })
   })
   // ---------------------------------------------------------------------------------------------
-  // 7. W0-A2: the remaining five path-keyed ratchets resolve through the move ledger
+  // 6. W0-A2: the remaining four path-keyed ratchets resolve through the move ledger
   // ---------------------------------------------------------------------------------------------
   describe('W0-A2: every remaining ratchet loads the move ledger fail-closed from its root', () => {
-    test('a present-but-malformed ledger throws in all five scripts; a valid on-disk ledger is honored by default', () => {
+    test('a present-but-malformed ledger throws in all four scripts; a valid on-disk ledger is honored by default', () => {
       const root = tempRoot('a2-load')
       put(root, 'src/server/execution.ts', 'export const x = 1\n')
       put(root, 'scripts/path-moves.json', '{ "version": 1, "moves": [')
       const runs: Array<[string, () => unknown]> = [
         ['v8', () => scanSourceTreeForContamination(root)],
         ['security-optional', () => scanSecurityOptional(root, { skipEntryCoverage: true })],
-        ['clones', () => runCloneCheck({ rootDir: root })],
         ['fixture', () => runFixtureContaminationCheck({ rootDir: root, rules: fixtureRules(), baseline: { version: 1, entries: [] } })],
         ['empty-catch', () => runEmptyCatchCheck({ rootDir: root })],
       ]
@@ -1706,84 +1582,6 @@ describe('W0-A ratchet move ledger and path aliases', () => {
       assert.equal(scanSecurityOptional(root, { skipEntryCoverage: true, moveLedger: EMPTY_MOVE_LEDGER }).ok, true)
       put(root, NEW, `${SOURCE}export interface Extra { egressGuard?: string }\n`)
       assert.throws(() => writeRemovalOnlyBaseline(root, { moveLedger: ledger }), /Refusing to add 1 new optional security input/)
-    })
-  })
-  describe('W0-A2 check-clones: clone-group members and safety debt match through lineage', () => {
-    const OLD = 'src/server/scope-policy.ts'
-    const NEW = 'src/server/policy/scope-policy.ts'
-    function cloneRoot(prefix: string): string {
-      const root = tempRoot(prefix)
-      mkdirSync(join(root, 'scripts'), { recursive: true })
-      put(root, OLD, fnSource('scopeClone', 10))
-      put(root, 'src/server/other.ts', fnSource('otherClone', 10))
-      const boot = runCloneCheck({ rootDir: root, writeBaseline: true, bootstrapSafetyDebt: [], moveLedger: EMPTY_MOVE_LEDGER })
-      assert.equal(boot.ok, true, boot.error ?? '')
-      assert.equal(boot.cloneGroups.length, 1)
-      return root
-    }
-    test('a ledger-recorded move (with shim) is neither expanded nor shrunk; an unrecorded move fails closed', () => {
-      const root = cloneRoot('a2-clone-move')
-      renameSync(join(root, OLD), put(root, NEW, ''))
-      put(root, OLD, "export * from './policy/scope-policy.ts'\n")
-      const ledger = ledgerOf(entry(OLD, NEW))
-      const aliased = runCloneCheck({ rootDir: root, moveLedger: ledger })
-      assert.equal(aliased.ok, true, JSON.stringify({ e: aliased.expandedCloneGroups, s: aliased.shrunkCloneGroups }))
-      assert.deepEqual(aliased.ledgerShims, [OLD])
-      assert.deepEqual(aliased.cloneGroups[0]!.files, ['src/server/other.ts', NEW])
-      const unrecorded = runCloneCheck({ rootDir: root, moveLedger: EMPTY_MOVE_LEDGER })
-      assert.equal(unrecorded.ok, false)
-      assert.deepEqual(unrecorded.expandedCloneGroups[0]!.addedFiles, [NEW])
-      assert.deepEqual(unrecorded.shrunkCloneGroups[0]!.removedFiles, [OLD])
-      // A genuinely new clone group in the moved file still fails.
-      put(root, NEW, `${fnSource('scopeClone', 10)}${fnSource('freshClone', 14)}`)
-      put(root, 'src/server/other.ts', `${fnSource('otherClone', 10)}${fnSource('freshTwin', 14)}`)
-      const fresh = runCloneCheck({ rootDir: root, moveLedger: ledger })
-      assert.equal(fresh.ok, false)
-      assert.equal(fresh.newCloneGroups.length, 1)
-      // --write-baseline is blocked by the new group; after removing it, it re-keys onto current paths.
-      put(root, 'src/server/other.ts', fnSource('otherClone', 10))
-      put(root, NEW, fnSource('scopeClone', 10))
-      assert.equal(runCloneCheck({ rootDir: root, writeBaseline: true, moveLedger: ledger }).ok, true)
-      assert.equal(runCloneCheck({ rootDir: root, moveLedger: EMPTY_MOVE_LEDGER }).ok, true, 'baseline now keyed on the moved path')
-    })
-    test('a 1:N split that copies a baselined clone into both targets expands the group (no multiplied allowance)', () => {
-      const root = cloneRoot('a2-clone-split')
-      rmSync(join(root, OLD))
-      put(root, 'src/server/policy/a.ts', fnSource('copyA', 10))
-      put(root, 'src/server/policy/b.ts', fnSource('copyB', 10))
-      const split = ledgerOf(entry(OLD, 'src/server/policy/a.ts', 'split'), entry(OLD, 'src/server/policy/b.ts', 'split'))
-      const res = runCloneCheck({ rootDir: root, moveLedger: split })
-      assert.equal(res.ok, false)
-      assert.deepEqual(res.expandedCloneGroups[0]!.addedFiles, ['src/server/policy/b.ts'])
-      assert.deepEqual(res.shrunkCloneGroups, [])
-      // Siblings never stand in for each other.
-      assert.deepEqual(diffCloneGroupFiles(['src/server/policy/a.ts'], ['src/server/policy/b.ts'], split), {
-        addedFiles: ['src/server/policy/b.ts'],
-        removedFiles: ['src/server/policy/a.ts'],
-      })
-    })
-    test('the safety-primitive authority file and ticketed debt follow their lineage', () => {
-      const root = tempRoot('a2-clone-safety')
-      mkdirSync(join(root, 'scripts'), { recursive: true })
-      const prim = 'export function constantTimeStringEqual(a: string, b: string): boolean {\n  return a === b\n}\n'
-      const debt = 'export function isSensitiveRepoEntry(p: string): boolean {\n  return p.startsWith(".")\n}\n'
-      put(root, 'src/server/safety-primitives.ts', prim)
-      put(root, 'src/server/exec-verify.ts', debt)
-      const ticket = { name: 'isSensitiveRepoEntry', file: 'src/server/exec-verify.ts', ticket: 'R3-11', reason: 'test' }
-      assert.equal(runCloneCheck({ rootDir: root, writeBaseline: true, bootstrapSafetyDebt: [ticket], moveLedger: EMPTY_MOVE_LEDGER }).ok, true)
-      renameSync(join(root, 'src/server/safety-primitives.ts'), put(root, 'src/server/safety/primitives.ts', ''))
-      renameSync(join(root, 'src/server/exec-verify.ts'), put(root, 'src/server/exec/verify.ts', ''))
-      const ledger = ledgerOf(
-        entry('src/server/safety-primitives.ts', 'src/server/safety/primitives.ts'),
-        entry('src/server/exec-verify.ts', 'src/server/exec/verify.ts'),
-      )
-      const aliased = runCloneCheck({ rootDir: root, moveLedger: ledger })
-      assert.equal(aliased.ok, true, JSON.stringify({ u: aliased.unticketedSafetyPrimitiveDuplicates, r: aliased.resolvedSafetyPrimitiveDebt }))
-      assert.deepEqual(aliased.safetyPrimitiveDuplicates.map(d => d.file), ['src/server/exec/verify.ts'])
-      const unrecorded = runCloneCheck({ rootDir: root, moveLedger: EMPTY_MOVE_LEDGER })
-      assert.equal(unrecorded.ok, false)
-      assert.deepEqual(unrecorded.unticketedSafetyPrimitiveDuplicates.map(d => d.name).sort(), ['constantTimeStringEqual', 'isSensitiveRepoEntry'])
-      assert.deepEqual(unrecorded.resolvedSafetyPrimitiveDebt.map(d => d.file), ['src/server/exec-verify.ts'])
     })
   })
   function fixtureRules(): DerivedFixtureRules {

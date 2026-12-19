@@ -149,6 +149,7 @@ import { applyGeminiOptIns, geminiDispatchRefusal, isGeminiAgentDocsAuthor, pick
 import { isAgyModel, isLocalCliModel, LOCAL_CLI_BACKENDS, localCliModeError, localCliPlacement, localCliPlacementLine } from './lib/dispatch-agy.mts'
 import { AGY_MOVE_SESSION_FLAG, openAgyNodeStore, startAgyBatch } from './lib/agy-node-registry.mts'
 import { refreshStaleAgyNodesForDispatch } from './lib/agy-node-registry-auto-refresh.mts'
+import { scheduleHousekeeping } from './lib/housekeeping-throttle.mts'
 import { DEFAULT_REVIEW_MODEL, REVIEW_MODEL_CHOICES } from './lib/kovo-dispatch-kernel-review.mjs'
 import { parentPostReviewsProblem } from './lib/kovo-dispatch-review-commit.mts'
 import { computeHeadroom, probePool } from './pool-scheduler.mjs'
@@ -259,7 +260,9 @@ export const USAGE = `Usage:
       [--queue-poll-ms <n>]   park ($0, no LLM) until every <b> landed on main and (--wait-leases) no other live --dag
       run holds an active "exclusive" node overlapping a lease (plain overlaps: SOFT_LEASE_OVERLAP_HINT, never a park);
       DAG jobs may set "afterBranches": [...] to wait per node. Timeout exits 75. Per-node "targetBranch",
-      "promoteMain" override the CLI target flags (main- and cutover-bound jobs in one DAG).
+      "promoteMain" override the CLI target flags (main- and cutover-bound jobs in one DAG). DAG jobs may set
+      "requires": [{"kind":"file","path":..}|{"kind":"export","file":..,"name":..}] checked on the node's baseSha
+      before launch ($0; a miss fails the node with PREFLIGHT_MISSING_PREREQ).
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
       --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]
       [${ALLOW_PROACTIVE_CYBER_FLAG}] [--repo <dir>] [--any-room]   (latest = newest live run of this repo + room)
@@ -365,7 +368,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --allow-plan-doc       let a pgt-* / c10* / recall-* / proof_gt_ceiling branch add plans/*.md (DAG "allowPlanDoc");
                          else PRE_ENQUEUE_FAIL reason=cutover-deferral (CUTOVER_DEFERRAL_FORBIDDEN). Any tracked or
                          untracked plans/ path still fails scripts/check-no-oss-vuln-leaks.mts.
-  --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, function growth, tsc,
+  --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, tsc,
                          fast tests, conflict / moved main) rebase agents/<stream> onto main and re-dispatch a
                          focused repair worker on the same local worktree, then re-merge, up to n times
                          (default ${DEFAULT_AUTO_REPAIR} under auto-merge; 0 disables). Red main / R3-05 kernel review never repair.
@@ -1457,8 +1460,13 @@ export async function runWorkerExec(argv, deps = {}) {
   // Same-conversation resume (kovo-dispatch-worker-session.mts): a Claude implement worker runs the dispatcher's session.
   const session = openWorkerExecSession({ implement: o.mode === 'implement', remote, claude: !backend, env, node, worktree,
     stream: o.stream, say: (l) => stderr.write(`${l}\n`), nowMs: Date.now() })
-  // WORKER-STEER-3: git-exclude + announce the operator inbox (a live job-log marker kovo-steer.mts resolves).
-  const inbox = backend || claudeWorkerLoadsHooks(o.mode) ? openWorkerInbox({ stream: o.stream, backend: backend ?? 'claude', node,
+  // WORKER-STEER-3: git-exclude + announce the operator inbox (a live job-log marker kovo-steer.mts resolves). The inbox
+  // lives in the worktree, so only a job that owns its checkout gets one: an implement worktree or a per-job audit
+  // mirror. A shared repo root / node repo dir or a read-only target mirror would hand one inbox to every concurrent
+  // job (a steer, even --terminate, reaching the wrong stream), so those jobs announce none and kovo-steer fails closed.
+  const ownsWorktree = o.mode === 'implement' || audit !== null
+  const opensInbox = ownsWorktree && (backend || claudeWorkerLoadsHooks(o.mode))
+  const inbox = opensInbox ? openWorkerInbox({ stream: o.stream, backend: backend ?? 'claude', node,
     host: env.KOVO_POOL_HOST || null, worktree, sessionId: null, announce: (l) => stderr.write(`${l}\n`) }) : null
   const prompt = withAttachedFiles(Buffer.from(o.promptB64, 'base64').toString('utf8'), o.attach ?? [], env)
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-prompt-'))
@@ -2124,6 +2132,8 @@ export async function runKovoDispatch(argv, deps = {}) {
     stdout.write(`${JSON.stringify({ ...plan, ...edges, briefLint }, null, 2)}\n`)
     return dryRunExit
   }
+  // DEVEX-FRICTION-FIX d: worktree / branch GC + log rotation, detached at most every 6h (never blocks this dispatch).
+  if (!repoExternal && !opts.dryRun) scheduleHousekeeping({ env, repo: repoDir, now: Date.now(), say })
   const sessions = createWorkerSessionTracker({ env, git: deps.git ?? defaultGit, say, isLocalCliModel, abortExit: ABORT_EXIT_CODE,
     localDisabled: () => isLocalNodeDisabled(undefined, env), remote: remoteSessionPorts({ registry: () => poolRegistry(deps, env), env }),
     unavailableExit: POOL_UNAVAILABLE_EXIT_CODE, isPlacementRefusal: (err) => err instanceof KovoDispatchUsageError })
