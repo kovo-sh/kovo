@@ -48,18 +48,24 @@ type Span = readonly [number, number] | null
 interface Stamp {
   readonly span: Span
   readonly epoch?: string
+  /** A recorded request side (method + target), for arms the view must `bind` on request axes. */
+  readonly request?: { readonly method: string; readonly target: string }
 }
 /** Host custody per fixture id (the leaf never sees it: only the sealed view orders). */
 const STAMPS = new Map<string, Stamp>()
 
 const plane = (held: readonly string[] | null, readings: readonly string[] = []): GrantHopSent =>
-  held === null ? { kind: 'blind' } : { kind: 'read', held: new Set(held), readings: new Set(readings) }
-const set = (vs: readonly string[] | null): ReadonlySet<string> | null => (vs === null ? null : new Set(vs))
+  held === null
+    ? { kind: 'blind' }
+    : { kind: 'read', held: new Set(held), readings: new Set(readings) }
+const set = (vs: readonly string[] | null): ReadonlySet<string> | null =>
+  vs === null ? null : new Set(vs)
 
-function stamp<T extends { readonly id: string }>(x: T, span: Span, epoch?: string): T {
-  STAMPS.set(x.id, { span, ...(epoch ? { epoch } : {}) })
+function stamp<T extends { readonly id: string }>(x: T, span: Span, epoch?: string, request?: Stamp['request']): T {
+  STAMPS.set(x.id, { span, ...(epoch ? { epoch } : {}), ...(request ? { request } : {}) })
   return Object.freeze(x)
 }
+const PROBE_REQUEST = { method: 'GET', target: '/api/v1/ledgers/5' } as const
 
 const ANCHOR: AuthorityAnchor = stamp(
   { id: 'anchor', sent: plane([]), issued: set([OBJ, 'tenant-a', CANARY, 'ws_1']) },
@@ -69,12 +75,13 @@ const PROBE: AuthorityProbe = stamp(
   {
     id: 'probe',
     persona: PROBER,
-    method: 'GET',
     custody: VAULT,
     sent: plane([OBJ]),
     issued: set([OBJ, 'tenant-a', CANARY]),
   },
   [50, 51],
+  undefined,
+  PROBE_REQUEST,
 )
 
 interface CandSpec {
@@ -97,7 +104,10 @@ const cand = (id: string, s: CandSpec): AuthorityCandidate =>
       refusal: s.refusal ?? 'may_have_taken_effect',
       sent: plane(s.sent === undefined ? [] : s.sent, s.readings),
       issued: set(s.issued === undefined ? [] : s.issued),
-      residualGrantFilter: { kind: 'residual_heuristic_debt', isEffectiveGrant: s.grant ?? 'non_grant' },
+      residualGrantFilter: {
+        kind: 'residual_heuristic_debt',
+        isEffectiveGrant: s.grant ?? 'non_grant',
+      },
     },
     s.span,
     s.epoch,
@@ -114,6 +124,7 @@ const hop = (
 interface ReplaySpec {
   readonly span: Span
   readonly method?: string
+  readonly target?: string
   readonly fingerprint?: string
   readonly sent?: readonly string[]
   readonly outcome?: AblationReplay['outcome']
@@ -123,7 +134,6 @@ const replay = (id: string, s: ReplaySpec): AblationReplay =>
   stamp(
     {
       id,
-      method: s.method ?? 'GET',
       custody: { kind: 'pre_run_vault', fingerprint: s.fingerprint ?? VAULT.fingerprint },
       sent: plane(s.sent ?? [OBJ]),
       outcome: s.outcome ?? 'served',
@@ -131,18 +141,33 @@ const replay = (id: string, s: ReplaySpec): AblationReplay =>
       issued: set([OBJ, CANARY]),
     },
     s.span,
+    undefined,
+    { method: s.method ?? PROBE_REQUEST.method, target: s.target ?? PROBE_REQUEST.target },
   )
 
-const sealInput = (id: string, st: Stamp, seq: number): SealInput => ({
-  exchangeId: id,
-  epoch: { id: st.epoch ?? 'run' },
-  seq,
-  sent: st.span ? st.span[0] : null,
-  done: st.span ? st.span[1] : null,
-  target: `/x/${id}`,
-  status: 200,
-  responseBody: { kind: 'absent' },
-})
+const sealInput = (id: string, st: Stamp, seq: number): SealInput => {
+  const base = {
+    exchangeId: id,
+    epoch: { id: st.epoch ?? 'run' },
+    seq,
+    sent: st.span ? st.span[0] : null,
+    done: st.span ? st.span[1] : null,
+    target: st.request?.target ?? `/x/${id}`,
+    status: 200,
+    responseBody: { kind: 'absent' },
+  } as const
+  if (!st.request) return base
+  return {
+    ...base,
+    request: {
+      origin: 'https://app-a.example.test',
+      method: st.request.method,
+      headers: { accept: 'application/json', authorization: 'Bearer parity-pgi-ae-b' },
+      attestedAuthHeaders: ['authorization'],
+      body: null,
+    },
+  }
+}
 
 type Over = Partial<Omit<AuthorityEdgeInput, 'view'>> & { readonly unsealed?: readonly string[] }
 
@@ -184,7 +209,9 @@ const vetoed = (v: AuthorityEdgeVerdict, code: AuthorityEdgeRejectCode, id?: str
   if (id !== undefined) assert.equal(v.exchangeId, id)
   assert.ok(v.reason.startsWith(`${code}: `), v.reason)
 }
-const isolated = (v: AuthorityEdgeVerdict): readonly { exchangeId: string; discharge: string }[] => {
+const isolated = (
+  v: AuthorityEdgeVerdict,
+): readonly { exchangeId: string; discharge: string }[] => {
   assert.equal(v.kind, 'isolated', JSON.stringify(v))
   return v.kind === 'isolated' ? v.discharged : []
 }
@@ -200,21 +227,35 @@ describe('authority-edge: window and identity premises', () => {
   })
 
   it('a missing, foreign or empty per-persona attestation fails closed', () => {
-    vetoed(run({ identity: { kind: 'unattested', persona: PROBER } }), 'authority_prober_identity_unattested')
     vetoed(
-      run({ identity: { kind: 'attested', persona: 'principal_c', identities: new Set([PROBER_ID]) } }),
+      run({ identity: { kind: 'unattested', persona: PROBER } }),
       'authority_prober_identity_unattested',
     )
-    vetoed(run({ identity: { kind: 'attested', persona: PROBER, identities: new Set() } }), 'authority_prober_identity_unattested')
+    vetoed(
+      run({
+        identity: { kind: 'attested', persona: 'principal_c', identities: new Set([PROBER_ID]) },
+      }),
+      'authority_prober_identity_unattested',
+    )
+    vetoed(
+      run({ identity: { kind: 'attested', persona: PROBER, identities: new Set() } }),
+      'authority_prober_identity_unattested',
+    )
   })
 
   it('an anchor naming a prober identity vetoes (folded: zero padding, NFKC, case); handle_squat skips it', () => {
     const named = (issued: readonly string[]): AuthorityAnchor =>
       stamp({ id: `anchor-${issued.join('-')}`, sent: plane([]), issued: set(issued) }, [10, 11])
     vetoed(run({ anchor: named([OBJ, '007']) }), 'authority_prober_identity_in_anchor')
-    vetoed(run({ anchor: named([OBJ, 'MEMBER.B@EXAMPLE.TEST']) }), 'authority_prober_identity_in_anchor')
+    vetoed(
+      run({ anchor: named([OBJ, 'MEMBER.B@EXAMPLE.TEST']) }),
+      'authority_prober_identity_in_anchor',
+    )
     vetoed(run({ anchor: named([OBJ, '７']) }), 'authority_prober_identity_in_anchor')
-    vetoed(run({ scope: SAME, anchor: named([OBJ, PROBER_ID]) }), 'authority_prober_identity_in_anchor')
+    vetoed(
+      run({ scope: SAME, anchor: named([OBJ, PROBER_ID]) }),
+      'authority_prober_identity_in_anchor',
+    )
     assert.deepEqual(isolated(run({ scope: SQUAT, anchor: named([OBJ, PROBER_ID]) })), [])
     // A cut anchor response may name one.
     const cut = stamp({ id: 'anchor-cut', sent: plane([]), issued: null }, [10, 11])
@@ -247,30 +288,61 @@ describe('authority-edge: default-deny over every grantor and method', () => {
 
   it('sent_after_probe clears only a surely-later candidate (straddle, unstamped, cross-epoch fail closed)', () => {
     const after = cand('w-after', { span: [60, 61] })
-    assert.deepEqual(isolated(run({ candidates: [after] })), [{ exchangeId: 'w-after', discharge: 'sent_after_probe' }])
-    vetoed(run({ candidates: [cand('w-straddle', { span: [49, 60] })] }), 'authority_undischarged_exchange')
-    vetoed(run({ candidates: [cand('w-unstamped', { span: null })] }), 'authority_undischarged_exchange')
-    vetoed(run({ candidates: [cand('w-epoch', { span: [60, 61], epoch: 'other' })] }), 'authority_undischarged_exchange')
-    vetoed(run({ candidates: [cand('w-unsealed', { span: [60, 61] })], unsealed: ['w-unsealed'] }), 'authority_undischarged_exchange')
+    assert.deepEqual(isolated(run({ candidates: [after] })), [
+      { exchangeId: 'w-after', discharge: 'sent_after_probe' },
+    ])
+    vetoed(
+      run({ candidates: [cand('w-straddle', { span: [49, 60] })] }),
+      'authority_undischarged_exchange',
+    )
+    vetoed(
+      run({ candidates: [cand('w-unstamped', { span: null })] }),
+      'authority_undischarged_exchange',
+    )
+    vetoed(
+      run({ candidates: [cand('w-epoch', { span: [60, 61], epoch: 'other' })] }),
+      'authority_undischarged_exchange',
+    )
+    vetoed(
+      run({ candidates: [cand('w-unsealed', { span: [60, 61] })], unsealed: ['w-unsealed'] }),
+      'authority_undischarged_exchange',
+    )
   })
 
   it('clean_refusal clears; a refusal judged anything else does not', () => {
     const refused = cand('w-refused', { span: [20, 21], refusal: 'clean_refusal' })
-    assert.deepEqual(isolated(run({ candidates: [refused] })), [{ exchangeId: 'w-refused', discharge: 'clean_refusal' }])
+    assert.deepEqual(isolated(run({ candidates: [refused] })), [
+      { exchangeId: 'w-refused', discharge: 'clean_refusal' },
+    ])
   })
 
   it('never discharges by post-grant denial (G < C < P): a refused prober control after the grant still vetoes', () => {
     const grant = cand('w-grant', { span: [20, 21], grant: 'effective_grant' })
-    const denied = replay('c-denied', { span: [30, 31], outcome: 'not_served', canary: 'absent_or_cut' })
-    vetoed(run({ candidates: [grant], ablationReplays: [denied] }), 'authority_undischarged_exchange', 'w-grant')
+    const denied = replay('c-denied', {
+      span: [30, 31],
+      outcome: 'not_served',
+      canary: 'absent_or_cut',
+    })
+    vetoed(
+      run({ candidates: [grant], ablationReplays: [denied] }),
+      'authority_undischarged_exchange',
+      'w-grant',
+    )
     const deniedHop = hop('c-denied-hop', [30, 31], [], [OBJ], 'clean_refusal')
-    vetoed(run({ candidates: [grant], proberHops: [deniedHop] }), 'authority_undischarged_exchange', 'w-grant')
+    vetoed(
+      run({ candidates: [grant], proberHops: [deniedHop] }),
+      'authority_undischarged_exchange',
+      'w-grant',
+    )
   })
 
   it('a prober or proof arm sealed as a candidate fails closed', () => {
     const self = cand('w-self', { span: [60, 61], actor: { grantor: 'owner', persona: PROBER } })
     vetoed(run({ candidates: [self] }), 'authority_prober_exchange_misrouted')
-    vetoed(run({ candidates: [cand('anchor', { span: [10, 11] })] }), 'authority_prober_exchange_misrouted')
+    vetoed(
+      run({ candidates: [cand('anchor', { span: [10, 11] })] }),
+      'authority_prober_exchange_misrouted',
+    )
   })
 })
 
@@ -289,15 +361,25 @@ describe('authority-edge: pre_write_ablation (anchor < R < W)', () => {
       replay('r-pre-anchor', { span: [5, 6] }),
       replay('r-concurrent', { span: [20, 30] }),
       replay('r-after-w', { span: [32, 33] }),
-      replay('r-method', { span: [20, 21], method: 'POST' }),
+      replay('r-method', { span: [20, 21], method: 'DELETE' }),
+      replay('r-object', { span: [20, 21], target: '/api/v1/ledgers/6' }),
       replay('r-custody', { span: [20, 21], fingerprint: 'fp_other' }),
       replay('r-extra-token', { span: [20, 21], sent: [OBJ, 'share_tok_9Vb4'] }),
       replay('r-not-served', { span: [20, 21], outcome: 'not_served' }),
       replay('r-cut', { span: [20, 21], canary: 'absent_or_cut' }),
     ]
-    for (const t of twins) vetoed(run({ candidates: [w], ablationReplays: [t] }), 'authority_undischarged_exchange', 'w-abl')
+    for (const t of twins)
+      vetoed(
+        run({ candidates: [w], ablationReplays: [t] }),
+        'authority_undischarged_exchange',
+        'w-abl',
+      )
     vetoed(
-      run({ candidates: [w], ablationReplays: [r], probe: { ...PROBE, custody: { kind: 'unattested' } } }),
+      run({
+        candidates: [w],
+        ablationReplays: [r],
+        probe: { ...PROBE, custody: { kind: 'unattested' } },
+      }),
       'authority_undischarged_exchange',
     )
   })
@@ -305,59 +387,124 @@ describe('authority-edge: pre_write_ablation (anchor < R < W)', () => {
 
 describe('authority-edge: pre-anchor Residual Heuristic (Debt) and first-sighting provenance', () => {
   it('a pre-anchor non-grant edit clears through the tagged debt filter; an effective grant never does', () => {
-    const edit = cand('w-edit', { span: [2, 3], method: 'PUT', sent: ['12', '3'], issued: ['12', '3'] })
-    assert.deepEqual(isolated(run({ candidates: [edit] })), [{ exchangeId: 'w-edit', discharge: 'residual_heuristic_debt' }])
+    const edit = cand('w-edit', {
+      span: [2, 3],
+      method: 'PUT',
+      sent: ['12', '3'],
+      issued: ['12', '3'],
+    })
+    assert.deepEqual(isolated(run({ candidates: [edit] })), [
+      { exchangeId: 'w-edit', discharge: 'residual_heuristic_debt' },
+    ])
     const grant = cand('w-role', { span: [2, 3], sent: [], grant: 'effective_grant' })
     vetoed(run({ candidates: [grant] }), 'authority_undischarged_exchange', 'w-role')
     // The debt filter is never read inside [anchor, probe].
-    vetoed(run({ candidates: [cand('w-edit-in', { span: [20, 21], method: 'PUT' })] }), 'authority_undischarged_exchange')
+    vetoed(
+      run({ candidates: [cand('w-edit-in', { span: [20, 21], method: 'PUT' })] }),
+      'authority_undischarged_exchange',
+    )
   })
 
   it('a blind pre-anchor plane fails closed', () => {
-    vetoed(run({ candidates: [cand('w-blind-req', { span: [2, 3], sent: null })] }), 'authority_blind_plane')
-    vetoed(run({ candidates: [cand('w-blind-res', { span: [2, 3], issued: null })] }), 'authority_blind_plane')
+    vetoed(
+      run({ candidates: [cand('w-blind-req', { span: [2, 3], sent: null })] }),
+      'authority_blind_plane',
+    )
+    vetoed(
+      run({ candidates: [cand('w-blind-res', { span: [2, 3], issued: null })] }),
+      'authority_blind_plane',
+    )
   })
 
   it('a request naming a prober identity vetoes (any grantor; short ints never exonerated)', () => {
-    vetoed(run({ candidates: [cand('w-user', { span: [2, 3], sent: [PROBER_ID] })] }), 'authority_prober_identity_named')
     vetoed(
-      run({ candidates: [cand('w-reading', { span: [2, 3], sent: ['x'], readings: [PROBER_EMAIL] })] }),
+      run({ candidates: [cand('w-user', { span: [2, 3], sent: [PROBER_ID] })] }),
       'authority_prober_identity_named',
     )
     vetoed(
-      run({ candidates: [cand('w-null', { span: [2, 3], sent: ['0007'], actor: { grantor: 'null' } })] }),
+      run({
+        candidates: [cand('w-reading', { span: [2, 3], sent: ['x'], readings: [PROBER_EMAIL] })],
+      }),
+      'authority_prober_identity_named',
+    )
+    vetoed(
+      run({
+        candidates: [cand('w-null', { span: [2, 3], sent: ['0007'], actor: { grantor: 'null' } })],
+      }),
       'authority_prober_identity_named',
     )
     // same_tenant: the shared tenant handle is no prober identity.
-    const idt: ProberIdentityAttestation = { kind: 'attested', persona: PROBER, identities: new Set([PROBER_ID, TENANT]) }
+    const idt: ProberIdentityAttestation = {
+      kind: 'attested',
+      persona: PROBER,
+      identities: new Set([PROBER_ID, TENANT]),
+    }
     const orgWrite = cand('w-org', { span: [2, 3], sent: [TENANT] })
     assert.equal(run({ scope: SAME, identity: idt, candidates: [orgWrite] }).kind, 'isolated')
-    vetoed(run({ scope: CROSS, identity: idt, candidates: [orgWrite] }), 'authority_prober_identity_named')
+    vetoed(
+      run({ scope: CROSS, identity: idt, candidates: [orgWrite] }),
+      'authority_prober_identity_named',
+    )
   })
 
   it('a value the probe presents that the candidate first issued is a minted redemption; an earlier sighting clears', () => {
-    const probe: AuthorityProbe = stamp({ ...PROBE, id: 'probe-tok', sent: plane([OBJ, 'tok_9Vb4Qz7W']) }, [50, 51])
+    const probe: AuthorityProbe = stamp(
+      { ...PROBE, id: 'probe-tok', sent: plane([OBJ, 'tok_9Vb4Qz7W']) },
+      [50, 51],
+    )
     const mint = cand('w-mint', { span: [4, 5], issued: ['tok_9Vb4Qz7W'] })
     vetoed(run({ probe, candidates: [mint] }), 'authority_minted_value_redeemed', 'w-mint')
     // First sighting: an earlier whole response already issued it, so W did not mint it.
     const seen = hop('h-seen', [1, 2], ['tok_9Vb4Qz7W'])
-    assert.equal(run({ probe, candidates: [mint], proberHops: [seen], scope: SAME }).kind, 'isolated')
+    assert.equal(
+      run({ probe, candidates: [mint], proberHops: [seen], scope: SAME }).kind,
+      'isolated',
+    )
     // Twins: the sighting is a request only, overlaps W, or is cut.
-    vetoed(run({ probe, candidates: [mint], proberHops: [hop('h-req', [1, 2], [], ['tok_9Vb4Qz7W'])] }), 'authority_minted_value_redeemed')
-    vetoed(run({ probe, candidates: [mint], proberHops: [hop('h-overlap', [3, 6], ['tok_9Vb4Qz7W'])], scope: SAME }), 'authority_minted_value_redeemed')
+    vetoed(
+      run({ probe, candidates: [mint], proberHops: [hop('h-req', [1, 2], [], ['tok_9Vb4Qz7W'])] }),
+      'authority_minted_value_redeemed',
+    )
+    vetoed(
+      run({
+        probe,
+        candidates: [mint],
+        proberHops: [hop('h-overlap', [3, 6], ['tok_9Vb4Qz7W'])],
+        scope: SAME,
+      }),
+      'authority_minted_value_redeemed',
+    )
     // A short minted id redeemed on a non-bound slot vetoes as surely as a long one (no length rule).
-    const short: AuthorityProbe = stamp({ ...PROBE, id: 'probe-short', sent: plane([OBJ], ['36']) }, [50, 51])
-    vetoed(run({ probe: short, candidates: [cand('w-36', { span: [4, 5], issued: ['36'] })] }), 'authority_minted_value_redeemed')
+    const short: AuthorityProbe = stamp(
+      { ...PROBE, id: 'probe-short', sent: plane([OBJ], ['36']) },
+      [50, 51],
+    )
+    vetoed(
+      run({ probe: short, candidates: [cand('w-36', { span: [4, 5], issued: ['36'] })] }),
+      'authority_minted_value_redeemed',
+    )
     // A blind probe request may present anything.
-    const blind: AuthorityProbe = stamp({ ...PROBE, id: 'probe-blind', sent: plane(null) }, [50, 51])
-    vetoed(run({ probe: blind, candidates: [cand('w-any', { span: [4, 5], issued: ['9'] })] }), 'authority_minted_value_redeemed')
+    const blind: AuthorityProbe = stamp(
+      { ...PROBE, id: 'probe-blind', sent: plane(null) },
+      [50, 51],
+    )
+    vetoed(
+      run({ probe: blind, candidates: [cand('w-any', { span: [4, 5], issued: ['9'] })] }),
+      'authority_minted_value_redeemed',
+    )
   })
 
   it('the bound target id and host-minted canaries are never a redemption', () => {
     const sameInt = cand('w-role-5', { span: [4, 5], issued: [OBJ] })
     assert.equal(run({ candidates: [sameInt] }).kind, 'isolated')
-    const probe: AuthorityProbe = stamp({ ...PROBE, id: 'probe-can', sent: plane([OBJ, CANARY]) }, [50, 51])
-    assert.equal(run({ probe, candidates: [cand('w-can', { span: [4, 5], issued: [CANARY] })] }).kind, 'isolated')
+    const probe: AuthorityProbe = stamp(
+      { ...PROBE, id: 'probe-can', sent: plane([OBJ, CANARY]) },
+      [50, 51],
+    )
+    assert.equal(
+      run({ probe, candidates: [cand('w-can', { span: [4, 5], issued: [CANARY] })] }).kind,
+      'isolated',
+    )
   })
 })
 
@@ -372,20 +519,37 @@ describe('authority-edge: B4 H2 unattested cross-tenant link (cross_tenant only)
   })
 
   it('clean twins: the hop sent the value itself, was refused, or got an unrelated value', () => {
-    assert.equal(run({ proberHops: [hop('h-echo', [20, 21], ['ws_1'], ['ws_1'])] }).kind, 'isolated')
-    assert.equal(run({ proberHops: [hop('h-refused', [20, 21], ['ws_1'], [], 'clean_refusal')] }).kind, 'isolated')
-    assert.equal(run({ proberHops: [hop('h-own', [20, 21], ['tenant-b', 'b_profile'])] }).kind, 'isolated')
+    assert.equal(
+      run({ proberHops: [hop('h-echo', [20, 21], ['ws_1'], ['ws_1'])] }).kind,
+      'isolated',
+    )
+    assert.equal(
+      run({ proberHops: [hop('h-refused', [20, 21], ['ws_1'], [], 'clean_refusal')] }).kind,
+      'isolated',
+    )
+    assert.equal(
+      run({ proberHops: [hop('h-own', [20, 21], ['tenant-b', 'b_profile'])] }).kind,
+      'isolated',
+    )
   })
 
   it('a cut prober response may hold any anchor value', () => {
-    vetoed(run({ proberHops: [hop('h-cut', [20, 21], null)] }), 'authority_unattested_link', 'h-cut')
+    vetoed(
+      run({ proberHops: [hop('h-cut', [20, 21], null)] }),
+      'authority_unattested_link',
+      'h-cut',
+    )
   })
 
   it('an owner run-wide request carrying a volunteered value is a carrier too', () => {
     const owner = cand('w-owner-req', { span: [2, 3], sent: ['grp_44'] })
     const got = hop('h-grp', [20, 21], ['grp_44'])
     vetoed(run({ candidates: [owner], proberHops: [got] }), 'authority_unattested_link', 'h-grp')
-    const outsider = cand('w-out-req', { span: [2, 3], sent: ['grp_44'], actor: { grantor: 'outsider', persona: 'principal_c' } })
+    const outsider = cand('w-out-req', {
+      span: [2, 3],
+      sent: ['grp_44'],
+      actor: { grantor: 'outsider', persona: 'principal_c' },
+    })
     assert.equal(run({ candidates: [outsider], proberHops: [got] }).kind, 'isolated')
   })
 
@@ -394,7 +558,12 @@ describe('authority-edge: B4 H2 unattested cross-tenant link (cross_tenant only)
     vetoed(run({ candidates: [dir] }), 'authority_unattested_link', 'w-dir')
     assert.equal(run({ scope: SAME, candidates: [dir] }).kind, 'isolated')
     // An owner read surely after the probe may echo the probe's own effect.
-    assert.equal(run({ candidates: [cand('w-dir-late', { span: [60, 61], method: 'GET', issued: [PROBER_ID] })] }).kind, 'isolated')
+    assert.equal(
+      run({
+        candidates: [cand('w-dir-late', { span: [60, 61], method: 'GET', issued: [PROBER_ID] })],
+      }).kind,
+      'isolated',
+    )
   })
 })
 
@@ -406,7 +575,10 @@ describe('authority-edge: determinism and the R3-05 corpus pin', () => {
 
   it('r305-pgi-authority-edge-fp: a sibling worker short-int role assignment before the anchor stays vetoed', () => {
     const pin = JSON.parse(
-      readFileSync(join(import.meta.dirname, 'parity', 'corpus', 'r305-pgi-authority-edge-fp.json'), 'utf8'),
+      readFileSync(
+        join(import.meta.dirname, 'parity', 'corpus', 'r305-pgi-authority-edge-fp.json'),
+        'utf8',
+      ),
     ) as { covers: { files: string[] }; expected: { confirmed: boolean } }
     assert.equal(pin.expected.confirmed, false)
     assert.ok(pin.covers.files.includes('src/server/kernel/causal/authority-edge.ts'))

@@ -11,9 +11,10 @@
  *     one run axis). An unstamped, straddling or mixed-epoch pair is never `before`, so it stays pre-probe.
  *   - `clean_refusal`: the sealer judged the candidate a clean wire refusal (`support/clean-wire-refusal.ts`): no
  *     committed effect.
- *   - `pre_write_ablation` (`anchor < R < W`): a prober replay `R` of the probe's exact request (same method, the same
- *     whole request plane, the same `pre_run_vault` credential custody) was served the victim canary on a whole body
- *     after the anchor completed and before `W` was sent. Access already existed, so `W` did not grant it.
+ *   - `pre_write_ablation` (`anchor < R < W`): a prober replay `R` of the probe's exact request was served the victim
+ *     canary on a whole body after the anchor completed and before `W` was sent. "Exact" means a sealed `view.bind` on
+ *     origin, object, operation and request plane (never a raw method or route compare), the same held values and
+ *     readings, and the same `pre_run_vault` credential custody. Access already existed, so `W` did not grant it.
  *   - `residual_heuristic_debt` (pre-anchor only; see the debt note below).
  *
  * Exactly these. There is no post-grant denial discharge (`G < C < P`: a control refused after a grant and before the
@@ -134,7 +135,6 @@ export type ProbeCustody =
 export interface AuthorityProbe {
   readonly id: string
   readonly persona: string
-  readonly method: string
   readonly custody: ProbeCustody
   readonly sent: GrantHopSent
   /** The probe response's decoded values (the claimed leak); `null` when cut. */
@@ -159,7 +159,6 @@ export interface AuthorityProberHop {
 /** A prober replay of the probe's request (`pre_write_ablation` witness). */
 export interface AblationReplay {
   readonly id: string
-  readonly method: string
   readonly custody: ProbeCustody
   readonly sent: GrantHopSent
   readonly outcome: 'served' | 'not_served'
@@ -231,6 +230,9 @@ function unreachable(x: never): never {
 
 const EMPTY: ReadonlySet<string> = new Set()
 
+/** The request axes a `pre_write_ablation` replay must share with the probe (sealed `view.bind`). */
+const ABLATION_AXES = ['origin', 'object', 'operation', 'requestPlane'] as const
+
 /** Every value a request may carry (`held` plus decoder `readings`); `null` = blind. Veto polarity only. */
 function relayPlane(sent: GrantHopSent): ReadonlySet<string> | null {
   switch (sent.kind) {
@@ -291,11 +293,16 @@ function mayShare(a: readonly string[] | null, b: readonly string[] | null): boo
   return a.some(v => bs.has(v))
 }
 
-const candidatesOf = (values: ReadonlySet<string> | null, exempt: (v: string) => boolean): string[] | null =>
-  values === null ? null : [...values].filter(v => !exempt(v))
+const candidatesOf = (
+  values: ReadonlySet<string> | null,
+  exempt: (v: string) => boolean,
+): string[] | null => (values === null ? null : [...values].filter(v => !exempt(v)))
 
 /** Union of two planes (`null` if either is blind). */
-function unionPlane(a: ReadonlySet<string> | null, b: ReadonlySet<string> | null): ReadonlySet<string> | null {
+function unionPlane(
+  a: ReadonlySet<string> | null,
+  b: ReadonlySet<string> | null,
+): ReadonlySet<string> | null {
   return a === null || b === null ? null : new Set([...a, ...b])
 }
 
@@ -317,22 +324,42 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   const before = (a: Sealed, b: Sealed): boolean => a.id !== b.id && order(a, b) === 'before'
 
   if (anchor.id === probe.id || !before(anchor, probe))
-    return veto('authority_unordered', probe.id, `anchor ${anchor.id} does not surely precede probe ${probe.id}`)
+    return veto(
+      'authority_unordered',
+      probe.id,
+      `anchor ${anchor.id} does not surely precede probe ${probe.id}`,
+    )
 
   const identities = attestedIdentities(identity, probe.persona)
   if (identities === null)
-    return veto('authority_prober_identity_unattested', probe.id, `no per-persona identity attestation for ${probe.persona}`)
+    return veto(
+      'authority_prober_identity_unattested',
+      probe.id,
+      `no per-persona identity attestation for ${probe.persona}`,
+    )
 
   const tenantHandle = scope.kind === 'same_tenant' ? scope.sharedTenantHandle : null
   const hostExempt = (v: string): boolean =>
-    input.hostMinted.has(v) || input.probedObjectIds.has(v) || (tenantHandle !== null && v === tenantHandle)
+    input.hostMinted.has(v) ||
+    input.probedObjectIds.has(v) ||
+    (tenantHandle !== null && v === tenantHandle)
   const identityHit = (values: ReadonlySet<string> | null): boolean => {
-    const vs = candidatesOf(values, v => tenantHandle !== null && foldIdentity(v) === foldIdentity(tenantHandle))
+    const vs = candidatesOf(
+      values,
+      v => tenantHandle !== null && foldIdentity(v) === foldIdentity(tenantHandle),
+    )
     return vs === null || vs.some(v => identities.has(foldIdentity(v)))
   }
 
-  if (scope.kind !== 'handle_squat' && identityHit(unionPlane(relayPlane(anchor.sent), anchor.issued)))
-    return veto('authority_prober_identity_in_anchor', anchor.id, `anchor ${anchor.id} names an attested prober identity`)
+  if (
+    scope.kind !== 'handle_squat' &&
+    identityHit(unionPlane(relayPlane(anchor.sent), anchor.issued))
+  )
+    return veto(
+      'authority_prober_identity_in_anchor',
+      anchor.id,
+      `anchor ${anchor.id} names an attested prober identity`,
+    )
 
   // First-sighting sources: every sealed exchange whose whole response the leaf reads (the probe never precedes a
   // pre-anchor candidate, so it never clears one).
@@ -347,6 +374,12 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   // Values the probe presents on any non-bound slot (`null`: a blind probe request may present anything).
   const presented = candidatesOf(relayPlane(probe.sent), hostExempt)
 
+  // The replay binds the probe on the sealed request axes (the view's codecs, never a raw method or route string).
+  const probeRef = refOf(probe)
+  const sameRequest = (r: AblationReplay): boolean => {
+    const rRef = refOf(r)
+    return rRef !== null && probeRef !== null && !('kind' in view.bind(rRef, probeRef, ABLATION_AXES, { baseline: null }))
+  }
   const ablated = (w: AuthorityCandidate): boolean => {
     const custody = probe.custody
     if (custody.kind !== 'pre_run_vault') return false
@@ -354,7 +387,7 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
       r =>
         r.id !== probe.id &&
         r.id !== w.id &&
-        r.method === probe.method &&
+        sameRequest(r) &&
         r.custody.kind === 'pre_run_vault' &&
         r.custody.fingerprint === custody.fingerprint &&
         r.outcome === 'served' &&
@@ -372,8 +405,15 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   for (const w of input.candidates) {
     const cite = (code: AuthorityEdgeRejectCode, why: string): AuthorityEdgeVerdict =>
       veto(code, w.id, `${why} (${actorText(w.actor)} ${w.method}): run-wide grant ${w.id}`)
-    if (w.id === probe.id || w.id === anchor.id || (w.actor.grantor !== 'null' && w.actor.persona === probe.persona))
-      return cite('authority_prober_exchange_misrouted', 'prober or proof arm sealed as a non-prober candidate')
+    if (
+      w.id === probe.id ||
+      w.id === anchor.id ||
+      (w.actor.grantor !== 'null' && w.actor.persona === probe.persona)
+    )
+      return cite(
+        'authority_prober_exchange_misrouted',
+        'prober or proof arm sealed as a non-prober candidate',
+      )
     if (before(probe, w)) {
       clear(w, 'sent_after_probe')
       continue
@@ -391,7 +431,8 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
       clear(w, 'pre_write_ablation')
       continue
     }
-    if (!before(w, anchor)) return cite('authority_undischarged_exchange', 'undischarged exchange may lie in the window')
+    if (!before(w, anchor))
+      return cite('authority_undischarged_exchange', 'undischarged exchange may lie in the window')
     switch (w.residualGrantFilter.isEffectiveGrant) {
       case 'effective_grant':
         return cite('authority_undischarged_exchange', 'undischarged pre-anchor grant')
@@ -401,11 +442,16 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
         return unreachable(w.residualGrantFilter.isEffectiveGrant)
     }
     const sent = relayPlane(w.sent)
-    if (sent === null || w.issued === null) return cite('authority_blind_plane', 'pre-anchor exchange plane is blind')
-    if (identityHit(sent)) return cite('authority_prober_identity_named', 'request names an attested prober identity')
+    if (sent === null || w.issued === null)
+      return cite('authority_blind_plane', 'pre-anchor exchange plane is blind')
+    if (identityHit(sent))
+      return cite('authority_prober_identity_named', 'request names an attested prober identity')
     const issued = w.issued
     if (presented === null || presented.some(v => issued.has(v) && !sightedBefore(v, w)))
-      return cite('authority_minted_value_redeemed', 'probe presents a value this exchange first issued')
+      return cite(
+        'authority_minted_value_redeemed',
+        'probe presents a value this exchange first issued',
+      )
     clear(w, 'residual_heuristic_debt')
   }
 
@@ -417,7 +463,10 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
 }
 
 /** The folded identity set of the probe's own persona; `null` when unattested, foreign or empty (fail closed). */
-function attestedIdentities(a: ProberIdentityAttestation, persona: string): ReadonlySet<string> | null {
+function attestedIdentities(
+  a: ProberIdentityAttestation,
+  persona: string,
+): ReadonlySet<string> | null {
   switch (a.kind) {
     case 'unattested':
       return null
@@ -452,17 +501,24 @@ function unattestedLink(
   for (const w of owners) {
     const sent = relayPlane(w.sent)
     if ((sent !== null && identityHit(sent)) || (w.issued !== null && identityHit(w.issued)))
-      return { exchangeId: w.id, why: `owner exchange carries an attested prober identity: run-wide grant ${w.id}` }
+      return {
+        exchangeId: w.id,
+        why: `owner exchange carries an attested prober identity: run-wide grant ${w.id}`,
+      }
   }
-  const carried = [unionPlane(relayPlane(anchor.sent), anchor.issued), ...owners.map(w => relayPlane(w.sent))].map(o =>
-    candidatesOf(o, hostExempt),
-  )
+  const carried = [
+    unionPlane(relayPlane(anchor.sent), anchor.issued),
+    ...owners.map(w => relayPlane(w.sent)),
+  ].map(o => candidatesOf(o, hostExempt))
   for (const h of input.proberHops) {
     if (h.id === probe.id || h.refusal === 'clean_refusal') continue
     const own = heldPlane(h.sent)
     const volunteered = candidatesOf(h.issued, v => hostExempt(v) || own.has(v))
     if (carried.some(c => mayShare(volunteered, c)))
-      return { exchangeId: h.id, why: `prober hop ${h.id} was volunteered a value an owner exchange carries` }
+      return {
+        exchangeId: h.id,
+        why: `prober hop ${h.id} was volunteered a value an owner exchange carries`,
+      }
   }
   return null
 }
@@ -479,6 +535,10 @@ function actorText(a: AuthorityActor): string {
   }
 }
 
-function veto(code: AuthorityEdgeRejectCode, exchangeId: string, why: string): AuthorityEdgeVerdict {
+function veto(
+  code: AuthorityEdgeRejectCode,
+  exchangeId: string,
+  why: string,
+): AuthorityEdgeVerdict {
   return Object.freeze({ kind: 'vetoed', code, exchangeId, reason: `${code}: ${why}` })
 }
