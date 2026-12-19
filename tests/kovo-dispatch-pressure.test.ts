@@ -108,7 +108,7 @@ function sandbox(
   }
 }
 
-/** 4 queued tickets waiting 50 min (over the 20 min live queued-wait ceiling): over target. */
+/** 4 queued tickets waiting 50 min (over the 20 min live queued-wait target): over target. */
 function overTarget(s: Sandbox): void {
   s.queue(4)
   s.landing('agents/old', Date.now() - 50 * MIN)
