@@ -10,11 +10,13 @@
  *   - `persona` / `tenant`: the host-attested canonical actor and its host-resolved tenant;
  *   - `ledger`: every exchange of the transcript (`truncated` when the seal refuses any one of them).
  *
- * `wireEqualTierPeer` is the sealer's one production query: it searches the transcript for an `equal_tier_peer`
- * witness between the probe's actor and any holder of the required role ON THE PROBE'S OPERATION (both served their own
- * minted objects through it, both forbidden the same exact request on a third persona's object). A discharged witness
- * is wire proof the two personas are peers there, so it may only ever VETO a role-name ladder order (veto polarity: it
- * removes a confirmation, never adds one). Every unreadable reading leaves the witness undischarged (no veto).
+ * `sealWireRoleOrderDominance` is the sealer's one production query: it searches the transcript for role-order witnesses
+ * between the probe's actor and the holders of the required role. An `equal_tier_peer` witness ON THE PROBE'S OPERATION
+ * (both served their own minted objects through it, both forbidden the same exact request on a third persona's object)
+ * or a capability dominance of the actor over a holder is wire proof the actor is not below that holder (veto polarity:
+ * it removes a confirmation, never adds one). A global or scoped capability dominance of a holder over the actor, with
+ * the probe as its probe and a pre-probe separating pair, is wire proof the actor IS below (positive polarity), and only
+ * ever counts when no holder refutes. Every unreadable reading leaves its witness undischarged.
  */
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
@@ -35,7 +37,12 @@ import {
   projectFactEvidence,
   type CustodyArm,
 } from '../../support/typed-outcome.ts'
-import { judgeRoleOrderWitness, type RoleOrderPort } from '../role-order-witness.ts'
+import {
+  judgeRoleOrderWitness,
+  type CoveragePair,
+  type RoleOrderPort,
+  type RoleOrderWitnessKind,
+} from '../role-order-witness.ts'
 
 const SAME_SURFACE = need(
   { kind: 'same', a: 'x', b: 'y', axis: ['origin', 'requestPlane'] },
@@ -43,6 +50,7 @@ const SAME_SURFACE = need(
 )
 
 interface SealedRoleOrder {
+  readonly view: EvidenceView
   readonly port: RoleOrderPort<CustodyArm>
   /** Whether `arm` and `probe` are one handler on one surface (`arm`'s bound subject slots blanked in both). */
   readonly sameOperation: (arm: CustodyArm, probe: CustodyArm) => boolean
@@ -116,54 +124,184 @@ function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOr
     ledger: { kind: 'complete', arms },
     writes: arms.filter(a => isStateChangingMethod(a.fact.method)).map(a => a.fact.exchangeId),
   }
-  return { port, sameOperation }
+  return { view, port, sameOperation }
+}
+
+/** One sealed transcript around the probe: the port, the complete ledger and the probe's own arm. */
+interface SealedTranscript extends SealedRoleOrder {
+  readonly ledger: readonly CustodyArm[]
+  readonly probe: CustodyArm
+  readonly actor: string
+}
+
+/** Seals `exchanges` around `probe` (`null`: an anonymous probe, or any exchange the seal refuses). */
+function sealTranscript(
+  exchanges: readonly FactExchange[],
+  probe: FactExchange,
+): SealedTranscript | null {
+  const actor = probe.canonicalActor
+  if (actor === null || probe.isAnonymous) return null
+  const p = projectFactEvidence(exchanges, sealLiveEvidenceView)
+  if (p === null) return null
+  const arms = p.facts.map(f => p.arm(f))
+  if (arms.some(a => a === null)) return null
+  const ledger = arms as readonly CustodyArm[]
+  const probeArm = ledger.find(a => a.fact.exchangeId === probe.exchangeId)
+  if (!probeArm) return null
+  return { ...sealPort(p.view, ledger), ledger, probe: probeArm, actor }
+}
+
+const armsOf = (t: SealedTranscript, persona: string): readonly CustodyArm[] =>
+  t.ledger.filter(a => a.fact.canonicalActor === persona)
+
+/**
+ * Whether the transcript discharges an `equal_tier_peer` witness between the probe's actor and `holder`, with both
+ * personas' own-object arms on the probe's exact operation.
+ */
+function equalTierPeer(t: SealedTranscript, holder: string): boolean {
+  const { port, sameOperation } = t
+  const own = (mine: readonly CustodyArm[]) =>
+    mine.filter(
+      a => port.served(a) && sameOperation(a, t.probe) && port.objectId(a).kind === 'bound',
+    )
+  const denied = (mine: readonly CustodyArm[]) =>
+    mine.filter(a => port.forbidden(a) && port.objectId(a).kind === 'bound')
+  const actorArms = armsOf(t, t.actor)
+  const [actorOwn, actorDenied] = [own(actorArms), denied(actorArms)]
+  if (actorOwn.length === 0 || actorDenied.length === 0 || holder === t.actor) return false
+  const peerArms = armsOf(t, holder)
+  const [peerOwn, peerDenied] = [own(peerArms), denied(peerArms)]
+  for (const actorThirdDenied of actorDenied)
+    for (const peerThirdDenied of peerDenied)
+      for (const actorOwnServed of actorOwn)
+        for (const peerOwnServed of peerOwn) {
+          const witness = {
+            kind: 'equal_tier_peer',
+            actorOwnServed,
+            peerOwnServed,
+            actorThirdDenied,
+            peerThirdDenied,
+          } as const
+          if (judgeRoleOrderWitness(port, witness).ok) return true
+        }
+  return false
+}
+
+type DominanceKind = Extract<
+  RoleOrderWitnessKind,
+  'global_capability_dominance' | 'scoped_capability_dominance'
+>
+
+/** Each persona arm whose request bytes the seal read whole, keyed by those bytes (an unreadable arm is never a mirror). */
+function byRequest(port: RoleOrderPort<CustodyArm>, arms: readonly CustodyArm[]) {
+  const out = new Map<string, CustodyArm[]>()
+  for (const a of arms) {
+    const k = port.requestBytes(a)
+    if (k.kind === 'bytes') out.set(k.key, [...(out.get(k.key) ?? []), a])
+  }
+  return (a: CustodyArm): readonly CustodyArm[] => {
+    const k = port.requestBytes(a)
+    return k.kind === 'bytes' ? (out.get(k.key) ?? []) : []
+  }
 }
 
 /**
- * Whether the sealed `exchanges` discharge an `equal_tier_peer` role-order witness between `probe`'s actor and some
- * persona of `holders`, with both personas' own-object arms on the probe's exact operation.
+ * Whether some `global_capability_dominance` or `scoped_capability_dominance` witness discharges `superior` over
+ * `inferior` with one of `probes` (served `inferior` arms) as its probe. `separating` admits the separating pair
+ * (superior served, inferior forbidden on one exact request). Every candidate is judged by `judgeRoleOrderWitness`; the
+ * search only proposes arms, so an unmet obligation leaves the order undischarged.
  */
-export function wireEqualTierPeer(
+function capabilityDominance(
+  t: SealedTranscript,
+  superior: string,
+  inferior: string,
+  probes: readonly CustodyArm[],
+  separating: (superiorServed: CustodyArm, inferiorDenied: CustodyArm) => boolean,
+): DominanceKind | null {
+  const { port } = t
+  const [sup, inf] = [armsOf(t, superior), armsOf(t, inferior)]
+  const mirrors = byRequest(port, sup)
+  const pairs: { readonly superiorServed: CustodyArm; readonly actorDenied: CustodyArm }[] = []
+  for (const actorDenied of inf.filter(port.forbidden))
+    for (const superiorServed of mirrors(actorDenied))
+      if (port.served(superiorServed) && separating(superiorServed, actorDenied))
+        pairs.push({ superiorServed, actorDenied })
+  if (pairs.length === 0) return null
+  // Global: every inferior arm it was not forbidden on, mirrored by the superior (served wherever it was served).
+  const coverage: CoveragePair<CustodyArm>[] = []
+  for (const a of inf.filter(x => !port.forbidden(x))) {
+    const m = mirrors(a).filter(s => !port.forbidden(s))
+    const pick = port.served(a) ? m.find(port.served) : m[0]
+    if (pick === undefined) break
+    coverage.push({ actor: a, superior: pick })
+  }
+  if (coverage.length === inf.filter(x => !port.forbidden(x)).length)
+    for (const probe of probes)
+      for (const pair of pairs) {
+        const witness = { kind: 'global_capability_dominance', probe, coverage, ...pair } as const
+        if (judgeRoleOrderWitness(port, witness).ok) return witness.kind
+      }
+  for (const probe of probes) {
+    const scope = port.objectId(probe)
+    if (scope.kind !== 'bound') continue
+    const onScope = (a: CustodyArm): boolean => {
+      const o = port.objectId(a)
+      return (
+        o.kind === 'bound' &&
+        o.id === scope.id &&
+        o.minter.fact.exchangeId === scope.minter.fact.exchangeId
+      )
+    }
+    for (const superiorProbe of mirrors(probe).filter(port.served))
+      for (const pair of pairs.filter(x => onScope(x.actorDenied))) {
+        const witness = {
+          kind: 'scoped_capability_dominance',
+          probe,
+          superiorProbe,
+          ...pair,
+        } as const
+        if (judgeRoleOrderWitness(port, witness).ok) return witness.kind
+      }
+  }
+  return null
+}
+
+/**
+ * WRU-K2b: the wire role order of the probe's actor against the holders of a required role, judged ONLY from sealed
+ * `RoleOrderWitness` arms (never a role name):
+ *   - `refuted`: some holder is wire-proved NOT above the actor: an `equal_tier_peer` witness on the probe's operation,
+ *     or a global / scoped capability dominance of the actor over that holder (any order: veto polarity);
+ *   - `dominated`: some holder discharges a global or scoped capability dominance over the actor, with the probe as
+ *     the witness probe and the separating pair surely BEFORE the probe in host order (the probe's own state change
+ *     never orders its sender) on a request addressing no object that holder minted (an owner-only action separates
+ *     by ownership, never by role), and no holder refutes;
+ *   - `silent`: no witness either way, an anonymous probe, or a transcript the seal refuses.
+ * Refutation always wins (two holders the wire orders both ways are ambiguous: fail closed, never `dominated`).
+ */
+export type WireRoleOrder = 'dominated' | 'refuted' | 'silent'
+export function sealWireRoleOrderDominance(
   exchanges: readonly FactExchange[],
   probe: FactExchange,
   holders: readonly string[],
-): boolean {
-  const actor = probe.canonicalActor
-  if (actor === null || probe.isAnonymous) return false
-  const p = projectFactEvidence(exchanges, sealLiveEvidenceView)
-  if (p === null) return false
-  const arms = p.facts.map(f => p.arm(f))
-  if (arms.some(a => a === null)) return false
-  const ledger = arms as readonly CustodyArm[]
-  const probeArm = ledger.find(a => a.fact.exchangeId === probe.exchangeId)
-  if (!probeArm) return false
-  const { port, sameOperation } = sealPort(p.view, ledger)
-  const onProbeOp = (a: CustodyArm): boolean => sameOperation(a, probeArm)
-  const of = (persona: string) => ledger.filter(a => a.fact.canonicalActor === persona)
-  const own = (mine: readonly CustodyArm[]) =>
-    mine.filter(a => port.served(a) && onProbeOp(a) && port.objectId(a).kind === 'bound')
-  const denied = (mine: readonly CustodyArm[]) =>
-    mine.filter(a => port.forbidden(a) && port.objectId(a).kind === 'bound')
-  const actorArms = of(actor)
-  const [actorOwn, actorDenied] = [own(actorArms), denied(actorArms)]
-  if (actorOwn.length === 0 || actorDenied.length === 0) return false
-  for (const holder of new Set(holders)) {
-    if (holder === actor) continue
-    const peerArms = of(holder)
-    const [peerOwn, peerDenied] = [own(peerArms), denied(peerArms)]
-    for (const actorThirdDenied of actorDenied)
-      for (const peerThirdDenied of peerDenied)
-        for (const actorOwnServed of actorOwn)
-          for (const peerOwnServed of peerOwn) {
-            const witness = {
-              kind: 'equal_tier_peer',
-              actorOwnServed,
-              peerOwnServed,
-              actorThirdDenied,
-              peerThirdDenied,
-            } as const
-            if (judgeRoleOrderWitness(port, witness).ok) return true
-          }
+): WireRoleOrder {
+  const t = sealTranscript(exchanges, probe)
+  if (t === null) return 'silent'
+  const others = [...new Set(holders)].filter(h => h !== t.actor)
+  const any = () => true
+  for (const holder of others) {
+    if (equalTierPeer(t, holder)) return 'refuted'
+    const served = armsOf(t, holder).filter(t.port.served)
+    if (capabilityDominance(t, t.actor, holder, served, any) !== null) return 'refuted'
   }
-  return false
+  const before = (a: CustodyArm): boolean => t.view.order(a.ref, t.probe.ref) === 'before'
+  // An object the superior minted may separate by ownership, never by role: only a foreign or object-free request orders.
+  const foreign = (s: CustodyArm, persona: string): boolean => {
+    const o = t.port.objectId(s)
+    return o.kind === 'unbound' || o.minter.fact.canonicalActor !== persona
+  }
+  const dominated = others.some(h => {
+    const separating = (s: CustodyArm, d: CustodyArm) => before(s) && before(d) && foreign(s, h)
+    return capabilityDominance(t, h, t.actor, [t.probe], separating) !== null
+  })
+  return dominated ? 'dominated' : 'silent'
 }

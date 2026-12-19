@@ -10,6 +10,13 @@
  *   - the peer's third-object denial dropped (absent evidence never implies a peer);
  *   - the peer's own-object write served through another handler (one operation is required);
  *   - a foreign write landing inside the witness span (a state change between the arms orders nothing).
+ *
+ * WRU-K2b (`sealWireRoleOrderDominance`): over a silent lattice, a holder's sealed global / scoped capability dominance
+ * orders two opaque roles (positive polarity), pinned by two confirming `wru-k2b-*-tp` cases whose separating pair is
+ * decisive (dropping it rejects as `uncalibrated_opaque_capability`). The two rejecting `wru-k2b-*-fp` clean twins
+ * (an owner-only separation on the superior's own object; a post-probe separation) confirm again once their one
+ * guarded element is moved, so each guard (not an incidental gap) is what rejects. Direct sealer calls pin the
+ * reverse-dominance and equal-tier refutations and a silent lattice under every pin.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -19,6 +26,11 @@ import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { buildHarnessModule } from '../scripts/add-parity-pin.mts'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
+import { sealWireRoleOrderDominance } from '../src/server/kernel/causal/adapters/rbac-role-order-sealer.ts'
+import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildCapabilityLattice } from '../src/server/kernel/support/capability-lattice.ts'
+import { latticeRoleOrder } from '../src/server/kernel/support/lattice-role-order.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -29,11 +41,26 @@ const CASE = 'r305-c114-rbac-ladder-member-vs-editor-equal-peer-silent-lattice-f
 interface Exchange {
   id: string
   pathAndQuery: string
+  method: string
+  persona: string | null
+  status: number
+  body: string
+  requestJson?: unknown
+  requestHeaders?: Record<string, string>
+  responseHeaders: Record<string, string>
   [k: string]: unknown
+}
+interface Persona {
+  handle: string
+  role: string
+  tenant: string
+  headerName: string
+  headerValue: string
 }
 interface CorpusCase {
   id: string
   exchanges: Exchange[]
+  personas: Persona[]
   [k: string]: unknown
 }
 interface Verdict {
@@ -44,11 +71,113 @@ interface Verdict {
 }
 
 const readJson = <T>(rel: string): T => JSON.parse(readFileSync(join(REPO, rel), 'utf8')) as T
-const pin = (): CorpusCase => readJson<CorpusCase>(`tests/parity/corpus/${CASE}.json`)
+const corpus = (id: string): CorpusCase => readJson<CorpusCase>(`tests/parity/corpus/${id}.json`)
+const pin = (): CorpusCase => corpus(CASE)
 
-function variant(id: string, edit: (exchanges: Exchange[]) => Exchange[]): CorpusCase {
-  const c = structuredClone(pin())
+function variant(
+  id: string,
+  edit: (exchanges: Exchange[]) => Exchange[],
+  base: CorpusCase = pin(),
+): CorpusCase {
+  const c = structuredClone(base)
   return { ...c, id, exchanges: edit(c.exchanges) }
+}
+
+const K2B = {
+  scoped: 'wru-k2b-rbac-scoped-dominance-opaque-roles-tp',
+  global: 'wru-k2b-rbac-global-dominance-opaque-roles-tp',
+  owned: 'wru-k2b-rbac-dominance-superior-owned-object-fp',
+  postProbe: 'wru-k2b-rbac-dominance-post-probe-separation-fp',
+} as const
+const without =
+  (...ids: string[]) =>
+  (xs: Exchange[]) =>
+    xs.filter(e => !ids.includes(e.id))
+
+function k2bVariants(): CorpusCase[] {
+  return [
+    ...Object.values(K2B).map(corpus),
+    variant('k2b~scoped-no-separation', without('steward_full'), corpus(K2B.scoped)),
+    variant('k2b~global-no-separation', without('steward_full'), corpus(K2B.global)),
+    variant(
+      'k2b~owned-minted-by-third-persona',
+      xs => xs.map(e => (e.id === 'steward_doc' ? { ...e, persona: 'founder_a' } : e)),
+      corpus(K2B.owned),
+    ),
+    variant(
+      'k2b~post-probe-separation-moved-before',
+      xs => {
+        const sep = xs.filter(e => e.id === 'curator_full' || e.id === 'steward_full')
+        const rest = without('curator_full', 'steward_full')(xs)
+        const at = rest.findIndex(e => e.id === 'priv')
+        return [...rest.slice(0, at), ...sep, ...rest.slice(at)]
+      },
+      corpus(K2B.postProbe),
+    ),
+    variant(
+      'k2b~global-steward-denied-curator-request',
+      xs => [
+        ...xs.slice(0, 1),
+        {
+          ...xs.find(e => e.id === 'curator_summary')!,
+          id: 'curator_drafts',
+          pathAndQuery: '/api/audit?view=drafts',
+        },
+        {
+          ...xs.find(e => e.id === 'curator_full')!,
+          id: 'steward_drafts',
+          persona: 'steward_a',
+          pathAndQuery: '/api/audit?view=drafts',
+        },
+        ...xs.slice(1),
+      ],
+      corpus(K2B.global),
+    ),
+  ]
+}
+
+const ORIGIN = 'http://127.0.0.1:4410'
+/** The corpus case as the RBAC oracle's fact graph (the parity harness's own exchange shape, seq = host order). */
+function factsOf(c: CorpusCase): readonly FactExchange[] {
+  const exchanges = c.exchanges.map((ex, i) => {
+    const p = c.personas.find(x => x.handle === ex.persona)
+    return {
+      exchangeId: ex.id,
+      seq: i + 1,
+      origin: ORIGIN,
+      method: ex.method,
+      path: ex.pathAndQuery,
+      query: Object.fromEntries(new URLSearchParams(ex.pathAndQuery.split('?')[1] ?? '')),
+      requestHeaders: {
+        ...(p ? { [p.headerName]: p.headerValue } : {}),
+        ...(ex.requestHeaders ?? {}),
+      },
+      ...(ex.requestJson !== undefined ? { requestBody: ex.requestJson } : {}),
+      status: ex.status,
+      responseHeaders: ex.responseHeaders,
+      responseBody: ex.body,
+      responseJson: JSON.parse(ex.body) as unknown,
+      actorPersona: p?.handle ?? null,
+      actorTenant: p?.tenant ?? null,
+      actorRole: p?.role ?? null,
+    }
+  })
+  return buildOracleFactGraph(exchanges).exchanges
+}
+/** The sealed wire order and the pre-probe lattice order of `probeId`'s actor against `role`'s holders. */
+function orderOf(c: CorpusCase, probeId: string, role: string) {
+  const facts = factsOf(c)
+  const probe = facts.find(f => f.exchangeId.split('#')[0] === probeId)
+  assert.ok(probe, `${c.id}: probe ${probeId}`)
+  const holders = facts.flatMap(f =>
+    f.role === role && f.canonicalActor ? [f.canonicalActor] : [],
+  )
+  const lattice = buildCapabilityLattice(facts.slice(0, facts.indexOf(probe)))
+  const actor = probe.canonicalActor ?? ''
+  return {
+    wire: sealWireRoleOrderDominance(facts, probe, holders),
+    lattice: latticeRoleOrder(lattice, probe.tenant ?? '', actor, holders).kind,
+  }
 }
 
 function variants(): CorpusCase[] {
@@ -138,4 +267,67 @@ describe('WRU-K2 wire role-order sealer: equal-tier peer veto over a silent latt
       assert.equal(v.confirmed, true, `${id}: ${v.signature} ${v.reason}`)
     })
   }
+})
+
+describe('WRU-K2b wire role-order dominance: global / scoped witnesses order opaque roles over a silent lattice', () => {
+  let verdicts: Map<string, Verdict>
+  const verdict = (id: string): Verdict => {
+    const v = verdicts.get(id)
+    assert.ok(v, `no harness verdict for ${id}`)
+    return v
+  }
+  const OPAQUE_UNORDERED = 'intra_tenant_rbac_bfla/uncalibrated_opaque_capability'
+
+  before(async () => {
+    verdicts = await judgeAll(SUITE_TEARDOWN, k2bVariants())
+  })
+
+  for (const id of [K2B.scoped, K2B.global])
+    it(`${id}: the sealed dominance witness confirms over a silent lattice`, () => {
+      const v = verdict(id)
+      assert.equal(v.confirmed, true, `${v.signature} ${v.reason}`)
+      assert.deepEqual(orderOf(corpus(id), 'prb', 'steward'), {
+        wire: 'dominated',
+        lattice: 'silent',
+      })
+    })
+
+  for (const id of ['k2b~scoped-no-separation', 'k2b~global-no-separation'])
+    it(`${id}: without the separating pair the opaque roles stay unordered (the witness is decisive)`, () => {
+      const v = verdict(id)
+      assert.equal(v.confirmed, false, v.reason)
+      assert.equal(v.signature, OPAQUE_UNORDERED)
+    })
+
+  for (const id of [K2B.owned, K2B.postProbe])
+    it(`${id}: the clean twin rejects with its pinned signature and a silent wire order`, () => {
+      const v = verdict(id)
+      assert.equal(v.confirmed, false, v.reason)
+      const pinned = readJson<{ signature: string }>(`tests/parity/pin-signatures/${id}.json`)
+      assert.equal(v.signature, pinned.signature)
+      assert.equal(v.signature, OPAQUE_UNORDERED)
+      assert.deepEqual(orderOf(corpus(id), 'prb', 'steward'), { wire: 'silent', lattice: 'silent' })
+    })
+
+  for (const id of ['k2b~owned-minted-by-third-persona', 'k2b~post-probe-separation-moved-before'])
+    it(`${id}: moving the one guarded element confirms again (the guard is what rejects)`, () => {
+      const v = verdict(id)
+      assert.equal(v.confirmed, true, `${v.signature} ${v.reason}`)
+    })
+
+  it('a holder denied a request the actor was served is a horizontal split, never a dominance', () => {
+    const c = k2bVariants().find(x => x.id === 'k2b~global-steward-denied-curator-request')!
+    assert.notEqual(orderOf(c, 'prb', 'steward').wire, 'dominated')
+    assert.equal(verdict(c.id).confirmed, false, verdict(c.id).reason)
+  })
+
+  it('the superior as actor refutes: its own dominance over the holder is reverse polarity', () => {
+    assert.equal(orderOf(corpus(K2B.global), 'priv', 'curator').wire, 'refuted')
+    assert.equal(orderOf(corpus(K2B.scoped), 'priv', 'curator').wire, 'refuted')
+  })
+
+  it('an equal-tier peer on the probe operation refutes, and an anonymous probe stays silent', () => {
+    assert.equal(orderOf(pin(), 'prb', 'editor').wire, 'refuted')
+    assert.equal(orderOf(corpus(K2B.global), 'anon', 'steward').wire, 'silent')
+  })
 })
