@@ -225,7 +225,7 @@ const GATE_RUNNER = [
 /**
  * The gate runners' ONE node selection (`prefer_mise_node`: the mise.toml pin CI also runs), sourced before every
  * CI_ONLY re-run so its attested Node matches CI's. Local: this verifying checkout's copy; remote: the node's checkout
- * at the run head. A missing selector fails the re-run (inconclusive: locks), never a run on whatever node PATH had.
+ * at the run head. A missing selector fails the re-run (inconclusive: red), never a run on whatever node PATH had.
  */
 const PREFER_MISE_NODE = {
   local: fileURLToPath(new URL('./prefer-mise-node.sh', import.meta.url)),
@@ -264,7 +264,7 @@ interface GhJobs {
 }
 
 /** Every failed job of `gh run view --json jobs` with its failed step names (never the dossier's bounded slice). */
-function failedJobsOf(jobsJson: unknown) {
+export function failedJobsOf(jobsJson: unknown) {
   const jobs = Array.isArray((jobsJson as GhJobs | null)?.jobs) ? (jobsJson as GhJobs).jobs! : []
   return jobs
     .filter(j => FAILED_CONCLUSIONS.has(String(j.conclusion)))
@@ -396,8 +396,8 @@ export function reusableWorkerVerdict(
  * counted pass of every file in the environment the failing CI jobs attested), `reproduced` (a re-run failed a file),
  * `inconclusive` (fault / zero-test / unparsed: no evidence), `not_test_only` / `unverifiable` (a non-test failure,
  * files this checkout cannot verify, or a CI or worker environment that is unattested or differs), or `unplaced` (no
- * executor; the caller retries next tick). Only `ci_only` may skip main-red.lock (ciLockVerdict); `unplaced` writes
- * nothing; every other outcome locks.
+ * executor; the caller retries next tick). Only `ci_only` is a proven green (ciLockVerdict); `unplaced` records
+ * nothing; every other outcome is red.
  */
 export function verifyCiOnlyFailure({
   exec,
@@ -468,12 +468,13 @@ const commitHasFile = (exec: Exec, root: string, sha: string, file: string) =>
 type CiOnlyVerdict = 'ci_only' | 'inconclusive' | 'reproduced' | 'unplaced' | 'unverifiable'
 
 /**
- * Whether a failed main CI run takes main-red.lock. Fail closed: only a positive worker proof at the run head skips it
- * (`local_green`: every timed-out file passed locally; `ci_only`: every failing file passed CI_ONLY_RERUNS merge-gate
- * re-runs in the attested CI environment). A reproduction, a non-test failure and every no-evidence outcome
- * (`inconclusive`, `unverifiable`, no re-run at all) lock: a test-only CI failure can be a real main regression the
- * merge gate never ran (FAST_IMPACT_P0 batches gate only their reverse-import closure). `status` is the
- * `classification.status` merge-stream.sh ci_check reads: it skips its own lock only on the no-lock statuses.
+ * Whether a failed main CI run is red. GitHub red never takes main-red.lock (only our own gates lock main): `lock`
+ * means the red verdict ci-auto-heal ledgers as ONE `ci_red_no_lock` row and heals. Fail closed: only a positive
+ * worker proof at the run head makes it a no-lock green (`local_green`: every timed-out file passed locally;
+ * `ci_only`: every failing file passed CI_ONLY_RERUNS merge-gate re-runs in the attested CI environment). A
+ * reproduction, a non-test failure and every no-evidence outcome (`inconclusive`, `unverifiable`, no re-run at all)
+ * are red: a test-only CI failure can be a real main regression the merge gate never ran (FAST_IMPACT_P0 batches gate
+ * only their reverse-import closure). `status` is the run's recorded `classification.status`.
  */
 export type CiLockVerdict =
   | {

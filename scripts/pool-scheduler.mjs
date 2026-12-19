@@ -88,7 +88,7 @@ import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, rem
 import { POOL_GUARDIAN_ROOT_VAR, resolveExternalMirrorDir } from './lib/pool-remote-worktree.mts'
 import { REMOTE_TSC_OUT_MARKER, pullBackTscSeed, shipTscSeeds } from './lib/remote-tsc-seed.mts'
 import { gateCmdTypechecks } from './lib/gate-shard-balance.mts'
-import { openGateSshMux } from './lib/gate-ssh-mux.mts'
+import { sharedSshMux, sshMuxLine, sshMuxOpts, wrapSshMux } from './lib/gate-ssh-mux.mts'
 import { remoteGateCheckoutLines, remoteGateSlotKeepLines } from './lib/remote-gate-warm-slot.mts'
 import { remoteSeedExportLines, remoteSeedPullBackLines } from './lib/remote-tsc-seed.mts'
 import { remoteInBundleFetchLine, remoteSharedBuildLinkLines, transientBundleFetchArgv } from './lib/remote-bundle-fetch.mts'
@@ -338,9 +338,10 @@ export function parseRemoteProbe(stdout) {
   }
 }
 
-/** Run ssh with a hard timeout. Resolves { code, stdout, error } and never rejects. */
+/** Run ssh with a hard timeout over the shared per-host mux (gate-ssh-mux.mts). Resolves { code, stdout, error }. */
 export function sshExec(host, script, opts = {}) {
-  const { sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS, sshBin = process.env.KOVO_SSH_BIN || 'ssh', sshOpts = [] } = opts
+  const { sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS, sshBin = process.env.KOVO_SSH_BIN || 'ssh' } = opts
+  const sshOpts = opts.sshOpts ?? sshMuxOpts(sharedSshMux())
   return new Promise((r) => {
     if (!NODE_NAME_RE.test(host)) {
       r({ code: null, stdout: '', error: 'invalid_host' })
@@ -992,24 +993,24 @@ async function prepareAndShipBundle({
  * Every outcome without one (SSH unreachable, remote repo missing, bundle / scp fault, worker-gate exit 75
  * INFRA_FAULT, a killed / unspawnable ssh run) is exitCode 75 + fallbackLocal (merge-infra-verdict gateVerdict):
  * the caller runs the gate elsewhere, never blames the branch.
- * Every ssh / scp of one run shares one ControlMaster (gate-ssh-mux.mts), stopped and removed when the run ends.
+ * Its short ssh / scp traffic rides the shared per-host ControlMaster (gate-ssh-mux.mts); the gate run's own long
+ * session opens its own connection (MaxSessions, see gate-ssh-mux.mts).
  */
 export async function runRemoteGate(args = {}) {
-  const env = args.env ?? process.env
-  const deps = args.deps ?? {}
+  const deps = withSharedSshMux(args.deps ?? {}, args.env ?? process.env, args.stderr ?? process.stderr, 'remote gate')
+  return runRemoteGateOverMux({ ...args, deps })
+}
+
+/** `deps` whose execFile (scp / short ssh) and sshExec ride the shared per-host mux; streaming sessions stay off it. */
+function withSharedSshMux(deps, env, stderr, what) {
   const sshBin = deps.sshBin ?? env.KOVO_SSH_BIN ?? 'ssh'
   const scpBin = deps.scpBin ?? env.KOVO_SCP_BIN ?? 'scp'
-  const exec = deps.execFile ?? execFilePromise
-  const mux = openGateSshMux({ sshBin, scpBin })
-  const sshProbe = deps.sshExec ?? ((h, script, o) => sshExec(h, script, { ...o, sshBin, sshOpts: mux.opts }))
-  const streaming = mux.wrap(deps.spawnStreaming ?? spawnStreamingPromise)
-  const muxDeps = { ...deps, sshBin, scpBin, execFile: mux.wrap(exec), spawnStreaming: streaming, sshExec: sshProbe }
-  try {
-    return await runRemoteGateOverMux({ ...args, deps: muxDeps })
-  } finally {
-    const how = await mux.close(args.host, exec, env)
-    ;(args.stderr ?? process.stderr)?.write?.(`[pool-scheduler] remote gate ssh mux: ${how}\n`)
-  }
+  const mux = sharedSshMux(env)
+  stderr?.write?.(`[pool-scheduler] ${what} ${sshMuxLine(mux)}\n`)
+  const sshOpts = sshMuxOpts(mux)
+  const sshProbe = deps.sshExec ?? ((h, script, o) => sshExec(h, script, { ...o, sshBin, sshOpts }))
+  const execFile = wrapSshMux(mux, { sshBin, scpBin }, deps.execFile ?? execFilePromise)
+  return { ...deps, sshBin, scpBin, execFile, sshExec: sshProbe }
 }
 
 async function runRemoteGateOverMux({
@@ -1093,19 +1094,18 @@ async function runRemoteGateOverMux({
   const rmIo = { host, remoteTmp: preflight.remoteTmp, sshTimeoutMs, sshBin, execCmd, env }
   let cleanRemoteTmp = true // owned locally until the gate script (and its trap) launches
   try {
-    const shipped = await prepareAndShipBundle({
-      host,
-      repoDir,
-      sha: targetSha,
-      baseSha,
-      preflight,
-      runId,
-      localTmp,
-      sshTimeoutMs,
-      scpBin,
-      execCmd,
-      env,
-    })
+    const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
+    const seedIo = { host, remoteTmp: preflight.remoteTmp, localTmp, connectSec, scpBin, execCmd, env }
+    const remoteList = `${preflight.remoteTmp}/${SHARD_FILES_LIST_NAME}`
+    const scpOpts = ['-q', '-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--']
+    // Three independent uploads into the run's own remote temp dir (distinct names; the preflight created it): in
+    // parallel over the shared mux. Only a typechecking shard (worker-gate --shard 0/K or 1/K without the tests role,
+    // or unsharded) warms tsc: test-only shards get no seeds.
+    const [shipped, seeds, listed] = await Promise.all([
+      prepareAndShipBundle({ host, repoDir, sha: targetSha, baseSha, preflight, runId, localTmp, sshTimeoutMs, scpBin, execCmd, env }),
+      gateCmdTypechecks(gateCmd) ? shipTscSeeds(seedIo) : { shipped: [], notes: ['test_only_shard'] },
+      shardFiles ? execCmd(scpBin, [...scpOpts, shardFilesFrom, `${host}:${remoteList}`], { env }) : null,
+    ])
     const noVerdict = (reason, error) => ({
       ok: false,
       exitCode: INFRA_FAULT_EXIT,
@@ -1122,16 +1122,8 @@ async function runRemoteGateOverMux({
     // The gate never ran: a local bundle / scp fault is no verdict on the branch.
     if (shipped.error) return noVerdict(shipped.error, shipped.detail)
     stderr?.write?.(bundleCacheLine(host, shipped))
-
-    const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
-    const seedIo = { host, remoteTmp: preflight.remoteTmp, localTmp, connectSec, scpBin, execCmd, env }
-    // Only a typechecking shard (worker-gate --shard 1/K, or unsharded) warms tsc: test-only shards get no seeds.
-    const seeds = gateCmdTypechecks(gateCmd) ? await shipTscSeeds(seedIo) : { shipped: [], notes: ['test_only_shard'] }
     stderr?.write?.(`[pool-scheduler] remote gate tsc seeds: shipped=[${seeds.shipped}] skipped=[${seeds.notes}]\n`)
-    const remoteList = `${preflight.remoteTmp}/${SHARD_FILES_LIST_NAME}`
-    if (shardFiles) {
-      const scpOpts = ['-q', '-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--']
-      const listed = await execCmd(scpBin, [...scpOpts, shardFilesFrom, `${host}:${remoteList}`], { env })
+    if (listed) {
       const why = String(listed.stderr || listed.error || `exit ${listed.code}`).trim()
       if (listed.code !== 0) return noVerdict('shard_files_scp_failed', why)
       stderr?.write?.(`[pool-scheduler] remote gate shard files: ${shardFiles.length} tests -> ${remoteList}\n`)
@@ -1261,11 +1253,10 @@ export async function runRemoteJob({
     ? validateBranchName(branch)
     : validateBranchName(`kovo-remote/${String(jobName).replace(/[^A-Za-z0-9._-]/g, '_') || 'job'}`)
 
-  const execCmd = deps.execFile ?? execFilePromise
+  const muxDeps = withSharedSshMux(deps, env, stderr, 'remote job')
+  const execCmd = muxDeps.execFile
   const streamCmd = deps.spawnStreaming ?? spawnStreamingPromise
-  const sshBin = deps.sshBin ?? env.KOVO_SSH_BIN ?? 'ssh'
-  const scpBin = deps.scpBin ?? env.KOVO_SCP_BIN ?? 'scp'
-  const sshProbe = deps.sshExec ?? ((h, script, o) => sshExec(h, script, { ...o, sshBin }))
+  const { sshBin, scpBin, sshExec: sshProbe } = muxDeps
 
   const rev = await execCmd('git', ['-C', repoDir, 'rev-parse', '--verify', `${baseRef}^{commit}`], { env })
   if (rev.code !== 0 || !rev.stdout.trim()) {

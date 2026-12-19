@@ -5,7 +5,7 @@
 - **Default host model:** AgY/Gemini room hosts (including `@coordinator`) run on **`gemini-4-neon-medium`**. **Never** call `swarm(action="model")` to switch the host itself to High. The Gemini `invoke_subagent` ban applies ([`gemini-workers.md`](gemini-workers.md)).
 - **When `gemini-4-neon-high` is allowed:** ONLY for (a) one-shot `consult-neon`, (b) reactive Tier 4 `exit=42` fallback with proof ([`gemini-workers.md`](gemini-workers.md)), (c) explicit `--review-model auto|neon` kernel reviews ([`review-models.md`](review-models.md)), (d) read-only council seats (`neon-xhigh` first, `carbon-high` for Carbon), and (e) agent-docs-only workers ([`agent-docs-authorship.md`](agent-docs-authorship.md)).
 - **One-shot High consult (`name="consult-neon"`, `workspace="inherit"`, read-only, killed immediately after answering):** escalate ONLY for hourly architecture reviews, roadmap/priority/backlog decisions, security-adjacent triage, hard-to-reverse design calls, or when the user asks you to "think hard". Pass a self-contained `<= ~30K`-token summaries-only brief (zero raw logs/dumps) and record outcomes as `<pino-decision>` tags.
-- **Orchestrator subagents never on Flash:** council, audit, coordinator and workflow orchestrator subagents MUST NEVER use model `flash` or `flash_lite`; always `inherit` or Gemini Neon High. Guard: `scripts/check-no-flash-orchestrator.mts`.
+- **Orchestrator subagents never on Flash:** council, audit, coordinator and workflow orchestrator subagents MUST NEVER use model `flash` or `flash_lite`; always `inherit` or Gemini Neon High.
 
 ## Hill-climb consultation & push cadence
 

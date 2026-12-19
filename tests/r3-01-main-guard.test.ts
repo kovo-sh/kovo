@@ -165,7 +165,7 @@ test('R3-01.1: reference-transaction refuses unnoted main updates, rejects wrong
 // 2. merge-stream.sh stamps refs/notes/merge-gate & enforces CI status
 // ============================================================================
 
-test('R3-01.2: merge-stream.sh stamps valid merge-gate note through guard and auto-locks on red CI', (t) => {
+test('R3-01.2: merge-stream.sh stamps valid merge-gate note through guard; red CI only warns (never locks main)', (t) => {
   const { repo, stateDir, git } = initGuardedTempRepo(t, 'r301-queue-')
   const shimDir = makeTempDir(t, 'r301-gh-')
   const baseSha = git('rev-parse', 'main')
@@ -178,8 +178,30 @@ test('R3-01.2: merge-stream.sh stamps valid merge-gate note through guard and au
   const queuedTree = git('rev-parse', `${queuedSha}^{tree}`)
   git('checkout', 'main')
 
-  // 2a. Red CI from gh auto-creates main-red.lock and blocks merge!
+  // 2a. Red CI from gh only warns: GitHub red never writes main-red.lock or blocks a landing (12-18 policy).
   const redGh = makeFakeGh(shimDir, 'fake-gh-red', '[{"conclusion":"failure","status":"completed","databaseId":45824078785}]')
+  const redRes = spawnSync(
+    'bash',
+    [MERGE_STREAM_SH, 'feat/queued', '--base', 'main', '--gate-cmd', 'true', '--dry-run', '--json'],
+    {
+      cwd: repo,
+      env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
+      encoding: 'utf8',
+    },
+  )
+  const redJson = JSON.parse(redRes.stdout.trim().split('\n').pop() ?? '{}') as { ok: boolean; status: string }
+  assert.notEqual(redJson.status, 'BLOCKED_RED_MAIN', 'GitHub red never blocks merge-stream.sh')
+  assert.match(redRes.stderr, /^merge-stream: warning — CI verify\.yml run #45824078785 concluded failure on main/m)
+  assert.equal(existsSync(join(stateDir, 'main-red.lock')), false, 'GitHub red never locks main')
+  assert.equal(git('rev-parse', 'main'), baseSha, '--dry-run never moves main')
+
+  // Our own gates still lock main: an operator hold blocks the landing until --clear-red-lock re-verifies it.
+  const hold = spawnSync('bash', [MERGE_STREAM_SH, '--set-red-lock', 'operator hold'], {
+    cwd: repo,
+    env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir },
+    encoding: 'utf8',
+  })
+  assert.equal(hold.status, 0, hold.stderr)
   const blockedRes = spawnSync(
     'bash',
     [MERGE_STREAM_SH, 'feat/queued', '--base', 'main', '--gate-cmd', 'true', '--json'],
@@ -189,14 +211,10 @@ test('R3-01.2: merge-stream.sh stamps valid merge-gate note through guard and au
       encoding: 'utf8',
     },
   )
-  assert.notEqual(blockedRes.status, 0, 'red CI must block merge-stream.sh')
+  assert.notEqual(blockedRes.status, 0, 'our own lock must block merge-stream.sh')
   const blockedJson = JSON.parse(blockedRes.stdout) as { ok: boolean; status: string }
-  assert.equal(blockedJson.ok, false)
   assert.equal(blockedJson.status, 'BLOCKED_RED_MAIN')
   assert.equal(git('rev-parse', 'main'), baseSha)
-  const lockText = readFileSync(join(stateDir, 'main-red.lock'), 'utf8')
-  assert.match(lockText, /45824078785/)
-  assert.match(lockText, /source=ci_check/)
 
   // 2b. --clear-red-lock passes gate, stamps refs/notes/merge-gate BEFORE ff, and satisfies reference-transaction hook!
   const clearRes = spawnSync(

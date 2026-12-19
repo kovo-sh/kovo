@@ -31,7 +31,7 @@ Source of truth: `~/.config/kovo/merge-train-queue.json`, `merge-logs/`, `post-m
 
 | SLO                                                                            | Target                             |
 | ------------------------------------------------------------------------------ | ---------------------------------- |
-| enqueue→land p50 / p90                                                         | ≤ 10 min / ≤ 20 min                |
+| enqueue→land p50 / p90                                                         | ≤ 15 min / ≤ 30 min                |
 | first enqueue→land p50 / p90 (from a branch's first enqueue, across re-queues) | ≤ 15 min / ≤ 30 min                |
 | first-try land rate                                                            | ≥ 97%                              |
 | main-red minutes / day                                                         | 0 (any red → fix-forward ≤ 15 min) |

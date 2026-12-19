@@ -503,6 +503,13 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "split"
+    },
+    {
+      "from": "src/server/kernel/support/entity-id-floors.ts",
+      "to": "src/server/kernel/support/value-provenance.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
     }
   ]
 }

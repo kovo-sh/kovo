@@ -38,10 +38,10 @@
  *     self-poisons round 2).
  *   - `unsealable`: no probe exchange in the timeline, or a JSON walk past the registered node ceiling.
  *
- * Imports only the `entity-id-floors` leaf, so it adds no member to the kernel file SCC. The caller builds the
+ * Imports only the `value-provenance` floor leaf, so it adds no member to the kernel file SCC. The caller builds the
  * `ProvenanceExchange` ports from its own sealed custody view.
  */
-import { isHighEntropyTenancyCanary, isValidBaselineObjectId } from './entity-id-floors.ts'
+import { isHighEntropyTenancyCanary, isValidBaselineObjectId } from './value-provenance.ts'
 import {
   matchPriorRoundMintSlot,
   NO_PROVABLE_CREATE_SLOT,

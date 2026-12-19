@@ -212,8 +212,9 @@ export type LandingStage = 'full' | 'prepare' | 'follow'
  * unless it still is exactly the `waived` snapshot (same inode + content) that --clear-red-lock observed at preflight.
  * A base worktree whose local files would block `merge --ff-only` refuses before the stamp (FF_FAILED).
  * Sweep custody of a FAST_IMPACT_P0- / SCOPED_GATE-marked `newSha` (post-merge-full-sweep.mts
- * `scheduleFullSweepAfterLanding`): a passing `prepare` (before the push publishes the tip) or a passing `full` (once
- * the base moved) only ledgers the owed sweep; `follow` adds nothing (already ledgered at `prepare`). No landing
+ * `scheduleFullSweepAfterLanding`) is ledgered only once the tip is published: on entry to `follow` (origin already
+ * accepted it, whether or not the local base follows) or after a passing `full`; `prepare` (and so a rejected or failed
+ * push) ledgers nothing. No landing
  * spawns a runner: the hourly `kovo-merge-hourly-sweep.timer` sweeps the newest owed head, origin's included.
  */
 export function fastForward(
@@ -226,6 +227,7 @@ export function fastForward(
   waived: RedLockSnapshot | null = null,
   stage: LandingStage = 'full',
 ): FastForwardResult {
+  if (stage === 'follow') scheduleFullSweepAfterLanding(repo, base, newSha)
   const common = git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
   const tree = git(repo, ['rev-parse', '--verify', `${newSha}^{tree}`])
   if (!common.ok || !tree.ok)
@@ -259,7 +261,7 @@ export function fastForward(
     : spawnSync('bash', shArgs, { cwd: repo, encoding: 'utf8', env })
   const line = (r.stdout || '').trim().split('\n').pop() || (r.stderr || '').trim()
   if (r.status === 0) {
-    if (stage !== 'follow') scheduleFullSweepAfterLanding(repo, base, newSha)
+    if (stage === 'full') scheduleFullSweepAfterLanding(repo, base, newSha)
     return { ok: true }
   }
   if (r.status === 3) return { ok: false, status: 'BASE_MOVED', current: line.split(' ')[1] || '' }
@@ -397,7 +399,7 @@ function layer1LocalDisabled(): boolean {
 /** The remote Layer-1 artifacts (`exit-codes` + layer-1 TAP: all `--rescore` reads) as one base64 tar line. */
 export const EARLY_L1_ARTIFACTS_FRAME = 'KOVO_EARLY_L1_ARTIFACTS_B64 '
 const EARLY_L1_JOB_KIND = 'merge-gate'
-/** pool-scheduler `pick` / `release` transport ceiling (merge-batch-default-gate pickPoolHost's). */
+/** pool-scheduler `pick` / `release` CLI transport ceiling. */
 const SCHEDULER_TIMEOUT_MS = 20_000
 
 /**
