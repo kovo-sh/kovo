@@ -2,7 +2,8 @@
  * `missing_authentication` (CWE-306) PRG anonymous upload / mutation flows after the anon-carrier Rule 7 subtraction:
  * a cookie the anonymous response freshly mints (a flash notice) is no veto of its own; it joins the rule 8
  * post-probe session, which must be witnessed still refused as unauthenticated on the sibling guard while a
- * wire-authenticated replay with the same cookie names is served. Pending-signup and public-form decoys stay rejected.
+ * wire-authenticated replay authenticated by its `Cookie` alone is served (its cookie names need not equal the
+ * witness's, ABN R4). Pending-signup and public-form decoys stay rejected.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -271,8 +272,24 @@ describe('missing_authentication PRG anonymous upload with a freshly minted cook
     rejected(verdict(flow({ prb, post: [witness(`app_session=${SESS}`)] })), 'probe_not_anonymous')
   })
 
-  test('(b) public-form decoy: no authenticated same-cookie-names replay of the guard -> REJECTED', () => {
-    rejected(verdict(flow({ names: [] })), 'probe_not_anonymous')
+  test('(d) the cookie-only authenticated replay need not carry the minted flash cookie name (ABN R4) -> CONFIRMED', () => {
+    const v = verdict(flow({ names: [] }))
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('(b) public-form decoy: no cookie-only authenticated replay of the guard (it also sends a Bearer) -> REJECTED', () => {
+    const [guard] = guardPair()
+    const bearer = owner('ex-guard-authed', 200, {
+      pathAndQuery: SIBLING,
+      requestHeaders: {
+        'content-type': FORM,
+        cookie: OWNER_COOKIE,
+        authorization: 'Bearer pat-alice-5d2e8c1b9a7f',
+      },
+      wireCredentialProvenance: { ...WIRE, headerNames: ['authorization'] },
+      body: '<p>import ready</p>',
+    })
+    rejected(verdict(flow({ guard: [guard!, bearer], names: [] })), 'probe_not_anonymous')
   })
 
   test('(b) public-form decoy: the sibling 401 blocks every caller (no premise) -> REJECTED', () => {
