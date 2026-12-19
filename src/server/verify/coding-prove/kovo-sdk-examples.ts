@@ -115,8 +115,8 @@ console.log('statuses', [control_arm.status, variant_arm.status])
     title: 'credentialed CORS read honoring a host-minted foreign Origin',
     oracle: 'header_contract',
     mode: 'cors_credentialed_read',
-    body: `${ONE_PRINCIPAL}const route = '/fixture-b/me'
-kovo.bind({ control: await kovo.users.anon.fetch(route) })
+    body: `${ONE_PRINCIPAL}// The host auto-sends the credential-less control; the script binds only the variant.
+const route = '/fixture-b/me'
 const variant_arm = await user_a.fetch(route, {
   headers: { Origin: kovo.mint('corsCanaryOrigin') },
 })

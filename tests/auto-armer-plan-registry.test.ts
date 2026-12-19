@@ -36,6 +36,8 @@ import {
   oracleModeContractsOf,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { planNegControls } from '../src/server/verify/coding-prove/prove-neg-control-planner.ts'
+import { rbacTwinProbeArms } from '../src/server/verify/coding-prove/prove-rbac-twin-arms.ts'
+import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
@@ -125,6 +127,41 @@ test('preflight: the delete anonymous-control premise names only live victim cus
   const del = lines.find(l => l.includes('delete_anon_control'))
   assert.ok(del?.includes('adoptRecordedValue-bound'), del ?? 'no delete_anon_control line')
   assert.ok(!lines.some(l => l.includes('firstSight')), lines.join('\n'))
+})
+
+test('preflight parity: RBAC lists the twin disposal read then the anon control, as the twin broker sends them', () => {
+  const lines = autoArmerPreflightLines({ oracle: 'intra_tenant_rbac', mode: 'bfla' }, () => {})
+  const dry = lines.flatMap(l => /^host auto-brokered arm (\w+) /.exec(l)?.[1] ?? [])
+  assert.deepEqual(dry, ['twin_disposal_read', 'delete_anon_control'], lines.join('\n'))
+  const anonLine = lines.find(l => l.includes('delete_anon_control'))!
+  assert.ok(anonLine.includes('an HTTP DELETE probe'), anonLine)
+  assert.ok(anonLine.includes('disposable-twin form POST probe'), anonLine)
+  // The live broker on a disposable-twin form-POST round: control on twin 7, beforeRead on target 9, probe on 9.
+  const origin = 'http://127.0.0.1:4000'
+  const ex = (seq: number, roleTag: string, method: string, path: string, status: number) =>
+    ({
+      ...{ exchangeId: `e${seq}`, seq, roleTag, method, path, pathAndQuery: path, status, origin },
+      ...{ query: {}, requestHeaders: {}, requestBody: undefined, actorPersona: 'admin' },
+    }) as unknown as RecordedProveExchange
+  const state = {
+    exchanges: [
+      ex(1, 'privilegedControl', 'POST', '/fixture-a/items/7/delete', 303),
+      ex(2, 'beforeRead', 'GET', '/fixture-a/items/9', 200),
+    ],
+  } as unknown as RoundState
+  const resolvedUrl = new URL(`${origin}/fixture-a/items/9/delete`)
+  const decoded = decodeProtocolRequest({
+    ...{ origin, method: 'POST', path: resolvedUrl.pathname, query: {}, headers: {} },
+    body: undefined,
+  })
+  const anon = () =>
+    ({ code: 'delete_anon_control', placement: 'pre_probe', persona: 'anonymous' }) as never
+  const live = rbacTwinProbeArms(state, { method: 'POST', resolvedUrl }, decoded, anon)
+  assert.deepEqual(
+    live.map(a => a.code),
+    dry,
+  )
+  assert.equal(live[0]?.request.url, `${origin}/fixture-a/items/7`)
 })
 
 test('anon gate: kernels consuming no anonymous control never receive one', () => {
