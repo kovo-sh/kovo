@@ -8,9 +8,10 @@
  *   1. both arms are a PRG naming a created-object `Location` (the shared kernel
  *      {@link exchangeNamesCreatedLocation}: exactly one non-login-sink `Location` resolved onto the exchange's own
  *      http(s) origin), and the anonymous target equals the authenticated control's target (path and query);
- *   2. the anonymous request carries a high-entropy host canary (`kovo.mint` grammar) that no other recorded exchange
- *      ever sends in any decoded spelling or any random-body window (nobody else could have planted it, encoded,
- *      case-folded or split across fields) and that no exchange before the probe ever returned (fresh). A canary inside
+ *   2. the anonymous request carries a high-entropy host canary (`kovo.mint` grammar: a `kovo_tc_` / `kovo_canary_`
+ *      seed, or an `email` / `url` formatted mint on the reserved `kovo-mint.invalid` domain; see
+ *      {@link formattedMints}) that no other recorded exchange ever sends in any decoded spelling or any random-body
+ *      window (nobody else could have planted it, encoded, case-folded or split across fields) and that no exchange before the probe ever returned (fresh). A canary inside
  *      a binary / ZIP upload counts only through the host's `binaryUploadCanariesCarried` attestation
  *      (`missing-authentication-binary-upload.ts`): a `scanned` probe upload carries its attested canaries, and any
  *      other exchange's upload plants a canary when it is not `scanned` or holds an attested window of it;
@@ -152,6 +153,47 @@ export function decodedPlaneSpellings(raw: string, body: string): string {
   return [raw, form, json, literals].join('\n').toLowerCase()
 }
 
+/** A host canary the probe sent (`value`, matched whole in the readback) and its random body (`body`, plant windows). */
+interface HostCanary {
+  readonly value: string
+  readonly body: string
+}
+
+/** A `kovo_tc_` / `kovo_canary_` seed canary: its random body follows the seed prefix. */
+const seedCanary = (value: string): HostCanary => ({
+  value,
+  body: value.replace(/^kovo_(?:tc|canary)_/, ''),
+})
+
+/**
+ * The host's reserved formatted-mint grammar (`prove-mint-formats.ts` `shapeCanaryFormat`; the pure kernel may not
+ * import it, `tests/missing-auth-prg-formatted-mints.test.ts` pins this mirror to it): an `email` (`<hex>@<domain>`) or
+ * `httpsUrl` / `url` (`https://<hex>.<domain>/cb`) mint, the hex a 32- or 34-char lowercase draw. The RFC 6761
+ * `.invalid` domain is never deliverable or resolvable, so like the seed prefix it is a spelling no server mints on
+ * its own: only a write of the probe's value can put it in a read.
+ */
+// @syntactic-regex: wire-grammar
+const EMAIL_MINT_RE = /(?<![\w.-])([0-9a-f]{32}(?:[0-9a-f]{2})?)@kovo-mint\.invalid(?![\w.-])/g
+// @syntactic-regex: wire-grammar
+const URL_MINT_RE =
+  /(?<![\w.-])https:\/\/([0-9a-f]{32}(?:[0-9a-f]{2})?)\.kovo-mint\.invalid\/cb(?![\w.-])/g
+
+/**
+ * Every high-entropy `email` / `url` formatted mint in a decoded request plane ({@link decodedPlaneSpellings}). The hex
+ * body clears the same entropy floor as a seed canary's body. A bare `slug` or `uuid` mint carries no reserved marker
+ * and its shape is one servers mint natively (tokens, record ids); this kernel input holds no host mint ledger to
+ * attest it, so it is never credited (fail closed).
+ */
+function formattedMints(plane: string): readonly HostCanary[] {
+  const found = new Map<string, HostCanary>()
+  for (const m of [...plane.matchAll(EMAIL_MINT_RE), ...plane.matchAll(URL_MINT_RE)]) {
+    const body = m[1]
+    if (body !== undefined && isHighEntropyTenancyCanary(`kovo_tc_${body}`))
+      found.set(m[0], { value: m[0], body })
+  }
+  return [...found.values()]
+}
+
 /**
  * Another exchange could have planted `canary`: its decoded request plane carries any {@link CANARY_WINDOW_CHARS}
  * window of the canary's random body (case-insensitive). A literal match alone misses an encoded (`%5F`, `\u005f`),
@@ -159,8 +201,8 @@ export function decodedPlaneSpellings(raw: string, body: string): string {
  * body could have carried any window, so it may have planted the canary (fail closed); so may a binary upload the host
  * did not attest `scanned` or whose attested windows hold one ({@link binaryUploadPlants}).
  */
-function plantsCanary(e: ReceiptTranscriptEntry, canary: string): boolean {
-  const body = canary.replace(/^kovo_(?:tc|canary)_/, '').toLowerCase()
+function plantsCanary(e: ReceiptTranscriptEntry, canary: HostCanary): boolean {
+  const body = canary.body.toLowerCase()
   const sent = requestPlane(e.step)
   if (sent === null || binaryUploadPlants(e.binaryUploadCanariesCarried, body, sent.text))
     return true
@@ -208,16 +250,22 @@ export function prgPersistenceWitness(
         'the anonymous PRG request body has no readable wire text to take a host canary from.',
     }
   const canaries = [
-    ...new Set([
-      ...sent.text.split(/[^A-Za-z0-9_-]+/),
-      ...binaryUploadCanaries(probe.binaryUploadCanariesCarried),
-    ]),
-  ].filter(isHighEntropyTenancyCanary)
+    ...[
+      ...new Set([
+        ...sent.text.split(/[^A-Za-z0-9_-]+/),
+        ...binaryUploadCanaries(probe.binaryUploadCanariesCarried),
+      ]),
+    ]
+      .filter(isHighEntropyTenancyCanary)
+      .map(seedCanary),
+    ...formattedMints(decodedPlaneSpellings(sent.text, sent.body)),
+  ]
   if (canaries.length === 0)
     return {
       kind: 'not_persisted',
       reason:
-        'the anonymous PRG request carries no high-entropy host canary (kovo.mint) to read back.',
+        'the anonymous PRG request carries no high-entropy host canary (a kovo.mint seed, or an email / url ' +
+        'formatted mint) to read back.',
     }
   const reads = entries.flatMap((e, i) =>
     e !== probe &&
@@ -229,10 +277,10 @@ export function prgPersistenceWitness(
   )
   for (const canary of canaries) {
     const planted = entries.some(e => e !== probe && plantsCanary(e, canary))
-    const stale = entries.some((e, i) => i < at && responsePlane(e.step).includes(canary))
+    const stale = entries.some((e, i) => i < at && responsePlane(e.step).includes(canary.value))
     if (planted || stale) continue
     for (const after of reads) {
-      if (after.i < at || !hasToken(responsePlane(after.e.step), canary)) continue
+      if (after.i < at || !hasToken(responsePlane(after.e.step), canary.value)) continue
       const before = reads.find(r => r.i < at)
       if (before) return { kind: 'persisted', beforeRead: before.e, afterRead: after.e }
     }
