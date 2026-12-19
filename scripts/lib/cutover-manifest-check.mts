@@ -133,6 +133,13 @@ function validateRule(
   }
 }
 
+/** Validate a `must_exist`-shaped rule list (`file` / `export` / `member`); errors are prefixed `<label>[i]`. */
+export function validateMustExistRules(list: readonly unknown[], label: string): string[] {
+  const errors: string[] = []
+  list.forEach((rule, i) => validateRule(rule, `${label}[${i}]`, MUST_EXIST_KINDS, errors))
+  return errors
+}
+
 /** Validate a parsed JSON value against the manifest schema; returns the error list (empty = valid). */
 export function validateDeliverableManifest(value: unknown): string[] {
   const errors: string[] = []
@@ -221,7 +228,25 @@ type Anchor =
   | { readonly kind: 'ok'; readonly sf: ts.SourceFile }
   | { readonly kind: 'missing'; readonly why: string }
 
-function describe(rule: MustExistRule | MustNotExistRule): string {
+/**
+ * The repo snapshot rules read: the working tree (`workingTreeSnapshot`) or one git commit
+ * (`dispatch-requires-preflight.mts`, the DAG `requires` preflight against a node's resolved `baseSha`).
+ */
+export interface SourceSnapshot {
+  /** True when `path` is a regular file in the snapshot. */
+  readonly hasFile: (path: string) => boolean
+  /** UTF-8 text of the regular file at `path`, or null when it is absent / not a file. */
+  readonly readFile: (path: string) => string | null
+}
+
+function workingTreeSnapshot(repo: string): SourceSnapshot {
+  return {
+    hasFile: path => isFile(join(repo, path)),
+    readFile: path => (isFile(join(repo, path)) ? readFileSync(join(repo, path), 'utf8') : null),
+  }
+}
+
+export function describeDeliverableRule(rule: MustExistRule | MustNotExistRule): string {
   switch (rule.kind) {
     case 'file':
       return `file ${rule.path}`
@@ -244,11 +269,11 @@ function parseSource(api: TsApi, abs: string, rel: string): ts.SourceFile {
   return api.createSourceFile(rel, readFileSync(abs, 'utf8'), api.ScriptTarget.Latest, true)
 }
 
-function loadAnchor(api: TsApi, repo: string, file: string): Anchor {
-  const abs = join(repo, file)
-  return isFile(abs)
-    ? { kind: 'ok', sf: parseSource(api, abs, file) }
-    : { kind: 'missing', why: `${file} not found` }
+function loadAnchor(api: TsApi, snapshot: SourceSnapshot, file: string): Anchor {
+  const text = snapshot.readFile(file)
+  return text === null
+    ? { kind: 'missing', why: `${file} not found` }
+    : { kind: 'ok', sf: api.createSourceFile(file, text, api.ScriptTarget.Latest, true) }
 }
 
 function propName(api: TsApi, name: ts.PropertyName | ts.BindingName | undefined): string | null {
@@ -394,55 +419,79 @@ function callSites(api: TsApi, unwrap: Unwrap, sf: ts.SourceFile, callee: string
   return lines
 }
 
+type CallSite = { readonly file: string; readonly line: number }
+
+/** `callee(...)` / `new callee(...)` sites in the source files `rule.glob` matches; null when it matches none. */
+function callPatternSites(
+  api: TsApi,
+  unwrap: Unwrap,
+  repo: string,
+  rule: CallPatternRule,
+): CallSite[] | null {
+  const files = globSync(rule.glob, {
+    cwd: repo,
+    exclude: (p: string) => /(?:^|[/\\])(?:node_modules|\.git)$/.test(String(p)),
+  }).filter(f => SOURCE_EXT.test(f) && isFile(join(repo, f)))
+  if (files.length === 0) return null
+  return files.sort().flatMap(f => {
+    const sf = parseSource(api, join(repo, f), f)
+    const file = f.split(sep).join('/')
+    return callSites(api, unwrap, sf, rule.callee).map(line => ({ file, line }))
+  })
+}
+
+/** Async entry for `callPatternSites` (loads `typescript-v6` lazily): the brief lint's caller-gap advisory. */
+export async function findCallPatternSites(
+  rule: CallPatternRule,
+  repo: string,
+): Promise<readonly CallSite[] | null> {
+  const api = (await import('typescript-v6')).default
+  const { unwrapExpression: unwrap } = await import('./ts-unwrap-expression.mts')
+  return callPatternSites(api, unwrap, repo, rule)
+}
+
 function evalCallPattern(
   api: TsApi,
   unwrap: Unwrap,
   repo: string,
   rule: CallPatternRule,
 ): DeliverableFailure | null {
-  const files = globSync(rule.glob, {
-    cwd: repo,
-    exclude: (p: string) => /(?:^|[/\\])(?:node_modules|\.git)$/.test(String(p)),
-  }).filter(f => SOURCE_EXT.test(f) && isFile(join(repo, f)))
-  if (files.length === 0)
+  const hits = callPatternSites(api, unwrap, repo, rule)
+  if (hits === null)
     return {
       code: 'DELIVERABLE_ANCHOR_MISSING',
-      rule: describe(rule),
+      rule: describeDeliverableRule(rule),
       detail: 'glob matched 0 source files',
     }
-  const hits = files.sort().flatMap(f => {
-    const sf = parseSource(api, join(repo, f), f)
-    return callSites(api, unwrap, sf, rule.callee).map(l => `${f.split(sep).join('/')}:${l}`)
-  })
   return hits.length
     ? {
         code: 'DELIVERABLE_NOT_DELETED',
-        rule: describe(rule),
-        detail: `call sites: ${hits.join(', ')}`,
+        rule: describeDeliverableRule(rule),
+        detail: `call sites: ${hits.map(h => `${h.file}:${h.line}`).join(', ')}`,
       }
     : null
 }
 
-/** Evaluate every rule against `repo`; returns the failures (empty = deliverables met). */
-export async function evaluateDeliverableCheck(
-  manifest: DeliverableManifest,
-  repo: string,
-): Promise<DeliverableFailure[]> {
-  const api = (await import('typescript-v6')).default
-  const { unwrapExpression: unwrap } = await import('./ts-unwrap-expression.mts')
-  const failures: DeliverableFailure[] = []
-  const fail = (
-    code: DeliverableFailureCode,
-    rule: MustExistRule | MustNotExistRule,
-    detail: string,
-  ): void => void failures.push({ code, rule: describe(rule), detail })
+function failureSink(failures: DeliverableFailure[]) {
+  return (code: DeliverableFailureCode, rule: MustExistRule | MustNotExistRule, detail: string) =>
+    void failures.push({ code, rule: describeDeliverableRule(rule), detail })
+}
 
-  for (const rule of manifest.must_exist) {
+/** `must_exist` failures (`DELIVERABLE_MISSING`) of `rules` read from `snapshot` (TypeScript AST). */
+function mustExistFailures(
+  api: TsApi,
+  unwrap: Unwrap,
+  rules: readonly MustExistRule[],
+  snapshot: SourceSnapshot,
+): DeliverableFailure[] {
+  const failures: DeliverableFailure[] = []
+  const fail = failureSink(failures)
+  for (const rule of rules) {
     if (rule.kind === 'file') {
-      if (!isFile(join(repo, rule.path))) fail('DELIVERABLE_MISSING', rule, 'file not found')
+      if (!snapshot.hasFile(rule.path)) fail('DELIVERABLE_MISSING', rule, 'file not found')
       continue
     }
-    const anchor = loadAnchor(api, repo, rule.file)
+    const anchor = loadAnchor(api, snapshot, rule.file)
     if (anchor.kind === 'missing') {
       fail('DELIVERABLE_MISSING', rule, anchor.why)
       continue
@@ -456,6 +505,29 @@ export async function evaluateDeliverableCheck(
     if (!c) fail('DELIVERABLE_MISSING', rule, `container ${rule.container} not found`)
     else if (!c.names.has(rule.name)) fail('DELIVERABLE_MISSING', rule, 'member not declared')
   }
+  return failures
+}
+
+/** Evaluate `must_exist`-shaped rules against any snapshot (e.g. a git commit); empty = every rule holds. */
+export async function evaluateMustExist(
+  rules: readonly MustExistRule[],
+  snapshot: SourceSnapshot,
+): Promise<DeliverableFailure[]> {
+  const api = (await import('typescript-v6')).default
+  const { unwrapExpression: unwrap } = await import('./ts-unwrap-expression.mts')
+  return mustExistFailures(api, unwrap, rules, snapshot)
+}
+
+/** Evaluate every rule against `repo`; returns the failures (empty = deliverables met). */
+export async function evaluateDeliverableCheck(
+  manifest: DeliverableManifest,
+  repo: string,
+): Promise<DeliverableFailure[]> {
+  const api = (await import('typescript-v6')).default
+  const { unwrapExpression: unwrap } = await import('./ts-unwrap-expression.mts')
+  const snapshot = workingTreeSnapshot(repo)
+  const failures = mustExistFailures(api, unwrap, manifest.must_exist, snapshot)
+  const fail = failureSink(failures)
 
   for (const rule of manifest.must_not_exist) {
     if (rule.kind === 'file') {
@@ -468,7 +540,7 @@ export async function evaluateDeliverableCheck(
       if (f) failures.push(f)
       continue
     }
-    const anchor = loadAnchor(api, repo, rule.file)
+    const anchor = loadAnchor(api, snapshot, rule.file)
     if (anchor.kind === 'missing') {
       fail(
         'DELIVERABLE_ANCHOR_MISSING',
