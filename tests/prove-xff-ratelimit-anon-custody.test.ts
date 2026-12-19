@@ -3,8 +3,10 @@
  *
  * - `xff_ratelimit_bypass`: the live seam persists no `wireCredentialProvenance` on an anonymous hop, only the
  *   broker's projected wire-auth custody. An arm without a principal fingerprint resolves to the credential-free wire
- *   identity only when its own fact carries projected custody with zero credential atoms; a missing custody plane, any
- *   atom, an authenticated provenance claim, a missing clock stamp or a missing egress address stays `unattested`.
+ *   identity when its own fact carries projected custody with zero credential atoms, and to a sealed
+ *   `sha256(sorted (carrier, name, valueHmac))` identity when its only atoms are cookies (anonymous jar); a missing
+ *   custody plane, a header/query atom, a persona-vault binding, an authenticated provenance claim, a missing clock
+ *   stamp or a missing egress address stays `unattested`.
  * - `jwt_oauth_bypass` forged arms: the session-jar check reads the arm's own projected cookie atoms
  *   (`armJarCustodyOf`), never the round-wide `Set-Cookie` over-approximation, and fails closed without custody.
  */
@@ -75,7 +77,8 @@ const ARMS = [
 
 type FactExtra = Pick<HostExchangeFactInput, 'wireAuthCustody' | 'wireCredentialProvenance'>
 interface RoundOpts {
-  readonly extra: FactExtra
+  /** One plane for every arm, or a per-arm plane (index in `ARMS` order). */
+  readonly extra: FactExtra | ((arm: number) => FactExtra)
   readonly unstamped?: true
   readonly noEgress?: true
 }
@@ -109,7 +112,7 @@ function settleAnonRound(opts: RoundOpts) {
       startedAt,
       endedAt,
       ...(opts.unstamped ? {} : { timestampMs: endedAt }),
-      ...opts.extra,
+      ...(typeof opts.extra === 'function' ? opts.extra(i) : opts.extra),
     })
     exchanges.push({
       exchangeId,
@@ -173,10 +176,40 @@ describe('xff_ratelimit_bypass: broker-attested anonymous wire custody', () => {
     unattested(settleAnonRound({ extra: {} }), 'no attested wire credential identity')
   })
 
-  test('a wire carrying a credential atom is not the credential-free identity', () => {
-    const atom: WireCredentialAtom = { carrier: 'cookie', name: 'sid', valueHmac: hmac('a') }
-    const res = settleAnonRound({ extra: { wireAuthCustody: custody([atom]) } })
-    unattested(res, 'no attested wire credential identity')
+  test('a cookie-bearing anonymous wire seals one order-independent atom-hash identity and confirms', () => {
+    const sid: WireCredentialAtom = { carrier: 'cookie', name: 'anon_sid', valueHmac: hmac('a') }
+    const pref: WireCredentialAtom = { carrier: 'cookie', name: 'lang', valueHmac: hmac('d') }
+    // Atom order differs per arm; the sorted (carrier, name, valueHmac) hash is one identity for the whole round.
+    const extra = (i: number): FactExtra => ({
+      wireAuthCustody: custody(i % 2 === 0 ? [sid, pref] : [pref, sid]),
+    })
+    const res = settleAnonRound({ extra })
+    assert.equal(res.confirmed, true, JSON.stringify(res))
+  })
+
+  test('a rotated anonymous cookie seals a different identity and the kernel rejects the mixed round', () => {
+    const extra = (i: number): FactExtra => ({
+      wireAuthCustody: custody([
+        { carrier: 'cookie', name: 'anon_sid', valueHmac: hmac(i < 3 ? 'a' : 'e') },
+      ]),
+    })
+    const res = settleAnonRound({ extra })
+    assert.equal(res.confirmed, false, JSON.stringify(res))
+    assert.notEqual(res.reasonCode, 'xff_arm_unattested', JSON.stringify(res))
+  })
+
+  test('a header atom or a persona-vault binding is never an anonymous identity', () => {
+    const atom: WireCredentialAtom = { carrier: 'header', name: 'authorization', valueHmac: hmac('a') }
+    unattested(
+      settleAnonRound({ extra: { wireAuthCustody: custody([atom]) } }),
+      'no attested wire credential identity',
+    )
+    const cookie: WireCredentialAtom = { carrier: 'cookie', name: 'sid', valueHmac: hmac('a') }
+    const bound: HostWireAuthCustody = {
+      ...custody([cookie]),
+      hostPersonaBinding: { kind: 'persona', personaHandle: 'mia', atomHmacs: [hmac('a')] },
+    }
+    unattested(settleAnonRound({ extra: { wireAuthCustody: bound } }), 'no attested wire credential identity')
   })
 
   test('broker provenance claiming an authenticated wire fails closed even with an empty atom plane', () => {
