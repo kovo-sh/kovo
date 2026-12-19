@@ -13,7 +13,7 @@ import {
   type AuthorityTwinMassAssignInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { readPath } from '../src/server/kernel/oracles/protocol-state-helpers.ts'
-import { settledValueAt } from '../src/server/verify/coding-prove/prove-protocol-state-settlement.ts'
+import { settledValueAt } from '../src/server/verify/coding-prove/oracles/protocol-state/authority-twin-mass-assign.variant.ts'
 
 const NOT_DISTINCT = 'authority_twin_mass_assign_benign_not_distinct'
 

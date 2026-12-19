@@ -11,7 +11,6 @@ import { settleHostBrowserExecRound } from './prove-browser-exec-settlement.ts'
 import { settleCrossSiteRound, settlesCrossSite } from './prove-cross-site-settlement.ts'
 import { settleFieldScopeRls } from './prove-field-scope-settlement.ts'
 import { replayExchange, settleComputeExpr } from './prove-compute-expr-settlement.ts'
-import { settleProtocolState } from './prove-protocol-state-settlement.ts'
 import {
   settlesTemporalSameSurface,
   settleTemporalSameSurface,
@@ -62,7 +61,6 @@ export async function settleRound(
       withTenantHint(await settleHandleSquatRound(core, state, input)),
     compute_expr: () => settleComputeExpr(core, state, input, usedPlaintexts),
     query_differential: () => settleQueryDifferential(core, state, input, usedPlaintexts),
-    protocol_state: () => settleProtocolState(core, state, input),
     timing_dose: () =>
       settleTimingDose(
         state,

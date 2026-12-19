@@ -3,9 +3,33 @@
  * `protocol_state` route's own modes are its sub-oracles (sub-oracle = mode = alias); every sibling route the
  * settlement owns (C104a `forced_session_invalidation`, `credential_redemption`) is one sub-oracle named by its
  * canonical, contracted by its default mode row. Derived from `ORACLE_SPEC_REGISTRY` only (no hand-kept table).
+ *
+ * Also the shared variant kit of `oracles/protocol-state.settle.ts`: the `ProtocolVariant` contract every
+ * `oracles/protocol-state/<sub-oracle>.variant.ts` implements, plus the host-custody arm shaping and settlement-param
+ * parsing they share. Every arm field is a host fact (persona custody, presented-credential digest, fact-log timing /
+ * credential carrier) or stays absent so the kernel rejects fail-closed; the host never decides a verdict.
  */
-import type { OracleModeSpec } from './oracle-spec-registry.ts'
-import { describeOracles, resolveOracleRoute } from './prove-oracle-routing.ts'
+import { createHash } from 'node:crypto'
+import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
+import type {
+  ProtocolReadArm,
+  ProtocolStateOracleRequest,
+} from '../../kernel/oracles/protocol-state.ts'
+import { assertNever } from '../../run-status.ts'
+import type { NonAuthzCustodyRequest } from '../inline/non-authz-dispatch.ts'
+import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
+import { requestJsonOf } from './prove-csrf-token-carrier.ts'
+import { protocolArmWireOf } from './prove-exchange-views.ts'
+import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
+import { describeOracles, firstRoleArm, resolveOracleRoute } from './prove-oracle-routing.ts'
+import type { RaceShape } from './prove-protocol-race-settlement.ts'
+import type { ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
+import { protocolWireCredentialsOf } from './prove-protocol-wire-credentials.ts'
+import type { ResolvedProtocolCustodySubGap } from './prove-reject-facts-types.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 
 const HUB = 'protocol_state'
 const ROUTES = describeOracles().filter(r => r.settlement === HUB)
@@ -47,3 +71,214 @@ export const CROSS_OP_FACTOR_GUARD_GAP =
   "role:'guardedFactorless' (a refused factorless call on another operation) does not attest the factor gate: its " +
   "refusal is not tied to the probe's effect, so it cannot stand in for role:'wrongFactor'. Record role:'wrongFactor' " +
   "as the probe's own request plus one wrong factor field (refused) for the in-session step_up_bypass contract"
+
+// ===== Shared variant kit of `oracles/protocol-state.settle.ts` =====
+
+/** A kernel `protocol_state` sub-oracle. */
+export type ProtocolSubOracle = ProtocolStateOracleRequest['oracle']
+type JsonPath = readonly string[]
+
+/** The sub-oracle's registry mode contract (a sub-oracle without one is a registry bug, thrown). */
+export function contractOf(oracle: ProtocolSubOracle): OracleModeSpec {
+  const spec = PROTOCOL_STATE_CONTRACTS.get(oracle)
+  if (!spec) throw new TypeError(`protocol-state settlement: no registry contract for ${oracle}`)
+  return spec
+}
+
+/** The first recorded exchange tagged `role` under the sub-oracle's contract. */
+export const firstRoleOf =
+  (state: RoundState, oracle: ProtocolSubOracle) =>
+  (role: string): RecordedRoundExchange | undefined =>
+    firstRoleArm(state.exchanges, [contractOf(oracle)], role)
+
+/** A settlement param the round's effective args cannot use (reported before the kernel runs). */
+export class ProtocolParamError extends Error {
+  readonly subGap: ProtocolParamSubGap
+  constructor(subGap: ProtocolParamSubGap, message: string) {
+    super(message)
+    this.subGap = subGap
+  }
+}
+
+/** The round's settlement args: `--args` overlaid with `kovo.bind({ params })` (conflicts refused at bind time). */
+export const paramsOf = (state: RoundState): Readonly<Record<string, unknown>> =>
+  effectiveProveArgs(state.bindings)
+
+/**
+ * A JSON path param via the one `parseProveJsonPath` grammar (`'/a/b'`, `'a.b'`, `['a', 'b']`); absent = empty
+ * (the kernel rejects the missing path), malformed = a `ProtocolParamError` (fail closed with the parse reason).
+ */
+export function pathArg(state: RoundState, key: string): JsonPath {
+  const raw = paramsOf(state)[key]
+  if (raw === undefined) return []
+  try {
+    return parseProveJsonPath(raw as string | readonly string[])
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err
+    const gap = { gap: 'param_malformed', name: key } as const
+    throw new ProtocolParamError(gap, `${key} ${JSON.stringify(raw)}: ${err.message}`)
+  }
+}
+
+export const stringParam = (state: RoundState, key: string): string => {
+  const raw = paramsOf(state)[key]
+  return typeof raw === 'string' ? raw : ''
+}
+
+const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
+const headerOf = (headers: Readonly<Record<string, string>>, name: string): string | null =>
+  Object.entries(headers).find(([k]) => k.toLowerCase() === name)?.[1] ?? null
+
+/**
+ * The registered principal behind one exchange: the authenticated actor persona, else the persona whose vault /
+ * session-jar credential the broker attests it transmitted (an anonymous actor replaying a registered session).
+ */
+function protocolPrincipalOf(
+  core: ProveHostCore,
+  ex: RecordedRoundExchange,
+  wire: Readonly<WireCredentialProvenance> | undefined,
+): string | null {
+  if (personaInfoOf(core, ex.actorPersona).authenticated) return ex.actorPersona
+  const handle = wire?.personaHandle ?? null
+  const fromPersonaStore = wire?.sources.some(s => s === 'persona_vault' || s === 'session_jar')
+  return handle && fromPersonaStore && personaInfoOf(core, handle).authenticated ? handle : null
+}
+
+/** Host custody of one exchange: its fact-log record, registered principal and wire-credential split. */
+export function armCustodyOf(core: ProveHostCore, ex: RecordedRoundExchange) {
+  const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
+  const wire = fact?.wireCredentialProvenance
+  return {
+    fact,
+    principal: protocolPrincipalOf(core, ex, wire),
+    creds: protocolWireCredentialsOf(ex.requestHeaders, fact),
+  }
+}
+
+/**
+ * Kernel protocol arm of one recorded exchange. Principal = `protocolPrincipalOf`; the credential fingerprint is the
+ * principal's host credential identity, extended with every credential the script presented and, for a principal-less
+ * arm, every credential the broker attached (`protocolWireCredentialsOf`), so an anonymous arm riding a session-jar
+ * cookie never reads as credential-free. The `Origin` and credential carrier are the broker's recorded wire facts.
+ */
+export function protocolArmOf(
+  core: ProveHostCore,
+  state: RoundState,
+  ex: RecordedRoundExchange,
+): ProtocolReadArm {
+  const { fact, principal, creds } = armCustodyOf(core, ex)
+  const personaFingerprint = credentialFingerprintOf(core, principal ?? ex.actorPersona)
+  const wireCreds = [
+    ...(principal ? [`persona:${personaFingerprint}`] : (creds.attached ?? [])),
+    ...creds.presented,
+  ]
+  // Broker-attested ambient auth of the wire request: only a cookie session is browser-ambient (CSRF-reachable).
+  const carrier =
+    fact?.ambientAuth === 'cookie'
+      ? 'cookie'
+      : fact?.ambientAuth === 'bearer' || fact?.ambientAuth === 'header'
+        ? 'header'
+        : null
+  return {
+    exchangeId: ex.exchangeId,
+    seq: ex.seq,
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    status: ex.status,
+    requestJson: requestJsonOf(ex),
+    responseJson: ex.responseJson,
+    principalId: principal,
+    // A registered principal's identity stays bound into the digest of any extra credential it presented.
+    credentialFingerprint:
+      creds.presented.length > 0 || (!principal && wireCreds.length > 0)
+        ? sha256(wireCreds.join('\n')).slice(0, 24)
+        : personaFingerprint,
+    requestOrigin: headerOf(fact?.requestHeaders ?? ex.requestHeaders, 'origin'),
+    credentialCarrier: carrier,
+    requestHeaders: ex.requestHeaders,
+    responseHeaders: ex.responseHeaders,
+    responseBody: ex.responseBody,
+    ...protocolArmWireOf(state, ex),
+  }
+}
+
+/** Host wall-clock spans on an arm: seq is completion-ordered, so the kernel window veto also needs overlap. */
+export function timedArmOf(
+  core: ProveHostCore,
+  state: RoundState,
+  ex: RecordedRoundExchange,
+): ProtocolReadArm {
+  const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
+  const timing = { startedAtMs: fact?.startedAt ?? null, endedAtMs: fact?.endedAt ?? null }
+  return { ...protocolArmOf(core, state, ex), ...timing }
+}
+
+/** A sub-oracle request through the shared non-authz custody adapter. */
+export const protocolCustodyRequest = (r: ProtocolStateOracleRequest): NonAuthzCustodyRequest => ({
+  family: 'protocol_state',
+  input: r,
+})
+
+export interface ShapedRequest {
+  readonly request: NonAuthzCustodyRequest
+  readonly cited: readonly (RecordedRoundExchange | undefined)[]
+  readonly vulnClass: string
+  /** Host premise-sourcing gap rendered in a rejection hint (the kernel still decides the verdict). */
+  readonly premiseGap?: string
+  /** Host target-selection gap rendered on a kernel `target_mismatch` (the kernel still decides). */
+  readonly targetGap?: string
+  /** Absent / opaque declared writer role: its `elevated` tier is a fail-closed default, not host evidence. */
+  readonly writerRoleGap?: string
+}
+
+/** A choreography gap the host names before the kernel runs (the kernel would reject it anyway, less precisely). */
+export interface ShapeGap {
+  readonly gap: string
+  readonly reasonCode: string
+  /** The typed custody sub-gap the line renders (`null`: the gap has no typed arm). */
+  readonly subGap: ResolvedProtocolCustodySubGap | null
+}
+
+/** A variant's shaping outcome (`null` = host custody unavailable). */
+export type ShapeOutcome = ShapedRequest | ShapeGap | null
+
+/**
+ * One `oracles/protocol-state/<sub-oracle>.variant.ts`: shapes the sub-oracle's kernel request from the round's
+ * role-tagged exchanges (a malformed param throws `ProtocolParamError`), and names the host obligation a kernel
+ * confirmation must still meet (a veto only ever rejects a confirmation, never upgrades a rejection).
+ */
+export interface ProtocolVariant {
+  readonly shape: (core: ProveHostCore, state: RoundState) => ShapeOutcome
+  readonly vetoConfirmed: (
+    core: ProveHostCore,
+    state: RoundState,
+    resolvedPath: string | undefined,
+  ) => RoundExecutionResult | null
+}
+
+/** The `vetoConfirmed` of a variant whose kernel confirmation carries no further host obligation. */
+export const NO_CONFIRMED_VETO: ProtocolVariant['vetoConfirmed'] = () => null
+
+/** A race shaper's typed result as a settlement outcome: each host gap kind maps onto its classified reject code. */
+export function raceOutcome(r: RaceShape): ShapeOutcome {
+  switch (r.kind) {
+    case 'shaped':
+      return { request: r.request, cited: r.cited, vulnClass: 'race_condition' }
+    case 'no_custody':
+      return null
+    case 'burst_missing':
+      return { gap: r.gap, reasonCode: 'race_burst_missing', subGap: null }
+    case 'fresh_state_unbound':
+      return { gap: r.gap, reasonCode: 'race_fresh_state_unbound', subGap: null }
+    case 'witness_unbound':
+      return { gap: r.gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
+    case 'param_malformed': {
+      // The race shaper's only malformed param is the mixed race's `invariant` (`mixedInvariantOf`).
+      const subGap = { gap: 'param_malformed', name: 'invariant' } as const
+      return { gap: r.gap, reasonCode: 'protocol_state_param_malformed', subGap }
+    }
+    default:
+      return assertNever(r, 'race shape')
+  }
+}

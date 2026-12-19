@@ -11,7 +11,7 @@ import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints
 import { settleFileBoundary } from '../src/server/verify/coding-prove/prove-file-boundary-settlement.ts'
 import { KOVO_SDK_ORACLE_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { settleProtocolState } from '../src/server/verify/coding-prove/prove-protocol-state-settlement.ts'
+import { settleProtocolState } from '../src/server/verify/coding-prove/oracles/protocol-state.settle.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 

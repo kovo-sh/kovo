@@ -17,6 +17,7 @@ import { settle as file_boundary_settle } from './file-boundary.settle.ts'
 import { settle as header_contract_settle } from './header-contract.settle.ts'
 import { settle as intra_tenant_rbac_settle } from './intra-tenant-rbac.settle.ts'
 import { settle as missing_authentication_settle } from './missing-authentication.settle.ts'
+import { settle as protocol_state_settle } from './protocol-state.settle.ts'
 import { settle as signed_url_upload_policy_settle } from './signed-url-upload-policy.settle.ts'
 import { settle as tenancy_settle } from './tenancy.settle.ts'
 
@@ -34,6 +35,7 @@ const ROUTE_SETTLEMENTS = {
   header_contract: header_contract_settle,
   intra_tenant_rbac: intra_tenant_rbac_settle,
   missing_authentication: missing_authentication_settle,
+  protocol_state: protocol_state_settle,
   signed_url_upload_policy: signed_url_upload_policy_settle,
   tenancy: tenancy_settle,
 } satisfies RouteSettlementIndex
