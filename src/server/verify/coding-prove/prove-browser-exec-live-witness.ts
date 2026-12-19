@@ -8,7 +8,7 @@
  *   await page.goto('/fixture-a/comments')        // clean URL: the payload comes from the writer's stored write
  *
  * Selection (host-only, never a verdict): among the round's armed leases whose host binding received a verified
- * callback, a lease whose persona is a DIFFERENT principal than the planting writer's (a distinct `principalId` sharing
+ * callback, a lease whose persona is a DIFFERENT principal than the planting writer's (both sides host-attested, sharing
  * no credential fingerprint with the writer's host identity or its write's wire record) with zero script-surface taint
  * is chosen; else a tainted executing lease rejects before the kernel (`browser_exec_live_witness_self_tainted`:
  * a `page.route`, a nonce-carrying URL path / query / fragment, or a nonce-carrying typed value could have delivered

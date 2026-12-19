@@ -226,7 +226,7 @@ describe('cross-principal render sweep', () => {
     // `bob` is a different label, but the host attests it rides the credential alice's write carried on the wire.
     const aliasOnly = await sweep(['alice', 'bob'], p => (p === 'bob' ? 'alice' : null))
     assert.equal(aliasOnly.kind, 'no_distinct_principal')
-    // An unauthenticated alias folds to one `principalId` with `anonymous`.
+    // An unattested alias label (no host credential) is never a distinct principal.
     const anonWriter = exchange('anonymous', 'POST', '/comments', 201)
     const anon = await sweepCrossPrincipalRenders(
       { ...host([anonWriter], port).h, personas: ['anonymous', 'anon'], credentialOf: () => null },
