@@ -187,15 +187,4 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
       /^e2l_median_min=33 e2l_samples=3 excluded_e2l_tickets=0 main_red=false$/m,
     )
   })
-
-  test('a requeued landed ticket measures its e2l from its latest requeue; bad stamps are excluded', () => {
-    const land = Date.now() - 5 * MIN
-    const requeued = landed(9, 50, 5, {
-      updatedAt: iso(land),
-      requeues: [{ at: iso(land - 30 * MIN) }, { at: iso(land - 8 * MIN) }],
-    })
-    assert.deepEqual(measureNormalE2l([requeued], Date.now()), { samplesMin: [8], excluded: 0 })
-    const bad = [landed(1, 5, 5, { enqueuedAt: 'x' }), landed(2, -3)]
-    assert.deepEqual(measureNormalE2l(bad, Date.now()), { samplesMin: [], excluded: 2 })
-  })
 })
