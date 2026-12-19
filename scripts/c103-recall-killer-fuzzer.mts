@@ -242,7 +242,11 @@ type ShardOutcome =
   | { readonly kind: 'failed'; readonly reason: string }
 
 /** Run one shard as a child process of this script; the child prints its raw shard report on stdout. */
-function runShardChild(argv: readonly string[], shard: RecallShard): Promise<ShardOutcome> {
+function runShardChild(
+  argv: readonly string[],
+  shard: RecallShard,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<ShardOutcome> {
   const forwarded: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
@@ -253,7 +257,7 @@ function runShardChild(argv: readonly string[], shard: RecallShard): Promise<Sha
   const child = spawn(
     process.execPath,
     [script, ...forwarded, '--shard', `${shard.index}/${shard.total}`],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
+    { env, stdio: ['ignore', 'pipe', 'pipe'] },
   )
   const out: Buffer[] = []
   const err: Buffer[] = []
@@ -288,10 +292,11 @@ function parseShardReport(text: string): RecallFuzzReport | null {
 /** Upsert one P0 recall row per `(mutation, rejectCode, hop)` discovery; coord-backlog dedups on `(track, files, ref)`. */
 function fileBacklog(
   discoveries: readonly RecallDiscovery[],
+  env: Readonly<Record<string, string | undefined>>,
 ): { ref: string; action: AddAction }[] {
   if (discoveries.length === 0) return []
   const at = new Date().toISOString()
-  return mutateBacklog(defaultBacklogPath(process.env), items => {
+  return mutateBacklog(defaultBacklogPath(env), items => {
     let next = items
     const result: { ref: string; action: AddAction }[] = []
     for (const d of discoveries) {
@@ -319,16 +324,23 @@ function fileBacklog(
   })
 }
 
-async function main(): Promise<number> {
+/** Output sinks + the env the shard children and backlog store resolve from; the CLI entry binds them to `process.*`. */
+interface FuzzerIo {
+  readonly stdout: (chunk: string) => void
+  readonly stderr: (chunk: string) => void
+  readonly env: Readonly<Record<string, string | undefined>>
+}
+
+/** Run the fuzzer over `argv` (the CLI args after the script path); resolves to the process exit code. */
+export async function main(argv: readonly string[], io: FuzzerIo): Promise<number> {
   const started = performance.now()
-  const argv = process.argv.slice(2)
   let args: Args
   let mutations: RecallMutation[]
   try {
     args = parseArgs(argv)
     mutations = buildMutations(args.plan)
   } catch (err) {
-    process.stderr.write(`${NAME}: ${err instanceof Error ? err.message : String(err)}\n`)
+    io.stderr(`${NAME}: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
   const pool = await loadExpandedRecallSeeds({
@@ -338,7 +350,7 @@ async function main(): Promise<number> {
   const candidates = pool.seeds
   const unknown = args.scenarios.filter(s => !candidates.some(e => e.stem === s))
   if (unknown.length > 0) {
-    process.stderr.write(`${NAME}: not an active runnable TP scenario: ${unknown.join(', ')}\n`)
+    io.stderr(`${NAME}: not an active runnable TP scenario: ${unknown.join(', ')}\n`)
     return 2
   }
   const picked =
@@ -353,7 +365,7 @@ async function main(): Promise<number> {
         cellTimeoutMs: args.cellTimeoutMs,
         shard: args.shard,
       })
-      process.stdout.write(`${JSON.stringify(report)}\n`)
+      io.stdout(`${JSON.stringify(report)}\n`)
     } finally {
       await seam.dispose()
     }
@@ -364,13 +376,13 @@ async function main(): Promise<number> {
   if (args.workers > 1) {
     const total = args.workers
     const outcomes = await Promise.all(
-      Array.from({ length: total }, (_, index) => runShardChild(argv, { index, total })),
+      Array.from({ length: total }, (_, index) => runShardChild(argv, { index, total }, io.env)),
     )
     const failed = outcomes.flatMap((o, i) =>
       o.kind === 'failed' ? [`shard ${i}/${total}: ${o.reason}`] : [],
     )
     if (failed.length > 0) {
-      for (const f of failed) process.stderr.write(`${NAME}: WORKER_FAILED ${f}\n`)
+      for (const f of failed) io.stderr(`${NAME}: WORKER_FAILED ${f}\n`)
       return 2
     }
     report = mergeRecallReports(outcomes.flatMap(o => (o.kind === 'ok' ? [o.report] : [])))
@@ -386,11 +398,11 @@ async function main(): Promise<number> {
       await seam.dispose()
     }
   }
-  const filed = args.fileBacklog ? fileBacklog(report.discoveries) : []
+  const filed = args.fileBacklog ? fileBacklog(report.discoveries, io.env) : []
   const ms = Math.round(performance.now() - started)
   const mutators = activeMutators(mutations)
   if (args.json)
-    process.stdout.write(
+    io.stdout(
       `${JSON.stringify(
         { ...report, mutators, workers: args.workers, seedPool: pool.counts, filed, elapsedMs: ms },
         null,
@@ -398,38 +410,41 @@ async function main(): Promise<number> {
       )}\n`,
     )
   for (const b of report.baselineMisses)
-    process.stderr.write(`${NAME}: baseline ${b.seed} does not pass (${b.reason}); skipped\n`)
-  for (const d of report.discoveries) process.stderr.write(`RECALL_KILLER ${JSON.stringify(d)}\n`)
-  for (const f of filed) process.stderr.write(`${NAME}: backlog ${f.action} ${f.ref}\n`)
-  for (const c of report.unscored) process.stderr.write(`UNSCORED_MUTANT ${JSON.stringify(c)}\n`)
+    io.stderr(`${NAME}: baseline ${b.seed} does not pass (${b.reason}); skipped\n`)
+  for (const d of report.discoveries) io.stderr(`RECALL_KILLER ${JSON.stringify(d)}\n`)
+  for (const f of filed) io.stderr(`${NAME}: backlog ${f.action} ${f.ref}\n`)
+  for (const c of report.unscored) io.stderr(`UNSCORED_MUTANT ${JSON.stringify(c)}\n`)
   const counts =
     `seeds=${report.seeds.length} mutators=${mutators} cells=${report.cells.length} applied=${report.appliedCount} ` +
     `discoveries=${report.discoveries.length} unscored=${report.unscored.length} fp=${report.cleanTwinFps.length} ` +
     `elapsedMs=${ms}`
   if (report.cleanTwinFps.length > 0) {
-    for (const c of report.cleanTwinFps)
-      process.stderr.write(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
-    process.stderr.write(
+    for (const c of report.cleanTwinFps) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
+    io.stderr(
       `${NAME}: FAIL ${report.cleanTwinFps.length} mutated clean twin(s) confirmed (0.0% FP contract broken) ${counts}\n`,
     )
     return 1
   }
   if (report.invalid.length > 0) {
-    for (const c of report.invalid) process.stderr.write(`INVALID_MUTANT ${JSON.stringify(c)}\n`)
-    process.stderr.write(
-      `${NAME}: ${report.invalid.length} mutant cell(s) could not be scored ${counts}\n`,
-    )
+    for (const c of report.invalid) io.stderr(`INVALID_MUTANT ${JSON.stringify(c)}\n`)
+    io.stderr(`${NAME}: ${report.invalid.length} mutant cell(s) could not be scored ${counts}\n`)
     return 2
   }
   if (report.seeds.length === 0 || report.appliedCount === 0) {
-    process.stderr.write(`${NAME}: VACUOUS ${counts} — nothing was fuzzed\n`)
+    io.stderr(`${NAME}: VACUOUS ${counts} — nothing was fuzzed\n`)
     return 2
   }
   const summary = `${NAME}: OK ${counts}\n`
-  if (args.json) process.stderr.write(summary)
-  else process.stdout.write(summary)
+  if (args.json) io.stderr(summary)
+  else io.stdout(summary)
   return 0
 }
 
-assertLocalHeavyAllowed(NAME) // LOCAL_DISABLED_FORBID_HEAVY: exit 75 where the pool parks `local`
-process.exitCode = await main()
+if (import.meta.main) {
+  assertLocalHeavyAllowed(NAME) // LOCAL_DISABLED_FORBID_HEAVY: exit 75 where the pool parks `local`
+  process.exitCode = await main(process.argv.slice(2), {
+    stdout: chunk => process.stdout.write(chunk),
+    stderr: chunk => process.stderr.write(chunk),
+    env: process.env,
+  })
+}

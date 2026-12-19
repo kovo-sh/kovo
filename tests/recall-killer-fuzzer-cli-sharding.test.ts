@@ -1,6 +1,8 @@
 /**
- * Real-process suite for `scripts/c103-recall-killer-fuzzer.mts` (expanded seed pool + base/extended mutator registry,
- * real seam pool -> broker -> prove host -> untouched kernel in every spawned process):
+ * CLI suite for `scripts/c103-recall-killer-fuzzer.mts` (expanded seed pool + base/extended mutator registry, real seam
+ * pool -> broker -> prove host -> untouched kernel). Cases call the exported `main(argv, io)` in-process (one module
+ * load and warm JIT for the file); the `--workers 2` run spawns the real script end to end, which itself spawns the
+ * real `--shard` child processes, so the `import.meta.main` entry and the sharding wire stay covered:
  *
  * - single mutators across the whole registry (>= 26 ids) keep the clean twin rejected (exit 0, 0 FP);
  * - `--pairwise --sample --seed --workers 2` is deterministic and shard-merged identically to an unsharded run;
@@ -14,6 +16,7 @@ import { dirname, join, resolve } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { main as fuzzerMain } from '../scripts/c103-recall-killer-fuzzer.mts'
 import { readBacklog } from '../scripts/lib/coord-backlog.mts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import {
@@ -26,6 +29,8 @@ import { loadScenarioCatalog, recipeOf } from './helpers/tp-scenarios/record-cel
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(REPO, 'scripts', 'c103-recall-killer-fuzzer.mts')
+/** The env as this file started: `main` applies the matrix lab env to `process.env` in-process. */
+const BASE_ENV = { ...process.env }
 const scratch = mkdtempSync(join(tmpdir(), 'c103-recall-cli-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
@@ -59,16 +64,12 @@ interface CliRun {
   readonly stdout: string
   readonly stderr: string
 }
-/** Async so the cases (and the sharded/unsharded pair) run concurrently; the process group dies with the test. */
-const cli = (
-  t: TestContext,
-  args: readonly string[],
-  env: Record<string, string> = {},
-): Promise<CliRun> =>
+/** The real script as a child process (async, so it overlaps the in-process cases); the process group dies with the test. */
+const spawnCli = (t: TestContext, args: readonly string[]): Promise<CliRun> =>
   new Promise((done, fail) => {
     const { child } = spawnDisposable(t, process.execPath, [CLI, '--registry-only', ...args], {
       cwd: REPO,
-      env: { ...process.env, ...env },
+      env: BASE_ENV,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     if (child.stdout === null || child.stderr === null) throw new Error('cli: stdio not piped')
@@ -79,6 +80,36 @@ const cli = (
     child.on('error', fail)
     child.on('close', status => done({ status, stdout, stderr }))
   })
+
+/**
+ * In-process runs take turns: each `main` owns one seam pool, and a seam pool points the process-global
+ * `KOVO_STATE_DIR` / `KOVO_DATA_DIR` at its own scratch store until it is disposed.
+ */
+let inProcessTail: Promise<void> = Promise.resolve()
+const runMain = async (
+  argv: readonly string[],
+  env: Record<string, string> = {},
+): Promise<CliRun> => {
+  const prev = inProcessTail
+  let release = (): void => {}
+  inProcessTail = new Promise(r => (release = r))
+  await prev
+  try {
+    let stdout = ''
+    let stderr = ''
+    const status = await fuzzerMain(argv, {
+      stdout: chunk => (stdout += chunk),
+      stderr: chunk => (stderr += chunk),
+      env: { ...BASE_ENV, ...env },
+    })
+    return { status, stdout, stderr }
+  } finally {
+    release()
+  }
+}
+/** The CLI over the registry-only seed source, in-process. */
+const cli = (args: readonly string[], env: Record<string, string> = {}): Promise<CliRun> =>
+  runMain(['--registry-only', ...args], env)
 const json = (stdout: string): CliReport => JSON.parse(stdout) as CliReport
 const cellKey = (c: MutantCell) => JSON.stringify([c.seed, c.mutation, c.mode, c.verdict, c.fired])
 
@@ -87,9 +118,9 @@ const assertUniqueDiscoveries = (report: CliReport): void => {
   assert.equal(new Set(keys).size, keys.length)
 }
 
-describe('c103-recall-killer-fuzzer CLI (real process)', { concurrency: true }, () => {
-  test('every registered single mutator keeps the clean twin rejected (exit 0, 0 FP, >= 26 mutators)', async t => {
-    const r = await cli(t, ['--json', '--scenario', jsonRead])
+describe('c103-recall-killer-fuzzer CLI', { concurrency: true }, () => {
+  test('every registered single mutator keeps the clean twin rejected (exit 0, 0 FP, >= 26 mutators)', async () => {
+    const r = await cli(['--json', '--scenario', jsonRead])
     assert.equal(r.status, 0, r.stderr)
     const report = json(r.stdout)
     assert.ok(RECALL_KILLER_MUTATORS.length >= 26)
@@ -115,8 +146,8 @@ describe('c103-recall-killer-fuzzer CLI (real process)', { concurrency: true }, 
     const args = ['--json', '--scenario', jsonRead, '--pairwise', '--pairs-only']
     const sampled = ['--sample', '20', '--seed', '42']
     const [sharded, whole] = await Promise.all([
-      cli(t, [...args, ...sampled, '--workers', '2']),
-      cli(t, [...args, ...sampled, '--workers', '1']),
+      spawnCli(t, [...args, ...sampled, '--workers', '2']),
+      cli([...args, ...sampled, '--workers', '1']),
     ])
     assert.equal(sharded.status, 0, sharded.stderr)
     const a = json(sharded.stdout)
@@ -133,13 +164,13 @@ describe('c103-recall-killer-fuzzer CLI (real process)', { concurrency: true }, 
     assert.deepEqual(b.discoveries, a.discoveries)
   })
 
-  test('--file-backlog upserts one deduplicated P0 recall row per (mutation, rejectCode, hop)', async t => {
+  test('--file-backlog upserts one deduplicated P0 recall row per (mutation, rejectCode, hop)', async () => {
     // Any open discovery drives the filing path; repoint this when the kernel closes the class.
     const mutator = 'http_400_body_denial'
     const state = mkdtempSync(join(scratch, 'state-'))
     const env = { KOVO_STATE_DIR: state }
     const args = ['--json', '--file-backlog', '--mutator', mutator, '--scenario', jsonWrite]
-    const first = await cli(t, args, env)
+    const first = await cli(args, env)
     assert.equal(first.status, 0, first.stderr)
     const report = json(first.stdout)
     assert.ok(report.discoveries.length > 0, 'expected a recall-killer discovery')
@@ -152,14 +183,14 @@ describe('c103-recall-killer-fuzzer CLI (real process)', { concurrency: true }, 
       assert.ok((row.ref ?? '').startsWith(`c103-recall-killer:${mutator}:`), row.ref ?? '')
       assert.match(row.ref ?? '', /:(kernel|host)$/)
     }
-    const second = await cli(t, args, env)
+    const second = await cli(args, env)
     assert.equal(second.status, 0, second.stderr)
     assert.equal(readBacklog(join(state, 'coord-backlog.jsonl')).length, rows.length)
     for (const f of json(second.stdout).filed) assert.equal(f.action, 'deduped')
   })
 
-  test('a real per-cell timeout fails closed with exit 2', async t => {
-    const r = await cli(t, [
+  test('a real per-cell timeout fails closed with exit 2', async () => {
+    const r = await cli([
       '--scenario',
       jsonRead,
       '--mutator',
@@ -171,7 +202,7 @@ describe('c103-recall-killer-fuzzer CLI (real process)', { concurrency: true }, 
     assert.match(r.stderr, /cell_timeout:1ms/)
   })
 
-  test('usage errors exit 2', async t => {
+  test('usage errors exit 2', async () => {
     const usage = [
       ['--mutator', 'nope'],
       ['--scenario', 'ffffffffffffffff'],
@@ -183,17 +214,7 @@ describe('c103-recall-killer-fuzzer CLI (real process)', { concurrency: true }, 
       ['--pairwise', '--mutator', 'short_int_and_query_pk'],
       ['--workers', '0'],
     ]
-    const codes = await Promise.all(
-      usage.map(
-        args =>
-          new Promise<number | null>(done =>
-            spawnDisposable(t, process.execPath, [CLI, ...args], {
-              cwd: REPO,
-              stdio: 'ignore',
-            }).child.on('close', done),
-          ),
-      ),
-    )
+    const codes = await Promise.all(usage.map(async args => (await runMain(args)).status))
     assert.deepEqual(
       codes,
       usage.map(() => 2),
