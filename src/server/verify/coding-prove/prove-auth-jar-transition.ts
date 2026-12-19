@@ -6,12 +6,15 @@
  * normal `prepareExchange` -> `dispatchPreparedExchange` pipeline as `anonymous` on that isolated session key with
  * `disableAutoReauth: true` and refuses any script-injected cookies or principal credential headers (`CREDENTIAL_HEADERS`)
  * as well as `followRedirects`: every credential riding the jar must originate from a wire `Set-Cookie` transition.
+ * A login replay may carry the persona's vault values through `user.secret(slot)` placeholders in its headers / body:
+ * the host substitutes them on the wire only (`prepareJarExchange`; the round records the labeled form) and the ledger
+ * marks the hop, so a vault value never rides `beforeRead` or `afterRead` of a sealed transition.
  *
  * `sealAuthJarTransition` proves from the host fact log's broker-projected `wireAuthCustody` (run-scoped HMAC atoms,
  * never script claims) that `before -> probe -> after` rode ONE `kovo.jar()` instance in strict order with zero
  * intervening jar exchanges, started strictly credential-free on `before` and `probe`, minted >= 1 fresh credential on
  * `probe` (never seen before `probe` in the round), and carried only probe-minted credential(s) on `after` with no
- * vault persona binding. Any gap fails closed (`kind: 'unattested'`).
+ * vault persona binding and no host-substituted vault value. Any gap fails closed (`kind: 'unattested'`).
  */
 import { createHash } from 'node:crypto'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
@@ -21,7 +24,7 @@ import { postVerdictSubRound } from './auto-armer/engine.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { assertNoPostSyncSerialTwin } from './prove-actor-surface.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { dispatchPreparedExchange, prepareExchange } from './prove-host-dispatch.ts'
+import { dispatchPreparedExchange, prepareJarExchange } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
@@ -41,7 +44,7 @@ const JAR_USAGE = 'const jar = kovo.jar(); await jar.fetch(url, init?)'
 
 /** Ambient `kovo.d.ts` declaration for `kovo.jar()`, rendered by `kovo-sdk-dts.ts` (single-paragraph JSDoc). */
 export const KOVO_AUTH_JAR_DECLARATIONS = [
-  '/** Isolated host-custodied anonymous cookie jar for login / step-up transitions (no manual cookies or auth headers). */',
+  '/** Isolated host-custodied anonymous cookie jar for login / step-up transitions (no manual cookies or auth headers; user.secret(slot) placeholders resolve in headers / body on the wire only). */',
   'interface KovoAuthJar {',
   '  readonly id: string',
   "  fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'cookies'>): Promise<KovoResponse>",
@@ -105,6 +108,8 @@ interface JarRecord {
   readonly jarId: string
   readonly sessionKey: string
   readonly exchangeIds: string[]
+  /** Exchanges whose request carried >= 1 host-substituted `user.secret` vault value (a login replay). */
+  readonly vaultSecretExchangeIds: Set<string>
 }
 
 interface RoundAuthJarLedger {
@@ -178,7 +183,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
     if (args.length > 0) throw jarMisuse('kovo.jar() takes no arguments')
     const jarId = `jar-${++ledger.nextId}`
     const sessionKey = `${state.session}:auth-jar:${jarId}`
-    const record: JarRecord = { jarId, sessionKey, exchangeIds: [] }
+    const record: JarRecord = { jarId, sessionKey, exchangeIds: [], vaultSecretExchangeIds: new Set() }
     ledger.jars.set(jarId, record)
     core.onCounter?.('coding_prove.auth_jar.opened')
 
@@ -193,7 +198,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
         assertHostCustodiedJarInit(init, call)
         assertNoPostSyncSerialTwin(state, call)
         const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
-        const prepared = await prepareExchange(core, on, ANONYMOUS_PERSONA, call.req, false)
+        const prepared = await prepareJarExchange(core, on, state, call.req)
         const recorded = await dispatchPreparedExchange(core, on, {
           ...prepared,
           sessionKey: record.sessionKey,
@@ -211,6 +216,8 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
           }
         } else {
           record.exchangeIds.push(recorded.exchangeId)
+          if (prepared.vaultSecrets.kind === 'substituted')
+            record.vaultSecretExchangeIds.add(recorded.exchangeId)
           ledger.byExchangeId.set(recorded.exchangeId, record)
         }
         return framed(recorded)
@@ -309,6 +316,20 @@ export function sealAuthJarTransition(
     return unattested(
       'intervening_jar_exchange',
       `jar ${probeJar.jarId} recorded an intervening exchange inside beforeRead -> probe -> afterRead`,
+    )
+  }
+  // A host-substituted vault value is persona custody the broker never projects as a wire atom (any header / body
+  // carrier): `beforeRead` must start credential-free and `afterRead` may ride ONLY the probe-minted credential.
+  if (probeJar.vaultSecretExchangeIds.has(arms.before.exchangeId)) {
+    return unattested(
+      'pre_probe_jar_not_credential_free',
+      `beforeRead ${arms.before.exchangeId} carried a user.secret() vault value on jar ${probeJar.jarId}`,
+    )
+  }
+  if (probeJar.vaultSecretExchangeIds.has(arms.after.exchangeId)) {
+    return unattested(
+      'after_carries_non_probe_credential',
+      `afterRead ${arms.after.exchangeId} carried a user.secret() vault value on jar ${probeJar.jarId}`,
     )
   }
   const factLog = evidenceFactLog(core.evidence)

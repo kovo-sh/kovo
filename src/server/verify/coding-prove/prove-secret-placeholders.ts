@@ -117,3 +117,48 @@ export function carriesRoundSecretPlaceholder(round: object, texts: readonly str
   const bound = ROUND_SECRET_CUSTODY.get(round) ?? []
   return bound.some(custody => texts.some(text => holdsSecretPlaceholder(custody, text)))
 }
+
+/** Every placeholder registry bound to `round` (`bindRoundSecretCustody`), in bind order. */
+export function roundSecretCustodyOf(round: object): readonly SecretPlaceholderCustody[] {
+  return ROUND_SECRET_CUSTODY.get(round) ?? []
+}
+
+/** Why a host-custodied `kovo.jar()` hop refuses a carrier: an ephemeral mint rides `loginAs` flows only. */
+export type VaultSubstitutionRefusal = SecretRefusal | 'secret_not_vault'
+
+/** One text carrier with its vault placeholders substituted: the wire form and its labeled (record) twin. */
+export type VaultSubstitution =
+  | {
+      readonly kind: 'substituted'
+      readonly wire: string
+      readonly labeled: string
+      readonly slots: number
+    }
+  | { readonly kind: 'refused'; readonly reason: VaultSubstitutionRefusal }
+
+/**
+ * Substitute every `user.secret(slot)` placeholder `text` carries for a send to `origin`, in ONE pass yielding both the
+ * wire form (raw vault values) and the labeled form (stable labels, never a value: the form a round records). A
+ * `kovo.users.disposable()` placeholder refuses the whole carrier (its 429 lease exclusion rides `loginAs` hops only).
+ */
+export function substituteVaultPlaceholders(
+  custodies: readonly SecretPlaceholderCustody[],
+  text: string,
+  origin: string,
+): VaultSubstitution {
+  let wire = text
+  let labeled = text
+  let slots = 0
+  for (const custody of custodies) {
+    for (const [placeholder, entry] of custody.placeholders) {
+      if (!text.includes(placeholder)) continue
+      if (entry.kind !== 'vault') return { kind: 'refused', reason: 'secret_not_vault' }
+      const resolved = entryValue(custody, entry, origin)
+      if ('refused' in resolved) return { kind: 'refused', reason: resolved.refused }
+      wire = wire.split(placeholder).join(resolved.value)
+      labeled = labeled.split(placeholder).join(secretLabel(entry))
+      slots++
+    }
+  }
+  return { kind: 'substituted', wire, labeled, slots }
+}

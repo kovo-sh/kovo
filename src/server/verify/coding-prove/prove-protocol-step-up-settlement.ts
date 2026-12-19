@@ -357,7 +357,7 @@ function shapeSessionElevation(
   if (sealed.kind === 'unattested') {
     return {
       reasonCode: 'missing_protocol_state_custody',
-      gap: `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: ${sealed.detail}`,
+      gap: `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: ${sealed.reason}: ${sealed.detail}`,
       subGap: null,
     }
   }

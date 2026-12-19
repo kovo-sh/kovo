@@ -31,7 +31,14 @@ import {
   type ProveHttpRequest,
 } from './prove-sandbox-api.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
-import { carriesRoundSecretPlaceholder } from './prove-secret-placeholders.ts'
+import { carriesRoundSecretPlaceholder, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
+import {
+  JAR_VAULT_SECRET_SUBSTITUTED_COUNTER,
+  NO_HOP_VAULT_SECRETS,
+  substituteHopVaultSecrets,
+  type HopSecretPlane,
+  type HopVaultSecrets,
+} from './prove-hop-vault-secrets.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
 import {
@@ -148,7 +155,10 @@ export async function dispatchPreparedExchange(
       core.targetOrigin,
       { ...prepared, authenticated },
       async d => {
-        const decoy: PreparedExchange = { ...prepared, ...d, wireArm: 'chain_ablation_decoy' }
+        const decoy: PreparedExchange = {
+          ...{ ...prepared, ...d, wireArm: 'chain_ablation_decoy' },
+          vaultSecrets: NO_HOP_VAULT_SECRETS,
+        }
         const decoySent = await sendAdmittedExchange(core, state, decoy, admission).catch(err => {
           throw proveSendFailureOf(err, 'http')
         })
@@ -180,6 +190,11 @@ export interface PreparedExchange {
   readonly resolvedHeaders: NonNullable<HeaderBag>
   readonly resolvedWireBody: ProveWireBody | undefined
   readonly resolvedBody: string | undefined
+  /**
+   * `substituted`: a `kovo.jar()` hop's host-substituted `user.secret` values ride `resolvedHeaders` / `resolvedBody`
+   * (the wire form) only; the round records the labeled form (`prove-hop-vault-secrets.ts`).
+   */
+  readonly vaultSecrets: HopVaultSecrets
   /** Broker 401 re-auth retry off: after a recorded revocation event, or a host-brokered memberAlive read (H3). */
   readonly disableAutoReauth: boolean
   /** `chain_ablation_decoy`: a chain value ablation control (stamped `ablation_control`, never custody). */
@@ -203,6 +218,33 @@ export async function prepareExchange(
   requestedPersona: string,
   scriptReq: ProveHttpRequest,
   followRedirects: boolean,
+): Promise<PreparedExchange> {
+  return prepareHop(core, state, requestedPersona, scriptReq, followRedirects, REFUSE_PLACEHOLDERS)
+}
+
+const REFUSE_PLACEHOLDERS: HopSecretPlane = Object.freeze({ kind: 'refuse_placeholders' })
+
+/**
+ * A `kovo.jar()` hop (`anonymous` on the jar's own session key): {@link prepareExchange} whose `user.secret`
+ * placeholders resolve to the wire from the registries of the round that owns the jar (`owner`).
+ */
+export function prepareJarExchange(
+  core: ProveHostCore,
+  state: RoundState,
+  owner: RoundState,
+  scriptReq: ProveHttpRequest,
+): Promise<PreparedExchange> {
+  const plane: HopSecretPlane = { kind: 'substitute_vault', custody: roundSecretCustodyOf(owner) }
+  return prepareHop(core, state, ANONYMOUS_PERSONA, scriptReq, false, plane)
+}
+
+async function prepareHop(
+  core: ProveHostCore,
+  state: RoundState,
+  requestedPersona: string,
+  scriptReq: ProveHttpRequest,
+  followRedirects: boolean,
+  secretPlane: HopSecretPlane,
 ): Promise<PreparedExchange> {
   const rawReq = snapshotRealmInput(
     scriptReq,
@@ -237,20 +279,21 @@ export async function prepareExchange(
     if (!hasContentType) rawHeaders['content-type'] = 'application/json'
   }
 
-  // Fail closed with zero hops: a `user.secret` / `kovo.users.disposable()` placeholder never rides a raw hop as text.
+  // Fail closed with zero hops: a `user.secret` / `kovo.users.disposable()` placeholder never rides a raw hop as text
+  // (a `kovo.jar()` hop substitutes its vault placeholders below, after mint resolution).
   const carriers = [
     rawReq.url,
     ...Object.values(rawHeaders),
     ...(rawBody === undefined ? [] : [rawBody]),
     ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
   ]
-  if (carriesRoundSecretPlaceholder(state, carriers)) {
+  if (secretPlane.kind === 'refuse_placeholders' && carriesRoundSecretPlaceholder(state, carriers)) {
     core.onCounter?.(UNSUBSTITUTED_PLACEHOLDER_COUNTER)
     throw new ProveSandboxApiMisuseError(
       'kovo.http: the request carries a user.secret() / kovo.users.disposable() placeholder, which kovo.http never ' +
         'substitutes (the literal placeholder would reach the wire)',
       'anon.loginAs({ label, steps: [{ request: { method, url, headers, body } }] }) // placeholders resolve in ' +
-        'loginAs steps and page.fill only',
+        'loginAs steps, page.fill and kovo.jar().fetch headers / body only',
       'secret_placeholder_unsubstituted',
     )
   }
@@ -271,6 +314,16 @@ export async function prepareExchange(
       'off_scope_origin',
     )
   }
+  // Every host pre-hop leg below (pre-probe / control-first arms, CSRF warm-up, render twins) reads the placeholder
+  // form: a replay of a vault value refuses fail closed (zero hops), never re-sends or records the plaintext.
+  const vault =
+    secretPlane.kind === 'substitute_vault'
+      ? substituteHopVaultSecrets(secretPlane.custody, {
+          ...{ resolvedHref, origin: resolvedUrl.origin, resolvedHeaders, resolvedBody },
+          wireBodyCarrier: wireBody ? proveWireBodyHandleCarrier(wireBody) : undefined,
+        })
+      : { headers: resolvedHeaders, body: resolvedBody, secrets: NO_HOP_VAULT_SECRETS }
+  if (vault.secrets.kind === 'substituted') core.onCounter?.(JAR_VAULT_SECRET_SUBSTITUTED_COUNTER)
   // A `kovo.diff` probe phase's FIRST hop is the round's probe hop (a script request carries no `role`; only a host
   // arm send carries its host-owned tag), so the host arms its pre-probe negative controls on it.
   const role = rawReq.role ?? (claimDiffProbeHop() ? 'probe' : undefined)
@@ -307,7 +360,9 @@ export async function prepareExchange(
       wireBody,
       usedHandles,
     },
-    ...{ ...resolved, disableAutoReauth: postRevocation || rideFrozen, wireArm: 'hop' as const },
+    ...{ ...resolved, resolvedHeaders: vault.headers, resolvedBody: vault.body },
+    ...{ vaultSecrets: vault.secrets, disableAutoReauth: postRevocation || rideFrozen },
+    wireArm: 'hop' as const,
     plant: hopPlantOf(state.canaries, urlHandles, usedHandles),
     sessionKey: state.session,
     hopRole: role,
@@ -418,6 +473,11 @@ export function recordPreparedExchange(
   const pInfo = personaInfoOf(core, persona)
   const attested = res.credentialFingerprint
   const credFp = exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested })
+  // A host-substituted vault value rides the wire only: the round records its labeled request form.
+  const view =
+    p.vaultSecrets.kind === 'substituted'
+      ? { headers: p.vaultSecrets.labeledHeaders, body: p.vaultSecrets.labeledBody }
+      : { headers: p.resolvedHeaders, body: p.resolvedBody }
   const committed = commitRoundExchange(core, state, {
     recorderExchangeId: resHeaders[EXCHANGE_ID_HEADER] ?? null,
     persona,
@@ -438,9 +498,9 @@ export function recordPreparedExchange(
       rawRequestUrl: rawReq.url,
       rawRequestHeaders: p.rawHeaders,
       rawRequestBody: p.rawBody,
-      requestHeaders: p.resolvedHeaders,
-      requestBody: p.resolvedBody,
-      requestJson: tryParseJson(p.resolvedBody),
+      requestHeaders: view.headers,
+      requestBody: view.body,
+      requestJson: tryParseJson(view.body),
       status: res.status,
       responseHeaders: resHeaders,
       responseBody: resBody,
