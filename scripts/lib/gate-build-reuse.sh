@@ -9,6 +9,13 @@
 #                       shared build (remote-bundle-fetch.mts remoteSharedBuildLinkLines), validated by its own
 #                       commit stamp and never touched here.
 #   build_reuse_stamp   after a successful `npm run build` into a real build/ directory: record the digest.
+#   build_reuse_gate <need_prebuild> <runs_checks>   worker-gate's entry: build_reuse_check, skipped on a role that
+#                       neither builds nor scans build/ (a tests shard with NEED_PREBUILD=0 never digests or wipes).
+#   build_reuse_span <need_prebuild> <span-file>     a gate that needs a bundle and finds build/ complete (stamped
+#                       reuse, remote shared-build link, prepare_build bundle) writes a zero-length span, so
+#                       GATE_TIMING reports `prebuild-reuse:0.0` beside real builds (no survivorship in prebuild p50).
+#   build_reuse_abandon an interrupted build (fail-fast kill / signal exit) leaves a partial, unstamped build/: drop
+#                       it whole so the next gate rebuilds instead of tripping `no build-input stamp`.
 #   build_reuse_check_in / build_reuse_stamp_in <checkout>: the same check / a post-build stamp for another checkout.
 #                       merge-stream.sh prepare_build builds the merge worktree BEFORE worker-gate and the parallel
 #                       early Layer-1 leg consume it, so it stamps (and pre-judges) that build/ here: worker-gate's
@@ -43,6 +50,22 @@ build_reuse_stamp() {
   [[ -n "$BUILD_INPUTS_DIGEST" && -d build && ! -L build ]] || return 0
   printf '%s\n' "$BUILD_INPUTS_DIGEST" >"$BUILD_INPUTS_STAMP.tmp" && mv -f -- "$BUILD_INPUTS_STAMP.tmp" "$BUILD_INPUTS_STAMP"
 }
+
+build_reuse_gate() {
+  if (( $1 == 0 && $2 == 0 )); then
+    echo "prebuild: build/ reuse check skipped (this role neither builds nor scans build/)"
+    return 0
+  fi
+  build_reuse_check
+}
+
+build_reuse_span() {
+  (( $1 == 1 )) && [[ -f build/server/server.js && -d build/client ]] || return 1
+  local t="$EPOCHREALTIME"
+  printf '%s %s\n' "$t" "$t" >"$2"
+}
+
+build_reuse_abandon() { [[ -L build ]] || rm -rf -- build; }
 
 build_reuse_check_in() { (cd -- "$1" && build_reuse_check); }
 

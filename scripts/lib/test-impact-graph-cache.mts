@@ -11,7 +11,8 @@
  *   - every git-ignored entry is a `node_modules` path or below an `IGNORED_TOP_DIRS` entry (the graph never resolves
  *     into those); their names join the key (a literal may still name the directory itself). Any other ignored
  *     content (a local `.env`, a stray build output) could change a path edge without changing the tree: bypass.
- * A dirty checkout (a worker mid-edit, a fixture tree outside git) therefore always recomputes.
+ * A dirty checkout (a worker mid-edit, a fixture tree outside git) therefore always recomputes. The machinery slot keys
+ * on the selector checkout's `scripts/` subtree only (`MACHINERY_SUBTREE`), still behind the same whole-checkout checks.
  *
  * Store: one file per key, `${KOVO_CACHE_DIR:-$HOME/.cache/kovo}/test-impact-graph-cache/<sha256>.json`, published
  * by same-directory rename (`atomicWriteJsonSync`), so concurrent gates never read a torn entry and sibling worktrees
@@ -46,8 +47,22 @@ const GRAPH_CACHE_RETAINED = 24
 
 type Env = Readonly<Record<string, string | undefined>>
 type TreeIdentity =
-  | { readonly kind: 'clean'; readonly id: string }
+  | {
+      readonly kind: 'clean'
+      readonly id: string
+      /** The identity of subtree `path` alone (its `HEAD:<path>` tree + its tolerated ignored names); null if absent. */
+      readonly subtree: (path: string) => string | null
+    }
   | { readonly kind: 'bypass'; readonly reason: string }
+/** Which bytes of a checkout key a slot: the whole tree, or only the gate machinery's `scripts/` subtree. */
+type TreeScope = 'whole' | 'machinery'
+/**
+ * The machinery closure's whole input domain: `gateSelectorFiles` (test-impact-routes.mts) follows only `scripts/`
+ * import targets, and the graph resolves only relative / root-absolute specifiers (bare ones are external), so the
+ * closure is a pure function of the `scripts/` subtree's paths and bytes. Keying it there (not on the whole tree)
+ * lets a fresh merge tree that only changed `src/`, `tests/` or docs reuse it.
+ */
+const MACHINERY_SUBTREE = 'scripts'
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
 
@@ -98,7 +113,14 @@ function treeIdentity(dir: string, env: Env = process.env): TreeIdentity {
       return bypass(`git-ignored content the graph may resolve: ${rel}`)
     tolerated.push(rel)
   }
-  return { kind: 'clean', id: sha(JSON.stringify([tree, tolerated.sort()])) }
+  tolerated.sort()
+  const subtree = (path: string): string | null => {
+    const r = git('rev-parse', '--verify', '--quiet', `HEAD:${path}`)
+    if (!r.ok) return null
+    const names = tolerated.filter(rel => rel === path || rel.startsWith(`${path}/`))
+    return sha(JSON.stringify([path, r.out.trim(), names]))
+  }
+  return { kind: 'clean', id: sha(JSON.stringify([tree, tolerated])), subtree }
 }
 
 interface Codec<T> {
@@ -186,14 +208,17 @@ type EncodedGuards = Omit<RepoGuardScan, 'edges'> & {
   >
 }
 
-/** A scan is cached only when every test came from the content-hash cache: no fresh (possibly failed) derivation. */
+/**
+ * A scan is cached unless a derivation FAILED (a failed test is a fail-closed guard the next scan must re-derive). Fresh
+ * successful derivations (`misses > 0`) are a pure function of the key like content-cached ones.
+ */
 const GUARD_CODEC: Codec<RepoGuardScan> = {
   encode: s => ({ ...s, edges: [...s.edges] }) satisfies EncodedGuards,
   decode: raw => {
     const e = raw as EncodedGuards
     return { ...e, edges: new Map(e.edges) }
   },
-  cacheable: s => s.cache.misses === 0,
+  cacheable: s => s.cache.failed === 0,
 }
 
 const MACHINERY_CODEC: Codec<ReadonlySet<string>> = {
@@ -226,19 +251,21 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
 
   function cached<T>(
     slot: string,
-    trees: readonly string[],
+    trees: ReadonlyArray<readonly [root: string, scope: TreeScope]>,
     args: unknown,
     codec: Codec<T>,
     compute: () => T,
   ): T {
     const ids: string[] = []
-    for (const tree of trees) {
+    for (const [tree, scope] of trees) {
       const id = identity(tree)
-      if (id.kind === 'bypass') {
-        say(`slot=${slot} outcome=bypass reason=${JSON.stringify(`${tree}: ${id.reason}`)}`)
+      const scoped =
+        id.kind === 'bypass' ? id : scopedId(id.id, id.subtree, scope)
+      if (scoped.kind === 'bypass') {
+        say(`slot=${slot} outcome=bypass reason=${JSON.stringify(`${tree}: ${scoped.reason}`)}`)
         return compute()
       }
-      ids.push(id.id)
+      ids.push(scoped.id)
     }
     const key = sha(JSON.stringify([SCHEMA, ts.version, slot, ids, args]))
     const path = join(dir, `${key}.json`)
@@ -283,9 +310,31 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
   }
 
   return {
-    graph: (root, args, build) => cached('graph', [root, selectorRoot], args, GRAPH_CODEC, build),
-    guards: (root, scan) => cached('guards', [root, selectorRoot], null, GUARD_CODEC, scan),
-    machinery: scan => cached('machinery', [selectorRoot], null, MACHINERY_CODEC, scan),
+    graph: (root, args, build) =>
+      cached('graph', [[root, 'whole'], [selectorRoot, 'whole']], args, GRAPH_CODEC, build),
+    guards: (root, scan) =>
+      cached('guards', [[root, 'whole'], [selectorRoot, 'whole']], null, GUARD_CODEC, scan),
+    machinery: scan =>
+      cached('machinery', [[selectorRoot, 'machinery']], null, MACHINERY_CODEC, scan),
+  }
+}
+
+function scopedId(
+  whole: string,
+  subtree: (path: string) => string | null,
+  scope: TreeScope,
+): { readonly kind: 'id'; readonly id: string } | { readonly kind: 'bypass'; readonly reason: string } {
+  switch (scope) {
+    case 'whole':
+      return { kind: 'id', id: whole }
+    case 'machinery': {
+      const id = subtree(MACHINERY_SUBTREE)
+      return id === null
+        ? { kind: 'bypass', reason: `no ${MACHINERY_SUBTREE}/ subtree at HEAD` }
+        : { kind: 'id', id }
+    }
+    default:
+      throw new Error(`test-impact-graph-cache: unknown scope ${JSON.stringify(scope satisfies never)}`)
   }
 }
 

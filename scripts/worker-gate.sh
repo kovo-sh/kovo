@@ -1032,7 +1032,11 @@ gate_kill_all() {
   done
   return 0
 }
-trap 'gate_kill_all; rm -rf "$GATE_LOG_DIR"' EXIT
+# A background prebuild still running at exit (signal / early exit) leaves a partial, unstamped build/: drop it.
+prebuild_abandon() {
+  [[ "${PREBUILD_STATE:-none}" != running ]] || ! declare -F build_reuse_abandon >/dev/null || build_reuse_abandon
+}
+trap 'gate_kill_all; prebuild_abandon; rm -rf "$GATE_LOG_DIR"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -1135,10 +1139,14 @@ PREBUILD_STATE="none"   # none | running | done
 PREBUILD_RC=""
 PREBUILD_PID=""
 PREBUILD_T0=0
-# Warm slots keep build/: reuse it only when its build-input stamp matches this checkout, else wipe it (any role:
-# check-prod-deps scans build/server whenever it exists).
-if [[ -f scripts/lib/gate-build-reuse.sh ]]; then source scripts/lib/gate-build-reuse.sh; build_reuse_check; fi
-if (( NEED_PREBUILD == 1 )) && [[ -f package.json && -x node_modules/.bin/vite ]] \
+# Warm slots keep build/: reuse it only when its build-input stamp matches this checkout, else wipe it (any role that
+# builds or runs checks: check-prod-deps scans build/server whenever it exists). A reused bundle records a 0s span.
+if [[ -f scripts/lib/gate-build-reuse.sh ]]; then
+  source scripts/lib/gate-build-reuse.sh; build_reuse_gate "$NEED_PREBUILD" "$GATE_RUNS_CHECKS"
+fi
+if declare -F build_reuse_span >/dev/null && build_reuse_span "$NEED_PREBUILD" "$GATE_LOG_DIR/prebuild-reuse.t"; then
+  phase_record PASS "prebuild reuse" "" "$GATE_LOG_DIR/prebuild-reuse.t"
+elif (( NEED_PREBUILD == 1 )) && [[ -f package.json && -x node_modules/.bin/vite ]] \
   && [[ ! -f build/server/server.js || ! -d build/client ]]; then
   if [[ "${KOVO_FAST_TESTS_POOL:-0}" == "1" || "${KOVO_FAST_TESTS_POOL:-}" == "true" ]]; then
     step "prebuild (build/ missing; blocking for --pool)"
@@ -1302,7 +1310,7 @@ prebuild_harvest() {
     wait "$PREBUILD_PID" 2>/dev/null || true
     PREBUILD_STATE="done"
     PREBUILD_RC="KILLED"
-    [[ -L build ]] || rm -f -- build/server/server.js
+    [[ -L build ]] || rm -rf -- build # partial + unstamped: the next gate rebuilds cleanly
     if (( FAST_RUN_LATE == 1 )); then FAST_LATE_SKIPPED=1; fi
     return 0
   fi
