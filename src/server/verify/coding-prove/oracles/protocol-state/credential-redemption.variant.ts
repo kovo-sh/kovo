@@ -1,12 +1,13 @@
 /**
  * `protocol_state` variant `credential_redemption` (`layer: verify`): the C104a session-lifecycle shape
- * (`prove-protocol-session-lifecycle.ts`) over host-timed arms and the writer persona's declared privilege.
+ * (`prove-protocol-session-lifecycle.ts`) over host-timed arms, the writer persona's declared privilege and the
+ * sub-oracle's registry contract (each arm is its role's causal receipt).
  */
 import { personaInfoOf } from '../../prove-host-core.ts'
 import { declaredPersonaPrivilege } from '../../prove-persona-privilege.ts'
 import { shapeSessionLifecycle } from '../../prove-protocol-session-lifecycle.ts'
 import {
-  firstRoleOf,
+  contractOf,
   NO_CONFIRMED_VETO,
   pathArg,
   type ProtocolVariant,
@@ -16,7 +17,7 @@ import {
 export const variant: ProtocolVariant = {
   shape: (core, state) =>
     shapeSessionLifecycle('credential_redemption', {
-      first: firstRoleOf(state, 'credential_redemption'),
+      contract: contractOf('credential_redemption'),
       armOf: ex => timedArmOf(core, state, ex),
       exchanges: state.exchanges,
       privilegeOf: persona => declaredPersonaPrivilege(personaInfoOf(core, persona)),

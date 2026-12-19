@@ -1,14 +1,16 @@
 /**
  * `protocol_state` variant `csrf_bypass` (`layer: verify`): the valid-token control (host-selected), unauthenticated
  * control and cross-origin probe arms, the before / after readbacks and the host-complete round transcript (the
- * kernel vetoes any uncited write inside the readback window), plus the probe cookie's host-attested SameSite.
+ * kernel vetoes any uncited write inside the readback window), plus the probe cookie's host-attested SameSite. Each
+ * arm is its role's causal receipt (`causalRoleReceipts`): an ambiguous role binding is a named gap, never a guess.
  */
 import { evidenceFactLog } from '../../prove-host-ports.ts'
 import { CSRF_CARRIER_GAP, csrfTokenStateOf } from '../../prove-csrf-token-carrier.ts'
 import { selectCsrfControl } from '../../prove-csrf-control-selection.ts'
+import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-views.ts'
+import { causalSlotRefusalMessage } from '../../prove-causal-slot-resolver.ts'
 import {
   contractOf,
-  firstRoleOf,
   NO_CONFIRMED_VETO,
   protocolCustodyRequest,
   type ProtocolVariant,
@@ -16,17 +18,27 @@ import {
 } from '../../prove-protocol-state-contracts.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 
+/** The arms resolved as causal role receipts (`control` is operation-matched by `selectCsrfControl`). */
+const ROLES = ['unauthControl', 'probe', 'beforeRead', 'afterRead'] as const
+
 export const variant: ProtocolVariant = {
   shape: (core, state) => {
-    const first = firstRoleOf(state, 'csrf_bypass')
+    const contract = contractOf('csrf_bypass')
+    const roles = causalRoleReceipts(state.exchanges, [contract], ROLES)
+    if (roles.kind === 'refused') return causalRoleReceiptGap(roles)
+    const receipt = roles.receiptOf
     const canary = state.canaries.filter(c => c.kind === 'mutationCanary').at(-1)?.plaintext ?? ''
-    const picked = selectCsrfControl(state.exchanges, contractOf('csrf_bypass'), first('probe'))
+    const picked = selectCsrfControl(state.exchanges, contract, receipt('probe'))
+    if (picked.refusal !== null) {
+      const gap = causalSlotRefusalMessage("the probe operation's role:'control'", picked.refusal)
+      return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
+    }
     const [control, unauth, probe, before, after] = [
       picked.control,
-      first('unauthControl'),
-      first('probe'),
-      first('beforeRead'),
-      first('afterRead'),
+      receipt('unauthControl'),
+      receipt('probe'),
+      receipt('beforeRead'),
+      receipt('afterRead'),
     ]
     const tokenState =
       control && probe

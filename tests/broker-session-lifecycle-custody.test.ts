@@ -26,6 +26,7 @@ import {
   shapeSessionLifecycle,
   type SessionLifecycleRound,
 } from '../src/server/verify/coding-prove/prove-protocol-session-lifecycle.ts'
+import { contractOf } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   sealRedeemedTokenLeafPath,
@@ -148,7 +149,7 @@ describe('credential_redemption: redeemed token leaf sealed to (run, round, orig
     exchanges: RecordedProveExchange[],
     patch: Partial<SessionLifecycleRunCustody> = {},
   ): SessionLifecycleRound => ({
-    first: role => exchanges.find(e => e.roleTag === role),
+    contract: contractOf('credential_redemption'),
     armOf: ex => ({ exchangeId: ex.exchangeId }) as unknown as ProtocolReadArm,
     exchanges,
     privilegeOf: () => 'low',
