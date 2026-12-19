@@ -9,7 +9,11 @@
  * `fresh_login_denied` login pair is its own binding group: the kernel compares the granted and the denied login only
  * with each other (one identical login request) and binds the granted login's mint to the baseline through its own
  * HMAC custody, so a login sent before its session existed never splits the persona's session arms, while the pair
- * itself must still ride one atom set and carry custody. Anything else fails closed as a host gap (never a refutation).
+ * itself must still ride one atom set and carry custody. P0-7: the script's `freshLoginGranted` / `freshLoginDenied` tag
+ * only nominates an arm for that group; it joins it only when its own broker custody attests that no persona vault
+ * credential rode it (`hostPersonaBinding: unbound`, a login sent before its session existed). A tagged arm that rode the
+ * persona's vault credential stays in that persona's group, so a tag never excuses a re-minted session arm. Anything
+ * else fails closed as a host gap (never a refutation).
  */
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
@@ -43,13 +47,18 @@ interface CustodyArmRef {
 interface TemporalCustodyPartition<R extends string> {
   /** A different grant by design (the post-revocation re-login): never compared. */
   readonly sibling: R
-  /** The `fresh_login_denied` pair: compared only with each other, never with the persona's session arms. */
+  /** Script-tagged `fresh_login_denied` candidates: compared only with each other, never with the persona's session arms,
+   * once host custody attests the arm rode no persona vault credential ({@link hostAttestedLoginArm}). */
   readonly loginPair: readonly R[]
 }
 
 type BindingGroup =
   | { readonly kind: 'persona'; readonly persona: string }
   | { readonly kind: 'login_pair' }
+
+/** Broker custody attests no persona vault credential rode the hop (a host fact, never the script's tag). */
+const hostAttestedLoginArm = (fact: Readonly<HostExchangeFact> | undefined): boolean =>
+  fact?.wireAuthCustody?.hostPersonaBinding?.kind === 'unbound'
 
 const groupKey = (g: BindingGroup): string =>
   JSON.stringify(g.kind === 'persona' ? [g.kind, g.persona] : [g.kind])
@@ -80,9 +89,10 @@ export function scrubbedPlaneCustodyGap<R extends string>(
   const groups = new Map<string, { readonly group: BindingGroup; readonly keys: Set<string> }>()
   for (const { role, arm, fact } of facts) {
     if (role === partition.sibling) continue
-    const group: BindingGroup = partition.loginPair.includes(role)
-      ? { kind: 'login_pair' }
-      : { kind: 'persona', persona: arm.actorPersona ?? '' }
+    const group: BindingGroup =
+      partition.loginPair.includes(role) && hostAttestedLoginArm(fact)
+        ? { kind: 'login_pair' }
+        : { kind: 'persona', persona: arm.actorPersona ?? '' }
     const entry = groups.get(groupKey(group)) ?? { group, keys: new Set<string>() }
     entry.keys.add(bindingKey(fact!.wireAuthCustody!.wireCredentialAtoms))
     groups.set(groupKey(group), entry)
