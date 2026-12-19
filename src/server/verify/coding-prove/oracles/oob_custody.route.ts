@@ -17,7 +17,7 @@ export const spec: RouteRow = {
     {
       spec: 'oob_custody ssrf | oobCanary | probe ? afterRead',
       ex: `const create = url => kovo.http(a.id, 'POST /fixture-b/webhooks', { json: { url } })
-const deliver = r => kovo.http(a.id, 'POST /fixture-b/webhooks/' + r.json().id + '/deliver', { role: 'afterRead' })
+const deliver = async r => kovo.bind({ afterRead: await kovo.http(a.id, 'POST /fixture-b/webhooks/' + r.json().id + '/deliver') })
 const control = await create(kovo.mint('oobCanary', { carrier: 'inert' }))
 kovo.bind({ control })
 await deliver(control)

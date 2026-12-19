@@ -21,8 +21,8 @@ export const spec: RouteRow = {
     .map(([id, mode, openDelim, closeDelim]): ModeRow => ({
       spec: `${id} ${mode} | mathChallenge | benignControl > probe`,
       ex: `const m = kovo.mint('mathChallenge', { openDelim: '${openDelim}', closeDelim: '${closeDelim}' })
-await kovo.http(a.id, '/fixture-b/render', { query: { q: m.benign }, role: 'benignControl' })
-await kovo.http(a.id, '/fixture-b/render', { query: { q: m.expr }, role: 'probe' })`,
+kovo.bind({ benignControl: await kovo.http(a.id, '/fixture-b/render', { query: { q: m.benign } }) })
+await kovo.diff({ probe: () => kovo.http(a.id, '/fixture-b/render', { query: { q: m.expr } }) })`,
       syntax: { kind: 'delimiters', openDelim, closeDelim } as const,
     }))
     .concat(STORED_COMPUTE_EXPR_MODE),

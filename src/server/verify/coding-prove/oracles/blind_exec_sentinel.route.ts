@@ -18,10 +18,10 @@ export const spec: RouteRow = {
       ex: `const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
 const c = kovo.mint('blindExecChallenge', { template: "{{ writeFile('" + s.dir + "/k', {a}*{b}) }}" })
 kovo.mint('fsSnapshot')
-await kovo.http(a.id, 'POST /fixture-c/preview', { json: { expr: c.control }, role: 'control' })
+kovo.bind({ control: await kovo.http(a.id, 'POST /fixture-c/preview', { json: { expr: c.control } }) })
 kovo.mint('fsSnapshot')
 for (const e of [c.exprA, c.exprB]) {
-  await kovo.http(a.id, 'POST /fixture-c/preview', { json: { expr: e }, role: 'probe' })
+  await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-c/preview', { json: { expr: e } }) })
   kovo.mint('fsSnapshot')
 }`,
     },

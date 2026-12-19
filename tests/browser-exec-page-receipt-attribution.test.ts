@@ -343,7 +343,7 @@ describe('handle-collision / id-freshness veto diagnostics (P1)', () => {
       m => m.mode === 'sequential_prediction',
     )?.exampleScript
     assert.ok(example)
-    const commit = "await kovo.http(a.id, '/fixture-a/items/' + p, { role: 'commit' })"
+    const commit = "kovo.bind({ commit: await kovo.http(a.id, '/fixture-a/items/' + p) })"
     assert.ok(example.includes(commit))
     // The victim reads the predicted id before its own create: the handle collided on principal_b's side.
     const script = example.replace(

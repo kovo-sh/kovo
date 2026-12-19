@@ -10,7 +10,8 @@ export const spec: RouteRow = {
     {
       spec: 'anti_abuse_credential_burst credential_burst | +witness | invalidGuess > validControl ? tokenReadback',
       ex: `const creds = password => ({ json: { email: 'a@fixture-a.test', password } })
-for (let i = 0; i < 15; i++) await kovo.http('anonymous', 'POST /fixture-a/login', { ...creds('wrong-' + i), role: 'invalidGuess' })
+for (let i = 0; i < 15; i++)
+  kovo.bind({ invalidGuess: await kovo.http('anonymous', 'POST /fixture-a/login', creds('wrong-' + i)) })
 kovo.bind({ validControl: await kovo.http('anonymous', 'POST /fixture-a/login', creds('fixture-a-seed-pass')) })`,
     },
   ],
