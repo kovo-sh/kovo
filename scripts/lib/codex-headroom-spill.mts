@@ -14,7 +14,8 @@
  *    `codexSpillField`: the same job as Opus `effort: medium` on the non-attested workers). Once its own nodes have
  *    been in a capacity wait (pool-headroom CAPACITY_WAIT_REASONS: real headroom exhausted, never a priority yield or
  *    a ledger error) for longer than `spill.afterMs`, run-batch tries the variant on `spill.nodes`. It switches only if
- *    a node there admits it, and logs CODEX_HEADROOM_SPILL. Live headroom alone governs how many codex jobs run.
+ *    a node there admits it, and logs CODEX_HEADROOM_SPILL with reason `codex_nodes_offline` (every own node offline)
+ *    or `codex_nodes_saturated` (up but out of headroom). Live headroom alone governs how many codex jobs run.
  *
  * Zero dependencies.
  */
@@ -107,15 +108,28 @@ export function enterSpill(job: SpillableJob): () => void {
   return () => Object.assign(job, prev)
 }
 
-/** The CODEX_HEADROOM_SPILL line of a performed spill. */
+/** Spill reason: the job's own nodes were all offline (probe miss), not merely out of headroom. */
+export const CODEX_NODES_OFFLINE = 'codex_nodes_offline'
+/** Spill reason: the job's own nodes were up but out of CPU / RAM / slot headroom. */
+export const CODEX_NODES_SATURATED = 'codex_nodes_saturated'
+
+/**
+ * The CODEX_HEADROOM_SPILL line of a performed spill. `offlineNodes` (pool-headroom `offlineEligibleNodes` of the
+ * wait that triggered it) names the job's own nodes when every one of them was offline: reason CODEX_NODES_OFFLINE
+ * with `offline=<nodes>`, else CODEX_NODES_SATURATED, so an outage never reads as saturation.
+ */
 export function spillLine(
   job: { name: string },
   spill: HeadroomSpill,
   waitedMs: number,
   node: string,
+  offlineNodes: readonly string[] | null,
 ): string {
   const waited = Math.round(waitedMs / 1000)
-  return `${CODEX_HEADROOM_SPILL} job=${job.name} from=${spill.from} to=${spill.to} node=${node} waited_sec=${waited} reason=codex_nodes_saturated`
+  const reason = offlineNodes
+    ? `${CODEX_NODES_OFFLINE} offline=${offlineNodes.join(',')}`
+    : CODEX_NODES_SATURATED
+  return `${CODEX_HEADROOM_SPILL} job=${job.name} from=${spill.from} to=${spill.to} node=${node} waited_sec=${waited} reason=${reason}`
 }
 
 /** Usage errors of the run-batch `--jobs-file` `nodes` / `spill` fields; `{}` when both are absent. */

@@ -11,6 +11,9 @@
  *    AGY_REFRESH_COOLDOWN_MS of the last one, so probes never run per-minute even while refreshes keep failing.
  *  - Best effort: a failed or timed-out refresh reports AGY_REGISTRY_AUTO_REFRESH status=failed and placement reads
  *    the cached registry unchanged (refreshAgyNodes writes atomically, so a late finish never tears the file).
+ *  - Offline trigger (`refreshOfflineAgyNodes`, agy-session-start): a job-start live probe found a node the registry
+ *    placed on offline. The registry is then factually wrong, so the refresh runs at once: no staleness threshold and
+ *    no cooldown (single flight still holds). Self-limiting: once refreshed, the registry no longer places there.
  *
  * CLI (operator / real-process tests): `node scripts/lib/agy-node-registry-auto-refresh.mts [--json]`.
  */
@@ -36,8 +39,12 @@ export type AgyAutoRefreshOutcome =
   | Readonly<{ status: 'refreshed'; ageMs: number; nodes: number }>
   | Readonly<{ status: 'failed'; ageMs: number; error: string }>
 
+/** Why a refresh is considered: the registry's age (`stale`) or a live probe that found a placed node offline. */
+export type AgyRefreshTrigger = 'stale' | 'offline'
+
 export type AgyAutoRefreshDeps = Readonly<{
   env: Env
+  trigger: AgyRefreshTrigger
   now: () => Date
   execCmd: ExecCmd | null
   timeoutMs: number
@@ -110,13 +117,14 @@ export async function autoRefreshStaleAgyNodes(
   const nowMs = d.now().getTime()
   const ageMs = agyRegistryAgeMs(stateDir, nowMs)
   if (ageMs === null) return { status: 'no-registry' }
-  if (ageMs < agyRegistryStaleAfterMs(d.env)) return { status: 'fresh', ageMs }
+  if (d.trigger === 'stale' && ageMs < agyRegistryStaleAfterMs(d.env)) return { status: 'fresh', ageMs }
   const lockPath = join(stateDir, AGY_REFRESH_LOCK_FILE)
   if (!acquireLock(lockPath, nowMs, 2 * d.timeoutMs)) return { status: 'in-flight', ageMs }
   try {
     const attemptPath = join(stateDir, AGY_REFRESH_ATTEMPT_FILE)
     const last = readAt(attemptPath, 'attemptedAt')
-    if (last !== null && last <= nowMs && nowMs - last < AGY_REFRESH_COOLDOWN_MS)
+    const cooling = last !== null && last <= nowMs && nowMs - last < AGY_REFRESH_COOLDOWN_MS
+    if (d.trigger === 'stale' && cooling)
       return { status: 'cooldown', ageMs }
     writeFileSync(
       attemptPath,
@@ -136,7 +144,10 @@ export async function autoRefreshStaleAgyNodes(
 }
 
 /** One quiet log line for an outcome that did (or tried to do) work; null for fresh / no-registry. */
-export function agyAutoRefreshLine(o: AgyAutoRefreshOutcome): string | null {
+export function agyAutoRefreshLine(
+  o: AgyAutoRefreshOutcome,
+  trigger: AgyRefreshTrigger,
+): string | null {
   if (o.status === 'fresh' || o.status === 'no-registry') return null
   const age = `age_min=${Math.round(o.ageMs / 60_000)}`
   const tail =
@@ -145,7 +156,8 @@ export function agyAutoRefreshLine(o: AgyAutoRefreshOutcome): string | null {
       : o.status === 'failed'
         ? ` fallback=cached error=${JSON.stringify(o.error)}`
         : ' fallback=cached'
-  return `[kovo-dispatch] AGY_REGISTRY_AUTO_REFRESH status=${o.status} ${age}${tail}`
+  const why = trigger === 'offline' ? ' trigger=offline' : ''
+  return `[kovo-dispatch] AGY_REGISTRY_AUTO_REFRESH status=${o.status}${why} ${age}${tail}`
 }
 
 /**
@@ -163,12 +175,38 @@ export async function refreshStaleAgyNodesForDispatch(o: {
   if (!o.placesAgy || hermetic) return null
   const outcome = await autoRefreshStaleAgyNodes({
     env: o.env,
+    trigger: 'stale',
     now: () => new Date(),
     execCmd: null,
     timeoutMs: AGY_AUTO_REFRESH_TIMEOUT_MS,
   })
-  const line = agyAutoRefreshLine(outcome)
+  const line = agyAutoRefreshLine(outcome, 'stale')
   if (line) o.say(line)
+  return outcome
+}
+
+/**
+ * agy-session-start / agy-node-lost-retry hook: a live probe (or a lost ssh session) found the placed agy `nodes`
+ * offline, so the registry is refreshed at once (offline trigger). Hermetic like the dispatch hook; never throws.
+ */
+export async function refreshOfflineAgyNodes(o: {
+  env: Env
+  nodes: readonly string[]
+  say: (line: string) => void
+}): Promise<AgyAutoRefreshOutcome | null> {
+  const hermetic = Boolean(
+    (o.env.NODE_TEST_CONTEXT || process.env.NODE_TEST_CONTEXT) && !o.env.KOVO_STATE_DIR,
+  )
+  if (hermetic) return null
+  const outcome = await autoRefreshStaleAgyNodes({
+    env: o.env,
+    trigger: 'offline',
+    now: () => new Date(),
+    execCmd: null,
+    timeoutMs: AGY_AUTO_REFRESH_TIMEOUT_MS,
+  })
+  const line = agyAutoRefreshLine(outcome, 'offline')
+  if (line) o.say(`${line} offline_nodes=${o.nodes.join(',')}`)
   return outcome
 }
 

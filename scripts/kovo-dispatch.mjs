@@ -148,12 +148,14 @@ import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, isCodexModel } 
 import { AGY_BACKEND, AGY_MODEL_ALIASES, GEMINI_OPT_IN_KEYS, agyJobPlanFields, formatAgyDone } from './lib/dispatch-agy.mts'
 import { applyGeminiOptIns, geminiDispatchRefusal, isGeminiAgentDocsAuthor, pickGeminiOptIns } from './lib/dispatch-agy.mts'
 import { isAgyModel, isLocalCliModel, LOCAL_CLI_BACKENDS, localCliModeError, localCliPlacement, localCliPlacementLine } from './lib/dispatch-agy.mts'
-import { AGY_MOVE_SESSION_FLAG, openAgyNodeStore, startAgyBatch } from './lib/agy-node-registry.mts'
-import { refreshStaleAgyNodesForDispatch } from './lib/agy-node-registry-auto-refresh.mts'
+import { AGY_MOVE_SESSION_FLAG, openAgyNodeStore } from './lib/agy-node-registry.mts'
+import { refreshOfflineAgyNodes, refreshStaleAgyNodesForDispatch } from './lib/agy-node-registry-auto-refresh.mts'
+import { startAgyBatch } from './lib/agy-session-start.mts'
+import { retryAgyNodeLost } from './lib/agy-node-lost-retry.mts'
 import { scheduleHousekeeping } from './lib/housekeeping-throttle.mts'
 import { DEFAULT_REVIEW_MODEL, REVIEW_MODEL_CHOICES } from './lib/kovo-dispatch-kernel-review.mjs'
 import { parentPostReviewsProblem } from './lib/kovo-dispatch-review-commit.mts'
-import { computeHeadroom, probePool } from './pool-scheduler.mjs'
+import { REMOTE_UNREACHABLE_EXIT_CODE, computeHeadroom, probePool } from './pool-scheduler.mjs'
 import { resolveAgyModel, runAgyWorker, splitLocalCliPlan } from './lib/dispatch-agy.mts'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './lib/dispatch-codex.mjs'
 import { deadlineEnvShellLine, formatWideLeaseWarning, wideLeaseWarning } from './lib/dispatch-safeguards.mts'
@@ -1658,7 +1660,10 @@ async function executePlan(plan, opts, deps) {
   const probe = deps.probePool ?? ((nodes) => probePool({ nodes })) // agy quota ties: live headroom at job start
   const registry = () => poolRegistry(deps, env) // (the settle loop below keeps its own lazily loaded copy)
   const agyBatch = await startAgyBatch(plan.jobs, { env, say, poolNodes: deps.poolNodes, registry, probePool: probe, computeHeadroom })
-  if (!agyBatch.ok) return { exitCode: 1, rows: plan.jobs.map((j) => ({ ...unplacedRow(j), detail: 'agy-session-start' })) }
+  if (!agyBatch.ok) { // every placed agy node offline at job start: infra exit 75, re-placed once (agy-node-lost-retry)
+    const exit = agyBatch.kind === 'nodes-offline' ? REMOTE_UNREACHABLE_EXIT_CODE : 1
+    return { exitCode: exit, rows: plan.jobs.map((j) => ({ ...unplacedRow(j), exit, detail: 'agy-session-start' })) }
+  }
   // remote agy / codex: own node(s) only, plus a remote codex job's spill nodes (its `nodes` scope holds it until it spills)
   const cliNodes = withSpillPoolNodes(plan.jobs, codexBatchPoolNodes(plan.jobs, agyBatch.poolNodes, registry), registry)
   const poolNodes = cliNodes === null ? null : externalBatchPoolNodes(plan, cliNodes, registry) // external: mirrors only
@@ -1895,6 +1900,23 @@ async function retryWidenedLeases(res, plan, opts, deps, { planFor, say, env }) 
   return r.changed ? { exitCode: finalExitCode(r.rows.map((x) => x.exit)), rows: r.rows } : res
 }
 
+/** One re-placement of each remote agy row lost to its node (infra exit 75; lib/agy-node-lost-retry.mts). */
+async function retryAgyNodeLostRows(res, plan, opts, deps, { planFor, say, env }) {
+  if (!plan) return res
+  const rerun = async (o) => {
+    try {
+      const row = (await executePlan(planFor(o), o, deps)).rows[0]
+      return row ? { kind: 'row', row } : { kind: 'refused', reason: 'retry settled no row' }
+    } catch (err) {
+      if (!(err instanceof KovoDispatchUsageError)) throw err
+      return { kind: 'refused', reason: err.message }
+    }
+  }
+  const refreshOffline = (nodes) => refreshOfflineAgyNodes({ env, nodes, say })
+  const r = await retryAgyNodeLost(res.rows, plan.jobs, opts, { rerun, refreshOffline, say })
+  return r.changed ? { exitCode: finalExitCode(r.rows.map((x) => x.exit)), rows: r.rows } : res
+}
+
 /** --target-branch (auto-merge default, not --hold): fast-merge each green implement row onto the integration branch (per-target lock). */
 async function landRowsOnTarget(res, plan, deps, { env, say }) {
   const t = plan.targetBranch
@@ -1995,6 +2017,7 @@ async function executeDispatch(plan, opts, deps, planFor) {
     res = gate.plan ? await executeLocalOnlySplit(gate.plan, gate.opts, deps, say) : { exitCode: 0, rows: [] }
     res = await retryTransientSynthetic(res, gate.plan, gate.opts, deps, { planFor, startedAt, say, env })
     res = await retryWidenedLeases(res, gate.plan, gate.opts, deps, { planFor, say, env })
+    res = await retryAgyNodeLostRows(res, gate.plan, gate.opts, deps, { planFor, say, env })
     res = gate.plan ? await landRowsOnTarget(res, gate.plan, deps, { env, say }) : res
   } finally {
     gate.release?.()
