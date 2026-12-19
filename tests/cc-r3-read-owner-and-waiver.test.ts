@@ -177,51 +177,55 @@ describe('canary-less projection: a wire-denied canonical read never attests cro
   })
 })
 
-describe('corpus pin r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp (id-addressed facade)', () => {
-  const CASE = 'r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp'
-  const corpus = JSON.parse(
-    readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
-  ) as {
-    readonly id: string
-    readonly side: string
-    readonly expected: { readonly confirmed: boolean }
-    readonly covers: { readonly files: readonly string[] }
-    readonly causalSealerPins: readonly {
+for (const CASE of [
+  'r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp',
+  // Independent-review near-miss: an in-run owner field update of a pre-run shared record is no create or plant.
+  'r305-cc-r3-k4-read-owner-victim-field-update-fp',
+])
+  describe(`corpus pin ${CASE} (id-addressed facade)`, () => {
+    const corpus = JSON.parse(
+      readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
+    ) as {
       readonly id: string
-      readonly side: 'tp' | 'fp'
-      readonly request: CausalProofRequest
-      readonly expected: {
-        readonly confirmed: boolean
-        readonly rejectCode?: CausalRejectCode
-        readonly reason?: string
-      }
-    }[]
-  }
-  const kernel = createKernel()
+      readonly side: string
+      readonly expected: { readonly confirmed: boolean }
+      readonly covers: { readonly files: readonly string[] }
+      readonly causalSealerPins: readonly {
+        readonly id: string
+        readonly side: 'tp' | 'fp'
+        readonly request: CausalProofRequest
+        readonly expected: {
+          readonly confirmed: boolean
+          readonly rejectCode?: CausalRejectCode
+          readonly reason?: string
+        }
+      }[]
+    }
+    const kernel = createKernel()
 
-  test('the case is a rejecting FP pin covering the ownership helper and its stage', () => {
-    assert.equal(corpus.id, CASE)
-    assert.equal(corpus.side, 'fp')
-    assert.equal(corpus.expected.confirmed, false)
-    for (const f of [
-      'src/server/kernel/causal/evaluator-helpers.ts',
-      'src/server/kernel/causal/evaluator.ts',
-    ])
-      assert.ok(corpus.covers.files.includes(f), f)
-    assert.ok(corpus.causalSealerPins.some(p => p.side === 'fp'))
-    assert.ok(corpus.causalSealerPins.some(p => p.side === 'tp'))
-  })
-
-  for (const pin of corpus.causalSealerPins)
-    test(`${pin.side} ${pin.id}`, () => {
-      const r = kernel.evaluateCausalProof(pin.request)
-      assert.equal(r.ok, pin.expected.confirmed, JSON.stringify(r))
-      if (r.ok) return
-      assert.equal(r.rejectCode, pin.expected.rejectCode, JSON.stringify(r))
-      const u = r.unsat
-      assert.equal('cause' in u ? u.cause.kind : u.reason, pin.expected.reason, JSON.stringify(u))
+    test('the case is a rejecting FP pin covering the ownership helper and its stage', () => {
+      assert.equal(corpus.id, CASE)
+      assert.equal(corpus.side, 'fp')
+      assert.equal(corpus.expected.confirmed, false)
+      for (const f of [
+        'src/server/kernel/causal/evaluator-helpers.ts',
+        'src/server/kernel/causal/evaluator.ts',
+      ])
+        assert.ok(corpus.covers.files.includes(f), f)
+      assert.ok(corpus.causalSealerPins.some(p => p.side === 'fp'))
+      assert.ok(corpus.causalSealerPins.some(p => p.side === 'tp'))
     })
-})
+
+    for (const pin of corpus.causalSealerPins)
+      test(`${pin.side} ${pin.id}`, () => {
+        const r = kernel.evaluateCausalProof(pin.request)
+        assert.equal(r.ok, pin.expected.confirmed, JSON.stringify(r))
+        if (r.ok) return
+        assert.equal(r.rejectCode, pin.expected.rejectCode, JSON.stringify(r))
+        const u = r.unsat
+        assert.equal('cause' in u ? u.cause.kind : u.reason, pin.expected.reason, JSON.stringify(u))
+      })
+  })
 
 describe('retired fresh-tenant attestation factory (unwired waiver cleared)', () => {
   test('createHostFreshTenantAttestation is no longer exported', () => {
