@@ -650,3 +650,155 @@ describe('handle-flow: PGI W1.5 ruling (b2)', () => {
     assert.notEqual(vetoKind(flow([cut, issuer('issuer', 2, `{"code":"${TOK}"}`), probe])), 'clear')
   })
 })
+
+describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′ anchor segments)', () => {
+  const COOKIE = { cookie: 'sid=aaa' }
+  const NOHDR = {}
+  const bare = (id: string, seq: number, over: Partial<RawFactExchangeInput> = {}) =>
+    proberHop(id, seq, { requestHeaders: COOKIE, responseHeaders: NOHDR, ...over })
+  const issuer = (
+    id: string,
+    seq: number,
+    body: string,
+    over: Partial<RawFactExchangeInput> = {},
+  ) => victimHop(id, seq, { responseHeaders: NOHDR, responseBody: body, ...over })
+  const planesOf = (raw: RawFactExchangeInput) => {
+    const [f] = facts([raw])
+    return exchangeValuePlanes(sealFactCustodyView([f!])!, f!)
+  }
+  const tokenOf = (v: ReturnType<typeof flow>): string =>
+    v.kind === 'veto' && 'token' in v.veto ? `${v.veto.token.plane}:${v.veto.token.key}` : ''
+
+  it('R8: codec-named media types, charset, a matching content-length and coding tokens stop presenting', () => {
+    const body = '{"note":"hi"}'
+    const framed = {
+      ...COOKIE,
+      'content-type': 'application/json; charset=utf-8',
+      accept: 'application/json',
+      'accept-encoding': 'gzip, deflate, br;q=0.9',
+      'content-length': `${body.length}`,
+    }
+    const served = issuer('served', 1, '{"ok":true}', {
+      responseHeaders: {
+        'content-type': 'application/json; charset=utf-8',
+        'content-encoding': 'gzip',
+        'content-length': `${body.length}`,
+      },
+    })
+    const probe = (headers: Record<string, string>, requestBody = body) =>
+      bare('probe', 3, { method: 'POST', pathAndQuery: '/api/notes', requestHeaders: headers, requestBody })
+    assert.equal(vetoKind(flow([served, probe(framed)])), 'clear')
+    // Twins: a content-length the sealed body does not frame, a quoted (never split) parameter, a vendor type.
+    const long = flow([served, probe(framed, '{"note":"hi!"}')])
+    assert.equal(tokenOf(long), 'request_header:content-length')
+    const quoted = { ...framed, 'content-type': 'application/json; charset="utf-8"' }
+    assert.equal(tokenOf(flow([served, probe(quoted)])), 'request_header:content-type')
+    const vendor = issuer('served', 1, '{"ok":true}', {
+      responseHeaders: { 'content-type': 'application/vnd.app-a+json' },
+    })
+    const vnd = { ...framed, 'content-type': 'application/vnd.app-a+json' }
+    assert.equal(tokenOf(flow([vendor, probe(vnd)])), 'request_header:content-type')
+  })
+
+  it('R8: an `x-share-pin` header the victim listed stays presented and vetoes', () => {
+    const pins = issuer('pins', 1, '{"pins":[{"pin":"4821","expiresIn":600}]}', {
+      responseHeaders: { 'content-type': 'application/json; charset=utf-8' },
+    })
+    const probe = bare('probe', 3, {
+      pathAndQuery: '/api/docs/13',
+      requestHeaders: { ...COOKIE, accept: 'application/json', 'x-share-pin': '4821' },
+    })
+    const v = flow([pins, probe])
+    assert.equal(vetoKind(v), 'issued_handle')
+    assert.equal(tokenOf(v), 'request_header:x-share-pin')
+  })
+
+  it('B1: a declared CSV / TSV body reads header cells as keys and data cells as values; malformed is opaque', () => {
+    const csv = planesOf(
+      hop('c', 1, {
+        responseHeaders: { 'content-type': 'text/csv; charset=utf-8' },
+        responseBody: 'id,name\r\n7,"inv_8k2p9q"\r\n',
+      }),
+    )
+    assert.equal(csv.response.kind, 'complete')
+    const roles = csv.response.values
+      .filter(v => v.plane === 'response_body' && v.role !== 'raw')
+      .map(v => `${v.role}:${v.value}`)
+    assert.deepEqual(roles, ['key:id', 'key:name', 'value:7', 'value:inv_8k2p9q'])
+    const headerOnly = planesOf(
+      hop('h', 1, { responseHeaders: { 'content-type': 'text/tab-separated-values' }, responseBody: 'id\tname' }),
+    )
+    assert.deepEqual(
+      headerOnly.response.values.filter(v => v.role === 'key').map(v => v.value),
+      ['id', 'name'],
+    )
+    const malformed = 'id,na"me\r\n7,x\r\n'
+    const opaque = planesOf(
+      hop('m', 1, { responseHeaders: { 'content-type': 'text/csv' }, responseBody: malformed }),
+    )
+    assert.deepEqual(
+      opaque.response.values.filter(v => v.plane === 'response_body').map(v => `${v.role}:${v.value}`),
+      [`raw:${malformed}`, `value:${malformed}`],
+    )
+  })
+
+  it('B1: a presented field name matching only an issued CSV column header never vetoes; a data cell does', () => {
+    const exported = issuer('export', 1, 'title,owner\r\nquarterly,owner_b\r\n', {
+      responseHeaders: { 'content-type': 'text/csv' },
+    })
+    const write = (requestBody: string) =>
+      bare('probe', 3, {
+        method: 'POST',
+        pathAndQuery: '/api/v9',
+        requestHeaders: { ...COOKIE, 'content-type': 'application/json' },
+        requestBody,
+      })
+    assert.equal(vetoKind(flow([exported, write('{"title":"x7"}')])), 'clear')
+    assert.equal(vetoKind(flow([exported, write('{"title":"quarterly"}')])), 'issued_handle')
+    // A ragged table is opaque text: the header word is an issued value again.
+    const ragged = issuer('export', 1, 'title,owner\r\nquarterly\r\n', {
+      responseHeaders: { 'content-type': 'text/csv' },
+    })
+    assert.equal(vetoKind(flow([ragged, write('{"title":"x7"}')])), 'issued_handle')
+  })
+
+  it('R2 b′: same-origin cone hops drop path readings equal to any anchor request path segment', () => {
+    const anchor = issuer('anchor', 1, '{"id":77,"href":"/api/v1/items/77"}', {
+      method: 'POST',
+      pathAndQuery: '/api/v1/items',
+      status: 201,
+      responseHeaders: { location: '/api/v1/items/77' },
+    })
+    const subject = { anchorId: 'anchor', probedObjectIds: ['77'] }
+    const probe = bare('probe', 3, { pathAndQuery: '/api/items/77' })
+    assert.equal(vetoKind(flow([anchor, probe])), 'issued_handle')
+    assert.equal(vetoKind(flow([anchor, probe], 'probe', VAULT, subject)), 'clear')
+    // Twins: a segment the anchor path never held, or a hop on another origin.
+    const tail = bare('probe', 3, { pathAndQuery: '/api/items/77/setpublic' })
+    const shared = issuer('anchor', 1, '{"id":77,"next":"/api/items/77/setpublic"}', {
+      method: 'POST',
+      pathAndQuery: '/api/v1/items',
+      status: 201,
+    })
+    assert.equal(tokenOf(flow([shared, tail], 'probe', VAULT, subject)), 'path:4')
+    const foreign = bare('act', 2, { origin: 'http://127.0.0.1:4200', pathAndQuery: '/api/items' })
+    assert.equal(
+      tokenOf(flow([anchor, foreign, probe], 'probe', VAULT, subject)),
+      'path:1',
+    )
+  })
+
+  it('R2 b′: capability paths the anchor path never held (`/s/qwertyzx`, invite accept) stay vetoed', () => {
+    const anchor = issuer('anchor', 1, '{"id":13,"share":"/s/qwertyzx","invite":"/invites/inv_8k2p9q/accept"}', {
+      method: 'POST',
+      pathAndQuery: '/api/v2/docs',
+      status: 201,
+    })
+    const subject = { anchorId: 'anchor', probedObjectIds: ['13'] }
+    for (const path of ['/s/qwertyzx', '/invites/inv_8k2p9q/accept', '/api/v2/docs/13/setpublic']) {
+      const act = bare('act', 2, { pathAndQuery: path })
+      const v = flow([anchor, act, bare('probe', 3, { pathAndQuery: '/api/v2/docs/13' })], 'probe', VAULT, subject)
+      assert.equal(vetoKind(v), 'issued_handle', path)
+    }
+  })
+})
