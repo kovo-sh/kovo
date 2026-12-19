@@ -63,22 +63,42 @@ const DELIMITER_OF_MEDIA_TYPE: ReadonlyMap<string, string> = new Map([
   ['text/tab-separated-values', '\t'],
 ])
 
+/** A strict RFC 4180 delimited table: its header row (kept even with zero data rows) and every data row, verbatim. */
+export interface DelimitedTable {
+  readonly header: readonly string[]
+  readonly rows: readonly (readonly string[])[]
+}
+
+/**
+ * Parse `text` as the delimited table its declared `contentType` names (`text/csv` / `text/tab-separated-values`, case
+ * and parameters ignored; the delimiter is fixed by the media type, never sniffed). Only a leading UTF-8 BOM is
+ * stripped. `null` for any other media type, malformed quoting, a header row with fewer than two columns or a duplicate /
+ * empty column name (a lossy key projection), or a ragged row: the caller then reads the body as opaque text.
+ */
+export function parseDelimitedTable(contentType: string, text: string): DelimitedTable | null {
+  const delim = DELIMITER_OF_MEDIA_TYPE.get(
+    (contentType.split(';', 1)[0] ?? '').trim().toLowerCase(),
+  )
+  if (delim === undefined) return null
+  const rows = parseRfc4180(text.startsWith('\uFEFF') ? text.slice(1) : text, delim)
+  const header = rows?.[0]
+  if (!rows || !header || header.length < 2 || header.some(h => h === '')) return null
+  if (new Set(header).size !== header.length || rows.some(r => r.length !== header.length))
+    return null
+  return { header, rows: rows.slice(1) }
+}
+
 /**
  * Decode a response body as header-keyed row records when (and only when) its `content-type` is `text/csv` or
- * `text/tab-separated-values`; `null` for any other media type, a non-string body, malformed quoting, a header row
- * with fewer than two columns or a duplicate / empty column name (a lossy key projection), or a ragged row.
+ * `text/tab-separated-values` ({@link parseDelimitedTable}); `null` for a non-string body or any table that does not
+ * parse.
  */
 export function decodeCsvWireBody(
   headers: HeaderBag,
   body: unknown,
 ): Record<string, string>[] | null {
-  const ctype = (headerCI(headers, 'content-type').split(';')[0] ?? '').trim().toLowerCase()
-  const delim = DELIMITER_OF_MEDIA_TYPE.get(ctype)
-  if (typeof body !== 'string' || delim === undefined) return null
-  const rows = parseRfc4180(body.startsWith('﻿') ? body.slice(1) : body, delim)
-  const header = rows?.[0]
-  if (!rows || !header || header.length < 2 || header.some(h => h === '')) return null
-  if (new Set(header).size !== header.length || rows.some(r => r.length !== header.length))
-    return null
-  return rows.slice(1).map(r => Object.fromEntries(header.map((h, i) => [h, r[i]!])))
+  if (typeof body !== 'string') return null
+  const table = parseDelimitedTable(headerCI(headers, 'content-type'), body)
+  if (table === null) return null
+  return table.rows.map(r => Object.fromEntries(table.header.map((h, i) => [h, r[i]!])))
 }
