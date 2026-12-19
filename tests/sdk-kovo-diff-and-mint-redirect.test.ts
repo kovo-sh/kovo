@@ -27,7 +27,6 @@ import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
-
 /** A host-side `kovo.diff` round: every request is recorded on the enclosing exchange scopes, like the round framer. */
 function diffRound() {
   const log: string[] = []

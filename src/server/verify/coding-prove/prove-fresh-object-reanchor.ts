@@ -58,7 +58,11 @@ import {
 import { isReplayableReadProbe } from './support/prove-armer-helpers.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { toCanonicalRouteTemplate } from '../../core/url/route-template.ts'
-import { seedJsonLeavesOf, seedLeafPointersOf, type FreshSeedBirth } from './prove-fresh-seed-birth.ts'
+import {
+  seedJsonLeavesOf,
+  seedLeafPointersOf,
+  type FreshSeedBirth,
+} from './prove-fresh-seed-birth.ts'
 
 /** Whether a tenancy settlement may re-anchor (`sub_round`: the clean-anchor sub-round itself never recurses). */
 export type FreshReanchorPolicy =

@@ -199,7 +199,11 @@ describe('round-safety rules (06-cleanup-aftereach.md)', () => {
     const cleanup = docs.find(d => d.file === '06-cleanup-aftereach.md')?.markdown ?? ''
     const section = cleanup.slice(cleanup.indexOf('## Round safety'))
     assert.ok(section.startsWith('## Round safety'))
-    for (const rule of ['1. Fresh state per round', '2. Undo with `afterEach`', "3. Read ids from this round's wire"]) {
+    for (const rule of [
+      '1. Fresh state per round',
+      '2. Undo with `afterEach`',
+      "3. Read ids from this round's wire",
+    ]) {
       assert.ok(section.includes(rule), rule)
     }
     assert.ok(section.includes('const { setup, control, probe } = await kovo.diff({'))
