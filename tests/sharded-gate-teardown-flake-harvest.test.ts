@@ -23,7 +23,11 @@ const SHARD_JS = `
 const [spec, files] = process.argv.slice(2)
 const list = files.split(',')
 const n = list.length
-console.log('FLAKE_LEDGER_ROW ' + JSON.stringify({ file: list[0], reason: 'timed out under load' }))
+console.log('FLAKE_LEDGER_ROW ' + JSON.stringify({
+    file: list[0],
+    reason: 'timed out under load',
+    host: { name: 'w1', cores: 8, load1: 1.5, slotWaitMs: 0, slotsHeld: 1, slotsTotal: 8 },
+  }))
 console.log('worker-gate shard: ' + spec)
 console.log('GATE_FILE_MS ' + JSON.stringify(Object.fromEntries(list.map(f => [f, 5]))))
 console.log(\`Fast-test summary: \${n}/\${n} files passed, 0 failed (\${n}/\${n} cases passed, 0 unlisted fail, 0 quarantined fail)\`)
