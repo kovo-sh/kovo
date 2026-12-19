@@ -95,7 +95,10 @@ test('--status: an unreadable ledger is a typed fault line and latches; the latc
   const bad = f.status()
   assert.match(bad.stdout, /FULL_SWEEP_STATUS_UNREADABLE fault=ledger detail="[^"]+"/)
   const held = f.latch()
-  assert.ok(held.kind === 'latched' && held.reason === 'full_sweep_unreadable', JSON.stringify(held))
+  assert.ok(
+    held.kind === 'latched' && held.reason === 'full_sweep_unreadable',
+    JSON.stringify(held),
+  )
 
   f.writeLedger(30 * 60_000, false) // owed, but not yet overdue
   assert.doesNotMatch(f.status().stdout, /FULL_SWEEP_/)
