@@ -12,17 +12,27 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { visibilityDenialArms, type SensitiveDisclosureCausalRequest } from '../../kernel/index.ts'
+import {
+  visibilityDenialArms,
+  type CausalProofFacadeResult,
+  type SensitiveDisclosureCausalRequest,
+} from '../../kernel/index.ts'
+import { assertNever } from '../../run-status.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
-import type {
-  DisclosureCodecPath,
-  DisclosureTargetIds,
-  SensitiveDisclosureCausalSpec,
+import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
+import {
+  bindSensitiveDisclosureSpec,
+  buildSensitiveDisclosureCausalRequest,
+  type DisclosureCodecPath,
+  type DisclosureTargetIds,
+  type SensitiveDisclosureCausalSpec,
+  type SensitiveDisclosureUnarmedReason,
 } from './prove-causal-disclosure-producer.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ensureAnonControl } from './prove-host-dispatch.ts'
+import { roundFactExchanges } from './prove-identity-binding-settlement.ts'
 import { oracleModeContractsOf, resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -30,11 +40,9 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { settleSensitiveDisclosureCausal } from './prove-sensitive-disclosure-settlement.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
-import { withRejectFacts } from './prove-reject-facts-types.ts'
+import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
 import { contractRoleSlotGap } from './prove-role-arity.ts'
-import { unarmedControlGapOf } from './prove-sensitive-disclosure-settlement.ts'
 
 /** The route's canonical name (it rides the `field_scope_rls` settlement kind, dispatched by name). */
 export const SENSITIVE_DISCLOSURE_ORACLE = 'sensitive_disclosure'
@@ -227,4 +235,92 @@ function citedArmsOf(request: SensitiveDisclosureCausalRequest): readonly string
       ? [d.lowBefore, d.plant, d.exposure, d.anonControl]
       : d.targets.flatMap(t => [t.privileged, t.lowBefore, t.exposure, t.anonControl])
   return [...new Set([...parties, ...effect])]
+}
+
+/** Stable counter label of an unarmed reason. */
+function unarmedReasonLabel(r: SensitiveDisclosureUnarmedReason): string {
+  switch (r.kind) {
+    case 'victim_tenancy_unattested':
+    case 'third_tenant_control_missing':
+      return `${r.kind}.${r.reason}`
+    case 'cross_tenant_projection_unowned':
+    case 'arm_unrecorded':
+    case 'viewer_anonymous':
+    case 'secret_mint_unbound':
+    case 'secret_mint_ambiguous':
+    case 'outranked_peer_denial_missing':
+    case 'withheld_pair_untagged':
+    case 'anon_control_missing':
+      return r.kind
+    default: {
+      const unreachable: never = r
+      throw new TypeError(`unknown disclosure unarmed reason ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
+/**
+ * The missing control leg behind an unarmed disclosure (`null`: the host could not arm it for another reason): the
+ * exposure's anonymous replay, or the boundary's control (outranked-peer denial / served-withheld pair).
+ */
+export function unarmedControlGapOf(
+  reason: SensitiveDisclosureUnarmedReason,
+): RoundRejectFacts | null {
+  switch (reason.kind) {
+    case 'anon_control_missing':
+      return { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'anon' } }
+    case 'outranked_peer_denial_missing':
+    case 'withheld_pair_untagged':
+    case 'third_tenant_control_missing':
+      return { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'control' } }
+    case 'cross_tenant_projection_unowned':
+    case 'arm_unrecorded':
+    case 'viewer_anonymous':
+    case 'secret_mint_unbound':
+    case 'secret_mint_ambiguous':
+    case 'victim_tenancy_unattested':
+      return null
+    default:
+      return assertNever(reason, 'SensitiveDisclosureUnarmedReason')
+  }
+}
+
+/** The causal settlement of an authorized-read disclosure: a typed producer miss, or the kernel's evaluation. */
+type SensitiveDisclosureCausalSettlement =
+  | { readonly kind: 'unarmed'; readonly reason: SensitiveDisclosureUnarmedReason }
+  | {
+      readonly kind: 'evaluated'
+      readonly request: SensitiveDisclosureCausalRequest
+      readonly result: CausalProofFacadeResult
+    }
+
+/**
+ * PGT-E2: settle an authorized-read `sensitive_disclosure` (`secret_mint` / `projection_differential` across an
+ * `outranked_peer_denied` or, C101 M2, a 2-role `role_withheld_projection` boundary; or, canary-less custody W2, a
+ * cross-tenant `secret_mint` under a third-tenant `peer_denied` control) on `kernel.evaluateCausalProof`. The host only binds the citation to its custody
+ * and cites the round's raw ledger (`prove-causal-disclosure-producer.ts`); the kernel seals, mints every arm, decides.
+ */
+export async function settleSensitiveDisclosureCausal(
+  core: ProveHostCore,
+  state: RoundState,
+  spec: SensitiveDisclosureCausalSpec,
+): Promise<SensitiveDisclosureCausalSettlement> {
+  const bound = await bindSensitiveDisclosureSpec(core, state, spec)
+  if (bound.kind === 'unarmed') {
+    core.onCounter?.(
+      `coding_prove.sensitive_disclosure.causal_unarmed.${unarmedReasonLabel(bound.reason)}`,
+    )
+    return bound
+  }
+  const request = buildSensitiveDisclosureCausalRequest(
+    bound.binding,
+    roundFactExchanges(core, state),
+  )
+  const result = evaluateCausalProofWithKis(core, request)
+  core.onCounter?.(
+    result.ok
+      ? 'coding_prove.sensitive_disclosure.causal_confirmed'
+      : `coding_prove.sensitive_disclosure.causal_rejected.${result.rejectCode}`,
+  )
+  return { kind: 'evaluated', request, result }
 }

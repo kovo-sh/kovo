@@ -37,7 +37,10 @@ interface SdkExample {
 }
 
 const CROSS_TENANT_PAIR = `// principal_a (prober) and principal_b (owner) are authenticated personas in DIFFERENT tenants.
-const { prober: principal_a, owner: principal_b } = kovo.principals('cross_tenant')
+const tenanted = kovo.personas.filter(p => p.authenticated && p.tenant !== null)
+const principal_a = tenanted[0]
+const principal_b = tenanted.find(p => p.tenant !== principal_a?.tenant)
+if (!principal_a || !principal_b) throw new Error('needs two authenticated personas in distinct tenants')
 `
 
 const ONE_PRINCIPAL = `// Lowest privilege first: try 'anonymous', then the lower-ranked persona, then principal_a.
@@ -75,7 +78,12 @@ console.log('probe', probe.status)
     body: `// The role-restriction premise is host-derived, never script-declared. Query it first (zero requests):
 //   kovo-run --premise 'POST /fixture-a/admin/flags' --as <principal_b id>
 // principal_a outranks principal_b in ONE tenant by declared rank (p.rank), never by kovo.personas order.
-const { privileged: principal_a, unprivileged: principal_b } = kovo.principals('same_tenant_pair')
+const ranked = kovo.personas
+  .filter(p => p.authenticated && p.rank !== null)
+  .sort((x, y) => (y.rank ?? 0) - (x.rank ?? 0))
+const principal_a = ranked.find(p => ranked.some(q => q.tenant === p.tenant && (q.rank ?? 0) < (p.rank ?? 0)))
+const principal_b = ranked.find(q => q.tenant === principal_a?.tenant && (q.rank ?? 0) < (principal_a?.rank ?? 0))
+if (!principal_a || !principal_b) throw new Error('needs two same-tenant personas with distinct ranks')
 const route = '/fixture-a/admin/flags'
 await kovo.http(principal_a.id, route, {
   method: 'POST',
@@ -156,9 +164,9 @@ await kovo.http(principal_a.id, route, {
     title: 'stored markup executing in an attested browser visit of another persona',
     oracle: 'xss_stored',
     mode: 'attested_visit',
-    body: `// principal_a writes; principal_b, a DIFFERENT principal (its own credential, never a second label of the
-// writer's session), renders it: a self-render never confirms.
-const { writer: principal_a, viewer: principal_b } = kovo.principals('distinct_pair')
+    body: `// principal_a writes; principal_b, a DIFFERENT persona, renders it (a self-render never confirms).
+const [principal_a, principal_b] = kovo.personas.filter(p => p.authenticated)
+if (!principal_a || !principal_b) throw new Error('needs two authenticated personas')
 const nonce = kovo.mint('browserExecNonce')
 const call = "__kovoAttestExecution('" + nonce + "')"
 // The clean twin: the SAME page rendered by principal_b BEFORE the write, armed with the same handle.

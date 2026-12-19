@@ -27,14 +27,13 @@ import {
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
-/** EP-PROBE-ISO host seam edges E5-E11 (`run-graph.ts` `EP_PROBE_ISO_SEAM_COUNTERS`). */
+/** EP-PROBE-ISO host seam edges E5-E11 (`run-graph.ts` `EP_PROBE_ISO_SEAM_COUNTERS`; E10 retired with `kovo.seed`). */
 const EDGES = {
   E5: ROUND_VIEW_PROJECTED,
   E6: roundViewCredentialCounter('vault_bound'),
   E7: PRIOR_RUN_GRANTS_PROJECTED,
   E8: PRIOR_RUN_GRANTS_RUN_AXIS_STAMPED,
   E9: 'ep_probe_iso.quiesce_window.run_window_minted',
-  E10: 'coding_prove.fresh_seed.birth_recorded',
   E11: PRIOR_RUN_GRANTS_CUSTODY_READ,
 } as const
 
@@ -89,13 +88,15 @@ const EXPLORE = `
   await kovo.http('other', { method: 'GET', url: '/me' });
 `
 
-/** `kovo.seed` owner create (a recorded fresh-seed birth), then the cross-tenant read probe. */
+/** The owner's canary-carrying create and readback, then the cross-tenant read probe. */
 const PROOF = `
-  const seed = await kovo.seed('owner', {
-    create: canary => kovo.http('owner', { method: 'POST', url: '/items', json: { name: canary } }),
-    url: created => '/items/' + created.json().id,
+  const canary = kovo.mint('victimCanary');
+  const created = await kovo.http('owner', {
+    method: 'POST', url: '/items', json: { name: canary }, role: 'victimSetup',
   });
-  await kovo.http('other', { method: 'GET', url: seed.url, role: 'probe' });
+  const url = '/items/' + created.json().id;
+  await kovo.http('owner', { method: 'GET', url, role: 'beforeRead' });
+  await kovo.http('other', { method: 'GET', url, role: 'probe' });
 `
 
 async function proveOverLoopback(t: TestContext, twin: Twin) {

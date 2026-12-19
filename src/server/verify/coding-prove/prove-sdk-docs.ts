@@ -176,7 +176,7 @@ const cleanupAfterEach = (): string =>
     '',
     'A proof runs the whole script once per round against the same live app; nothing resets the app between rounds.',
     '',
-    '1. Fresh state per round: create the object you probe inside `setup` (or `kovo.seed`) from a new `kovo.mint`',
+    '1. Fresh state per round: create the object you probe inside `setup` from a new `kovo.mint`',
     '   value; never address an object an earlier round created, probed or deleted.',
     '2. Undo with `afterEach`, registered right after the write it undoes: inside `setup` it runs after settlement',
     '   even when a later arm throws. `kovo.diff` has no cleanup option of its own.',

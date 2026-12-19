@@ -10,7 +10,6 @@ import { isDomSnapshotStepLiteral } from './prove-browser.ts'
 import { scriptLineOf } from './prove-explore.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import { typedMintCallOf } from './prove-mint-namespace-scan.ts'
-import type { ProveMintKind } from './prove-round-state.ts'
 import { kovoMintUsage } from './prove-sandbox-api.ts'
 import {
   roundScriptSourceOf,
@@ -150,8 +149,6 @@ export interface ScriptFacts {
   rolesDynamic: boolean
   mintsDynamic: boolean
   paramsDynamic: boolean
-  /** A literal helper (`kovo.seed`) call credited its host roles. */
-  hostArmsInferred: boolean
   /** The script may declare a `kovo.chain()` (a `kovo.chain` read, or `kovo` dynamic): host composite settlement. */
   declaresChain: boolean
 }
@@ -165,25 +162,8 @@ const emptyFacts = (dynamic: boolean): ScriptFacts => ({
   rolesDynamic: dynamic,
   mintsDynamic: dynamic,
   paramsDynamic: dynamic,
-  hostArmsInferred: false,
   declaresChain: dynamic,
 })
-
-/** Host-tagged hops of the helper members (`prove-role-builder.ts`). */
-const HELPER_HOST_ARMS: Readonly<
-  Record<string, { readonly roles: readonly string[]; readonly mints: readonly ProveMintKind[] }>
-> = {
-  seed: { roles: ['victimSetup'], mints: ['victimCanary'] },
-}
-
-/** Credit a helper member call with its host-tagged roles + host mints (`HELPER_HOST_ARMS`). */
-function noteHelperCall(member: string, facts: ScriptFacts): void {
-  const arms = HELPER_HOST_ARMS[member]
-  if (arms === undefined) return
-  for (const r of arms.roles) facts.roleTags.add(r)
-  for (const m of arms.mints) facts.mintKinds.add(m)
-  facts.hostArmsInferred = true
-}
 
 /** The options object of a `kovo.*` request call: `(persona, url, opts)` or `kovo.http(persona, { ...opts })`. */
 function requestOptionsOf(call: ts.CallExpression): ts.Expression | undefined {
@@ -335,8 +315,6 @@ export function scanScript(script: string): ScriptScan {
         } else facts.mintsDynamic = true
       }
       if (called && node.name.text === 'bind') noteBindCall(call, facts)
-      if (called && Object.hasOwn(HELPER_HOST_ARMS, node.name.text))
-        noteHelperCall(node.name.text, facts)
       if (node.name.text === 'chain') facts.declaresChain = true
     }
     const written = argsWriteOf(node)

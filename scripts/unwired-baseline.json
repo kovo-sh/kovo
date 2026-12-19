@@ -101,8 +101,6 @@
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-    "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::hostDisclosureControlReplayer",
-    "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::settleSensitiveDisclosure",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
     "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
@@ -468,18 +466,6 @@
       "owner": "c57-w1-resolver-auth",
       "ticket": "c57-w2-lab-runner-resolver-wire",
       "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::hostDisclosureControlReplayer",
-      "owner": "c94-m4-sensitive-disclosure",
-      "ticket": "C94-M4-DISCLOSURE-EVALUATOR-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::settleSensitiveDisclosure",
-      "owner": "c94-m4-sensitive-disclosure",
-      "ticket": "C94-M4-DISCLOSURE-EVALUATOR-WIRING",
-      "expires": "2027-01-31"
     },
     {
       "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
