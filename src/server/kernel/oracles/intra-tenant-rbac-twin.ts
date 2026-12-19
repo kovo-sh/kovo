@@ -39,6 +39,7 @@ import { extractTargetHint } from './intra-tenant-rbac-helpers.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import { principalsProvablyDistinct } from '../support/rbac-markup-readback.ts'
+import { sameDecodedOperation } from '../support/rbac-wire-readback.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import { normStr, type TenantActor } from '../support/tenant-identity.ts'
 import { sealedRequestOf } from '../support/tenancy-visibility-helpers.ts'
@@ -267,7 +268,7 @@ const formTwinPair = (privF: FactExchange, pf: FactExchange): boolean =>
   !pf.isReadOperation &&
   !privF.isReadOperation &&
   privF.origin === pf.origin &&
-  privF.operationKey === pf.operationKey
+  sameDecodedOperation(privF, pf)
 /** Control / probe pairs eligible for a disposable-twin evaluation. */
 export const disposableTwinPair = (privF: FactExchange, pf: FactExchange): boolean =>
   disposableTwinProbe(pf) || formTwinPair(privF, pf)
@@ -390,7 +391,7 @@ function twinDisposed(
     return (
       g !== b &&
       g.isReadOperation &&
-      g.method === b.method &&
+      sameDecodedOperation(g, b) &&
       // One named custody session for the anchor and its mirror, provably distinct from the prober.
       custodySession(b, g, pf, principals) &&
       gs !== null &&
@@ -450,8 +451,12 @@ export function evaluateDisposableTwin(
   const slot = qs.indexOf(tt)
   const [pb, tb] = [sealedRequestValue(privF), sealedRequestValue(pf)]
   const sameTemplate =
-    privF.method === pf.method &&
-    (pf.method === 'DELETE' || formTwinPair(privF, pf)) &&
+    // A REST `DELETE` pair, or (NC-R2) a form `POST` mutation pair; the operation is bound by the template slots below.
+    ((privF.method === 'DELETE' && pf.method === 'DELETE') ||
+      (privF.method === 'POST' &&
+        pf.method === 'POST' &&
+        !privF.isReadOperation &&
+        !pf.isReadOperation)) &&
     privF.transport === 'rest' &&
     pf.transport === 'rest' &&
     privF.origin === pf.origin &&
@@ -482,11 +487,11 @@ export function evaluateDisposableTwin(
   const attested =
     mp !== null &&
     mt !== null &&
-    mp.operationKey === mt.operationKey &&
-    mp.opId === mt.opId &&
+    sameDecodedOperation(mp, mt) &&
     mp.pathTemplate === mt.pathTemplate &&
     segs(mp.pathAndQuery)?.join('/') === segs(mt.pathAndQuery)?.join('/') &&
-    mt.operationKey !== pf.operationKey &&
+    // Never the probed operation itself: both are REST `POST`s, so a distinct template is a distinct operation.
+    mt.pathTemplate !== pf.pathTemplate &&
     twinDisposed(graph, v, sp, privF, pf, beforeRead, t, principals)
   return attested ? { ok: true, ...t, disposal: 'readback' } : no('disposable_twin_unattested')
 }
