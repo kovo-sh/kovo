@@ -224,13 +224,15 @@ export async function waitSynthRunTerminal(
   let lastCount = eventCount()
   const probeMs = Math.max(1, Math.min(PROGRESS_PROBE_MS, Math.floor(timeoutMs / 4)))
   let nextProbe = started + probeMs
-  for (let now = started; now < idleDeadline && now < ceiling; now = Date.now()) {
+  for (let now = started; now < ceiling; now = Date.now()) {
     const cur = storage.run(runId)
     if (TERMINAL.has(cur.status)) return cur
-    if (now >= nextProbe) {
+    // Idleness is only declared from a fresh probe: a starved timer wake-up past `idleDeadline` re-reads the count.
+    if (now >= nextProbe || now >= idleDeadline) {
       nextProbe = now + probeMs
       const count = eventCount()
       if (count !== lastCount) [lastCount, idleDeadline] = [count, now + timeoutMs]
+      else if (now >= idleDeadline) break
     }
     await delay(20)
   }
