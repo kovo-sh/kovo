@@ -208,7 +208,9 @@ const PERSONAS: CodingProveHostOptions['personas'] = [
 
 /** `binds`: `PATCH /api/me` binds `role` (overbind); otherwise it ignores it (the clean twin). */
 async function serveApp(t: TestContext, binds: boolean): Promise<string> {
-  const roles: Record<string, string> = Object.fromEntries(PERSONAS.map(p => [p.id, p.role ?? 'member']))
+  const roles: Record<string, string> = Object.fromEntries(
+    PERSONAS.map(p => [p.id, p.role ?? 'member']),
+  )
   const route = (who: string | null, method: string, path: string, body: Json | null) => {
     if (!who || !roles[who]) return [401, { error: 'unauthenticated' }] as const
     if (method === 'GET' && path === '/api/admin/billing')
