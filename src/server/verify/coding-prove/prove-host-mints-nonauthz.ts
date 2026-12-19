@@ -414,6 +414,8 @@ function passwordCanaryCustody(
   if (persona === ANONYMOUS_PERSONA) return 'anonymous_persona'
   const slot = core.hostPersonaSessions.get(persona)
   if (slot === undefined) return core.personaMap.has(persona) ? 'shared_persona' : 'unknown_persona'
+  // An ended round's tombstone: its session is gone, so nothing may rotate as it.
+  if (slot.kind === 'tombstone') return 'unknown_persona'
   if (slot.owner !== state) return 'foreign_round_persona'
   if (slot.kind === 'pending') return 'pending_persona'
   switch (slot.rides.kind) {

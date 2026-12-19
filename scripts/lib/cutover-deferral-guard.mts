@@ -3,8 +3,8 @@
  * drum `proof_gt_ceiling`) that ADDS a `plans/**.md` file is refused before enqueue (`CUTOVER_DEFERRAL_FORBIDDEN`)
  * unless it was dispatched with `--allow-plan-doc` (DAG `"allowPlanDoc": true`) OR the same branch genuinely ships
  * production code (any changed path under `src/server/**` or `scripts/**`); only a HOLLOW deferral (plan docs + at
- * most tests/docs) is refused here. Independently, `scripts/check-no-new-plans.mts` fails closed on any added or
- * modified `plans/` path, so no new plan doc lands on the public repo either way. Purely structural:
+ * most tests/docs) is refused here. Independently, `scripts/check-no-oss-vuln-leaks.mts` fails closed on any tracked
+ * or untracked `plans/` path, so no new plan doc lands on the public repo either way. Purely structural:
  * stream name / drum + the branch's changed paths; it never reads what the plan says.
  */
 

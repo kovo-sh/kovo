@@ -21,8 +21,8 @@ Key fields returned on `RUN_FULL`:
 Precompute + pool split: [SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence-dispatch-run_full). Commands:
 
 ```bash
-# Lens A: local read-only audit over host-precomputed delta shards
-node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-delta-shards.json" --pool local
+# Lens A: remote read-only audit over attached delta shards (each job sets "attach")
+node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-delta-shards.json" --pool remote
 
 # lenses + hotspotLenses + siblingSweeps: remote-eligible wide fan-out batch
 node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
@@ -62,8 +62,7 @@ Every lens prompt MUST:
 - frame as defensive QA review of Kovo's own code (no target apps, no live scans);
 - **never tell a `--mode research` worker to run shell commands** (`git log`, `git diff`, `rg`, etc. — `--mode research`
   only exposes read-only `Read`/`Grep`/`Glob` tools with no shell);
-- for **Lens A (`deltaShards`)**, point directly at the host-precomputed `$SCRATCH/delta-commits.txt` and its assigned
-  `$SCRATCH/delta-shard-<id>.diff` path to inspect via `Read`/`Grep` (never `git diff <range>`);
+- for **Lens A (`deltaShards`)**, point at its attached `delta-commits.txt` and assigned `delta-shard-<id>.diff` (paths listed under "Attached Input Files" in the prompt) to inspect via `Read`/`Grep` (never `git diff <range>`);
 - state exact `range` / lens scope, inline a short changed-file / commit list for remote lenses (`lenses`, `hotspotLenses`,
   `siblingSweeps`) so remote workers need neither shell nor local scratch files, and list `knownOpenFingerprints` + `knownFixedFingerprints`;
 - enforce slice-only reads (`Grep`/`Glob` first, `Read` in 50–150 line ranges; zero raw debug dumps, benchmark logs, or

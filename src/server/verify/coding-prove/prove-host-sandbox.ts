@@ -103,6 +103,7 @@ import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 import { roundLiveEntry } from './prove-live-nav-arms.ts'
 import { withLiveWitnessEntry } from './prove-browser-exec-live-witness.ts'
 import { roundUserPages } from './prove-playwright-page.ts'
+import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.ts'
 import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
@@ -478,6 +479,7 @@ export function openRoundSandbox(
     emitCounter: (name, delta) => core.onCounter?.(name, delta),
     // Every root script page binds to the round's C-8 live witness ledger at its first `goto`.
     liveEntry: withLiveWitnessEntry(state, roundLiveEntry(state)),
+    roundTap: openPlaywrightRoundRecorder(core, state),
   })
   state.deferred.push(() => userPages.closeAll())
   const kovoApi = Object.freeze({

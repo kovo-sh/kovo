@@ -55,9 +55,11 @@ import { ensureKovoTmpEnv, KOVO_TMPDIR_SHELL_PRELUDE, resolveKovoTmpDir } from '
 import { DISPATCH_SELF_VAR, JOB_WORKTREE_ARG, dispatchSelfShellLine } from './lib/pool-remote-worktree.mts'
 import { jobWorktreeShellLine } from './lib/pool-remote-worktree.mts'
 import { ANTHROPIC_ENV_FILE, POST_JOB_KIND } from './lib/post-job-placement.mts'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HANDOFF_DIRNAME } from './dispatch-worker.mjs'
+import { claudeWorkerLoadsHooks } from './dispatch-worker.mjs'
+import { openWorkerInbox, publishDispatchedStream, settleDispatchedStream } from './lib/worker-inbox.mts'
 import { createLogSink, registerWorkerExit, registerWorkerStart, resolveWorkerLogPath, runDispatch } from './dispatch-worker.mjs'
 import { installCompactDispatchOutput } from './lib/kovo-dispatch-compact-output.mts'
 import { CYBER_ENV_MISSING_REASON, FABLE_CYBER_MODEL, OPUS_CYBER_MODEL, cyberEnvPresent } from './dispatch-worker.mjs'
@@ -81,9 +83,9 @@ import { claimStreamJobs, probeRepairClaim, settleAndRepairRows } from './lib/ko
 import { fileLeaseRebaseRows } from './lib/kovo-dispatch-lease-rebase.mts'
 import { detachForRemoteResume, gitFailure, landedRepairSkip } from './lib/kovo-dispatch-resume-placement.mts'
 import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter } from './lib/kovo-dispatch-resume.mts'
-import { openWorkerExecSession, remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
+import { openWorkerExecSession, parseSessionMarker, remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
 import { QUEUE_POLL_MS, QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './lib/kovo-dispatch-lease-queue.mts'
-import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
+import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './lib/agent-docs-dispatch.mts'
 import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
 import { PREMERGE_HEAD_UNATTESTED, preMergeSeamResult, runPreMergeChain } from './lib/kovo-dispatch-preflight-review.mjs'
@@ -129,6 +131,10 @@ import { SNIPER_VERIFY_FLAG, normalizeSniperVerify, parseSniperVerifyFlag } from
 import { JOB_PROFILES, PoolConfigError, REMOTE_PATH_PREFIX, WAIT_EXIT_CODE, loadPoolConfig, shellQuote, validateBranchName } from './pool-scheduler.mjs'
 import { excludeBrokerNodes } from './lib/pool-registry.mts'
 import { isLocalNodeDisabled } from './lib/post-job-remote-offload.mts'
+import { LOCAL_POOL_DISABLED, localEmergencyLine, localOnlyJobs, localPoolDisabledMessage } from './lib/dispatch-local-lock.mts'
+import { readLocalPoolLock } from './lib/dispatch-local-lock.mts'
+import { ATTACH_FLAG, normalizeAttachments, withAttachedFiles } from './lib/dispatch-attachments.mts'
+import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
 import { normalizeExtraRefs } from './pool-scheduler.mjs'
 import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from './lib/pool-disk-quota.mjs'
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
@@ -150,7 +156,7 @@ import { formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispat
 import { CODEX_SPILL_EFFORT, CODEX_SPILL_MODEL, codexSpillFields, jobRunModels, withSpillPoolNodes } from './lib/codex-headroom-spill.mts'
 import { CODEX_AUTH_MISSING, codexBatchPoolNodes, codexPlacementLine, placeCodexJob, splitCodexRemotePlan } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, createPoolProbeCache, poolOffByEnv, runBatch } from './run-batch.mjs'
-import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
+import { POOL_UNAVAILABLE_EXIT_CODE, resolveLogDir } from './run-batch.mjs'
 import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejections.mts'
 import { recordJobDoneHookFailure, recoverJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
 import { NO_AUTO_ESCALATE_FLAG, OPENCODE_TIER, OPENCODE_WORKER_TIER_ARGS, createAutoEscalation, opencodeModeError } from './lib/kovo-dispatch-escalation.mts'
@@ -214,6 +220,7 @@ JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why')
 JOB_KEYS.add('priority').add('reviewModel').add('extraRef').add('resliceOf').add('drum') // resliceOf: merge-train-reslice.mts lineage
 JOB_KEYS.add('criticalReason') // p0|merge-infra|main-red; a critical job without one defaults to p0 (jobCriticalReason)
 JOB_KEYS.add('sniperVerify') // warm-farm pre-merge live check (kovo-dispatch-sniper-verify.mts)
+JOB_KEYS.add('attach') // read-only input files shipped to the worker (dispatch-attachments.mts)
 /** Fleet lane: `critical|high|normal|low` or a case-insensitive `p0..p3` alias, normalized to the canonical lane. */
 const parseLane = (raw, where) => parseMergePriority(normalizeTicketPriority(raw), where, KovoDispatchUsageError)
 const criticalReasonOf = (raw) => {
@@ -280,8 +287,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --mode <m>             implement (default): own worktree + branch agents/<stream>;
                          research | review: read-only (Read,Grep,Glob), no commits;
                          ops: live SSH/Docker/SQLite/VM ops (${OPS_TOOLS}, never Edit/Write) in the repo root,
-                         local unless compute-pool.json disables local (then remote; --pool local forces
-                         local), no worktree/commits; never merges; not with --auto-merge, --kernel-review.
+                         local unless compute-pool.json disables local (then remote), no worktree/commits;
+                         never merges; not with --auto-merge, --kernel-review.
   --out <path>           research/review/ops: write the worker's final result text here (local path).
   --target-mirror <dir>  research/review: run the read-only worker INSIDE this external repo mirror (e.g. a
                          $HOME/.cache/kovo/oss-mirrors/<slug>/<sha> checkout); pins the job local. Default kind code-audit.
@@ -290,6 +297,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --job-kind <kind>      Pool job kind for placement + quota (${DISPATCH_JOB_KINDS.join(' | ')}; default ${JOB_KIND}).
   --extra-ref <ref>      Repeatable (DAG: "extraRef": <ref> | [refs]): ship this local ref's commits in the remote
                          worker's in.bundle (cherry-pick / recover local branches remotely; KOVO_EXTRA_REFS=<ref>=<sha>).
+  --attach <path>        Repeatable (DAG: "attach": <path> | [paths]): ship a read-only input file (<= 5 MiB, unique
+                         basename, never a credential path) to $REMOTE_TMP/attachments/<basename>; the prompt gains an
+                         "## Attached Input Files" section with the exact paths on the executing node.
   --sniper-verify <app>:<id1,id2>  implement only (DAG "sniperVerify": {app, caseIds, timeoutSec?}): before R3-05 /
                          MERGE_ENQUEUED, the warm-farm must confirm every case on the branch head (scripts/warm-farm-sniper.mts
                          queue; default 600s); fail / FP / unconfirmed / SNIPER_VERIFY_TIMEOUT fail the job closed.
@@ -315,7 +325,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          leaseWait, --append auto-chains it; per-node claim across dispatchers until it terminates).
                          --dry-run prints the topological wave plan.
   --batch <jobs.json>    Deprecated alias for --dag. Dry runs retain the JSON worker plan.
-  --pool <mode>          auto (default; local under CI / KOVO_POOL_OFF=1) | local | remote.
+  --pool <mode>          auto (default; local under CI / KOVO_POOL_OFF=1) | local | remote. When compute-pool.json
+                         disables \`local\`, pool local or any local-only job fails closed (LOCAL_POOL_DISABLED, exit 2;
+                         only the human KOVO_ALLOW_DEVBOX_LOCAL_EMERGENCY=1 env opens it): use --attach for input files.
   --post-job-pool <mode> auto (default, even with --pool local) | local | remote: pre-enqueue / preflight / review placement.
   --repo <dir>           Target git repo (default: the cwd's checkout; \`~/\` expands). An external repo (not this guardian
                          checkout) always holds, runs local only, and refuses guardian-only flags (--auto-merge,
@@ -348,8 +360,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          the branch merged with main (scripts/lib/prove-flip-gate.mts, remote pool node only) before
                          R3-05 / enqueue; else PRE_ENQUEUE_FAIL reason=prove-flip-not-met. Cassettes sync first.
   --allow-plan-doc       let a pgt-* / c10* / recall-* / proof_gt_ceiling branch add plans/*.md (DAG "allowPlanDoc");
-                         else PRE_ENQUEUE_FAIL reason=cutover-deferral (CUTOVER_DEFERRAL_FORBIDDEN). Any new or
-                         modified plans/ path still fails scripts/check-no-new-plans.mts.
+                         else PRE_ENQUEUE_FAIL reason=cutover-deferral (CUTOVER_DEFERRAL_FORBIDDEN). Any tracked or
+                         untracked plans/ path still fails scripts/check-no-oss-vuln-leaks.mts.
   --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, function growth, tsc,
                          fast tests, conflict / moved main) rebase agents/<stream> onto main and re-dispatch a
                          focused repair worker on the same local worktree, then re-merge, up to n times
@@ -497,6 +509,8 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
   const mirrorAt = { baseDir, where, stream }
   const targetMirror = raw.targetMirror === undefined ? undefined : normalizeTargetMirror(raw.targetMirror, mode, mirrorAt)
   const extraRef = raw.extraRef === undefined ? undefined : extraRefsOf(raw.extraRef, `${where} (${stream})`)
+  const attachAt = { baseDir, where: `${where} (${stream})`, UsageError: KovoDispatchUsageError }
+  const attach = raw.attach === undefined ? undefined : normalizeAttachments(raw.attach, attachAt)
   if (raw.auditBranch !== undefined) normalizeAuditBranch(raw, mode, `${where} (${stream})`)
   if (raw.sniperVerify !== undefined && READ_ONLY_MODES.includes(mode))
     throw new KovoDispatchUsageError(`${where} (${stream}): sniperVerify only applies to implement jobs`)
@@ -531,6 +545,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(criticalReason !== undefined ? { criticalReason } : {}),
     ...(raw.resliceOf !== undefined ? { resliceOf: raw.resliceOf } : {}),
     ...(extraRef ? { extraRef } : {}),
+    ...(attach ? { attach } : {}),
     ...(sniper ? { sniperVerify: sniper } : {}),
     ...normalizeLabels(raw, `${where} (${stream})`, KovoDispatchUsageError),
     ...normalizeProofGtJobFields(raw, `${where} (${stream})`, KovoDispatchUsageError),
@@ -642,6 +657,7 @@ export function parseDispatchArgs(
     else if (flag === '--wave-title') opts.waveTitle = normalizeLabels({ title: take() }, '--wave-title').title ?? ''
     else if (SINGLE_FLAGS[flag]) single[SINGLE_FLAGS[flag]] = take()
     else if (flag === '--extra-ref') (single.extraRef ??= []).push(take())
+    else if (flag === ATTACH_FLAG) (single.attach ??= []).push(take())
     else if (flag === SNIPER_VERIFY_FLAG) single.sniperVerify = parseSniperVerifyFlag(take(), KovoDispatchUsageError)
     else if (flag === '--dag' || flag === '--batch') {
       if (manifestFlag && flag !== manifestFlag) throw new KovoDispatchUsageError('--batch cannot be combined with --dag')
@@ -846,7 +862,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, eff
  */
 export function buildJobCommand({
   stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null, labels = {},
-  effort = null, timeoutSec = null, external = false, auditBranch = null,
+  effort = null, timeoutSec = null, external = false, auditBranch = null, attach = [],
 }) {
   const args = [
     'worker-exec',
@@ -861,6 +877,7 @@ export function buildJobCommand({
     ...(localWorktree ? ['--local-worktree', JOB_WORKTREE_ARG] : []),
     ...(targetMirror ? ['--target-mirror', targetMirror] : []),
     ...(auditBranch ? [AUDIT_BRANCH_FLAG, auditBranch] : []),
+    ...attach.flatMap((p) => [ATTACH_FLAG, p]), // worker-exec lists them in the prompt on the node
     '--prompt-b64', promptB64,
   ]
   if (resumeTip && !SHA_RE.test(resumeTip)) throw new KovoDispatchUsageError(`resume tip must be a commit sha: ${resumeTip}`)
@@ -1000,7 +1017,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const cmdArgs = {
     stream: job.stream, mode: job.mode, model: job.model, baseSha: ctx.headSha, localWorktree: implement ? localWorktree : null, promptB64,
     resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null, labels,
-    effort, timeoutSec, external: Boolean(ctx.external), auditBranch: job.auditBranch ?? null,
+    effort, timeoutSec, external: Boolean(ctx.external), auditBranch: job.auditBranch ?? null, attach: job.attach ?? [],
   }
   const cmd = buildJobCommand(cmdArgs)
   // Remote codex: Opus-medium overflow variant on the non-attested workers (lib/codex-headroom-spill.mts), never built
@@ -1057,6 +1074,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
           ship: {
             from: resume ? branch : 'HEAD', sha: remoteBaseRef, into: 'isolated remote worktree at that sha (remote branches untouched)',
             ...(job.extraRef ? { extraRefs: job.extraRef } : {}),
+            ...(job.attach ? { attach: job.attach.map((p) => `$REMOTE_TMP/attachments/${basename(p)}`) } : {}),
           },
           symlinks: ['node_modules', 'worker/node_modules'],
           env: [ANTHROPIC_ENV_FILE, REMOTE_PATH_PREFIX, 'KOVO_DISPATCH_CLAUDE_BIN'],
@@ -1105,6 +1123,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
       remoteBaseRef,
       remoteBundle: remoteEligible,
       ...(job.extraRef && remoteEligible ? { remoteExtraRefs: job.extraRef } : {}),
+      ...(job.attach && remoteEligible ? { remoteAttach: job.attach } : {}), // remote-exec --attach
       ...(mirror ? { remoteRepoDir: mirror.remoteRepoDir } : {}), // remote-exec maps it to the node's mirror path
       ...(implement && remoteEligible ? { remoteBranch: branch } : {}), ...(job.mode === OPS_MODE ? { lightweight: true } : {}),
       ...(priority ? { priority } : {}),
@@ -1141,6 +1160,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
   const autoMergeByJob = new Map(opts.dag?.map((n) => [n.job, n.autoMerge]))
   const leaseByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.lease]))
   const allowLedgersByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.allowLedgers !== false]))
+  const originByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.leaseOrigin])) // owner / derived
   const jobs = opts.jobs.map((job) => {
     let prompt
     try {
@@ -1197,7 +1217,8 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     })
     const built = buildJobPlan(job, ctx, { ...jobOpts, effort, timeoutSec: opts.timeoutSec ?? null })
     const lease = leaseByStream.get(job.stream) // S-P1-01: gated again before landing (landWithLeaseGate)
-    const leased = lease ? { ...built, lease, allowLedgers: allowLedgersByStream.get(job.stream) } : built
+    const leased = lease
+      ? { ...built, lease, allowLedgers: allowLedgersByStream.get(job.stream), leaseOrigin: originByStream.get(job.stream) } : built
     const jp = wideLease ? { ...leased, wideLease } : leased
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
     if (!target || !autoMerge || jp.mode !== 'implement') return { ...jp, injectedRules }
@@ -1286,6 +1307,7 @@ function parseWorkerExecArgs(argv) {
     else if (flag === '--resume-tip') o.resumeTip = val()
     else if (flag === '--target-mirror') o.targetMirror = val()
     else if (flag === AUDIT_BRANCH_FLAG) o.auditBranch = val()
+    else if (flag === ATTACH_FLAG) (o.attach ??= []).push(val())
     else if (flag === EXTERNAL_WORKER_EXEC_FLAG) o.externalRepo = true
     else throw new KovoDispatchUsageError(`worker-exec: unknown option ${flag}`)
   }
@@ -1432,9 +1454,13 @@ export async function runWorkerExec(argv, deps = {}) {
   // Same-conversation resume (kovo-dispatch-worker-session.mts): a Claude implement worker runs the dispatcher's session.
   const session = openWorkerExecSession({ implement: o.mode === 'implement', remote, claude: !backend, env, node, worktree,
     stream: o.stream, say: (l) => stderr.write(`${l}\n`), nowMs: Date.now() })
+  // WORKER-STEER-3: git-exclude + announce the operator inbox (a live job-log marker kovo-steer.mts resolves).
+  const inbox = backend || claudeWorkerLoadsHooks(o.mode) ? openWorkerInbox({ stream: o.stream, backend: backend ?? 'claude', node,
+    host: env.KOVO_POOL_HOST || null, worktree, sessionId: null, announce: (l) => stderr.write(`${l}\n`) }) : null
+  const prompt = withAttachedFiles(Buffer.from(o.promptB64, 'base64').toString('utf8'), o.attach ?? [], env)
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-prompt-'))
   const promptFile = join(tmp, 'prompt.md')
-  writeFileSync(promptFile, Buffer.from(o.promptB64, 'base64').toString('utf8'), { mode: 0o600 })
+  writeFileSync(promptFile, prompt, { mode: 0o600 })
   const controller = new AbortController()
   const onSignal = () => controller.abort()
   process.once('SIGINT', onSignal)
@@ -1466,6 +1492,7 @@ export async function runWorkerExec(argv, deps = {}) {
     })
   } finally {
     ;(deps.registerWorkerExit ?? registerWorkerExit)(handle, res.exitCode, { oom: Boolean(res.oom) })
+    inbox?.settle(res.threadId ?? null) // a codex thread id routes a late steer to `codex queue`
     session.settle() // a pool node stashes the transcript in its stream-keyed store before remote-exec tears $WT down
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
@@ -1623,6 +1650,9 @@ async function executePlan(plan, opts, deps) {
   const git = deps.git ?? defaultGit
   for (const j of plan.jobs) prepareResume(j, { git, say })
   deps.sessions.arm(plan) // ledger `running` + the local-only worker session env line
+  const jobLogDir = resolveLogDir({}, env) // WORKER-STEER-3 pointer: kovo-steer.mts finds each job's live log here
+  for (const j of plan.jobs) publishDispatchedStream({ stream: j.stream, backend: resolveModel(j.model, j.serviceTier).backend ?? 'claude',
+    jobLogDir, worktreeDir: j.local.worktree }, env)
   const oversize = plan.jobs.filter((j) => j.seamPreamble === 'skipped:max-prompt-bytes')
   for (const j of oversize) stderr.write(`[kovo-dispatch] SEAM_PREAMBLE_SKIPPED job=${j.stream} reason=max-prompt-bytes\n`)
   const jobCtx = Object.fromEntries(
@@ -1667,6 +1697,8 @@ async function executePlan(plan, opts, deps) {
     const settle = async (bj) => {
       const p = plan.jobs.find((j) => j.stream === bj.name) ?? { mode: '-', model: '-', unplanned: true } // fail closed
       deps.sessions.observe(bj)
+      const claudeSessionId = parseSessionMarker(readOr(bj.logPath, ''))?.sessionId ?? null
+      if (!p.unplanned) settleDispatchedStream({ stream: bj.name, jobLog: bj.logPath ?? null, claudeSessionId }, env)
       // Post-job cooldown: the node run-batch placed this job on stays briefly leased while it cleans up.
       registry ??= bj.node ? poolRegistry(deps, env) : undefined
       const cool = bj.node ? recordCooldownLease({ node: bj.node, jobKind: p.kind, registry, env, stderr }) : null
@@ -1998,7 +2030,7 @@ export async function runKovoDispatch(argv, deps = {}) {
   // KILL-USELESS-WAKEUPS c-wire: the pre-spawn validator runs before any lease / lock / worker (--validate: only it).
   const ports = { parseArgs: (a, o) => parseDispatchArgs([...a], { ...o, activeDrum: readActiveDrum(env) }), lintJobs: lintDispatchJobs,
     isUsageError: (err) => err instanceof KovoDispatchUsageError, readFile: (p) => readFileSync(p, 'utf8'),
-    runModels: (job, parsed) => dispatchRunModels(job, parsed, env) }
+    runModels: (job, parsed) => dispatchRunModels(job, parsed, env), localPoolLocked: () => readLocalPoolLock(env).kind === 'locked' }
   const pre = runDispatchValidate(argv, { cwd, env, ports, stdout, stderr, usageExitCode: USAGE_EXIT_CODE })
   if (pre.kind === 'exit') return pre.code
   argv = [...pre.argv]
@@ -2183,8 +2215,20 @@ function planForCwd(cwd, env, deps, external = false) {
     const git = deps.git ?? defaultGit
     const isDocsAuthor = isGeminiAgentDocsAuthor
     checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git, excludes: CHECKPOINT_EXCLUDES, claim, isDocsAuthor, say })
-    return buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : ctx)
+    const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : ctx)
+    return assertLocalPlacementAllowed(plan, o, env, say)
   }
+}
+
+/** NO-DEVBOX-WORK a: a plan placing any job on a parked `local` fails closed (LOCAL_POOL_DISABLED, exit 2). */
+function assertLocalPlacementAllowed(plan, o, env, say) {
+  const pinned = localOnlyJobs(plan.jobs)
+  if (o.pool !== 'local' && pinned.length === 0) return plan
+  const what = o.pool === 'local' ? 'pool local (--pool local / KOVO_POOL_OFF=1 / CI)' : `local-only job(s) ${pinned.join(', ')}`
+  const lock = readLocalPoolLock(env)
+  if (lock.kind === 'emergency') say(localEmergencyLine(what))
+  if (lock.kind !== 'locked') return plan
+  throw Object.assign(new KovoDispatchUsageError(localPoolDisabledMessage(what)), { code: LOCAL_POOL_DISABLED })
 }
 
 /** The process seams the CLI reads: the real process at the entry, an in-memory host for in-process tests. */
@@ -2232,6 +2276,7 @@ function invokedDirectly() {
 }
 
 if (invokedDirectly()) {
+  installHangupAsTerm() // a closed terminal reaps every job group through the SIGTERM teardown (no orphans)
   main(process.argv.slice(2)).then((code) => { process.exitCode = code }, (err) => {
     process.stderr.write(`[kovo-dispatch] fatal: ${err?.stack ?? err}\n`)
     process.exitCode = 1

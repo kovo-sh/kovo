@@ -8,7 +8,7 @@ import type { PlaywrightLivePage as Page, PlaywrightLocator as Locator } from '.
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
 import type { BrowserInputFile } from './scoped-browser-types.ts'
-import type { BrowserQuiesceOf } from './wire-tap.ts'
+import type { BrowserQuiesceOf, WireTapHopFacts } from './wire-tap.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type { RootNavAttempt, SubmitResponseFact } from './wire-tap-nav-ledger.ts'
 
@@ -193,6 +193,46 @@ export interface HostScopedLivePage extends ScopedLivePage {
   readonly navCustody: LiveNavCustody
 }
 
+/**
+ * One brokered, operation-bearing hop of a round-bound live page (never a passive static resource or asset hydration),
+ * handed to its proof round's exchange ledger with the round's own host order stamps.
+ */
+export interface LiveRoundHop {
+  readonly url: URL
+  /** The request the WireTap forwarded (unredacted host custody: method, headers, exact body). */
+  readonly request: Omit<WireTapHopFacts, 'admission'>
+  readonly exchange: BrokerExchangeResult
+  /** The run recorder's id of the exchange (`onExchange`), `null` when the run has no recorder. */
+  readonly exchangeRef: string | null
+  /** Round host tick taken when the hop was handed to the broker (its admission resolved). */
+  readonly sentOrder: number
+  /** Round host tick taken when its response landed, before Chromium was fulfilled with it. */
+  readonly doneOrder: number
+}
+
+/**
+ * A proof round's tap on a live page lease: the round jar the lease's hops ride (`scopeRef`, the round's broker session
+ * handle: explicit, never inferred), the round's host order clock, the shared round exchange ledger commit, and the
+ * round's jar-rotation feed (a round `kovo.http` hop that rotated the jar re-mirrors it into the page).
+ */
+export interface LiveRoundTap {
+  readonly scopeRef: string
+  readonly tick: () => number
+  readonly commit: (hop: LiveRoundHop) => void
+  /** Subscribe to the round's jar rotations (the rotated origin); returns the unsubscribe. */
+  readonly onJarRotated: (listener: (origin: string) => void) => () => void
+}
+
+/**
+ * The broker jar a live page lease's hops ride: `lease` = its own jar forked from the persona's baseline (a sealed
+ * proof arm: one arm's rotations never reach a sibling), released on teardown, and no round ledger; `round` = the
+ * round's own jar (`tap.scopeRef`, shared with the round's `kovo.http` hops and owned / released by the round), every
+ * operation-bearing hop committed into the round's exchange ledger.
+ */
+export type LiveJarBinding =
+  | { readonly jar: 'lease' }
+  | { readonly jar: 'round'; readonly tap: LiveRoundTap }
+
 /** Boundary request of one live page lease (built by the grant binder; every field is required). */
 export interface LivePageRequest {
   /** Credentialed persona handle, `null` for the unauthenticated persona (zero credentials attach). */
@@ -207,6 +247,7 @@ export interface LivePageRequest {
   /** Grant-level egress scrub layered over the page's own secret redaction. */
   readonly scrub: (text: string) => string
   readonly entry: LivePageEntry
+  readonly jar: LiveJarBinding
 }
 
 /** A live page lease: the root page plus the promise that settles once its Chromium lease is torn down. */

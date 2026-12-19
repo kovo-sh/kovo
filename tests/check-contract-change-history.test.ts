@@ -336,6 +336,9 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     'src/server/kernel/oracles/rotated-artifact-replay.ts',
     // BL-DELETE-DUAL-PRINCIPAL-BINDING: unregistered K4 dual-principal binding oracle (facade-only binding).
     'src/server/kernel/oracles/dual-principal-binding.ts',
+    // DJ-K2-GRAPH-CUTOVER-G1: the small-int FK legs moved onto the object-binding ledger (`mintedIntProof`,
+    // kernel/support/object-binding-scope.ts); the deleted leaf stays cited by the pin that bound its deletion.
+    'src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts',
     // BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE: C2-ejected Tier-2 judge + 0-LLM Verify Fix predicate had zero
     // production producers (no `policyJudge` / `compileFixPredicate` wiring) and were deleted outright.
     'src/server/policy-judge.ts',

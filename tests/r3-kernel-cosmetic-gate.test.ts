@@ -4,7 +4,6 @@
  *   - `scripts/lib/kernel-cosmetic-ast.ts`
  *   - `scripts/check-kernel-review.ts`
  *   - `scripts/check-contract-change.ts` (the trailer authorizes the parity bedrock; the AST claim is kernel-review's)
- *   - `scripts/check-fix-provenance.ts`
  *   - `AGENTS.md` fresh-session Claude Opus default & `Kernel-cosmetic:` policy
  */
 import assert from 'node:assert/strict'
@@ -17,12 +16,10 @@ import { fileURLToPath } from 'node:url'
 import { verifyCosmeticTsChange } from '../scripts/lib/kernel-cosmetic-ast.ts'
 import { checkKernelReviewRepo, formatKernelReviewReport } from '../scripts/check-kernel-review.ts'
 import { checkGitRepo, formatContractChangeReport } from '../scripts/check-contract-change.ts'
-import { runFixProvenanceCheck } from '../scripts/check-fix-provenance.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CHECK_KERNEL_REVIEW_TS = join(REPO_ROOT, 'scripts/check-kernel-review.ts')
 const CHECK_CONTRACT_TS = join(REPO_ROOT, 'scripts/check-contract-change.ts')
-const CHECK_PROVENANCE_TS = join(REPO_ROOT, 'scripts/check-fix-provenance.ts')
 
 function initTempGitRepo(t: { after: (fn: () => void) => void }, prefix: string): {
   repo: string
@@ -108,7 +105,7 @@ const COSMETIC_KERNEL_SOURCE = [
   '',
 ].join('\n')
 
-test('Kernel-cosmetic: comment & brand-copy kernel diff PASSES all 3 gates WITH trailer and FAILS WITHOUT trailer', (t) => {
+test('Kernel-cosmetic: comment & brand-copy kernel diff PASSES both gates WITH trailer and FAILS WITHOUT trailer', (t) => {
   const { repo, git } = initTempGitRepo(t, 'r3-cosmetic-pass-')
   mkdirSync(join(repo, 'src/server'), { recursive: true })
   mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
@@ -126,7 +123,7 @@ test('Kernel-cosmetic: comment & brand-copy kernel diff PASSES all 3 gates WITH 
   git('add', '.')
   git('commit', '-m', 'init')
 
-  // Apply pure cosmetic comment + error/reason brand copy diff WITHOUT Kernel-cosmetic trailer -> all 3 MUST FAIL!
+  // Apply pure cosmetic comment + error/reason brand copy diff WITHOUT Kernel-cosmetic trailer -> both MUST FAIL!
   writeFileSync(join(repo, 'src/server/oracle-invariants.ts'), COSMETIC_KERNEL_SOURCE)
   git('add', 'src/server/oracle-invariants.ts')
   git('commit', '-m', 'chore(brand): rename comments and error copy in oracle-invariants')
@@ -137,10 +134,7 @@ test('Kernel-cosmetic: comment & brand-copy kernel diff PASSES all 3 gates WITH 
   const ccNoTrailer = checkGitRepo({ rootDir: repo, baseRef: 'HEAD~1' })
   assert.equal(ccNoTrailer.ok, false, 'check-contract-change parity-gate must FAIL without Kernel-cosmetic trailer')
 
-  const fpNoTrailer = runFixProvenanceCheck({ rootDir: repo, baseRef: 'HEAD~1' })
-  assert.equal(fpNoTrailer.ok, false, 'check-fix-provenance must FAIL without Kernel-cosmetic trailer')
-
-  // Amend WITH Kernel-cosmetic trailer -> all 3 gates MUST PASS!
+  // Amend WITH Kernel-cosmetic trailer -> both gates MUST PASS!
   git(
     'commit',
     '--amend',
@@ -171,18 +165,9 @@ test('Kernel-cosmetic: comment & brand-copy kernel diff PASSES all 3 gates WITH 
     encoding: 'utf8',
   })
   assert.equal(ccCli.status, 0, `check-contract-change CLI failed: ${ccCli.stderr}`)
-
-  const fpPass = runFixProvenanceCheck({ rootDir: repo, baseRef: 'HEAD~1' })
-  assert.equal(fpPass.ok, true, `check-fix-provenance expected PASS: ${fpPass.commits[0]?.violations.join('; ')}`)
-  assert.equal(fpPass.commits[0]?.cosmeticVerified, true)
-
-  const fpCli = spawnSync(process.execPath, [CHECK_PROVENANCE_TS, '--root', repo, '--base', 'HEAD~1'], {
-    encoding: 'utf8',
-  })
-  assert.equal(fpCli.status, 0, `check-fix-provenance CLI failed: ${fpCli.stderr}`)
 })
 
-test('Kernel-cosmetic: changing an if condition, regex, numeric threshold, or comparison string FAILS CLOSED in kernel-review and fix-provenance', (t) => {
+test('Kernel-cosmetic: changing an if condition, regex, numeric threshold, or comparison string FAILS CLOSED in kernel-review', (t) => {
   const forbiddenMutations: Array<{ label: string; mutate: (src: string) => string }> = [
     {
       label: 'if condition operator (!== -> ===)',
@@ -260,10 +245,6 @@ test('Kernel-cosmetic: changing an if condition, regex, numeric threshold, or co
     // check-contract-change only requires the trailer; the AST claim itself is check-kernel-review's (above).
     const cc = checkGitRepo({ rootDir: repo, baseRef: baseSha })
     assert.deepEqual(cc.committed.parity.authorizingTrailers, ['Kernel-cosmetic: attempting false cosmetic claim'])
-
-    const fp = runFixProvenanceCheck({ rootDir: repo, baseRef: baseSha })
-    assert.equal(fp.ok, false, `check-fix-provenance MUST FAIL CLOSED on "${m.label}" with Kernel-cosmetic`)
-    assert.match(fp.commits[0]?.violations.join('\n') ?? '', /invalid_kernel_cosmetic/)
   }
 })
 

@@ -5,7 +5,7 @@
  * baseline file. No gate logic is re-implemented here:
  *   mission        kernel-parity-pin test failures (TAP `# fail`) + check-kis-flips regressions
  *   bitter-lesson  check-bl-heuristic-ratchet regexHits+wordlistSets + semantic-regex-ratchet.json pins
- *   adts           strict-scope-baseline.json + check-adt-primitive-debt total + check-adt-boundary-bans baseline pins
+ *   adts           check-adt-primitive-debt total + check-adt-boundary-bans baseline pins
  *   wire-proof     host-order-window-baseline.json + lossless-binding-*pending.json pins + evidence-firewall
  *                  violations and pending debt
  *   host-proves    check-layer-boundaries violations + forbidden edges + layer cycles
@@ -144,7 +144,6 @@ const SOURCES: Record<MetricKey, readonly Source[]> = {
     { kind: 'baseline', file: 'scripts/semantic-regex-ratchet.json', keys: ['files'] },
   ],
   adts: [
-    { kind: 'baseline', file: 'scripts/strict-scope-baseline.json', keys: ['files'] },
     { kind: 'gate-json', gate: G.adtPrimitive, read: r => num(r, 'current.total') },
     { kind: 'embedded-baseline', file: BOUNDARY_BANS_CHECKER },
   ],
@@ -221,7 +220,7 @@ const TENET_FILES: Record<Tenet, readonly string[]> = {
     'scripts/semantic-regex-ratchet.json',
   ],
   adts: [
-    'scripts/strict-scope-baseline.json',
+    'scripts/check-strict-scope.ts',
     'scripts/check-adt-primitive-debt.mts',
     BOUNDARY_BANS_CHECKER,
   ],

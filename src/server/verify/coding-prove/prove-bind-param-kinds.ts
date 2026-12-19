@@ -10,7 +10,11 @@
 import { ORACLE_SPEC_REGISTRY, type OracleParamSpec } from './oracle-spec-registry.ts'
 
 export type ConfigureParamKind = 'path' | 'string' | 'object' | 'json'
-/** Host-read params no registry mode declares (`mode`, `vulnClass`, the white-box `handler` object, ...). */
+/**
+ * Host-read params no registry mode declares (`mode`, `vulnClass`, the white-box `handler` object, ...), including
+ * `self_role_grant`'s white-box restriction citation (`restrictionAnchor: 'relPath:line'` + the declared
+ * `restriction`, `prove-authz-settlement-dispatch.ts`).
+ */
 const HOST_PARAM_KINDS: ReadonlyArray<readonly [string, ConfigureParamKind]> = [
   ['mode', 'string'],
   ['tamperKind', 'string'],
@@ -18,6 +22,8 @@ const HOST_PARAM_KINDS: ReadonlyArray<readonly [string, ConfigureParamKind]> = [
   ['vulnClass', 'string'],
   ['handler', 'object'],
   ['mintedUrl', 'string'],
+  ['restrictionAnchor', 'string'],
+  ['restriction', 'string'],
 ]
 const REGISTRY_PARAM_KIND: Readonly<Record<OracleParamSpec['type'], ConfigureParamKind>> = {
   json_path: 'path',

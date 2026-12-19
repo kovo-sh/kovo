@@ -29,15 +29,10 @@ export const COMMIT_TRAILER_GUARDS = [
     label: 'verdict-flip & gate-repair guard',
     script: 'scripts/check-verdict-flip.ts',
   },
-  {
-    reason: 'fix-provenance',
-    label: 'fix provenance trailer guard',
-    script: 'scripts/check-fix-provenance.ts',
-  },
 ] as const
 export type CommitTrailerReason = (typeof COMMIT_TRAILER_GUARDS)[number]['reason']
 /**
- * Guard output lines naming a violation (fix-provenance `  FAIL  <v>`, verdict-flip `  - <v>`, `ERROR`,
+ * Guard output lines naming a violation (`  FAIL  <v>`, verdict-flip `  - <v>`, `ERROR`,
  * contract-change `contract-change [<range>]: FAIL (<missing IDs>)`).
  */
 const VIOLATION_RE = /^\s*(?:FAIL\s|-\s|ERROR:)|^contract-change \[.*\]: FAIL \(/

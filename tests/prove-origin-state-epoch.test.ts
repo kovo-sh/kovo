@@ -10,6 +10,7 @@ import {
   type GrantRestoreReprobe,
   holdQuietWindowUntilRestored,
   OriginStateEpochLedger,
+  pinRestoreVerificationSlot,
   principalEpochLedgerOf,
   priorRunGrantedPrincipals,
 } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
@@ -49,6 +50,13 @@ function fakeCore(): { core: ProveHostCore; counters: Map<string, number> } {
   return { core: { onCounter } as unknown as ProveHostCore, counters }
 }
 
+/** A round's `deferred` cleanups with its restore slot pinned at round open (no host teardown registered yet). */
+function roundDeferred(): Array<() => unknown> {
+  const deferred: Array<() => unknown> = []
+  pinRestoreVerificationSlot({ deferred })
+  return deferred
+}
+
 /** The round lifecycle's cleanup order: `afterEach` entries run LIFO (reverse registration order). */
 async function runDeferred(deferred: Array<() => unknown>): Promise<void> {
   for (const cleanup of [...deferred].reverse()) await cleanup()
@@ -59,7 +67,7 @@ describe('OriginStateEpochLedger restore custody', () => {
     const { core, counters } = fakeCore()
     const state = { gateStatus: 200, aliveStatus: 200 }
     const order: string[] = []
-    const deferred: Array<() => unknown> = []
+    const deferred = roundDeferred()
     principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN)
     // The script registered its restore first; the host hold is queued after settlement.
     deferred.push(() => {
@@ -86,7 +94,7 @@ describe('OriginStateEpochLedger restore custody', () => {
 
   test('an unrestored grant quarantines the (origin, principal) key by its custody anchor', async () => {
     const { core, counters } = fakeCore()
-    const deferred: Array<() => unknown> = []
+    const deferred = roundDeferred()
     principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN)
     const reprobe = wire({ gateStatus: 200, aliveStatus: 200 })
     holdQuietWindowUntilRestored(core, { deferred }, ORIGIN, [probe('principal_a')], reprobe)
@@ -99,7 +107,7 @@ describe('OriginStateEpochLedger restore custody', () => {
 
   test('a restore that bricks the principal is quarantined, never verified', async () => {
     const { core, counters } = fakeCore()
-    const deferred: Array<() => unknown> = []
+    const deferred = roundDeferred()
     const reprobe = wire({ gateStatus: 403, aliveStatus: 401 })
     holdQuietWindowUntilRestored(core, { deferred }, ORIGIN, [probe('principal_a')], reprobe)
     await runDeferred(deferred)
@@ -112,7 +120,7 @@ describe('OriginStateEpochLedger restore custody', () => {
 
   test('no self read, or a failed re-probe send, quarantines (liveness unverifiable)', async () => {
     const { core, counters } = fakeCore()
-    const deferred: Array<() => unknown> = []
+    const deferred = roundDeferred()
     const noSelfRead = { ...probe('principal_a'), alive: null }
     const failing: GrantRestoreReprobe = async () => {
       throw Object.assign(new Error('socket reset'), { code: 'ECONNRESET' })
@@ -138,7 +146,7 @@ describe('OriginStateEpochLedger restore custody', () => {
   test('quarantine is sticky: a later verified restore never re-admits the principal', async () => {
     const { core, counters } = fakeCore()
     const state = { gateStatus: 200, aliveStatus: 200 }
-    const round1: Array<() => unknown> = []
+    const round1 = roundDeferred()
     holdQuietWindowUntilRestored(
       core,
       { deferred: round1 },
@@ -148,7 +156,7 @@ describe('OriginStateEpochLedger restore custody', () => {
     )
     await runDeferred(round1)
     state.gateStatus = 403
-    const round2: Array<() => unknown> = []
+    const round2 = roundDeferred()
     holdQuietWindowUntilRestored(
       core,
       { deferred: round2 },
@@ -164,7 +172,7 @@ describe('OriginStateEpochLedger restore custody', () => {
 
   test('an epoch whose restore verification never ran stays open (fail closed)', () => {
     const { core } = fakeCore()
-    const deferred: Array<() => unknown> = []
+    const deferred = roundDeferred()
     principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN)
     holdQuietWindowUntilRestored(
       core,
@@ -180,7 +188,7 @@ describe('OriginStateEpochLedger restore custody', () => {
   test('a verified restore never closes an epoch a concurrent round re-opened after it was scheduled', async () => {
     const counters: string[] = []
     const ledger = new OriginStateEpochLedger(n => void counters.push(n))
-    const roundA: Array<() => unknown> = []
+    const roundA = roundDeferred()
     ledger.scheduleRestoreVerification(
       roundA,
       ORIGIN,
@@ -229,7 +237,7 @@ describe('OriginStateEpochLedger 4-worker concurrency soak', () => {
           const key = `${origin} ${persona}`
           touchedKeys.add(key)
           if (!restores) failedKeys.add(key)
-          const deferred: Array<() => unknown> = []
+          const deferred = roundDeferred()
           principalEpochLedgerOf(core, persona).invalidatePrincipalEpoch(
             { ...ANCHOR, value: `u-${persona}` },
             origin,

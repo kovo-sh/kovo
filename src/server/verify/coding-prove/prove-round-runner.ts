@@ -48,6 +48,7 @@ import {
 import type { settleRound } from './prove-host-settlement.ts'
 import { settleChainReceipt } from './prove-chain-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
+import { pinRestoreVerificationSlot } from './prove-origin-state-epoch.ts'
 import {
   armQuietWindowAtRoundOpen,
   dryQuiesceEligibilityOf,
@@ -192,6 +193,8 @@ async function runIsolatedRound(
     cancel,
   )
   const { state, roundAbort, vmContext, scope } = sandbox
+  // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
+  pinRestoreVerificationSlot(state)
   roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
   // SC-1: a quiesce-window round takes its target-origin lease on its first hop there, before it reaches the wire.
   armQuietWindowAtRoundOpen(core, state, input.oracle)

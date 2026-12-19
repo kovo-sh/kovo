@@ -44,7 +44,6 @@ const NEVER_MEMOIZED: ReadonlySet<string> = new Set([
   'check-provider-secrets',
   'check-contract-change',
   'check-verdict-flip',
-  'check-fix-provenance',
 ])
 /** Changed paths (by basename) whose toolchain effect a tree-keyed memo cannot vouch for. */
 const MANIFEST_BASENAMES: ReadonlySet<string> = new Set([

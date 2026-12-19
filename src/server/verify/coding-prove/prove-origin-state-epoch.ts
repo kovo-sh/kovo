@@ -5,8 +5,10 @@
  *
  * - `open`: a settlement observed a served grant -> the principal's epoch on `(origin, principal)` is `pending_restore`
  *   (keyed by its C50 custody anchor once one is known; an anchor is never dropped).
- * - `scheduleRestoreVerification`: the round's host re-probe is queued as the LAST `afterEach` cleanup (cleanups run
- *   LIFO, so the first entry runs after every script restore), still under the round's exclusive origin lease.
+ * - `scheduleRestoreVerification`: the round's host re-probe is queued at the round's restore slot (cleanups run LIFO):
+ *   after every script `afterEach` restore, yet BEFORE the host teardown the sandbox registered at round open (the
+ *   revocation / handshake jar releases, sockets, pages), still under the round's exclusive origin lease. A re-probe
+ *   on a released jar could read a stale denial as a verified restore; an unpinned round never verifies (fail closed).
  * - A restore closes the epoch only when `G` denies the principal again AND the principal's self read is still served
  *   AND no other epoch was opened on the key since the restore was scheduled. Anything else quarantines the key.
  * - Quarantine is sticky for the run: a later verified restore never re-admits a principal whose earlier restore failed
@@ -154,8 +156,9 @@ export class OriginStateEpochLedger {
   }
 
   /**
-   * Queue the round's restore verification as its LAST `afterEach` cleanup: each probe replays `G` then the
-   * principal's self read as the principal, closing or quarantining its epoch ({@link settleRestore}).
+   * Queue the round's restore verification at its pinned restore slot ({@link pinRestoreVerificationSlot}): each probe
+   * replays `G` then the principal's self read as the principal, closing or quarantining its epoch
+   * ({@link settleRestore}). An unpinned round leaves every ticket outstanding: the epochs stay open (fail closed).
    */
   scheduleRestoreVerification(
     deferred: RoundState['deferred'],
@@ -169,8 +172,13 @@ export class OriginStateEpochLedger {
       this.onCounter(`coding_prove.self_grant.restore_${leg}_failed.${errorCodeOf(err)}`)
       return null
     }
-    // `afterEach` cleanups run LIFO: the first entry runs last, after every script restore.
-    deferred.unshift(async () => {
+    const slot = RESTORE_SLOTS.get(deferred)
+    if (slot === undefined) {
+      this.onCounter('coding_prove.state_epoch.restore_slot_unpinned')
+      return
+    }
+    // Cleanups run LIFO: the slot entry runs after every later (script) entry and before the host's round-open teardown.
+    deferred.splice(slot, 0, async () => {
       for (const [i, p] of probes.entries()) {
         const failure = await this.restoreFailureOf(p, reprobe, failed)
         if (failure === null) this.onCounter('coding_prove.self_grant.restore_verified')
@@ -222,6 +230,17 @@ export type GrantRestoreReprobe = (
 ) => Promise<RecordedProveExchange>
 
 const LEDGERS = new WeakMap<ProveHostCore, OriginStateEpochLedger>()
+
+/** Per-round restore slot: the `deferred` length once the sandbox registered its round-open host teardown. */
+const RESTORE_SLOTS = new WeakMap<RoundState['deferred'], number>()
+
+/**
+ * Pin the round's restore slot right after its sandbox opened (before any script ran): every cleanup registered so far
+ * is host teardown (jar / session releases, sockets, pages) that must run AFTER the restore verification.
+ */
+export function pinRestoreVerificationSlot(state: Pick<RoundState, 'deferred'>): void {
+  RESTORE_SLOTS.set(state.deferred, state.deferred.length)
+}
 
 /** The prove host core's run-scoped epoch ledger (created on first use, dropped with the core). */
 export function originStateEpochLedgerOf(core: ProveHostCore): OriginStateEpochLedger {
