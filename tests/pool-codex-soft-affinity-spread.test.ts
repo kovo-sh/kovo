@@ -14,8 +14,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { selectNode } from '../scripts/pool-scheduler.mjs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   CODEX_SOFT_AFFINITY_LEASES,
   withCodexSoftAffinity,
@@ -24,10 +23,14 @@ import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCHEDULER = join(ROOT, 'scripts/pool-scheduler.mjs')
+// pool-scheduler.mjs ships no typings (tsconfig has no allowJs): load it through a typed dynamic import.
+const { selectNode } = (await import(pathToFileURL(SCHEDULER).href)) as {
+  selectNode: (nodes: Row[], kind: string, inflight: object, opts: object) => Decision
+}
 const GB = 1024 * 1024
 const W = (i: number) => `kovo-worker-${i}`
-type Row = Record<string, unknown>
-const node = (name: string, o: Row = {}): Row => ({
+type Row = { name: string; [field: string]: unknown }
+const node = (name: string, o: Record<string, unknown> = {}): Row => ({
   name,
   host: name,
   local: false,
@@ -57,8 +60,8 @@ const fleet = () => [
 /** `jobs` live coding-worker leases on a node (0.5 core / 2 GiB each, fully ramped). */
 const coding = (jobs: number) => ({ cores: 0.5 * jobs, ramGb: 2 * jobs, jobs })
 type Decision = { action: string; node?: string }
-const pick = (nodes: Row[], kind: string, inflight: Row = {}, opts: Row = {}) =>
-  selectNode(nodes, kind, inflight, opts) as Decision
+const pick = (nodes: Row[], kind: string, inflight: Record<string, unknown> = {}, opts = {}) =>
+  selectNode(nodes, kind, inflight, opts)
 
 describe('codex soft affinity spreads instead of starving the codexAttested node', () => {
   it('all idle: a non-Codex coding job picks a non-attested node', () => {
@@ -97,7 +100,10 @@ describe('codex soft affinity spreads instead of starving the codexAttested node
     assert.deepEqual([d.action, d.node], ['place', W(0)])
     const busy = pick(nodes, 'codex-worker', { [W(0)]: coding(6) }, { requiredCap: 'codex' })
     assert.equal(busy.node, W(0))
-    assert.equal(withCodexSoftAffinity(nodes, { jobKind: 'codex-worker', requiredCap: null }), nodes)
+    assert.equal(
+      withCodexSoftAffinity(nodes, { jobKind: 'codex-worker', requiredCap: null }),
+      nodes,
+    )
   })
 
   it('merge gates keep the affinity through the gate ranker', () => {
@@ -105,10 +111,7 @@ describe('codex soft affinity spreads instead of starving the codexAttested node
   })
 
   it('annotates only the codex-reserved nodes, and only when both groups exist', () => {
-    const marked = withCodexSoftAffinity(fleet() as { name: string }[], {
-      jobKind: 'coding-worker',
-      requiredCap: null,
-    }) as Row[]
+    const marked = withCodexSoftAffinity(fleet(), { jobKind: 'coding-worker', requiredCap: null })
     assert.deepEqual(
       marked.map(n => n.softAffinityLeases ?? 0),
       [CODEX_SOFT_AFFINITY_LEASES, 0, 0, 0],
