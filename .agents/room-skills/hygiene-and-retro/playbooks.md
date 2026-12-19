@@ -180,7 +180,6 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
 Tighten baselines removal-only on one `agents/ratchet-<date>` branch after deletions, Monday, or on slack:
 
 - `scripts/unwired-baseline.json`: `node scripts/check-unwired.ts --write-baseline` (entry count drops; `check-unwired.ts` green).
-- `scripts/size-baseline.json`: `node scripts/check-function-growth.ts --write-baseline` (`--baseline` green; no `prune-fail`).
 - `scripts/check-empty-catch.ts` `BASELINE_EMPTY_CATCH_BY_FILE`: lower per-file counts to retired counts printed by `node scripts/check-empty-catch.ts`; drop zeroed keys (`BASELINE_EMPTY_CATCH_TOTAL` drops; check green).
 
 Never raise a count or add an entry here (`Split-ticket:` / `--allow-add-with-ticket` belongs to feature streams). Record moved files in `scripts/path-moves.json`. Log before/after totals; validate with `bash scripts/worker-gate.sh --preflight`.
@@ -223,7 +222,7 @@ Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 
 `node scripts/single-read-diet-gate.mjs --json`.
 
 - **`YIELD`** (any `reason`: red main, active P0 wave, unreadable registry/pool, low headroom, Claude quota >= 90%, truncated lease scan): **100% silent** — no card, no dispatch.
-- **`DISPATCH`:** dispatch disjoint Opus modularization splits (one candidate per stream, never overlapping active leases) bringing each hot `> 800L / > 46,080B` file — `src/server/kernel/**` included — under both `read_file` boundaries while ratcheting `scripts/size-baseline.json` downward in the same branch.
+- **`DISPATCH`:** dispatch disjoint Opus modularization splits (one candidate per stream, never overlapping active leases) bringing each hot `> 800L / > 46,080B` file — `src/server/kernel/**` included — under both `read_file` boundaries.
 - **Kernel candidates (`isKernel: true`)** ALWAYS run with `--allow-kernel --kernel-review` (R3-05 lane unchanged: [rules 2 and 6](../../rules/r3-05-kernel-review.md), async post-merge review by default) or an AST-verified `Kernel-cosmetic:` trailer when purely mechanical.
 
 ## Playbook J — Daily Merge-Gate & Test-Speed Audit (`scripts/test-speed-gate.mts`)
