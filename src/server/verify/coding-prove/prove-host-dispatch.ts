@@ -702,10 +702,9 @@ export async function ensureAnonControl(
       ensureAnonControl(core, state, readback, plan),
     )
   }
-  return runIsolatedAnonControl(core, state, probe, plan, {
-    anon: (req, jar) => sendHostControl(core, state, ANONYMOUS_PERSONA, req, jar),
-    ownerRead: (req, owner) => dispatchExchange(core, state, owner, req),
-  })
+  return runIsolatedAnonControl(core, state, probe, plan, (req, jar) =>
+    sendHostControl(core, state, ANONYMOUS_PERSONA, req, jar),
+  )
 }
 
 /** Host-stamped fact-log id header (the run transport's id of a `kovo.http` hop). */
