@@ -388,6 +388,7 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
         const result = job ? job.result : await runtime.install()
         outcome = runtimeOutcome(result)
         if (!job && result.kind === 'ready') local.stackRuntime = result
+        if (outcome.kind === 'done' && typeof outcome.details.notice === 'string') ctx.err(`[kovo] ${outcome.details.notice}`)
         if (outcome.kind === 'restart_required') {
           const bootId = await deps.bootId(ctx)
           state = {
