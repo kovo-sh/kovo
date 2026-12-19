@@ -1,5 +1,6 @@
 /**
  * cq-3-merge-gate regression tests (plans/claude_quality.md #3).
+ * @live-state: validates the checked-in tests/QUARANTINE.json manual-entry cap
  *
  * Covers:
  *  1. QUARANTINE.json schema, hard cap (`entries.length <= maxQuarantined`), expiry,

@@ -64,10 +64,7 @@ describe('scripts/*.json derived selector routing', () => {
       new RegExp(`^pre-enqueue ${traced.length} scoped-json file\\(s\\), graph-scoped: `),
     )
     assert.equal(impact.kernelTouched, false, 'baseline JSONs never widen to the kernel suite')
-    // The reader's direct suite runs (size-baseline.json's checker is exercised by its ratchet suite).
-    const size = preEnqueue(['scripts/size-baseline.json'])
-    assert.equal(size.mode, 'scoped', size.reason)
-    assert.ok(size.selectedTests.includes('tests/suite-governance-ratchets.test.ts'))
+    // The reader's direct suite runs (prose-coaching-baseline.json's checker is exercised by its ratchet suite).
     const prose = preEnqueue(['scripts/prose-coaching-baseline.json'])
     assert.equal(prose.mode, 'scoped', prose.reason)
     assert.ok(prose.selectedTests.includes('tests/check-prose-coaching-ratchet.test.ts'))
@@ -89,7 +86,10 @@ describe('scripts/*.json derived selector routing', () => {
       assert.equal(impact.mode, 'full', changed)
       assert.match(impact.reason, why)
     }
-    const train = computeImpactedTests(ROOT, ['scripts/size-baseline.json'], { env: {}, graphs })
+    const train = computeImpactedTests(ROOT, ['scripts/prose-coaching-baseline.json'], {
+      env: {},
+      graphs,
+    })
     assert.equal(train.mode, 'full')
     assert.match(train.reason, /non-TS script, shell, or config/)
   })
@@ -102,7 +102,7 @@ describe('scripts/*.json derived selector routing', () => {
         '--root',
         ROOT,
         '--changed',
-        'scripts/size-baseline.json',
+        'scripts/prose-coaching-baseline.json',
         '--jobs',
         '1',
         '--budget-ms',
@@ -113,6 +113,9 @@ describe('scripts/*.json derived selector routing', () => {
     assert.equal(cli.status, 0, cli.stderr)
     const out = JSON.parse(cli.stdout) as { mode: string; hopsByTest: Record<string, number> }
     assert.equal(out.mode, 'scoped')
-    assert.ok(out.hopsByTest['tests/suite-governance-ratchets.test.ts'] !== undefined, cli.stdout)
+    assert.ok(
+      out.hopsByTest['tests/check-prose-coaching-ratchet.test.ts'] !== undefined,
+      cli.stdout,
+    )
   })
 })
