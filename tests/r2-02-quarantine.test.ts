@@ -6,7 +6,7 @@
  *  3. Canonical `scripts/test-tiers.ts` (`KERNEL_TEST_RE`, `SCHEMA_AUTHORITY_TESTS`,
  *     `PROVIDER_REDACTION_TESTS`, `isKernelOrCriticalTestFile`) enforces `expires <= 14d` and
  *     concrete `ownerStream` (rejecting generic triage buckets & missing owners), while forbidding
- *     core gate invariant suites and whole-file v1 entries (AUTO-QUARANTINE: b rejects every kernel/critical entry).
+ *     core gate invariant suites and whole-file v1 entries.
  *  4. `scripts/runtime-profile.ts` (`PRODUCTION_NODE_FLAGS`, `buildHermeticTestEnv`,
  *     `parseTapOutput`) strips ambient `KOVO_*`/`OPENROUTER_*`/proxy leaks, injects isolated
  *     `KOVO_DATA_DIR`/`TMPDIR`, and runs child tests under production hardened Node flags.
@@ -44,10 +44,7 @@ function makeTempDir(t: { after: (fn: () => void) => void }, prefix: string): st
   return dir
 }
 
-/**
- * AUTO-QUARANTINE: b: only pure tooling suites may be quarantined, so runner fixtures carry the policy facts (docs +
- * kernel manifest) the pure-tooling classifier reads and a `scripts/` tool their suites import (`TOOL_IMPORT`).
- */
+/** Runner fixture root: a `tests/` dir beside a `scripts/` tool its suites import (`TOOL_IMPORT`). */
 const TOOL_IMPORT = "import { tool } from '../scripts/tool.mts'"
 function toolingRoot(dir: string): string {
   for (const sub of ['tests', 'scripts', '.agents/rules']) mkdirSync(join(dir, sub), { recursive: true })
@@ -177,14 +174,11 @@ test('KERNEL_TEST_RE quarantine entries with expires > 14d, missing owner, or ge
     ],
   }))
   const goodRes = runFastRunner(['--check-only', '--tests-dir', testsDir, '--quarantine', goodQ, '--now', '2026-11-26'])
-  // AUTO-QUARANTINE: b: kernel/critical suites are never quarantinable, so well-formed (<=14d, concrete owner) kernel
-  // entries trip ONLY the pure-tooling rule — never the expiry / owner rules above.
-  assert.notEqual(goodRes.status, 0, `kernel/critical entries are never quarantinable: ${goodRes.stdout} ${goodRes.stderr}`)
-  assert.equal(goodRes.parsed?.ok, false)
+  // Well-formed (<=14d, concrete owner) kernel/critical entries trip none of the expiry / owner rules above (the
+  // real manifest's zero case cap, ratcheted from main, is what keeps them off main: tests/r3-06-quarantine.test.ts).
+  assert.equal(goodRes.status, 0, `well-formed kernel/critical entries pass the rules: ${goodRes.stdout} ${goodRes.stderr}`)
+  assert.equal(goodRes.parsed?.ok, true)
   assert.equal(goodRes.parsed?.kernelQuarantinedCases, 2)
-  const goodErrs = (goodRes.parsed?.errors as string[]) ?? []
-  assert.equal(goodErrs.length, 2, goodErrs.join('; '))
-  assert.ok(goodErrs.every(e => e.includes('is not a pure tooling test')), `only pure-tooling errors expected: ${goodErrs.join('; ')}`)
 })
 
 // ============================================================================

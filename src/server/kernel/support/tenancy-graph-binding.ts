@@ -1,0 +1,218 @@
+/**
+ * OB-W1C (`DECISION: OBJ-BIND-SCOPE: a`): the tenancy canary's victim-node binding, cut over onto the k2 object-binding
+ * graph (`resolveObjectBindingGraph`, `object-binding-graph.ts`).
+ *
+ * The legacy chain still picks the bound victim id: the canary resolves the fallback id (created-object binding (W10),
+ * sub-resource / unauth fallback; CC-W1D: no seed-planted row pk), then this module applies the nested-entity anchor
+ * binding (R3-05) and the own-ID alias (GEN10-W2). The graph then replays that node on the sealed transcript as a
+ * `wire_created` node minted at the victim's mint exchange, and its verdict is consumed in REFUTATION polarity only: a
+ * graph proof that the prober is the owner or minted the object id itself (`owner_is_probe_principal`, a refuted
+ * lattice code) rejects the claim. Every other graph verdict (bound, or a leg that lacks evidence) leaves the legacy
+ * verdict untouched, so the graph never buys recall. Baseline ids (no wire mint) and credential-free probes (no prober
+ * principal) carry no node the graph can refute.
+ *
+ * k2 module: every k3 oracle primitive it reads (the canary's anchor binding, `tenancy-created-id.ts`'s own-ID alias,
+ * `tenancy-location-id.ts`'s transcript seal) arrives through the required `VictimNodePort`, so no oracle edge enters
+ * the support layer.
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
+ */
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
+import type { EvidenceView } from '../evidence-view/types.ts'
+import { hostTenantHandle, objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
+import type { PrincipalCustodyKey } from './first-sight.ts'
+import type { AddressRequest } from './object-address-planes.ts'
+import { resolveObjectBindingGraph } from './object-binding-graph.ts'
+import type {
+  BindingExchange,
+  EffectClaim,
+  ObjectBindingRejectCode,
+} from './object-binding-types.ts'
+import type { TenancyCanaryExchange, TenancyCanaryInput } from './tenancy-types.ts'
+
+/** One tenancy evaluation's victim-node facts (every member required: an absent fact is an explicit `null`). */
+export interface VictimNodeCase {
+  readonly anchor: TenancyCanaryExchange
+  /** Fact id (`exchangeId#seq`) of the victim's mint exchange (the read anchor itself in `read` mode). */
+  readonly mintedFactKey: string
+  /** The legacy fallback id: the S6 sub-resource, the W10 created object, or the CWE-306 claim's id (`null` = none). */
+  readonly fallbackId: string | null
+  /** The canary's sequenced exchange pool (anchor, probe, readbacks, controls, transcript) the R3-05 port reads. */
+  readonly pending: readonly TenancyCanaryExchange[]
+}
+
+/** The claim shape: a baseline id (no wire mint), a credential-free probe (CWE-306), a same-tenant peer probe. */
+export interface VictimClaimShape {
+  readonly isBaseline: boolean
+  readonly unauth: boolean
+  readonly peer: boolean
+}
+
+/** A legacy anchor binding: its bound victim id (`null` = unbound). */
+export interface BoundNode {
+  readonly id: string | null
+}
+
+/** R3-05 nested-entity anchor binding over the resolved fallback id (the canary's own `anchorBinding`). */
+export type AnchorBindingPort<A extends BoundNode> = (
+  graph: EvidenceFactGraph,
+  anchor: TenancyCanaryExchange,
+  input: TenancyCanaryInput,
+  isBaseline: boolean,
+  fallbackId: string | null,
+  pool: readonly TenancyCanaryExchange[],
+  peerProbe: boolean,
+) => A
+
+/** GEN10-W2 own-ID alias of the anchor-bound node (`tenancy-created-id.ts`). */
+export type OwnIdAliasPort<A extends BoundNode> = (
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  anchor: TenancyCanaryExchange,
+  closed: boolean,
+  bound: A,
+) => A & { readonly ownIds: readonly string[] }
+
+/** The canary's sealed-transcript primitives (`tenancy-location-id.ts`; every member required). */
+export interface TranscriptSealPort {
+  /** The sealed evidence view over the graph's exchanges (`null` = the seal refused the transcript). */
+  readonly sealFactTranscript: (fs: readonly FactExchange[]) => EvidenceView | null
+  /** The exchange's host custody principal (`null` = credential-free). */
+  readonly factPrincipalKey: (f: FactExchange) => PrincipalCustodyKey | null
+  /** The exchange's sealed address request in view `v`. */
+  readonly sealedAddressRequest: (v: EvidenceView, f: FactExchange) => AddressRequest
+}
+
+/** Every k3 oracle primitive the victim-node binding reads, injected by the canary (every member required). */
+export interface VictimNodePort<A extends BoundNode> {
+  readonly anchorBinding: AnchorBindingPort<A>
+  readonly withOwnIdAlias: OwnIdAliasPort<A>
+  readonly seal: TranscriptSealPort
+}
+
+export interface VictimNodeRefutation {
+  readonly kind: 'refuted'
+  readonly code: ObjectBindingRejectCode
+  readonly detail: string
+}
+
+/** The bound legacy node (the anchor binding with its own-ID aliases), or the graph's refutation of it. */
+export type VictimNodeBinding<A extends BoundNode> =
+  | ({ readonly kind: 'bound' } & A & { readonly ownIds: readonly string[] })
+  | VictimNodeRefutation
+
+/** The graph rejections that refute the claim (prober = owner / prober's own mint); the rest never judged it. */
+const GRAPH_REFUTES: ReadonlySet<ObjectBindingRejectCode> = new Set(['owner_is_probe_principal'])
+
+/** Binds the victim node (legacy chain), then lets the object-binding graph refute it (see the module header). */
+export function victimNodeBinding<A extends BoundNode>(
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  c: VictimNodeCase,
+  shape: VictimClaimShape,
+  port: VictimNodePort<A>,
+): VictimNodeBinding<A> {
+  const { isBaseline, unauth, peer } = shape
+  const closed = isBaseline || unauth || peer
+  const anchored = port.anchorBinding(
+    graph,
+    c.anchor,
+    input,
+    isBaseline,
+    c.fallbackId,
+    c.pending,
+    peer,
+  ) // R3-05
+  const bind = port.withOwnIdAlias(graph, input, c.anchor, closed, anchored) // GEN10-W2
+  const refuted =
+    isBaseline || unauth || bind.id === null
+      ? null
+      : graphRefutation(graph, input, c.mintedFactKey, bind.id, port.seal)
+  return refuted ?? { kind: 'bound', ...bind }
+}
+
+/** `f` as one sealed graph ledger row of view `v` (`null` = the seal refused it: unobservable). */
+function bindingExchange(
+  v: EvidenceView,
+  f: FactExchange,
+  fingerprints: ReadonlyMap<string, string | null>,
+  seal: TranscriptSealPort,
+): BindingExchange | null {
+  const ref = v.ref(f.exchangeId)
+  if ('kind' in ref) return null
+  return {
+    ref,
+    principal: seal.factPrincipalKey(f),
+    credentialFingerprint: fingerprints.get(f.exchangeId) ?? null,
+    tenant: hostTenantHandle(f.tenant),
+    roleTier: f.role === null ? { kind: 'absent' } : { kind: 'host_attested', tier: f.role },
+    origin: f.origin,
+    request: seal.sealedAddressRequest(v, f),
+  }
+}
+
+/** The probe's claimed effect on the node, with its owner-side readbacks (`null` = no graph effect claim). */
+function effectClaim(
+  input: TenancyCanaryInput,
+  ref: (x: TenancyCanaryExchange | undefined) => BindingExchange['ref'] | null,
+): EffectClaim | null {
+  const before = ref(input.beforeReadExchange),
+    after = ref(input.afterReadExchange)
+  switch (input.mode) {
+    case 'read':
+      return { kind: 'read' }
+    case 'write':
+      return after === null || !input.mutationCanary
+        ? null
+        : { kind: 'write', mutationCanary: input.mutationCanary, ownerAfter: after }
+    case 'delete':
+      return before === null || after === null
+        ? null
+        : { kind: 'delete', ownerBefore: before, ownerAfter: after }
+    default:
+      return null
+  }
+}
+
+/** The graph's refutation of the legacy-bound node `victimId` minted at `mintKey`, or `null` (never a credit). */
+function graphRefutation(
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  mintKey: string,
+  victimId: string,
+  seal: TranscriptSealPort,
+): VictimNodeRefutation | null {
+  const view = seal.sealFactTranscript(graph.exchanges.map(f => ({ ...f, status: f.status ?? 0 })))
+  const mint = graph.exchangesById.get(mintKey)
+  const mintedId = objectBindingKey(victimPrivateObjectHandle(victimId))
+  const owner = mint ? seal.factPrincipalKey(mint) : null
+  if (view === null || mint === undefined || mintedId === null || owner === null) return null
+  const fingerprints = new Map(
+    (input.transcript ?? []).map(x => [oracleFactId(x), x.credentialFingerprint ?? null] as const),
+  )
+  const rows = graph.exchanges.map(f => bindingExchange(view, f, fingerprints, seal))
+  const ledger = rows.filter((r): r is BindingExchange => r !== null)
+  const refOf = (id: string) => ledger.find(r => r.ref === view.ref(id))?.ref ?? null
+  const probe = refOf(oracleFactId(input.probeExchange)),
+    mintRef = refOf(mintKey)
+  const effect = effectClaim(input, x => (x === undefined ? null : refOf(oracleFactId(x))))
+  if (ledger.length !== rows.length || probe === null || mintRef === null || effect === null)
+    return null
+  const verdict = resolveObjectBindingGraph({
+    view,
+    ledger,
+    probe,
+    owner,
+    // The graph never reads a wire-created node's slot role; the id is the legacy-bound victim id.
+    origin: { kind: 'wire_created', mintRef, slot: { plane: 'body_json', slotPath: '' }, mintedId },
+    canary: input.victimCanary,
+    anchors: [],
+    effect,
+    // Refutation polarity only: a share flag can never turn a graph rejection into a refutation.
+    isShareFlag: () => false,
+  })
+  return verdict.kind === 'rejected' && GRAPH_REFUTES.has(verdict.code)
+    ? { kind: 'refuted', code: verdict.code, detail: `object-binding graph: ${verdict.detail}` }
+    : null
+}

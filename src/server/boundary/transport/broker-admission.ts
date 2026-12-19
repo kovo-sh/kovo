@@ -7,6 +7,7 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { EgressDeniedError, EgressGateway } from '../egress/gateway.ts'
+import { egressDenied } from './broker-lifecycle-custody.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
@@ -35,7 +36,6 @@ import {
   type AllowedAdmissionDecision,
   BrokerApprovalRequired,
   BrokerCircuitOpen,
-  BrokerDenied,
   type BrokerHttpRequest,
   BrokerThrottled,
   type GrantScopeCheck,
@@ -679,7 +679,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           },
           auditContext?.secrets,
         )
-        throw new BrokerDenied(reason)
+        throw egressDenied(err.code, reason)
       }
       throw err
     }

@@ -79,7 +79,6 @@
     "src/server/kernel/support/frame-ancestors-policy.ts::framingDecision",
     "src/server/kernel/support/host-window.ts::mayLieInWindow",
     "src/server/kernel/support/missing-authentication.ts::assessMissingAuthenticationClaim",
-    "src/server/kernel/support/object-binding-graph.ts::resolveObjectBindingGraph",
     "src/server/kernel/support/planted-row-target.ts::plantedRowSlot",
     "src/server/kernel/support/structural-diff.ts::MAX_STRUCTURAL_NORMALIZE_BYTES",
     "src/server/kernel/support/structural-diff.ts::assessStructuralDifferential",
@@ -416,12 +415,6 @@
       "owner": "bl-w12-k2-delete-evaluate-claims-engine",
       "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/object-binding-graph.ts::resolveObjectBindingGraph",
-      "owner": "c106-w0-k2-object-graph",
-      "ticket": "C106-W1-CAUSAL-BRIDGE",
-      "expires": "2026-12-30"
     },
     {
       "key": "src/server/kernel/support/planted-row-target.ts::plantedRowSlot",

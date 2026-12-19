@@ -162,8 +162,7 @@ export const TRAIN_PRODUCTION_RE =
 
 /**
  * Async post-merge review clause (rendered by scripts/opus-diff-review.mjs only when a train path is in the diff).
- * The merge train never blocks on this review; `scripts/check-merge-train-negative-tests.mts` (worker-gate) is the
- * synchronous half and shares `TRAIN_PRODUCTION_RE` from here.
+ * The merge train never blocks on this review.
  */
 export const TRAIN_ADVERSARIAL_RULE_TEXT = `Merge-train adversarial scope (P0 when proven, report as ruleId "R6"):
   this diff changes scripts/lib/merge-train-*, scripts/lib/pre-enqueue-* or scripts/lib/merge-batch-* production
@@ -175,7 +174,7 @@ export const TRAIN_ADVERSARIAL_RULE_TEXT = `Merge-train adversarial scope (P0 wh
       tolerating a torn trailing row, or a crash between two writes leaves contradictory train state;
   (d) emergency lane: an emergency/critical claim is blocked, queued behind normal members, or silently downgraded.
   Also require that the diff's tests/** changes include a negative-path test (wrong ejection/refusal/hold, torn row,
-  or emergency lane) for the changed behavior; scripts/check-merge-train-negative-tests.mts enforces its presence.`
+  or emergency lane) for the changed behavior.`
 
 /** Greedy word wrap of `text` behind `prefix`; continuation lines get `indent`. */
 export function wrapContractLine(

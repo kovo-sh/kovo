@@ -116,6 +116,7 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
               durationMs: x.durationMs,
               startedAt: clock.startedAt,
               endedAt: clock.endedAt,
+              timestampMs: clock.startedAt, // hop start, as `live-egress.ts`: rate-limit custody reads it verbatim
             })
       // Close the hop's span on its fact: an admitted span's mark is the attested `dispatchedAfter` (else `0`, n14).
       const outcome = fact && dispatch ? dispatch.recorded(fact) : null

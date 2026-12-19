@@ -12,9 +12,7 @@
  * Only a docs plan takes the fast lane: the fast lane ignores ticket priority (consumers yield to its wait marker while
  * it holds the consumer flock through a whole merge-batch run), which is bounded only because a docs-only head's
  * merged-tree gate is the short docs plan. A head the gate plans as code is a `code` decision and rides the priority
- * line, so a queued critical ticket is never held behind its code gate. That includes a pure test cut whose mini gate
- * passes (SYSTEMATIC-HATCHET, merge-batch-test-deletion.mts `testDeletionVerdict`): its verdict is carried on the
- * `code` decision and logged (`test_deletion=passed mini_gate=<steps>`), never a lane jump.
+ * line, so a queued critical ticket is never held behind its code gate.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, mkdirSync, openSync } from 'node:fs'
@@ -24,7 +22,6 @@ import { assertNever, type ChildExit, childVerdict, closeExit } from './merge-in
 import { type GateLaneHint, gateLaneHintOfPlan } from './merge-train-lane-hint.mts'
 import { inTipWorktree, type TreeGit } from './pre-enqueue-tree-attestation.mts'
 import { gateLane, isDocsPlan } from './pre-enqueue-tree-check.mts'
-import { type TestDeletionVerdict, testDeletionVerdict } from './merge-batch-test-deletion.mts'
 
 type Env = NodeJS.ProcessEnv
 
@@ -33,15 +30,11 @@ const DAEMON = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-queue-
 /**
  * The classifier's verdict on one ticket head. Only `docs-only` (a docs plan) takes the fast lane. A `code` head
  * carries the same plan's gate-lane hint (merge-train-lane-hint.mts; null when the plan was unavailable or
- * off-contract) and its test-cut verdict (`none` for any diff that is not a pure test cut).
+ * off-contract).
  */
 export type DocsLaneDecision =
   | { readonly kind: 'docs-only' }
-  | {
-      readonly kind: 'code'
-      readonly gateLane: GateLaneHint | null
-      readonly testDeletion: TestDeletionVerdict
-    }
+  | { readonly kind: 'code'; readonly gateLane: GateLaneHint | null }
   | { readonly kind: 'unclassified'; readonly reason: string }
 
 /** The ticket's gate-lane hint from its decision: a docs-only head skips the fast suite (`scoped`). */
@@ -93,27 +86,11 @@ export async function classifyDocsLane(input: {
         encoding: 'utf8',
         maxBuffer: 64 << 20,
       })
-    const plan = gateLane(mainSha, run)
-    const cut = isDocsPlan(plan) ? null : testDeletionVerdict({ wt, mainSha, env: input.env })
-    return { ok: true as const, plan, cut }
+    return { ok: true as const, plan: gateLane(mainSha, run) }
   })
   if (!r.ok) return { kind: 'unclassified', reason: r.reason }
-  if (r.cut === null) return { kind: 'docs-only' }
-  return { kind: 'code', gateLane: gateLaneHintOfPlan(r.plan), testDeletion: r.cut }
-}
-
-/** ` test_deletion=...` suffix of a code head's test-cut verdict ('' when the diff is not a pure test cut). */
-function testDeletionSuffix(v: TestDeletionVerdict): string {
-  switch (v.kind) {
-    case 'none':
-      return ''
-    case 'refused':
-      return ` test_deletion=${v.reason.replace(/\s+/g, '_')}`
-    case 'passed':
-      return ` test_deletion=passed mini_gate=${v.miniGate.join(',')}`
-    default:
-      return assertNever(v)
-  }
+  if (isDocsPlan(r.plan)) return { kind: 'docs-only' }
+  return { kind: 'code', gateLane: gateLaneHintOfPlan(r.plan) }
 }
 
 /** Start `merge-queue-daemon.mjs --fast-lane <branch>` detached (its output appended to `<logDir>/docs-lane-*.log`). */
@@ -150,7 +127,7 @@ export function launchDocsLane(input: {
 
 /**
  * One enqueue log line: `DOCS_LANE branch=<b> sha=<12> decision=<docs-only|code|unclassified>
- * [ reason=<r>][ gate_lane=<hint>][ test_deletion=<refusal|passed mini_gate=<steps>>][ fast_lane_pid=<pid> log=<f>]`.
+ * [ reason=<r>][ gate_lane=<hint>][ fast_lane_pid=<pid> log=<f>]`.
  */
 export function docsLaneLine(input: {
   readonly branch: string
@@ -162,12 +139,11 @@ export function docsLaneLine(input: {
   const word = (s: string) => s.replace(/\s+/g, '_')
   const reason = d.kind === 'unclassified' ? ` reason=${word(d.reason)}` : ''
   const hint = d.kind === 'code' && d.gateLane !== null ? ` gate_lane=${d.gateLane}` : ''
-  const cut = d.kind === 'code' ? testDeletionSuffix(d.testDeletion) : ''
   const fast = input.fastLane
     ? ` fast_lane_pid=${input.fastLane.pid} log=${input.fastLane.log}`
     : ''
   const sha = input.sha.slice(0, 12)
-  return `DOCS_LANE branch=${input.branch} sha=${sha} decision=${d.kind}${reason}${hint}${cut}${fast}`
+  return `DOCS_LANE branch=${input.branch} sha=${sha} decision=${d.kind}${reason}${hint}${fast}`
 }
 
 /** Open (queued / in-flight) docs-only tickets, for `--status`. */
