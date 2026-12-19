@@ -222,7 +222,11 @@ export const UNIT_SEGMENT_API = 'kovo.gate-unit-trace.segment'
  * holds, so a unit's trace is the process's whole cumulative read set (its key orders the files run before it).
  */
 export interface UnitSegmentApi {
-  open(o: { readonly dir: string; readonly token: string; readonly tempRoots: readonly string[] }): void
+  open(o: {
+    readonly dir: string
+    readonly token: string
+    readonly tempRoots: readonly string[]
+  }): void
   /** The unit's clean-exit handshake (`cpuMs`: its own CPU); lines until the next `open` are dropped. */
   close(cpuMs: number): void
 }
@@ -386,7 +390,8 @@ export function installUnitTrace(outDir: string): void {
     const cpu = process.cpuUsage()
     st.emit({ t: 'end', cpuMs: isMainThread ? Math.round((cpu.user + cpu.system) / 1000) : 0 })
   })
-  if (envToken !== null) Reflect.set(globalThis, Symbol.for(UNIT_SEGMENT_API), segmentApi(st, stream))
+  if (envToken !== null)
+    Reflect.set(globalThis, Symbol.for(UNIT_SEGMENT_API), segmentApi(st, stream))
 }
 
 function main(argv: readonly string[]): number {

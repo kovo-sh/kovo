@@ -8,7 +8,16 @@
  * The warm fixtures live under this checkout's ignored `.kovo/` (the traced root is the real tree the driver loads).
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { after, test } from 'node:test'
@@ -23,7 +32,8 @@ mkdirSync(join(REPO, '.kovo'), { recursive: true })
 const fixtures = mkdtempSync(join(REPO, '.kovo', 's2b3-warm-'))
 const shm = existsSync('/dev/shm') ? mkdtempSync('/dev/shm/kovo-s2b3-') : null
 after(() => {
-  for (const d of [scratch, fixtures, shm]) if (d !== null) rmSync(d, { recursive: true, force: true })
+  for (const d of [scratch, fixtures, shm])
+    if (d !== null) rmSync(d, { recursive: true, force: true })
 })
 
 // Each file burns ~40ms of its own CPU, so a real `cpu_ms` is never 0.
@@ -80,7 +90,8 @@ async function warmRun(cache: string, order: readonly string[]) {
   }
 }
 
-const unitLines = (lines: readonly string[]) => lines.filter(l => l.startsWith('GATE_UNIT_SHADOW unit='))
+const unitLines = (lines: readonly string[]) =>
+  lines.filter(l => l.startsWith('GATE_UNIT_SHADOW unit='))
 const storeEntries = (cache: string): UnitEntry[] => {
   const dir = join(cache, 'gate-unit-cache')
   return readdirSync(dir)
@@ -94,16 +105,26 @@ test('warm-pool file units: real cpu_ms, inherited reads, ordered-prior key, rec
   const units = unitLines(first.lines)
   assert.equal(units.length, 2, first.lines.join('\n'))
   for (const [i, f] of ['a.test.mjs', 'b.test.mjs'].entries()) {
-    assert.match(units[i]!, new RegExp(`unit=test:${relative(REPO, join(fixtures, f))} would=miss reason=no_entry `))
+    assert.match(
+      units[i]!,
+      new RegExp(`unit=test:${relative(REPO, join(fixtures, f))} would=miss reason=no_entry `),
+    )
     assert.ok(Number(/cpu_ms=(\d+)/.exec(units[i]!)![1]) > 0, units[i])
   }
-  assert.deepEqual(first.workers, [first.workers[0], first.workers[0]], 'one warm process ran both files')
+  assert.deepEqual(
+    first.workers,
+    [first.workers[0], first.workers[0]],
+    'one warm process ran both files',
+  )
   // b ran after a on the same process: its entry holds a's reads (the inherited cumulative read set).
   const aTxt = relative(REPO, join(fixtures, 'a.txt'))
   const entries = storeEntries(cache)
   assert.equal(entries.length, 2)
   const bEntry = entries.find(e => e.unit.endsWith('b.test.mjs'))!
-  assert.ok(bEntry.reads.some(r => r.kind !== 'env' && r.kind !== 'spawn' && r.path === aTxt), 'b inherits a.txt')
+  assert.ok(
+    bEntry.reads.some(r => r.kind !== 'env' && r.kind !== 'spawn' && r.path === aTxt),
+    'b inherits a.txt',
+  )
 
   // The same order on a fresh process re-hits both (each falsified clean); b first is another key.
   const again = await warmRun(cache, ['a.test.mjs', 'b.test.mjs'])
@@ -112,12 +133,19 @@ test('warm-pool file units: real cpu_ms, inherited reads, ordered-prior key, rec
     ['hit', 'hit'],
     again.lines.join('\n'),
   )
-  assert.ok(!again.lines.some(l => l.startsWith('GATE_UNIT_SHADOW_TRACE_DIVERGENCE')), again.lines.join('\n'))
+  assert.ok(
+    !again.lines.some(l => l.startsWith('GATE_UNIT_SHADOW_TRACE_DIVERGENCE')),
+    again.lines.join('\n'),
+  )
   const swapped = await warmRun(cache, ['b.test.mjs'])
   assert.match(unitLines(swapped.lines)[0]!, / would=miss reason=no_entry /)
 
   // c taints its process: it is retired, so b after it runs clean on a fresh one.
-  const tainted = await warmRun(join(scratch, 'cache-taint'), ['a.test.mjs', 'c.test.mjs', 'b.test.mjs'])
+  const tainted = await warmRun(join(scratch, 'cache-taint'), [
+    'a.test.mjs',
+    'c.test.mjs',
+    'b.test.mjs',
+  ])
   const t = unitLines(tainted.lines)
   assert.match(t[1]!, / would=uncacheable reason=untraced_child:sh /)
   assert.match(t[2]!, / would=miss reason=no_entry /)

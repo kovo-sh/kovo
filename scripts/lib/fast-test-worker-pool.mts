@@ -56,8 +56,8 @@ import {
   warmBoot,
   warmTraceKey,
   type WarmGateUnit,
-  type WarmSegment,
   type WarmUnitHistory,
+  type WarmUnitRun,
 } from './fast-test-warm-units.mts'
 import {
   type ChildExit,
@@ -447,24 +447,20 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
         telemetry['fast_tests.warm_process_executions'] += 1
         const profileEnv = req.affinity.kind === 'env-profile' ? req.affinity.env : {}
         const env = buildHermeticTestEnv(sandbox, { extraEnv: { ...req.extraEnv, ...profileEnv } })
-        const unit = beginWarmUnit(req.gate, slot.history, {
-          file: req.file,
-          argv: [...slot.argv, req.file],
-          affinity: key,
-          env,
-          tempRoots: [sandbox, scratchDir],
-        })
+        const unit = beginWarmUnit(req.gate, slot, req.file, env, [sandbox, scratchDir])
         const bootLost = await awaitWorkerReady(slot, opts.bootTimeoutMs)
-        const fileEnv = { ...env, ...unit.env }
         warm =
-          bootLost ??
-          (await runWarmFile(slot, req.file, fileEnv, unit.segment, (nextTaskId += 1), req.timeoutMs))
+          bootLost ?? (await runWarmFile(slot, req.file, unit, (nextTaskId += 1), req.timeoutMs))
         residue = unit.finish(warm)
       } finally {
         removeTestSandboxDir(sandbox)
       }
       if (warm.kind === 'worker_lost') await retire(slot)
-      else if (warm.heapUsedBytes > opts.heapRecycleBytes || warm.leakedHandles.length > 0 || residue) {
+      else if (
+        warm.heapUsedBytes > opts.heapRecycleBytes ||
+        warm.leakedHandles.length > 0 ||
+        residue
+      ) {
         telemetry['fast_tests.worker_recycles'] += 1
         await retire(slot)
       } else if (closed) await retire(slot)
@@ -591,8 +587,7 @@ function awaitWorkerReady(
 function runWarmFile(
   slot: WorkerSlot,
   file: string,
-  env: NodeJS.ProcessEnv,
-  segment: WarmSegment | null,
+  unit: WarmUnitRun,
   taskId: number,
   timeoutMs: number,
 ): Promise<WarmFileResult> {
@@ -637,7 +632,7 @@ function runWarmFile(
     slot.child.on('message', onMessage)
     slot.child.on('error', onError)
     slot.child.on('exit', onExit)
-    slot.child.send({ type: 'run', taskId, file, env, segment })
+    slot.child.send({ type: 'run', taskId, file, env: unit.env, segment: unit.segment })
   })
 }
 

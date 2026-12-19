@@ -88,45 +88,51 @@ export interface WarmSegment {
 }
 
 export interface WarmUnitRun {
-  /** Env added to the file's env: the unit's tracer plumbing, minus the root token (the segment carries it). */
-  readonly env: Readonly<Record<string, string>>
+  /** The file's whole env: its hermetic env plus the unit's tracer plumbing minus the root token (segment-borne). */
+  readonly env: NodeJS.ProcessEnv
   readonly segment: WarmSegment | null
   /** Classify / log / record the finished file; true when its process must be retired before its next file. */
   finish(warm: WarmFileResult): boolean
 }
 
-/** Begin `file`'s unit on a warm process with `history` (argv: the driver's own command line plus the file). */
+/**
+ * Begin `file`'s unit on the warm process `proc` (its argv key: the driver's own command line plus the file; `env`:
+ * the file's hermetic env; `tempRoots`: the pool's per-file sandbox and scratch dirs).
+ */
 export function beginWarmUnit(
   gate: WarmGateUnit,
-  history: WarmUnitHistory,
-  o: {
-    readonly file: string
+  proc: {
     readonly argv: readonly string[]
-    readonly affinity: string
-    readonly env: NodeJS.ProcessEnv
-    readonly tempRoots: readonly string[]
+    readonly key: string
+    readonly history: WarmUnitHistory
   },
+  file: string,
+  fileEnv: NodeJS.ProcessEnv,
+  tempRoots: readonly string[],
 ): WarmUnitRun {
+  const history = proc.history
   if (gate.kind === 'untraced') {
-    history.prior.push(o.file)
-    return { env: {}, segment: null, finish: () => false }
+    history.prior.push(file)
+    return { env: fileEnv, segment: null, finish: () => false }
   }
   const unit = gate.session.begin({
     name: gate.name,
-    argv: o.argv,
-    env: o.env,
-    tempRoots: [...o.tempRoots, ...gate.tempRoots],
-    inputs: [`warm-affinity:${o.affinity}`, `warm-prior:${JSON.stringify(history.prior)}`],
+    argv: [...proc.argv, file],
+    env: fileEnv,
+    tempRoots: [...tempRoots, ...gate.tempRoots],
+    inputs: [`warm-affinity:${proc.key}`, `warm-prior:${JSON.stringify(history.prior)}`],
     runs: [],
   })
-  const { [UNIT_TOKEN_ENV]: token, ...env } = unit.env
-  const dir = env[UNIT_TRACE_DIR_ENV]
-  const roots = env[UNIT_TEMP_ROOTS_ENV]
+  const { [UNIT_TOKEN_ENV]: token, ...plumbing } = unit.env
+  const dir = plumbing[UNIT_TRACE_DIR_ENV]
+  const roots = plumbing[UNIT_TEMP_ROOTS_ENV]
   if (token === undefined || dir === undefined || roots === undefined)
-    throw new Error('fast-test-warm-units: shadow unit env lacks its token / trace dir / temp roots')
-  history.prior.push(o.file)
+    throw new Error(
+      'fast-test-warm-units: shadow unit env lacks its token / trace dir / temp roots',
+    )
+  history.prior.push(file)
   return {
-    env,
+    env: { ...fileEnv, ...plumbing },
     segment: { dir, token, tempRoots: JSON.parse(roots) as string[] },
     finish(warm) {
       const lookup = unit.finish({ pass: gate.pass(warm), wallMs: warm.wallMs, attempt: 'first' })

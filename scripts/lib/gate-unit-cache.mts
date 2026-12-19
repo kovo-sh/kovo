@@ -697,7 +697,8 @@ function traceDivergence(stored: readonly Read[], fresh: Trace): string[] {
 export function carriesResidue(l: Lookup): boolean {
   return (
     l.would === 'uncacheable' ||
-    (l.would === 'fresh' && (l.reason.startsWith(KERNEL_READ_REASON) || l.reason.startsWith('bedrock:kernel_test:')))
+    (l.would === 'fresh' &&
+      (l.reason.startsWith(KERNEL_READ_REASON) || l.reason.startsWith('bedrock:kernel_test:')))
   )
 }
 

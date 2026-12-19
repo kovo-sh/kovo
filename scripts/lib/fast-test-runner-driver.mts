@@ -482,8 +482,8 @@ function startDriverLoop(): void {
   // Registered before the trap patches `process.on`; the parent's disconnect (slot retired) ends this process.
   rawOn('disconnect', () => rawExit(0))
   rawOn('message', (msg: RunMessage) => {
-    void runFile(scratchDir, workerId, msg.taskId, msg.file, msg.env, msg.segment, trap).then(result =>
-      send({ type: 'result', taskId: msg.taskId, result }),
+    void runFile(scratchDir, workerId, msg.taskId, msg.file, msg.env, msg.segment, trap).then(
+      result => send({ type: 'result', taskId: msg.taskId, result }),
     )
   })
   installIsolationTrap(trap)

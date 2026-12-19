@@ -18,8 +18,14 @@ after(() => rmSync(scratch, { recursive: true, force: true }))
 function gate(name: string, cache: 'shadow' | 'off') {
   const root = join(scratch, name)
   mkdirSync(join(root, 'scripts'), { recursive: true })
-  symlinkSync(join(REPO, 'scripts/run-static-checks.ts'), join(root, 'scripts/run-static-checks.ts'))
-  writeFileSync(join(root, 'scripts/check-a.mts'), 'export function main(): number {\n  return 0\n}\n')
+  symlinkSync(
+    join(REPO, 'scripts/run-static-checks.ts'),
+    join(root, 'scripts/run-static-checks.ts'),
+  )
+  writeFileSync(
+    join(root, 'scripts/check-a.mts'),
+    'export function main(): number {\n  return 0\n}\n',
+  )
   const logs = join(root, 'logs')
   mkdirSync(logs)
   const script = [

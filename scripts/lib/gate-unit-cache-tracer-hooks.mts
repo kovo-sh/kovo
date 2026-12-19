@@ -412,7 +412,8 @@ export function patchFs(st: UnitState, raw: RawFs): void {
     wrap(fs, n, () => taint(st, { kind: 'untraced_read', api: `fs.${n}` }))
   wrap(fs.promises, 'glob', () => taint(st, { kind: 'untraced_read', api: 'fs.promises.glob' }))
   const ownDir = (ret: unknown) => {
-    if (typeof ret === 'string') st.ownDirs.push(...withRealAliases(raw.realpathSync, [resolvePath(ret)]))
+    if (typeof ret === 'string')
+      st.ownDirs.push(...withRealAliases(raw.realpathSync, [resolvePath(ret)]))
     return ret
   }
   const mkdtempSyncOrig = fs.mkdtempSync
