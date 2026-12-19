@@ -746,8 +746,9 @@ export function runTracedUnit(
 /**
  * In-process gate lanes (`run-static-checks.ts`): under `shadow`, re-run `script` once per unit (each `args` a full
  * argv of this very command) as traced units of one session and return the combined exit status (a real failure
- * outranks an infra / config status); `null` when the cache is off or `env` already belongs to a traced unit (the
- * caller then runs normally).
+ * outranks an infra / config status); `null` when the cache is off or `env` already belongs to a traced unit of this
+ * checkout (one of these very units, whose root is this cwd; the caller then runs normally). A runner of another
+ * checkout under an outer unit (a test driving a fixture's static lane) opens its own nested session.
  */
 export function runGateUnitShadowed(o: {
   readonly lane: string
@@ -758,7 +759,12 @@ export function runGateUnitShadowed(o: {
   readonly tempRoots: readonly string[]
   readonly log: (line: string) => void
 }): number | null {
-  if (o.env[UNIT_TRACE_DIR_ENV]) return null
+  // The tracer keys an unrooted unit by its cwd (`test-import-trace.mts` installUnitTrace).
+  if (
+    o.env[UNIT_TRACE_DIR_ENV] &&
+    resolve(o.env[UNIT_ROOT_ENV] ?? process.cwd()) === resolve(process.cwd())
+  )
+    return null
   const session = openGateUnitSession({
     lane: o.lane,
     root: process.cwd(),
