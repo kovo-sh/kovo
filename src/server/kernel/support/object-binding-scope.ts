@@ -38,7 +38,7 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
-import { isDecimalIntKey } from './carries-token.ts'
+import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { responseShowsIntKey } from './int-key-plane.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
@@ -152,8 +152,11 @@ function targetSlot(
     return rejected('probe_target_object_mismatch', 'header-carried object key has no slot role')
   if (hit.carrier.plane === 'body_json' && hit.carrier.listed)
     return rejected('probe_target_object_mismatch', 'object key rides a batch list')
+  // OB-W2A prep 6: a decimal key embeds only as a whole token (`carriesToken`: `5,6`, `item-5`), never as digits of
+  // another number or token (`10265119`, `123`, `4f1c9a`); any other key embeds as any substring.
+  const embeds = (t: string): boolean => (isDecimalIntKey(key) ? carriesToken(t, key) : t.includes(key))
   const others = surface.slots.filter(s => s.folded !== key)
-  if (others.some(s => s.folded.includes(key)) || surface.incidental.some(t => t.includes(key)))
+  if (others.some(s => embeds(s.folded)) || surface.incidental.some(embeds))
     return rejected('probe_target_object_mismatch', 'another slot or key embeds the object key')
   return { kind: 'hit', slot: hit }
 }

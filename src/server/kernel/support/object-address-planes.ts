@@ -10,7 +10,8 @@
  *   - `unreadable_plane`: malformed percent escapes, malformed JSON (decoded losslessly by `core/json/wire-json.ts`),
  *     a JSON numeral a double cannot carry, a walk past the registered JSON ceilings, or a pre-parsed-only body;
  *   - `unmodeled_envelope`: a body media type, path shape (dot / empty / matrix segment, encoded separator) or request
- *     target (fragment, second `?`, non-origin form) the grammar does not model.
+ *     target (fragment, second `?`, non-origin form) the grammar does not model, or a body with no `content-type` that
+ *     is not a complete JSON object / array (OB-W2A prep 6: an undeclared JSON container reads as JSON).
  * C106: a query value spelling ONE syntactic `key:scalar` filter term (`query-filter-term.ts`) adds a second query slot
  * for its scalar (`filterKey` = the term's folded key) beside the whole-value slot, so the scalar is an exact slot that still
  * shares its plane with the value embedding it. The response side ({@link responseUriSlot}, {@link htmlAttrAddressSlots})
@@ -307,13 +308,31 @@ function jsonLeaves(root: unknown, sink: Sink): PlaneResult {
 }
 
 function jsonBodyPlane(text: string, sink: Sink): PlaneResult {
-  const wire = parseWireJsonText(text)
+  return jsonDocumentPlane(parseWireJsonText(text), sink)
+}
+
+function jsonDocumentPlane(wire: ReturnType<typeof parseWireJsonText>, sink: Sink): PlaneResult {
   if (wire.kind === 'duplicate_key') return gapOf('duplicate_key')
   // A numeral the double cannot carry would compare as a different value: the plane is unreadable, never rounded.
   if (wire.kind === 'invalid_or_truncated' || wire.exactNumerals.size > 0)
     return gapOf('unreadable_plane')
   // A `unique`, lossless document: its spelled reading has `wire.value`'s exact shape, numerals spelled as sent.
   return jsonLeaves(spelledJsonReading(wire), sink)
+}
+
+/**
+ * OB-W2A prep 6: a body sent with NO `content-type` header. Its bytes alone decide the reading: a complete JSON object or
+ * array (decoded losslessly: a duplicate key or an inexact numeral is a gap, as under a JSON media type) is read as
+ * that JSON document, the only grammar those bytes spell as a container, so the request `PUT /api/records/<id>`
+ * with an undeclared `{"body": ...}` keeps one exact address. Any other undeclared body (a bare scalar, form-like or
+ * free text) stays `unmodeled_envelope`: no reading is guessed.
+ */
+function undeclaredBodyPlane(body: string, sink: Sink): PlaneResult {
+  const wire = parseWireJsonText(body)
+  const container =
+    wire.kind === 'duplicate_key' ||
+    (wire.kind === 'unique' && wire.value !== null && typeof wire.value === 'object')
+  return container ? jsonDocumentPlane(wire, sink) : gapOf('unmodeled_envelope')
 }
 
 function bodyPlane(
@@ -326,7 +345,9 @@ function bodyPlane(
   if (body === null) return OK
   if (typeof body !== 'string') return gapOf('unreadable_plane')
   if (body.trim() === '') return OK
-  const media = (headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+  const declared = headers.get('content-type')
+  if (declared === undefined) return undeclaredBodyPlane(body, sink)
+  const media = declared.split(';')[0]!.trim().toLowerCase()
   if (media === 'application/json' || media.endsWith('+json')) return jsonBodyPlane(body, sink)
   if (media !== 'application/x-www-form-urlencoded') return gapOf('unmodeled_envelope')
   const form = paramPlane(

@@ -28,6 +28,7 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
 import type { SealedHostBindingLedger } from './binding-ledger-types.ts'
@@ -41,6 +42,7 @@ import { resolveScopedAddress } from './object-binding-scope.ts'
 import type { ContainmentHop, ScopeAnchorClaim } from './object-binding-scope.ts'
 import type { SlotRole } from './object-binding-types.ts'
 import {
+  isSuccess,
   requestCarries,
   responseCarries,
   responseTextOf,
@@ -173,6 +175,11 @@ export type BoundObjectLegKind =
   | 'ledger_created'
   /** The object is an owner-minted container of the node (or the node itself) minted surely before `shows` / the mint. */
   | 'parent_mint'
+  /** OB-W2A prep 6: the probe is a slot-free collection read whose served listing holds the node's canary record. */
+  | 'listed_read'
+
+/** Where the probe carries the selected object: one address slot, or no slot at all (`listing`: a collection read). */
+export type BoundObjectAddress = SlotRole | { readonly plane: 'listing' }
 
 export type BoundObjectVeto =
   /** The probe addresses neither the node nor exactly one leg-named container of it. */
@@ -191,8 +198,8 @@ export type BoundObjectLeg =
       readonly node: AttestedObjectId
       /** The selected object's own owner mint (`null`: host-planted, no wire mint). */
       readonly nodeMint: BindingExchange | null
-      /** The probe slot that carries the selected object (`path` depth, query key, body slot). */
-      readonly address: SlotRole
+      /** The probe slot that carries the selected object (`path` depth, query key, body slot), or `listing`. */
+      readonly address: BoundObjectAddress
       /** The selected object's scope-anchor claims (`resolveObjectBindingLegs` over the selection). */
       readonly anchors: readonly ScopeAnchorClaim[]
     }
@@ -234,6 +241,35 @@ function mintLeg(c: ObjectBindingLegsCase): BoundObjectLegKind {
 }
 
 /**
+ * OB-W2A prep 6 collection leg (the host-custody successor of the oracles' listed-canary target and id-less collection
+ * page binding): the probe is a 2xx replay-safe read whose request carries neither the node, any leg-named container
+ * nor the canary in any plane (a slot-free listing such as `GET /api/users` or `GET /leads/`), and its served response
+ * holds the canary ON the node: the node is the canary itself (an id-less listed row), or an object on the canary's
+ * containment chain in the probe's unique-key JSON spells the node in a direct scalar member (`listedCanaryTarget`: a
+ * canary riding another listed record never ties). Every owner exchange that shows the node, and its mint, completed
+ * surely before the probe, and no non-owner exchange bar the probe holds the node (`foreignHeld`). The collection
+ * audience (a named third tenant's denial of the same listing) and canary custody stay the graph's and the oracle's.
+ */
+function listedRead(c: ObjectBindingLegsCase, named: ReadonlySet<string>): boolean {
+  const p = c.probe
+  const unnamed = [c.node, c.canary, ...named].every(v => requestCarries(p.request, v) === 'absent')
+  const onNode =
+    objectBindingKey(victimPrivateObjectHandle(c.canary)) === c.node ||
+    nestedEntityValues(c, p).includes(c.node)
+  const owned = [...c.shows, ...(c.nodeMint === null ? [] : [c.nodeMint])]
+  return (
+    isReplaySafeReadMethod(p.request.method) &&
+    isSuccess(statusOf(c.view, p)) &&
+    unnamed &&
+    responseCarries(c.view, p, c.canary) === 'present' &&
+    onNode &&
+    owned.length > 0 &&
+    owned.every(x => surelyBefore(c.view, x, p)) &&
+    !foreignHeld(c, c.node)
+  )
+}
+
+/**
  * OB-W2A prep 5: the pure k2 bound-object selector, the host-custody successor of the oracles' anchor binding
  * (nested-entity / round-parent promotion) and PRG id binding. In order:
  *   1. the probe addresses the node itself as ONE slot (path, query key, body): the node binds. Its leg is the PRG
@@ -243,7 +279,9 @@ function mintLeg(c: ObjectBindingLegsCase): BoundObjectLegKind {
  *   2. otherwise the probe addresses exactly ONE leg-named container of the node (nested-entity, PRG `Location`, HTML
  *      link / form) that first-sights as the owner's server mint before the probe and was minted surely before the
  *      node: that container binds (`parent_mint`), unless a non-owner exchange holds its id (`foreign_held`);
- *   3. anything else is vetoed (`not_addressed`, `ambiguous`).
+ *   3. otherwise a slot-free collection read whose listing holds the node's canary record selects the node itself
+ *      (`listed_read`, OB-W2A prep 6: see `listedRead`);
+ *   4. anything else is vetoed (`not_addressed`, `ambiguous`).
  * The selection carries its own scope-anchor claims. Every other FP veto (canary custody, ancestor share flags, the
  * grant window, the outsider / third-tenant same-operation denial, per-tenant int collisions) is the graph's, run on the
  * selection: this selector only narrows what the graph is asked, never credits a binding.
@@ -266,7 +304,8 @@ export function selectBoundObjectLeg(c: ObjectBindingLegsCase): BoundObjectLeg {
       anchors,
     }
   }
-  const candidates = [...namedContainers(c)].flatMap(v => {
+  const named = namedContainers(c)
+  const candidates = [...named].flatMap(v => {
     const key = v === c.node ? null : objectBindingKey(victimPrivateObjectHandle(v))
     const at = key === null ? null : resolveScopedAddress(c.probe.request, key, [])
     const mint = at?.kind === 'scoped' ? ownerMintOf(c, v) : null
@@ -275,11 +314,16 @@ export function selectBoundObjectLeg(c: ObjectBindingLegsCase): BoundObjectLeg {
       : []
   })
   if (candidates.length === 0)
-    return {
-      kind: 'vetoed',
-      veto: 'not_addressed',
-      detail: 'the probe addresses no leg-named object',
-    }
+    return listedRead(c, named)
+      ? {
+          kind: 'selected',
+          leg: 'listed_read',
+          node: c.node,
+          nodeMint: c.nodeMint,
+          address: { plane: 'listing' },
+          anchors: resolveObjectBindingLegs(c),
+        }
+      : { kind: 'vetoed', veto: 'not_addressed', detail: 'the probe addresses no leg-named object' }
   if (candidates.length > 1)
     return {
       kind: 'vetoed',
