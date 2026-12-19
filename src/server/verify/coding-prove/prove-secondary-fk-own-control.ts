@@ -92,14 +92,23 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
  * reader is neither the round owner's nor the prober's tenant.
  */
 export function ownFkControlPremiseOf(f: OwnFkPremiseFacts): OwnFkControlPremise {
-  const unarmed = (reason: OwnFkControlUnarmed): OwnFkControlPremise => ({ kind: 'unarmed', reason })
+  const unarmed = (reason: OwnFkControlUnarmed): OwnFkControlPremise => ({
+    kind: 'unarmed',
+    reason,
+  })
   const { afterRead, mutation } = f
   if (!afterRead) return unarmed('no_after_read')
   if (!mutation) return unarmed('no_mutation_canary')
   if (toAuthenticatedPersona(afterRead.actorPersona) === null || !afterRead.actorTenant)
     return unarmed('unattributed_reader')
   const reader = norm(afterRead.actorTenant)
-  const base = { kind: 'own_fk', afterRead, victimFkId: f.victimFkId, fkLeafPath: f.fkLeafPath, mutation } as const
+  const base = {
+    kind: 'own_fk',
+    afterRead,
+    victimFkId: f.victimFkId,
+    fkLeafPath: f.fkLeafPath,
+    mutation,
+  } as const
   if (reader === norm(f.anchor.actorTenant)) return { ...base, ownFkId: f.victimFkId }
   if (reader !== norm(f.probe.actorTenant)) return unarmed('reader_not_round_principal')
   const path = fkLeafPathOf(f.fkLeafPath.join('.'))
@@ -184,7 +193,11 @@ async function planOwnWrite(
     role: OWN_FK_WRITE_ROLE,
   }
   if (premise.ownFkId !== premise.victimFkId) {
-    const texts = [request.url, request.body ?? '', ...(request.multipartParts ?? []).map(p => p.value ?? '')]
+    const texts = [
+      request.url,
+      request.body ?? '',
+      ...(request.multipartParts ?? []).map(p => p.value ?? ''),
+    ]
     if (texts.some(t => t.includes(premise.victimFkId)))
       return { kind: 'skipped', reason: 'victim_id_outside_leaf' }
   }
@@ -285,7 +298,8 @@ export function ownFkWitnessOf(
   if (writes.length !== 2 || reads.length !== 1 || !w1 || !w2 || !read) return undefined
   const canaryOf = (e: RecordedProveExchange): string | undefined => {
     const hits = canaries.filter(
-      c => c.kind === 'mutationCanary' && c !== premise.mutation && e.usedHandles.includes(c.handle),
+      c =>
+        c.kind === 'mutationCanary' && c !== premise.mutation && e.usedHandles.includes(c.handle),
     )
     return hits.length === 1 ? hits[0]!.plaintext : undefined
   }

@@ -406,9 +406,7 @@ export function objectReadbackCarries(
   canary: string,
 ): boolean {
   const objectsOf = (n: unknown): readonly Rec[] =>
-    directRecordsOf(n).filter(r =>
-      Object.values(r).some(v => isSc(v) && String(v).trim() === fkId),
-    )
+    directRecordsOf(n).filter(r => Object.values(r).some(v => isSc(v) && String(v).trim() === fkId))
   const after = objectsOf(data),
     before = objectsOf(beforeData)
   if (after.length !== 1 || before.length !== 1) return false
@@ -421,7 +419,9 @@ export function objectReadbackCarries(
       .map(([k]) => k)
       .sort()
       .join('\n')
-  const fresh = [...ma].filter(([k, l]) => !mb.has(k) && !(typeof l.v === 'string' && l.v.includes(canary)))
+  const fresh = [...ma].filter(
+    ([k, l]) => !mb.has(k) && !(typeof l.v === 'string' && l.v.includes(canary)),
+  )
   return fkColsOf(ma) !== '' && fkColsOf(ma) === fkColsOf(mb) && fresh.length === 0
 }
 
@@ -560,7 +560,10 @@ export function baselineHoldsAnalog(
  * The ids the attacker baseline lists in an anchor column (its own analog FK objects): the `own_fk_differential` own FK
  * id is one of them on the prober's plane (the host picks it, the kernel re-checks membership).
  */
-export function baselineAnalogIds(baselineData: unknown, cols: readonly Column[]): ReadonlySet<string> {
+export function baselineAnalogIds(
+  baselineData: unknown,
+  cols: readonly Column[],
+): ReadonlySet<string> {
   return columnValues(baselineData, cols, 'rows')
 }
 

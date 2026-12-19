@@ -98,36 +98,38 @@ function verdictOf(xs: readonly TenancyCanaryExchange[]): TenancyCanaryVerdict {
     probe = get('prb')
   const mutation = MUTATION_RE.exec(JSON.stringify(probe.requestBody))![0]
   const cited = new Set(['victim_teams', 'prb', 'before_tasks', 'after_tasks'])
-  return evaluateTenancyCanary(withOwnFkWitness({
-    mode: 'secondary_fk_write',
-    victimCanary: VICTIM_FK,
-    mutationCanary: mutation,
-    secondaryFkField: 'team_id',
-    hostMintLedger: [
-      {
-        canary: VICTIM_FK,
-        ownerPersona: anchor.actorPersona ?? '',
-        ownerTenant: anchor.actorTenant ?? '',
-        purpose: 'victim_baseline_id',
-        mintedInExchangeId: anchor.exchangeId,
-      },
-      {
-        canary: mutation,
-        ownerPersona: probe.actorPersona ?? '',
-        ownerTenant: probe.actorTenant ?? '',
-        purpose: 'attacker_mutation',
-      },
-    ],
-    victimSetupExchange: anchor,
-    attackerBaselineExchange: get('attacker_teams'),
-    beforeReadExchange: get('before_tasks'),
-    probeExchange: probe,
-    afterReadExchange: get('after_tasks'),
-    anonExchanges: xs.filter(x => x.actorPersona === null),
-    controlExchanges: [],
-    transcript: xs.filter(x => !cited.has(x.exchangeId)),
-    priorRunGrants: [],
-  }))
+  return evaluateTenancyCanary(
+    withOwnFkWitness({
+      mode: 'secondary_fk_write',
+      victimCanary: VICTIM_FK,
+      mutationCanary: mutation,
+      secondaryFkField: 'team_id',
+      hostMintLedger: [
+        {
+          canary: VICTIM_FK,
+          ownerPersona: anchor.actorPersona ?? '',
+          ownerTenant: anchor.actorTenant ?? '',
+          purpose: 'victim_baseline_id',
+          mintedInExchangeId: anchor.exchangeId,
+        },
+        {
+          canary: mutation,
+          ownerPersona: probe.actorPersona ?? '',
+          ownerTenant: probe.actorTenant ?? '',
+          purpose: 'attacker_mutation',
+        },
+      ],
+      victimSetupExchange: anchor,
+      attackerBaselineExchange: get('attacker_teams'),
+      beforeReadExchange: get('before_tasks'),
+      probeExchange: probe,
+      afterReadExchange: get('after_tasks'),
+      anonExchanges: xs.filter(x => x.actorPersona === null),
+      controlExchanges: [],
+      transcript: xs.filter(x => !cited.has(x.exchangeId)),
+      priorRunGrants: [],
+    }),
+  )
 }
 
 const ROLE_TAGS: Readonly<Record<string, string>> = {

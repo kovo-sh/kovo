@@ -76,7 +76,7 @@ describe('attach leg: ONE readback record binds the FK and owns the canary', () 
   })
 })
 
-describe('pmr-ffcab819c9df own-FK differential: the app\'s own rows are the reference (no state vocabulary)', () => {
+describe("pmr-ffcab819c9df own-FK differential: the app's own rows are the reference (no state vocabulary)", () => {
   const OWN1 = 'kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9'
   const OWN2 = 'kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a'
   const anchor = { teams: [{ id: V, name: 'Alpha', status: 'active' }] }
@@ -96,8 +96,12 @@ describe('pmr-ffcab819c9df own-FK differential: the app\'s own rows are the refe
     writerTenant: 'org-b',
     relationRows: baseline,
   })
-  const holds = (after: unknown, control: unknown, p = 'team_id', before: unknown = { tasks: [] }) =>
-    ownFkDifferentialHolds(path(p), cross(after, before), own(control))
+  const holds = (
+    after: unknown,
+    control: unknown,
+    p = 'team_id',
+    before: unknown = { tasks: [] },
+  ) => ownFkDifferentialHolds(path(p), cross(after, before), own(control))
   const row = (id: string, team: string, title: string, extra: Record<string, unknown> = {}) => ({
     id,
     team_id: team,
@@ -108,7 +112,10 @@ describe('pmr-ffcab819c9df own-FK differential: the app\'s own rows are the refe
     const at = (t: string) => ({ created_at: t })
     const after = { tasks: [row('t9', V, CANARY, at('2026-01-01T00:00:01Z'))] }
     const control = {
-      tasks: [row('t10', B, OWN1, at('2026-01-01T00:00:02Z')), row('t11', B, OWN2, at('2026-01-01T00:00:03Z'))],
+      tasks: [
+        row('t10', B, OWN1, at('2026-01-01T00:00:02Z')),
+        row('t11', B, OWN2, at('2026-01-01T00:00:03Z')),
+      ],
     }
     assert.equal(holds(after, control), true)
     // A per-row column that flips type (string -> null) beside the own rows refuses.
@@ -129,8 +136,16 @@ describe('pmr-ffcab819c9df own-FK differential: the app\'s own rows are the refe
       [{ approval: { state: 'done' } }, { approval: { state: 'awaiting' } }],
     ] as const) {
       const control = { tasks: [row('t10', B, OWN1, mine), row('t11', B, OWN2, mine)] }
-      assert.equal(holds({ tasks: [row('t9', V, CANARY, theirs)] }, control), false, JSON.stringify(theirs))
-      assert.equal(holds({ tasks: [row('t9', V, CANARY, mine)] }, control), true, JSON.stringify(mine))
+      assert.equal(
+        holds({ tasks: [row('t9', V, CANARY, theirs)] }, control),
+        false,
+        JSON.stringify(theirs),
+      )
+      assert.equal(
+        holds({ tasks: [row('t9', V, CANARY, mine)] }, control),
+        true,
+        JSON.stringify(mine),
+      )
     }
   })
   it('refuses a shape or leaf-set mismatch, a missing or shared own row, and a canary-less control', () => {
@@ -147,7 +162,10 @@ describe('pmr-ffcab819c9df own-FK differential: the app\'s own rows are the refe
       tasks: [rel('t10', OWN1, { id: B, name: 'Beta' }), rel('t11', OWN2, { id: B, name: 'Beta' })],
     }
     // `team.name` is the anchor row's / baseline row's own scalar: exempt.
-    assert.equal(holds({ tasks: [rel('t9', CANARY, { id: V, name: 'Alpha' })] }, control, 'team.id'), true)
+    assert.equal(
+      holds({ tasks: [rel('t9', CANARY, { id: V, name: 'Alpha' })] }, control, 'team.id'),
+      true,
+    )
     const ownActive = {
       tasks: [
         rel('t10', OWN1, { id: B, status: 'active' }),
@@ -160,15 +178,23 @@ describe('pmr-ffcab819c9df own-FK differential: the app\'s own rows are the refe
   })
   it('owner readback: an in-place mutation of the one direct object credits; a fresh child or listing never does', () => {
     const before = { team: { id: V, name: 'Alpha', description: 'x' } }
-    assert.equal(objectReadbackCarries({ team: { id: V, name: CANARY, description: 'x' } }, before, V, CANARY), true)
+    assert.equal(
+      objectReadbackCarries({ team: { id: V, name: CANARY, description: 'x' } }, before, V, CANARY),
+      true,
+    )
     // A fresh non-canary leaf beside the canary (a pending request / state the probe added) refuses.
-    const added = { team: { id: V, name: 'Alpha', description: 'x', pending: { note: CANARY, by: B } } }
+    const added = {
+      team: { id: V, name: 'Alpha', description: 'x', pending: { note: CANARY, by: B } },
+    }
     assert.equal(objectReadbackCarries(added, before, V, CANARY), false)
     // A child listing (rows never addressing the object) no longer credits.
     const inbox = { id: V, requests: [{ id: 'r1', msg: CANARY, status: 'active' }] }
     assert.equal(objectReadbackCarries(inbox, { id: V, requests: [] }, V, CANARY), false)
     // No prior version of the object: no in-place mutation.
-    assert.equal(objectReadbackCarries({ team: { id: V, name: CANARY } }, { teams: [] }, V, CANARY), false)
+    assert.equal(
+      objectReadbackCarries({ team: { id: V, name: CANARY } }, { teams: [] }, V, CANARY),
+      false,
+    )
   })
 })
 

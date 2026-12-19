@@ -41,7 +41,8 @@ function swapDeep(v: unknown, swaps: readonly (readonly [string, string])[]): un
     return hit ? (Number.isFinite(Number(hit[1])) ? Number(hit[1]) : hit[1]) : v
   }
   if (Array.isArray(v)) return v.map(x => swapDeep(x, swaps))
-  if (isRec(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swapDeep(x, swaps)]))
+  if (isRec(v))
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swapDeep(x, swaps)]))
   return v
 }
 
@@ -93,7 +94,8 @@ function crossRowsOf(n: unknown, canary: string): Array<{ list: unknown[]; row: 
   const out: Array<{ list: unknown[]; row: Rec }> = []
   const walk = (x: unknown): void => {
     if (Array.isArray(x)) {
-      for (const r of x) if (isRec(r) && JSON.stringify(r).includes(canary)) out.push({ list: x, row: r })
+      for (const r of x)
+        if (isRec(r) && JSON.stringify(r).includes(canary)) out.push({ list: x, row: r })
       x.forEach(walk)
     } else if (isRec(x)) Object.values(x).forEach(walk)
   }
@@ -104,7 +106,11 @@ function crossRowsOf(n: unknown, canary: string): Array<{ list: unknown[]; row: 
 const maxStamp = (xs: readonly TenancyCanaryExchange[]): number =>
   Math.max(
     0,
-    ...xs.flatMap(x => [x.seq, x.sentOrder, x.doneOrder, x.factLogSeq].filter((n): n is number => typeof n === 'number')),
+    ...xs.flatMap(x =>
+      [x.seq, x.sentOrder, x.doneOrder, x.factLogSeq].filter(
+        (n): n is number => typeof n === 'number',
+      ),
+    ),
   )
 
 const CRED_HEADERS = new Set(['authorization', 'cookie'])
@@ -148,7 +154,9 @@ export function withOwnFkWitness(
     const s = (stamp += 10)
     return {
       seq: s,
-      ...(base.sentOrder != null || after.sentOrder != null ? { sentOrder: s, doneOrder: s + 1 } : {}),
+      ...(base.sentOrder != null || after.sentOrder != null
+        ? { sentOrder: s, doneOrder: s + 1 }
+        : {}),
       ...(base.factLogSeq !== undefined || after.factLogSeq !== undefined ? { factLogSeq: s } : {}),
     }
   }
@@ -182,8 +190,12 @@ export function withOwnFkWitness(
             ),
           }
         : {}),
-      ...(probe.responseBody !== undefined ? { responseBody: swapText(probe.responseBody, sw) } : {}),
-      ...(probe.responseJson !== undefined ? { responseJson: swapDeep(probe.responseJson, sw) } : {}),
+      ...(probe.responseBody !== undefined
+        ? { responseBody: swapText(probe.responseBody, sw) }
+        : {}),
+      ...(probe.responseJson !== undefined
+        ? { responseJson: swapDeep(probe.responseJson, sw) }
+        : {}),
       actorPersona: after.actorPersona,
       actorTenant: after.actorTenant,
       ...(after.actorRole !== undefined ? { actorRole: after.actorRole } : {}),

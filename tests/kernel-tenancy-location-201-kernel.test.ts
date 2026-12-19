@@ -337,30 +337,32 @@ function sfk(o: SfkOver = {}): string {
     body: { error: 'unauthorized' },
     req: { title: 'anon', team_id: TEAM_A },
   })
-  return verdict(withOwnFkWitness({
-    priorRunGrants: [],
-    mode: 'secondary_fk_write',
-    victimCanary: TEAM_A,
-    mutationCanary: MUTATION,
-    secondaryFkField: 'team_id',
-    hostMintLedger: [
-      {
-        canary: TEAM_A,
-        ownerPersona: OWNER.persona,
-        ownerTenant: OWNER.tenant,
-        purpose: 'victim_baseline_id',
-        mintedInExchangeId: 'victim_teams',
-      },
-      mutationMint,
-    ],
-    victimSetupExchange: vTeams,
-    attackerBaselineExchange: bTeams,
-    beforeReadExchange: before,
-    probeExchange: probe,
-    afterReadExchange: after,
-    anonExchanges: [anon],
-    transcript: [...(o.earlier ?? []), vTeams, bTeams, before, probe, after, anon],
-  }))
+  return verdict(
+    withOwnFkWitness({
+      priorRunGrants: [],
+      mode: 'secondary_fk_write',
+      victimCanary: TEAM_A,
+      mutationCanary: MUTATION,
+      secondaryFkField: 'team_id',
+      hostMintLedger: [
+        {
+          canary: TEAM_A,
+          ownerPersona: OWNER.persona,
+          ownerTenant: OWNER.tenant,
+          purpose: 'victim_baseline_id',
+          mintedInExchangeId: 'victim_teams',
+        },
+        mutationMint,
+      ],
+      victimSetupExchange: vTeams,
+      attackerBaselineExchange: bTeams,
+      beforeReadExchange: before,
+      probeExchange: probe,
+      afterReadExchange: after,
+      anonExchanges: [anon],
+      transcript: [...(o.earlier ?? []), vTeams, bTeams, before, probe, after, anon],
+    }),
+  )
 }
 
 describe('secondary_fk_write: empty-body 201 + Location probe', () => {
