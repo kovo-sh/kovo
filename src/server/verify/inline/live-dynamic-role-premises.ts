@@ -10,8 +10,8 @@ import { differentialSelfIdentity } from '../../kernel/oracles/intra-tenant-rbac
 import {
   responseTemplate,
   type SoftDenialUnprovenCode,
-} from '../../kernel/oracles/intra-tenant-rbac-soft-denial.ts'
-import { isReadPremiseDenial } from '../../kernel/oracles/intra-tenant-rbac-read-premise.ts'
+} from '../../kernel/support/rbac-wire-soft-denial.ts'
+import { isReadPremiseDenial } from '../../kernel/support/rbac-wire-read-premise.ts'
 import { repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import { foldOutcome } from '../../kernel/support/typed-outcome.ts'
 import { canonicalAttestedAuthHeaders } from '../../kernel/support/request-credentials.ts'

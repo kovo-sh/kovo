@@ -18,7 +18,7 @@ import { NO_CALIBRATION } from '../src/server/kernel/support/rbac-premise-helper
 import {
   assessExactByteReadback,
   EXACT_BYTE_READBACK_MIN_BODY_BYTES,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-readback.ts'
+} from '../src/server/kernel/support/rbac-wire-readback.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,

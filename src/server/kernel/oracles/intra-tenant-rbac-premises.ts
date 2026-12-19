@@ -41,7 +41,7 @@ import {
   principalShadow,
   selfIdNorm,
   withAttestedCarriers,
-} from './intra-tenant-rbac-principal.ts'
+} from '../support/rbac-wire-principal.ts'
 import {
   credId,
   distinctPrincipal,
@@ -54,8 +54,8 @@ import {
   validateSameHandlerReadFraming,
   type SameHandlerReadFramingPremise,
   type TxEntry,
-} from './intra-tenant-rbac-read-premise.ts'
-import { assessFactSoftDenial, softTemplateOf } from './intra-tenant-rbac-soft-denial.ts'
+} from '../support/rbac-wire-read-premise.ts'
+import { assessFactSoftDenial, softTemplateOf } from '../support/rbac-wire-soft-denial.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import type { DynamicPremiseContext } from '../support/rbac-wire-types.ts'
 import { canonicalBodyText, oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'

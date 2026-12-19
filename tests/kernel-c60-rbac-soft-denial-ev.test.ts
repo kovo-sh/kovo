@@ -13,7 +13,7 @@ import {
   assessSoftDenial,
   softTemplateOf,
   type SoftDenialSample,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts'
+} from '../src/server/kernel/support/rbac-wire-soft-denial.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacInput,
