@@ -83,19 +83,22 @@ function assertSubset(
   arms: readonly CustodyArm[],
   t: SubsetTally,
 ) {
+  // `poisons()` / `isCleanClientRejection()` depend only on the arm: classify each arm once per ledger, and place
+  // only the arms `poisons()` flags (the only ones either tally reads) in each anchor..probe window.
+  const flagged = arms.flatMap(h =>
+    poisons(p, h) ? [{ h, cleanRefusal: isCleanClientRejection(p, h) }] : [],
+  )
   for (const anchor of arms)
     for (const probe of arms) {
       if (anchor === probe || p.view.order(anchor.ref, probe.ref) !== 'before') continue
       t.pairs++
-      const inWindow = arms.filter(h => {
+      const inWindow = flagged.filter(({ h }) => {
         if (h === anchor || h === probe) return false
         const at = p.view.placeIn(h.ref, { open: anchor.ref, close: probe.ref })
         return at !== 'before' && at !== 'after'
       })
-      const poisoned = inWindow.filter(h => poisons(p, h) && !isCleanClientRejection(p, h))
-      t.residualCleanRefusals += inWindow.filter(
-        h => poisons(p, h) && isCleanClientRejection(p, h),
-      ).length
+      const poisoned = inWindow.filter(f => !f.cleanRefusal).map(f => f.h)
+      t.residualCleanRefusals += inWindow.filter(f => f.cleanRefusal).length
       for (const h of poisoned) {
         t.poisoned++
         const id = `${label} ${anchor.fact.exchangeId}..${probe.fact.exchangeId} via ${h.fact.exchangeId}`
