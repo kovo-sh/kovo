@@ -207,6 +207,10 @@ function proofGtGateFailure(job: ProofGtGateJob, deps: ProofGtGateDeps): Failure
     }
     return { ok: false, ...merged.conflict, ...stats }
   }
+  if ('inconclusive' in merged) {
+    const why = `prove-flip: merge with main named no verdict (${merged.inconclusive.detail})`
+    return failure('prove-flip-not-met', why, elapsed())
+  }
   const verdict = remoteProveFlip(job, cases, { head: merged.sha, base: main.stdout }, deps)
   deps.say(
     `[kovo-dispatch] ${formatProveFlipLine(verdict)} job=${job.stream} merged=${merged.sha.slice(0, 12)}`,

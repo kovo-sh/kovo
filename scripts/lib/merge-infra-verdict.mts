@@ -111,6 +111,21 @@ export function closeExit(code: number | null, signal: string | null, timedOut: 
   return code === null ? { kind: 'signaled', signal: 'unknown' } : { kind: 'exited', code }
 }
 
+/**
+ * A `spawnSync` result -> ChildExit: ETIMEDOUT is the caller's own `timeout` firing, any other `error` (ENOENT,
+ * ENOBUFS: the child was killed for overflowing maxBuffer) is a spawn fault, else the observed close.
+ */
+export function spawnSyncExit(r: {
+  readonly error?: Error
+  readonly status: number | null
+  readonly signal: string | null
+}): ChildExit {
+  if (r.error && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT')
+    return { kind: 'timed_out', detail: r.error.message }
+  if (r.error) return { kind: 'spawn_error', message: r.error.message }
+  return closeExit(r.status, r.signal, '')
+}
+
 /** A shell `$?`: 124 = coreutils `timeout` expiry, > 128 = killed by signal `rc - 128`. */
 export function shellExit(rc: number): ChildExit {
   if (rc === 124) return { kind: 'timed_out', detail: 'rc=124' }

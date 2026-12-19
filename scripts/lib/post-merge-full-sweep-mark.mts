@@ -11,7 +11,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
-import { childVerdict, closeExit } from './merge-infra-verdict.mts'
+import { childVerdict, spawnSyncExit } from './merge-infra-verdict.mts'
 
 export const FAST_IMPACT_P0_LANE = 'FAST_IMPACT_P0'
 export const SCOPED_GATE_LANE = 'SCOPED_GATE'
@@ -49,24 +49,31 @@ export function writeSweepMark(
   mark: SweepMark,
 ): { readonly ok: true } | { readonly ok: false; readonly detail: string } {
   const r = gitNotes(repo, ['add', '-f', '-m', JSON.stringify(mark), tipSha])
-  const v = childVerdict(
-    r.error ? { kind: 'spawn_error', message: r.error.message } : closeExit(r.status, r.signal, ''),
-    'sweep mark note',
-    code => (code === 0 ? true : null),
-  )
+  const v = childVerdict(spawnSyncExit(r), 'sweep mark note', code => (code === 0 ? true : null))
   return v.kind === 'inconclusive' ? { ok: false, detail: v.detail } : { ok: true }
 }
 
-/** The mark on `sha`: `none` (unmarked: no sweep owed) or an off-contract note (reported, never swept silently). */
-export function readSweepMark(
-  repo: string,
-  sha: string,
-):
+/**
+ * The mark on `sha`. `none`: git notes exited 1 (no note on the object: an unmarked, full-gate tip owes nothing).
+ * `invalid`: an off-contract note (reported, never swept silently). `error`: the read named no answer (spawn
+ * failure, kill / timeout, or any other git exit): callers fail closed and treat the sweep as owed.
+ */
+export type SweepMarkRead =
   | { readonly kind: 'none' }
   | { readonly kind: 'mark'; readonly mark: SweepMark }
-  | { readonly kind: 'invalid'; readonly detail: string } {
+  | { readonly kind: 'invalid'; readonly detail: string }
+  | { readonly kind: 'error'; readonly detail: string }
+
+export function readSweepMark(repo: string, sha: string): SweepMarkRead {
   const r = gitNotes(repo, ['show', sha])
-  if (r.error || r.status !== 0 || !r.stdout.trim()) return { kind: 'none' }
+  const v = childVerdict(spawnSyncExit(r), 'sweep mark read', code =>
+    code === 0 || code === 1 ? code : null,
+  )
+  if (v.kind === 'inconclusive') {
+    const stderr = (r.stderr ?? '').trim().split('\n')[0] ?? ''
+    return { kind: 'error', detail: stderr ? `${v.detail}: ${stderr}` : v.detail }
+  }
+  if (v.value === 1) return { kind: 'none' }
   try {
     const mark = JSON.parse(r.stdout) as SweepMark
     const laneOk = mark.lane === FAST_IMPACT_P0_LANE || mark.lane === SCOPED_GATE_LANE
