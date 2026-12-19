@@ -116,6 +116,7 @@ describe('solo fan-out width: one concurrent solo gate per idle admitted node', 
       isLanded: () => false,
       now: () => 0,
       say: () => {},
+      landed: () => {},
     })
     const out = await done
     assert.equal(peak, N, 'all members gated side by side')
