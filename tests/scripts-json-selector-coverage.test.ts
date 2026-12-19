@@ -68,6 +68,9 @@ describe('scripts/*.json derived selector routing', () => {
     const size = preEnqueue(['scripts/size-baseline.json'])
     assert.equal(size.mode, 'scoped', size.reason)
     assert.ok(size.selectedTests.includes('tests/suite-governance-ratchets.test.ts'))
+    const prose = preEnqueue(['scripts/prose-coaching-baseline.json'])
+    assert.equal(prose.mode, 'scoped', prose.reason)
+    assert.ok(prose.selectedTests.includes('tests/check-prose-coaching-ratchet.test.ts'))
     for (const file of STRUCTURAL) {
       const full = preEnqueue([file])
       assert.equal(full.mode, 'full', file)
