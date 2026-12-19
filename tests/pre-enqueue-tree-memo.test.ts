@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { GATE_TSC_MEMO, type MemoCheck } from '../scripts/lib/gate-memo.mts'
 import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import { memoCheckMergedTree } from '../scripts/lib/pre-enqueue-tree-memo.mts'
@@ -31,8 +32,8 @@ function harness(opts: { hit: boolean; tree?: PreEnqueueResult; staticFailure?: 
       calls.opened++
       return {
         tree: 't',
-        hit: (kind: string) => (calls.hits.push(kind), opts.hit),
-        pass: (kind: string) => void calls.passes.push(kind),
+        hit: (check: MemoCheck) => (calls.hits.push(check.id), opts.hit),
+        pass: (check: MemoCheck) => void calls.passes.push(check.id),
       }
     },
     check: (_wt: string, _prep: unknown, _stats: unknown, deps: Deps) => {
@@ -71,7 +72,7 @@ test('shard 1 checks-only: a memo hit skips the typecheck (statics + test half o
   const h = harness({ hit: true })
   const r = run(checksOnly(), h.seams)
   assert.equal(h.calls.opened, 1)
-  assert.deepEqual(h.calls.hits, ['tsc'])
+  assert.deepEqual(h.calls.hits, [GATE_TSC_MEMO.id])
   assert.equal(h.calls.statics, 1)
   assert.deepEqual(h.shards, ['tests'])
   assert.equal(r.kind === 'conclusive' && r.value.ok && r.value.tsc, 'memo-hit')
@@ -82,7 +83,7 @@ test('shard 1 checks-only: a miss runs the full check and records its clean tsc 
   const shard = checksOnly()
   const r = run(shard, h.seams)
   assert.deepEqual(h.shards, [shard])
-  assert.deepEqual(h.calls.passes, ['tsc'])
+  assert.deepEqual(h.calls.passes, [GATE_TSC_MEMO.id]) // the merge gate's exact `tsc` row check
   assert.equal(r.kind === 'conclusive' && r.value.ok && r.value.tsc, 'ok')
 })
 

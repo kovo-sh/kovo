@@ -35,6 +35,12 @@
       "slow"
     ],
     "tests/flake-rows-host-load.test.ts": [],
+    "tests/gate-build-reuse.test.ts": [
+      "spawns"
+    ],
+    "tests/gate-check-memo-tree-scope.test.ts": [
+      "spawns"
+    ],
     "tests/gate-pathspec-diff.test.ts": [
       "spawns",
       "slow"
@@ -51,6 +57,9 @@
     ],
     "tests/kernel-evidence-view-firewall.test.ts": [
       "slow"
+    ],
+    "tests/kernel-post-review-closure-diff-scope.test.ts": [
+      "spawns"
     ],
     "tests/kovo-dispatch-worker-exec-inbox.test.ts": [
       "spawns"
@@ -70,6 +79,9 @@
     "tests/merge-train-p0-lane-trailers.test.ts": [
       "spawns",
       "slow"
+    ],
+    "tests/merge-train-pressure-train-host.test.ts": [
+      "spawns"
     ],
     "tests/merge-train-priority-spare-slots.test.ts": [],
     "tests/merge-train-queued-recheck-generated.test.ts": [
@@ -91,6 +103,13 @@
     "tests/r3-06-quarantine.test.ts": [
       "slow"
     ],
+    "tests/r3-kernel-cosmetic-gate.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/remote-gate-memo.test.ts": [
+      "spawns"
+    ],
     "tests/remote-gate-transport-plumbing.test.ts": [
       "spawns"
     ],
@@ -111,6 +130,9 @@
     "tests/test-impact-precision-routing.test.ts": [
       "spawns",
       "slow"
+    ],
+    "tests/tsc-seed-promote-both.test.ts": [
+      "spawns"
     ],
     "tests/warm-gate-worktree-pool.test.ts": [
       "spawns",

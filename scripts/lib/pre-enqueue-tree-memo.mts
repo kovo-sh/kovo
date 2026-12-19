@@ -1,5 +1,7 @@
 /**
- * `checkMergedTree` behind the content-addressed `tsc` memo (`openGateMemo`; the static ratchets memoize per check).
+ * `checkMergedTree` behind the content-addressed gate typecheck memo (`openGateMemo` + `GATE_TSC_MEMO`, the exact
+ * check the merge gate consults: tsc clean AND within the check-tsc-budget ceilings; the static ratchets memoize per
+ * check).
  *
  * Every half that typechecks consults the memo: the unsharded check AND shard 1's `--checks-only` half
  * (`shard: { kind: 'tsc-and-tests' }`, pre-enqueue-shard-run.mts overlap), so a sharded check hits on exactly the
@@ -15,7 +17,7 @@ import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import type { PreEnqueueDeps, PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
 import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
-import { openGateMemo } from './pre-enqueue-tree-attestation.mts'
+import { GATE_TSC_MEMO, openGateMemo } from './gate-memo.mts'
 import { checkMergedTree } from './pre-enqueue-tree-check.mts'
 
 type Stats = (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats
@@ -40,9 +42,9 @@ export function memoCheckMergedTree(
   seams: TreeMemoSeams = SEAMS,
 ): InfraVerdict<PreEnqueueResult> {
   const memo = deps.shard === 'tests' ? null : seams.open(wt, prep.main, deps.env ?? process.env)
-  if (!memo?.hit('tsc')) {
+  if (!memo?.hit(GATE_TSC_MEMO)) {
     const r = seams.check(wt, prep, stats, deps)
-    if (r.kind === 'conclusive' && r.value.ok && r.value.tsc === 'ok') memo?.pass('tsc')
+    if (r.kind === 'conclusive' && r.value.ok && r.value.tsc === 'ok') memo?.pass(GATE_TSC_MEMO)
     return r
   }
   const { NODE_TEST_CONTEXT: _parent, ...env } = ensureKovoTmpEnv(deps.env ?? process.env)

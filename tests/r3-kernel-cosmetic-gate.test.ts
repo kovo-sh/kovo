@@ -1,0 +1,176 @@
+/**
+ * `Kernel-cosmetic:` claims are backed ONLY by the compiler-proven semantic-no-op predicates
+ * (`scripts/lib/kernel-cosmetic-claim.ts` -> format-equivalence + emit-equivalence) in
+ * `scripts/check-kernel-review.ts` (format-/emit-equivalent files are auto-exempt; a claim on a remaining file fails).
+ * `scripts/check-contract-change.ts` only requires the trailer to authorize the parity bedrock; the claim is R3-05's.
+ * Plus the strict paren-tolerant format AST identity (`scripts/lib/kernel-format-ast.ts`).
+ */
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { verifyFormatEquivalentTsAst } from '../scripts/lib/kernel-format-ast.ts'
+import { emitCompilerOptions, verifyTypeOnlyEmitPair } from '../scripts/lib/kernel-emit-equivalence.ts'
+import { checkKernelReviewRepo, formatKernelReviewReport } from '../scripts/check-kernel-review.ts'
+import { checkGitRepo, formatContractChangeReport } from '../scripts/check-contract-change.ts'
+
+const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const CHECK_KERNEL_REVIEW_TS = join(REPO_ROOT, 'scripts/check-kernel-review.ts')
+const CHECK_CONTRACT_TS = join(REPO_ROOT, 'scripts/check-contract-change.ts')
+const KERNEL_FILE = 'src/server/oracle-invariants.ts'
+const TSCONFIG = JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', strict: true } })
+
+function initTempGitRepo(t: { after: (fn: () => void) => void }, prefix: string): {
+  repo: string
+  git: (...args: string[]) => string
+} {
+  const repo = mkdtempSync(join(tmpdir(), prefix))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  git('init', '-b', 'main')
+  git('config', 'user.email', 'cosmetic-gate-test@example.invalid')
+  git('config', 'user.name', 'Cosmetic Gate Tester')
+  git('config', 'commit.gpgsign', 'false')
+  mkdirSync(join(repo, 'src/server'), { recursive: true })
+  writeFileSync(join(repo, 'tsconfig.json'), TSCONFIG)
+  writeFileSync(join(repo, KERNEL_FILE), BASE_KERNEL_SOURCE)
+  git('add', '.')
+  git('commit', '-m', 'init')
+  return { repo, git }
+}
+
+const BASE_KERNEL_SOURCE = [
+  '/**',
+  ' * Kovo Hunter oracle invariant helper.',
+  ' */',
+  'export const MAX_ORACLE_HOPS = 5',
+  '',
+  "export type OracleFamily = 'authz' | 'injection'",
+  '',
+  'const ALLOWED_HEADERS = new Set(["x-kovo-proof"])',
+  'const SIGNATURE_RE = /^sig:[a-f0-9]+$/',
+  '',
+  'export function verifyOracleInvariant(input: { status: number; header: string; family: OracleFamily }): boolean {',
+  '  // Guard Kovo Hunter status threshold',
+  '  if (input.status !== 200) {',
+  "    throw new Error('Kovo Hunter oracle rejected non-200 response')",
+  '  }',
+  "  if (input.header === 'Kovo Hunter') {",
+  '    return false',
+  '  }',
+  "  if (input.header.includes('Kovo Hunter')) {",
+  '    return false',
+  '  }',
+  '  if (!ALLOWED_HEADERS.has(input.header)) {',
+  '    return false',
+  '  }',
+  '  const re = new RegExp("^kovo-hunter$")',
+  '  if (re.test(input.header) || SIGNATURE_RE.test(input.header)) {',
+  '    return true',
+  '  }',
+  '  const meta = { oracleFamily: input.family, reason: "Kovo Hunter verified proof" }',
+  '  return meta.oracleFamily === "authz"',
+  '}',
+  '',
+].join('\n')
+
+/** Comment / JSDoc-only rewrite: the emitted JavaScript is token-identical. */
+const COMMENT_ONLY_SOURCE = BASE_KERNEL_SOURCE
+  .replace(' * Kovo Hunter oracle invariant helper.', ' * Kovo oracle invariant helper (reworded JSDoc comment).')
+  .replace('  // Guard Kovo Hunter status threshold', '  // Guard the Kovo status threshold')
+
+const MUTATIONS: Array<{ label: string; mutate: (src: string) => string }> = [
+  { label: 'error copy string (brand rename)', mutate: s => s.replace("'Kovo Hunter oracle rejected", "'Kovo oracle rejected") },
+  { label: 'if condition operator (!== -> ===)', mutate: s => s.replace('input.status !== 200', 'input.status === 200') },
+  { label: 'numeric threshold (200 -> 201)', mutate: s => s.replace('input.status !== 200', 'input.status !== 201') },
+  { label: 'tunable constant MAX_ORACLE_HOPS (5 -> 10)', mutate: s => s.replace('MAX_ORACLE_HOPS = 5', 'MAX_ORACLE_HOPS = 10') },
+  { label: 'regex literal change', mutate: s => s.replace('/^sig:[a-f0-9]+$/', '/^sig:[a-z0-9]+$/') },
+  { label: 'new RegExp string argument change', mutate: s => s.replace('"^kovo-hunter$"', '"^kovo$"') },
+  { label: 'comparison string literal (===)', mutate: s => s.replace("=== 'Kovo Hunter'", "=== 'Kovo'") },
+  { label: '.includes() string literal', mutate: s => s.replace(".includes('Kovo Hunter')", ".includes('Kovo')") },
+  { label: 'Set entry string literal', mutate: s => s.replace('"x-kovo-proof"', '"x-other-proof"') },
+  { label: 'const -> let declaration kind', mutate: s => s.replace('const meta = {', 'let meta = {') },
+]
+
+test('Kernel-cosmetic: a comment-only kernel diff is auto-exempt in check-kernel-review and needs the trailer in the parity gate', (t) => {
+  const { repo, git } = initTempGitRepo(t, 'r3-cosmetic-pass-')
+  writeFileSync(join(repo, KERNEL_FILE), COMMENT_ONLY_SOURCE)
+  git('commit', '-am', 'docs(kernel): reword oracle-invariants comments')
+
+  const krNoTrailer = checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' })
+  assert.equal(krNoTrailer.ok, true, krNoTrailer.violations.join('; '))
+  assert.equal(krNoTrailer.required, false)
+  assert.deepEqual(krNoTrailer.typeOnlyEquivalentFiles, [KERNEL_FILE])
+  assert.equal(checkGitRepo({ rootDir: repo, baseRef: 'HEAD~1' }).ok, false, 'parity gate needs coverage or a claim')
+
+  git('commit', '--amend', '-m', 'docs(kernel): reword oracle-invariants comments\n\nKernel-cosmetic: comment and JSDoc rewording only')
+
+  const krPass = checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' })
+  assert.equal(krPass.ok, true, krPass.violations.join('; '))
+  assert.match(formatKernelReviewReport(krPass), /PASS \(1 kernel file\(s\) type-only emit-equivalent/)
+  const krCli = spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', 'HEAD~1'], { encoding: 'utf8' })
+  assert.equal(krCli.status, 0, krCli.stderr)
+
+  const ccPass = checkGitRepo({ rootDir: repo, baseRef: 'HEAD~1' })
+  assert.equal(ccPass.ok, true, ccPass.committed.parity.reason ?? '')
+  assert.match(
+    formatContractChangeReport(ccPass),
+    /PASS \(1 confirmation-kernel file\(s\) covered by Kernel-cosmetic: comment and JSDoc rewording only\)/,
+  )
+  const ccCli = spawnSync(process.execPath, [CHECK_CONTRACT_TS, '--root', repo, '--base', 'HEAD~1'], { encoding: 'utf8' })
+  assert.equal(ccCli.status, 0, ccCli.stderr)
+})
+
+test('Kernel-cosmetic: copy-string, operator, literal, regex and declaration edits FAIL CLOSED in kernel-review', (t) => {
+  const options = emitCompilerOptions(TSCONFIG)
+  assert.ok(options.ok)
+  for (const m of MUTATIONS) {
+    const mutated = m.mutate(BASE_KERNEL_SOURCE)
+    assert.notEqual(mutated, BASE_KERNEL_SOURCE, `mutation "${m.label}" did not change source`)
+    assert.equal(verifyTypeOnlyEmitPair(KERNEL_FILE, BASE_KERNEL_SOURCE, mutated, options.value).ok, false, `emit: ${m.label}`)
+    assert.equal(verifyFormatEquivalentTsAst(KERNEL_FILE, BASE_KERNEL_SOURCE, mutated).ok, false, `format AST: ${m.label}`)
+  }
+
+  const { repo, git } = initTempGitRepo(t, 'r3-cosmetic-fail-closed-')
+  const baseSha = git('rev-parse', 'HEAD')
+  for (const m of MUTATIONS.slice(0, 4)) {
+    git('reset', '-q', '--hard', baseSha)
+    writeFileSync(join(repo, KERNEL_FILE), m.mutate(BASE_KERNEL_SOURCE))
+    git('commit', '-am', `chore: smuggle ${m.label}\n\nKernel-cosmetic: attempting a false cosmetic claim`)
+
+    const kr = checkKernelReviewRepo({ rootDir: repo, baseRef: baseSha })
+    assert.equal(kr.ok, false, `check-kernel-review MUST FAIL CLOSED on "${m.label}"`)
+    assert.match(kr.violations.join('\n'), /Kernel-cosmetic claim rejected for src\/server\/oracle-invariants\.ts/)
+    // check-contract-change only requires the trailer; the claim itself is check-kernel-review's (above).
+    const cc = checkGitRepo({ rootDir: repo, baseRef: baseSha })
+    assert.deepEqual(cc.committed.parity.authorizingTrailers, ['Kernel-cosmetic: attempting a false cosmetic claim'])
+  }
+  const krCli = spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', baseSha], { encoding: 'utf8' })
+  assert.equal(krCli.status, 1)
+  assert.match(krCli.stderr, /Kernel-cosmetic claim rejected/)
+})
+
+test('kernel-format-ast: formatter-only rewrites are AST-identical; semantic parens, values and names are not', () => {
+  const eq = (base: string, head: string) => verifyFormatEquivalentTsAst('x.ts', base, head).ok
+  assert.equal(eq('const x = a && b || c\n', 'const x = (a && b) || c;\n'), true, 'redundant parens + semicolon')
+  assert.equal(eq("const o = { 'a': 1 }\n", 'const o = { a: 1 }\n'), true, 'quoted key -> identifier')
+  assert.equal(eq("const s = 'x'\n;;\n", 'const s = "x"\n'), true, 'quote style + stray empty statements')
+  assert.equal(eq('const r = /x/gi\n', 'const r = /x/ig\n'), true, 'regex flag order')
+  assert.equal(eq('const v = (a?.b).c\n', 'const v = a?.b.c\n'), false, 'optional-chain extent is semantic')
+  assert.equal(eq("('use strict')\n", "'use strict'\n"), false, 'parenthesized string <-> directive')
+  assert.equal(eq("const o = { 'a': 1 }\n", 'const o = { b: 1 }\n'), false, 'property name change')
+  assert.equal(eq('const x = a + b\n', 'const x = a - b\n'), false, 'operator change')
+  assert.equal(eq('const x = `a${b}c`\n', 'const x = `a${b}d`\n'), false, 'template chunk change')
+  assert.equal(eq('const x = 1\n', 'const x = 1 +\n'), false, 'head parse error')
+  assert.equal(verifyFormatEquivalentTsAst('x.js', 'a\n', 'a\n').ok, false, 'non-TS file')
+})
+
+test('AGENTS.md sets a fresh Claude Opus session (claude-opus-5-5) as default kernel reviewer and documents Kernel-cosmetic:', () => {
+  const agentsMd = readFileSync(join(REPO_ROOT, 'AGENTS.md'), 'utf8')
+  assert.match(agentsMd, /claude-opus-5-5/)
+  assert.match(agentsMd, /Kernel-cosmetic:/)
+})

@@ -14,8 +14,10 @@
  *   - `anon`     — the unauthenticated `kovo.personas` entry: ALWAYS present (`sandboxPersonaViews` appends it to
  *                  every run), so it is typed non-optional; a persona list without one fails closed.
  * Any other slot the topology cannot fill is `undefined` (so `kovo.users.admin ?? owner` reads cleanly); `all`
- * lists every user in `kovo.personas` order. `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for
- * a topology the slots do not name); an unknown id fails fast with the known ids. Every user also drives live Playwright pages bound to its host-custodied jar
+ * lists every user in `kovo.personas` order; `disposable()` is the round's round-owned disposable account
+ * (`{ email, password }` placeholders of a fresh host-minted identity, rotated every round: `prove-disposable-pool.ts`).
+ * `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for a topology the slots do not name); an
+ * unknown id fails fast with the known ids. Every user also drives live Playwright pages bound to its host-custodied jar
  * (`prove-playwright-page.ts`): `newPage(options?)`, `pages()` and `waitForEvent('page', options?)`.
  *
  * `user.loginAs(target | externalFlow)` — a fresh host sign-in, resolved as a NEW user bound to the persona the host
@@ -44,6 +46,7 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
+import type { DisposableAccount } from './prove-disposable-pool.ts'
 
 const KOVO_SYNC_USAGE =
   'await kovo.sync([() => userA.fetch(urlA, initA), () => userB.fetch(urlB, initB), ...]) -> responses in index ' +
@@ -81,6 +84,8 @@ export interface KovoUsers {
   readonly admin: SandboxUser | undefined
   readonly anon: SandboxUser
   readonly all: readonly SandboxUser[]
+  /** The round's round-owned disposable account placeholders (`prove-disposable-pool.ts`). */
+  readonly disposable: () => DisposableAccount
 }
 
 export interface KovoUsersDeps {
@@ -94,6 +99,8 @@ export interface KovoUsersDeps {
   readonly pages: UserPagesPort
   /** The round's host sign-in: resolves with the view of the persona it registered (round-scoped). */
   readonly loginAs: (target: UserLoginTarget) => Promise<SandboxPersonaView>
+  /** The round's live disposable lease (`kovo.users.disposable()`). */
+  readonly disposable: () => DisposableAccount
 }
 
 const LOGIN_AS_USAGE =
@@ -193,7 +200,7 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   }
   const users = deps.personas.map(userOf)
   const slots = userSlotsOf(users)
-  return Object.freeze({ ...slots, all: Object.freeze(users) })
+  return Object.freeze({ ...slots, all: Object.freeze(users), disposable: () => deps.disposable() })
 }
 
 const USER_USAGE =

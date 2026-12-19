@@ -44,7 +44,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - **Gemini worker ban:** no `gemini-*` `implement` workers and no Gemini `invoke_subagent` coding/research outside the listed exemptions → [`rules/gemini-workers.md`](rules/gemini-workers.md)
 - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** route ALL `AGENTS.md`, `CLAUDE.md`, and `.agents/**` edits directly in 1 hop to `@meta-agent-docs-skills` (sole single-writer owner, Gemini Neon `workspace="share"`, `Agent-docs-author: gemini-4-neon`) → [`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)
 - **Code & R3-05 kernel reviews:** never Codex; fresh Opus `--mode review` (kernel and non-kernel async post-merge by default; `--sync-kernel-review` / `--preflight-review` opt in) → [`rules/review-models.md`](rules/review-models.md)
-- **Host model & consults:** AgY hosts stay on `gemini-4-neon-medium` (never switch host to High); one-shot read-only `consult-neon` (`<= ~30K` tokens, killed immediately after answering) for hard/irreversible calls; same Gemini `invoke_subagent` ban applies → [`rules/host-model-and-consults.md`](rules/host-model-and-consults.md)
+- **Host model & consults:** AgY hosts stay on `gemini-4-neon-medium` (never switch host to High); one-shot read-only `consult-neon` (`<= ~30K` tokens, killed immediately after answering) for hard/irreversible calls; live counts, queue state and status come from a fresh Helium `research` lookup, never memory; same Gemini `invoke_subagent` ban applies → [`rules/host-model-and-consults.md`](rules/host-model-and-consults.md)
 - **Worker briefs:** neutral defensive-QA terms passing `scripts/check-worker-brief.mjs`, signature-in-brief, `--title`/`--why`, zero raw probes/secrets/bulk data-table reads outside lease → [`rules/writing-worker-briefs.md`](rules/writing-worker-briefs.md)
 
 ## 3. User decisions, cross-room & secrets protocol
@@ -60,7 +60,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 ## 4. Running the room (cadence & autonomy)
 
 - **Parallelism, sizing & fast merges:** saturate pool with all disjoint streams in one `--dag`, slice `<= 4–5` files / `<= 12m` (coupled subsystems: one 10–15 file Opus PR), auto-merge clean branches via merge train (never stall on wave barriers) → [`rules/parallelism-and-merging.md`](rules/parallelism-and-merging.md)
-- **Landing & cutover:** Trunk-First (`Landing: main` default, zero default-OFF pipeline flags), thin `agents/c<N>-cutover` deleting replaced legacy paths in the same merge + flip gate + arena fairness + 4-lens seam audit → [`rules/landing-and-cutover.md`](rules/landing-and-cutover.md)
+- **Landing & cutover:** Trunk-First (`Landing: main` default, zero default-OFF pipeline flags), thin `agents/c<N>-cutover` deleting replaced legacy paths in the same merge + flip gate + arena fairness + 4-lens seam audit; a performance landing sends `@perf-velocity-ops` a sign-off with SHAs and expected metric changes → [`rules/landing-and-cutover.md`](rules/landing-and-cutover.md)
 - **Read-only audit fan-out:** 8–16 parallel read-only Opus lenses across the cluster, orchestrated by a fresh ephemeral Gemini subagent (0 context, killed immediately after writing blueprint) → [`rules/audit-fanout.md`](rules/audit-fanout.md)
 - **Proactive reflexes (`requiredRead`):** auto-trigger autopsies, 2-strike diagnosis, pool checks, next-council, trajectory audit, and `run-babysitter.mjs` → [`rules/proactive-reflexes.md`](rules/proactive-reflexes.md)
 - **Compression & flush laws:** 4-rung `<20s/$0` compression ladder before 20m live runs, whole-class 12–16 lens flush on repeat/structural hits, `t=0` v1 + parallel council, delete dual paths before patching bridges, off-`local` cheap-tier sweeps first → [`rules/compression-and-flush.md`](rules/compression-and-flush.md)
@@ -107,7 +107,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 1. Start/rename → `swarm(action="title", ...)`.
 2. Non-trivial edit/research → delegate to `@coordinator` (if non-coordinator room in `~/guardian`) or dispatch via [`rules/routing-ladder.md`](rules/routing-ladder.md); agent docs → Neon only ([`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)).
 3. `exit 42` / quota / capacity → escalate that stream only; OOM `137` → auto 32G retry; split on `OOM_SPLIT_WARNING`.
-4. Hard call → one-shot `consult-neon`, then kill.
+4. Live count, queue or status question → fresh Helium `research` lookup, never memory. Hard call → one-shot `consult-neon`, then kill.
 5. Verified branch → `scripts/merge-stream.sh --push` / merge train; cutover → flip gate + 4-lens seam audit.
 6. Batch running → ~30m pulse, hourly consult, Proactive Reflexes, `run-babysitter.mjs` on long runs.
 7. Nothing actionable → backfill check, then `swarm_wait(since=<last_seq>)` ([`rules/quiet-turns-and-memory.md`](rules/quiet-turns-and-memory.md)).

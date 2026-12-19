@@ -1,6 +1,7 @@
 /**
  * Prove-host wire dispatch (`layer: verify`): one brokered `kovo.http` exchange (mint substitution on
- * egress, scope pinning, custody stamping, round recording, host pre-probe causal arms via `brokerPreProbeArms`) and
+ * egress, scope pinning, custody stamping, round recording, host pre-probe causal arms via `brokerPreProbeArms` on a
+ * `role: 'probe'` hop or a `kovo.diff` probe phase's first hop) and
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
 import { setTimeout as delay } from 'node:timers/promises'
@@ -51,6 +52,7 @@ import {
   type ProveHostCore,
 } from './prove-host-core.ts'
 import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
+import { claimDiffProbeHop } from './prove-diff.ts'
 import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'
 import {
   captureRenderSweepTwinsBeforeWrite,
@@ -247,7 +249,10 @@ export async function prepareExchange(
       'off_scope_origin',
     )
   }
-  const hop = { persona, role: rawReq.role, method, resolvedHref, resolvedUrl, resolvedHeaders }
+  // `diffPhase === 'probe'`: a `kovo.diff` probe phase's FIRST hop is the round's probe hop (no script `role` rides a
+  // `user.fetch`), so the host arms its pre-probe negative controls on it exactly like on a `role: 'probe'` hop.
+  const role = rawReq.role ?? (claimDiffProbeHop() ? 'probe' : undefined)
+  const hop = { persona, role, method, resolvedHref, resolvedUrl, resolvedHeaders }
   const query = queryRecordOf(resolvedUrl)
   const pre = { ...hop, query, resolvedBody, resolvedWireBody: resolved.resolvedWireBody }
   // C105 W0: the round's anonymous control jar is warmed before the round's first window opens on the origin.

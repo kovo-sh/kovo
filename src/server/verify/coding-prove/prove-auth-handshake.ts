@@ -55,7 +55,12 @@ import {
   misuse,
   parseAuthHandshakeSpec,
 } from './prove-auth-handshake-spec.ts'
-import { holdsSecretPlaceholder, resolveSecretPlaceholders } from './prove-secret-placeholders.ts'
+import {
+  holdsSecretPlaceholder,
+  resolveSecretPlaceholders,
+  type SecretPlaceholderEntry,
+  type SecretRefusal,
+} from './prove-secret-placeholders.ts'
 import { headerOf } from './prove-wire-diff.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-spec.ts'
 
@@ -199,7 +204,7 @@ export interface AuthHandshakePort {
 /** Round-scoped handshake state: the placeholder registry, jars and flow headers (released by `dispose`). */
 export interface AuthHandshakeSession {
   readonly port: AuthHandshakePort
-  readonly placeholders: Map<string, { readonly persona: string; readonly slot: string }>
+  readonly placeholders: Map<string, SecretPlaceholderEntry>
   readonly jars: Set<string>
   /** External-flow jar key -> captured credential headers its later target-origin sends carry (host custody only). */
   readonly flowHeaders: Map<string, ReadonlyMap<string, string>>
@@ -211,7 +216,7 @@ export interface AuthHandshakeSession {
 }
 
 export function openAuthHandshakeSession(port: AuthHandshakePort): AuthHandshakeSession {
-  const placeholders = new Map<string, { readonly persona: string; readonly slot: string }>()
+  const placeholders = new Map<string, SecretPlaceholderEntry>()
   const jars = new Set<string>()
   const flowHeaders = new Map<string, ReadonlyMap<string, string>>()
   const capturedSecrets = new Set<string>()
@@ -243,7 +248,7 @@ export function kovoSecretPlaceholder(
     throw misuse(`user.secret: no vault value for ${persona}/${slot}`)
   }
   const placeholder = `kovo-secret-${randomBytes(12).toString('hex')}`
-  session.placeholders.set(placeholder, { persona, slot })
+  session.placeholders.set(placeholder, { kind: 'vault', persona, slot })
   return placeholder
 }
 
@@ -381,29 +386,29 @@ type Substitution =
       readonly request: RuntimeHttpRequest
       readonly used: readonly NamedSecret[]
     }
-  | { readonly kind: 'refused'; readonly reason: 'secret_in_url' | 'secret_foreign_origin' }
+  | { readonly kind: 'refused'; readonly reason: 'secret_in_url' | SecretRefusal }
 
 /** Replace registered placeholders in header / body carriers only; a URL placeholder or foreign origin fails closed. */
 function substituteSecrets(session: AuthHandshakeSession, req: RuntimeHttpRequest): Substitution {
   const origin = new URL(req.url).origin
   const used: NamedSecret[] = []
   if (holdsSecretPlaceholder(session, req.url)) return { kind: 'refused', reason: 'secret_in_url' }
-  const replace = (text: string): string | null => {
+  const replace = (text: string): string | { readonly refused: SecretRefusal } => {
     const resolved = resolveSecretPlaceholders(session, text, origin)
-    if (resolved.kind === 'refused') return null
+    if (resolved.kind === 'refused') return { refused: resolved.reason }
     used.push(...resolved.used)
     return resolved.text
   }
   const headers: Record<string, string> = {}
   for (const [name, value] of Object.entries(req.headers ?? {})) {
     const next = replace(value)
-    if (next === null) return { kind: 'refused', reason: 'secret_foreign_origin' }
+    if (typeof next !== 'string') return { kind: 'refused', reason: next.refused }
     headers[name] = next
   }
   let body = req.body
   if (body !== undefined) {
     const next = replace(body)
-    if (next === null) return { kind: 'refused', reason: 'secret_foreign_origin' }
+    if (typeof next !== 'string') return { kind: 'refused', reason: next.refused }
     body = next
   }
   return {

@@ -1135,12 +1135,16 @@ PREBUILD_STATE="none"   # none | running | done
 PREBUILD_RC=""
 PREBUILD_PID=""
 PREBUILD_T0=0
+# Warm slots keep build/: reuse it only when its build-input stamp matches this checkout, else wipe it (any role:
+# check-prod-deps scans build/server whenever it exists).
+if [[ -f scripts/lib/gate-build-reuse.sh ]]; then source scripts/lib/gate-build-reuse.sh; build_reuse_check; fi
 if (( NEED_PREBUILD == 1 )) && [[ -f package.json && -x node_modules/.bin/vite ]] \
   && [[ ! -f build/server/server.js || ! -d build/client ]]; then
   if [[ "${KOVO_FAST_TESTS_POOL:-0}" == "1" || "${KOVO_FAST_TESTS_POOL:-}" == "true" ]]; then
     step "prebuild (build/ missing; blocking for --pool)"
     if npm run build >"$GATE_LOG_DIR/build.log" 2>&1; then
       echo "PASS: npm run build"
+      ! declare -F build_reuse_stamp >/dev/null || build_reuse_stamp
     else
       tail -20 "$GATE_LOG_DIR/build.log"
       echo "WARN: npm run build failed; UI suites will report it" >&2
@@ -1212,7 +1216,7 @@ watch_check() {
 # the fast suites (fail-fast), but still run every other static check so all issues are printed.
 (( fail != 0 )) && FAILFAST_REASON="wiring invariant"
 
-# C12 check memo (scripts/lib/gate-check-memo.sh): shard 1 skips only a check with an exact (tree, base, toolchain) PASS.
+# C12 check memo (scripts/lib/gate-check-memo.sh): shard 1 skips only a check with an exact (tree[, base], toolchain) PASS.
 if [[ -f scripts/lib/gate-check-memo.sh ]]; then source scripts/lib/gate-check-memo.sh; gate_memo_consult; fi
 if (( RUN_TSC == 1 )); then
   bg_launch "$GATE_LOG_DIR/tsc.log" "$GATE_LOG_DIR/tsc.rc" run_typecheck_incremental
@@ -1305,6 +1309,7 @@ prebuild_harvest() {
   [[ ! -s "$GATE_LOG_DIR/build.rc" ]] && kill -0 "$PREBUILD_PID" 2>/dev/null && return 0
   wait "$PREBUILD_PID" 2>/dev/null || true
   if [[ -s "$GATE_LOG_DIR/build.rc" ]]; then PREBUILD_RC="$(<"$GATE_LOG_DIR/build.rc")"; else PREBUILD_RC="125"; fi
+  [[ "$PREBUILD_RC" != 0 ]] || ! declare -F build_reuse_stamp >/dev/null || build_reuse_stamp
   PREBUILD_STATE="done"
   PREBUILD_DONE_S="$(date +%s)"
   (( GATE_RUNS_CHECKS == 0 )) || bg_launch "$GATE_LOG_DIR/prod-deps.log" "$GATE_LOG_DIR/prod-deps.rc" "${PROD_DEPS_CMD[@]}"
@@ -1467,7 +1472,6 @@ else
   cat "$GATE_LOG_DIR/tsc.log"
   ! phase_verdict typecheck "$GATE_LOG_DIR/tsc.log" "$GATE_LOG_DIR/tsc.rc.t" \
     "typecheck (tsc --noEmit + check-tsc-budget.ts ceilings)" "${CHK_RC[tsc]:-ABORTED}" || echo "PASS: typecheck"
-  ! declare -F gate_memo_record_tsc >/dev/null || gate_memo_record_tsc
 fi
 
 step "unwired-export / cycle ratchet"
@@ -1486,6 +1490,7 @@ else
       "unwired-export ratchet (node scripts/check-unwired.ts)" "${CHK_RC[unwired]:-ABORTED}" || true
   fi
 fi
+! declare -F gate_memo_record >/dev/null || gate_memo_record # C12: record this run's exact PASSes
 
 # --preflight only (never a merge gate): the affected-suite selector named its own `error` mode; no child exit is read.
 preflight_selection_failed() {

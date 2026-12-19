@@ -16,7 +16,6 @@ import {
   type SpawnSyncOptionsWithStringEncoding,
   type SpawnSyncReturns,
 } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   closeSync,
   existsSync,
@@ -42,7 +41,7 @@ import {
   type InfraVerdict,
 } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
-import { openGateMemo } from './pre-enqueue-tree-attestation.mts'
+import { openGateMemo, staticMemoCheck } from './gate-memo.mts'
 import { selectPreEnqueueTests } from './preflight-test-select.ts'
 import {
   GATE_SPECS_TIMEOUT_MS,
@@ -339,13 +338,9 @@ export function startPreEnqueueStaticRatchets(
   const registry = preEnqueueStaticSpecs(wt, main, run)
   if (registry.kind === 'inconclusive' || registry.value.length === 0)
     return registry.kind === 'inconclusive' ? registry : conclusive(null)
-  // Content-addressed memo: a check that already passed on this exact (tree, base) is not re-run.
+  // Content-addressed memo: a check that already passed on this exact tree (and base, for a base reader) is not re-run.
   const memo = openGateMemo(wt, main, env)
-  const memoKind = (s: StaticCheckSpec) =>
-    `static:${specId(s)}:${createHash('sha256')
-      .update(JSON.stringify([s.script, ...s.args]))
-      .digest('hex')
-      .slice(0, 12)}`
+  const memoKind = (s: StaticCheckSpec) => staticMemoCheck(wt, s)
   const specs = registry.value.filter(s => !memo?.hit(memoKind(s)))
   if (specs.length === 0) return conclusive(null)
   const parse = existsSync(DAEMON_CLIENT) ? daemonParseRequest(wt, main, run) : null

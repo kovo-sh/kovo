@@ -246,6 +246,7 @@ describe('C104a Edge E3: carrier-isolated persona rides', () => {
     }, sessions)
     sessions.set('auth-handshake:api', {
       kind: 'registered',
+      incarnation: { tenant: null, role: null, fingerprint: null, creationSeq: 0, previous: null },
       rides: {
         kind: 'carrier_isolated',
         ownerPersona: 'auth-handshake:api',
