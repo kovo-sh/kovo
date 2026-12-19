@@ -53,7 +53,10 @@ describe('preferredPinnedAddress: egress_no_address', () => {
     ]
     for (const set of sets) {
       let err: unknown
-      assert.throws(() => preferredPinnedAddress(set), (e: unknown) => ((err = e), true))
+      assert.throws(
+        () => preferredPinnedAddress(set),
+        (e: unknown) => ((err = e), true),
+      )
       assert.ok(err instanceof BrokerDenied, JSON.stringify(set))
       assert.equal(err.reasonCode, 'egress_no_address')
       assert.equal(transportReasonCodeOf(err), 'egress_no_address', 'surfaced to the prove script')
@@ -109,7 +112,10 @@ describe('isolatedRevocationTarget: typed principal match', () => {
   const custody = held as Extract<IsolatedRevocationCustody, { kind: 'held' }>
 
   test("positive: a credential header carrying the target generation's minted value", () => {
-    assert.equal(isolatedRevocationTarget(logout({ authorization: `Bearer ${GEN_TOKEN}` }), custody), G0)
+    assert.equal(
+      isolatedRevocationTarget(logout({ authorization: `Bearer ${GEN_TOKEN}` }), custody),
+      G0,
+    )
     assert.equal(isolatedRevocationTarget(logout({ cookie: `sid=${GEN_TOKEN}` }), custody), G0)
   })
 
@@ -159,14 +165,19 @@ describe('credential_redemption: redeemed token leaf sealed to (run, round, orig
     shaped !== null && 'gap' in shaped ? shaped.gap : null
 
   test('positive: a same-run, same-round, same-origin chain shapes the sealed leaf path', () => {
-    const shaped = shapeSessionLifecycle('credential_redemption', roundOf(ROLES.map(r => exchangeOf(r))))
+    const shaped = shapeSessionLifecycle(
+      'credential_redemption',
+      roundOf(ROLES.map(r => exchangeOf(r))),
+    )
     assert.ok(shaped !== null && !('gap' in shaped))
     const { input } = shaped.request as { input: { input: { secretLeafPath: readonly string[] } } }
     assert.deepEqual(input.input.secretLeafPath, ['client_secret'])
   })
 
   test('clean twin: a cross-origin redeem fails closed', () => {
-    const exchanges = ROLES.map(r => exchangeOf(r, r === 'redeem' ? 'https://app-b.example' : ORIGIN))
+    const exchanges = ROLES.map(r =>
+      exchangeOf(r, r === 'redeem' ? 'https://app-b.example' : ORIGIN),
+    )
     const gap = gapOf(shapeSessionLifecycle('credential_redemption', roundOf(exchanges)))
     assert.match(gap ?? '', /arm 'redeem' left the leaked token's origin/)
   })
@@ -186,7 +197,9 @@ describe('credential_redemption: redeemed token leaf sealed to (run, round, orig
     assert.ok(leak)
     const chain = exchanges.map(exchange => ({ role: exchange.roleTag ?? '', exchange }))
     const base = { runId: 'run-1', round: 1, roundExchanges: exchanges }
-    const unrecorded = recorded(exchanges.filter(e => e.roleTag !== 'leakWrite').map(e => e.exchangeId))
+    const unrecorded = recorded(
+      exchanges.filter(e => e.roleTag !== 'leakWrite').map(e => e.exchangeId),
+    )
     const outcomes = [
       sealRedeemedTokenLeafPath({ ...base, evidence: unrecorded }, leak, chain, ['s']),
       sealRedeemedTokenLeafPath(
