@@ -147,6 +147,7 @@ import { applyGeminiOptIns, geminiDispatchRefusal, isGeminiAgentDocsAuthor, pick
 import { isAgyModel, isLocalCliModel, LOCAL_CLI_BACKENDS, localCliModeError, localCliPlacement, localCliPlacementLine } from './lib/dispatch-agy.mts'
 import { AGY_MOVE_SESSION_FLAG, openAgyNodeStore, startAgyBatch } from './lib/agy-node-registry.mts'
 import { refreshStaleAgyNodesForDispatch } from './lib/agy-node-registry-auto-refresh.mts'
+import { scheduleHousekeeping } from './lib/housekeeping-throttle.mts'
 import { DEFAULT_REVIEW_MODEL, REVIEW_MODEL_CHOICES } from './lib/kovo-dispatch-kernel-review.mjs'
 import { parentPostReviewsProblem } from './lib/kovo-dispatch-review-commit.mts'
 import { computeHeadroom, probePool } from './pool-scheduler.mjs'
@@ -2101,6 +2102,8 @@ export async function runKovoDispatch(argv, deps = {}) {
     stdout.write(`${JSON.stringify({ ...plan, ...edges, briefLint }, null, 2)}\n`)
     return dryRunExit
   }
+  // DEVEX-FRICTION-FIX d: worktree / branch GC + log rotation, detached at most every 6h (never blocks this dispatch).
+  if (!repoExternal && !opts.dryRun) scheduleHousekeeping({ env, repo: repoDir, now: Date.now(), say })
   const sessions = createWorkerSessionTracker({ env, git: deps.git ?? defaultGit, say, isLocalCliModel, abortExit: ABORT_EXIT_CODE,
     localDisabled: () => isLocalNodeDisabled(undefined, env), remote: remoteSessionPorts({ registry: () => poolRegistry(deps, env), env }),
     unavailableExit: POOL_UNAVAILABLE_EXIT_CODE, isPlacementRefusal: (err) => err instanceof KovoDispatchUsageError })
