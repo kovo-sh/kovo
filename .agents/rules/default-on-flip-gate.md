@@ -16,7 +16,7 @@ Never flip an engine, planner, or pipeline stage ON by default (default flag/env
 
 1. **Layer 1 — hermetic Hostile Multi-Origin Black-Box + Playwright Workflow UI Durable Transcript E2E:** `turnsUsed > 0 => durableTranscriptTurns > 0` (in `agent-sessions/<session_id>.sqlite`) with zero `"no durable transcript was recorded"` in UI or run events; `phase0CompletedAt != null` on black-box scans; multi-origin coverage across all in-scope origins; tarpit host quarantine (a slow/hostile origin never stalls the run).
 2. **Layer 2 — real `docker-compose` + `docker-proxy` (`EXEC: "0"`) Web-RPC smoke:** the README compose topology (no `docker.sock` on `kovo`, workers spawned only through `docker-proxy`) drives the flipped path end to end over Web-RPC.
-3. **Proof & release parity:** link both merged-tree results on the flip PR (otherwise stay on the thin cutover branch). Open post-merge reviews and P0s do not block a flip; they block release cuts only. Releases enforce the same invariants through Layer 4 (`scripts/release-smoke-vm.sh`, plus `browserSandboxOk`, `zeroInternalProviderStrings`, `workerImageHandshakeOk` via `docker-proxy`).
+3. **Proof & release parity:** link both merged-tree results on the flip PR (otherwise stay on the thin cutover branch). Open post-merge reviews and P0s do not block a flip; they block release cuts only. Releases enforce the same invariants through `scripts/release-smoke-vm.sh` (`browserSandboxOk`, `zeroInternalProviderStrings`, `workerImageHandshakeOk` via `docker-proxy`).
 
 ## Zero pipeline feature flags
 

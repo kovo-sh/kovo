@@ -41,7 +41,7 @@ Feed the model honest, lightweight per-turn host telemetry so the model decides 
 Maintain **one shared runtime spine** across arena and production:
 
 - Wire `openWorkspace`, real container `rg`/`jq`/`ast-grep`, untruncated `/kovo-scratch`, real `kovo.browser`, universal wire codecs, and unified `kovo-run --prove` through the same production path (`src/server/engine/coding-swarm/seam-runtime-bridge.ts` and sibling runtime modules).
-- **Never ship stripped-down fallback stubs** that silently drop tools (`exit 127`) or create hidden arena-vs-production drift. Engines differ only in coordination topology (`tests/engine-surface-parity-contract.test.ts`).
+- **Never ship stripped-down fallback stubs** that silently drop tools (`exit 127`) or create hidden arena-vs-production drift. Engines differ only in coordination topology.
 
 ### 5. Fix the Structural Cause, Not the Metric Symptom
 
