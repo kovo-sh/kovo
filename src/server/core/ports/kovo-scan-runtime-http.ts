@@ -1,0 +1,196 @@
+/** KovoScanRuntime port shapes: HTTP wire request/response, prove I/O, and surface snapshot types (re-exported by `kovo-scan-runtime.ts`). */
+/** One in-memory `multipart/form-data` part: text `value` XOR canonical base64 `contentBase64` bytes. */
+export interface RuntimeMultipartPart {
+  readonly name: string
+  readonly value?: string
+  readonly contentBase64?: string
+  readonly filename?: string
+  readonly contentType?: string
+}
+
+export interface RuntimeHttpRequest {
+  readonly method: string
+  readonly url: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly body?: string
+  /**
+   * Structured multipart body sent as raw bytes (the transport owns the boundary and `content-type`). Mutually
+   * exclusive with `body` / `bodyBase64`.
+   */
+  readonly multipartParts?: readonly RuntimeMultipartPart[]
+  /** Raw binary body as canonical base64, sent verbatim as bytes. Mutually exclusive with `body` / `multipartParts`. */
+  readonly bodyBase64?: string
+  /**
+   * Round-isolated cookie/CSRF jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`): a `Set-Cookie` (any method, GET included)
+   * rides only later sends of the same key and persona, never another round. Absent => the persona's run jar.
+   */
+  readonly session?: string
+  /** When true, suppresses automatic same-origin `Origin` header injection on cookie-authenticated non-GET calls. */
+  readonly skipOrigin?: boolean
+  /**
+   * Host anti-forgery binding of this hop: `auto` (absent) lets the transport bind the persona jar's CSRF token and a
+   * same-origin `Origin` / `Referer` on a mutation; `omit` sends the request exactly as written (a differential
+   * `csrf_bypass` probe that must not ride a host-injected token).
+   */
+  readonly csrf?: RuntimeCsrfMode
+  /**
+   * Explore-mode only: the transport may follow same-scope redirects (each hop still broker-recorded). Proof rounds
+   * never set it (a proof exchange pairs one request with its own response; `--prove` refuses it as misuse).
+   */
+  readonly followRedirects?: boolean
+  /**
+   * Return an expired-session response as-is instead of re-logging the persona in and retrying (broker
+   * `disableAutoReauth`). Set by the prove host on a round's post-revocation hops, whose 401 is the evidence.
+   */
+  readonly disableAutoReauth?: boolean
+  /**
+   * Rate-limit probe hop (broker `rawRateLimitProbe`): a 429 returns as-is and a Retry-After never delays admission, so
+   * a round's differential arms reach the wire back-to-back. Set by the prove host on rate-limit route proof rounds.
+   */
+  readonly rawRateLimitProbe?: true
+  /**
+   * C47-MWPI W1-S3a: the proof round's held `EXCLUSIVE_PROVE` origin quiesce lease (the prove host's quiesce port
+   * minted it on this hop's origin); the transport re-enters that hold instead of opening a per-hop lease. Absent =>
+   * the transport admits the hop on its own per-hop barrier lease (explore hops, non-prove callers).
+   */
+  readonly leaseToken?: string
+  /** C93 M1: the hop's host-stamped caller (its broker jar budget + quiesce attribution). Absent => `run_session`. */
+  readonly caller?: RuntimeRoundCaller
+  /**
+   * The sending prove round's host canary ledger plaintexts (`kovo.mint`, formatted `slug` / `uuid` / `email` / `url`
+   * mints included) at send time: the transport attests exactly these inside a binary upload's bytes (the fact keeps
+   * the bytes as a digest only). Absent => no prove round sent the hop (only `kovo_*` seed canaries are attested).
+   */
+  readonly roundMints?: readonly string[]
+}
+
+/**
+ * C93 M1: the host-stamped (never script-supplied) caller of a send / round: the run session itself, or one coding-swarm
+ * worker, attributed under its own broker assignment (jar budget + quiesce) whose proof rounds abort on its own `signal`.
+ */
+export type RuntimeRoundCaller =
+  | { readonly kind: 'run_session' }
+  | { readonly kind: 'swarm_worker'; readonly workerId: string; readonly signal: AbortSignal }
+
+export const RUN_SESSION_CALLER: RuntimeRoundCaller = Object.freeze({ kind: 'run_session' })
+
+export type RuntimeCsrfMode = 'auto' | 'omit'
+
+/**
+ * Broker-attested wire request facts of one hop (names only, never values). `hostAddedHeaders`: lowercase names of the
+ * request headers the broker put on the wire that the caller did not send (cookie jar, same-origin `Origin` /
+ * `Referer`, an auto-bound anti-forgery header; persona-vault credential header names collapse to `persona-vault`).
+ * `csrf` (broker-observed binder outcome, `broker-csrf-wire-binding.ts`): `host_bound` = the broker put the persona
+ * jar's anti-forgery token on the wire (header, form / multipart field, or JSON key; a double-submit cookie value
+ * mirrored into the header included), so the wire carries a valid token the script never wrote; `bind_no_token` = a
+ * bind was requested (`csrf: 'auto'`) but the binder put no token on the wire (an empty jar, a cross-origin hop, a
+ * caller-owned carrier); `not_bound` = no bind was requested (`csrf: 'omit'` or a non-mutation); `bind_unattested` = a
+ * bind was requested but no broker binding record exists (fail closed: neither token-free nor a valid-token control).
+ */
+export interface RuntimeWireRequestAttestation {
+  readonly hostAddedHeaders: readonly string[]
+  readonly csrf: 'host_bound' | 'bind_no_token' | 'not_bound' | 'bind_unattested'
+}
+
+/** Broker-attested raw response-header custody: `Location` wire lines before parser dedupe + the header-ceiling clip. */
+export interface RuntimeResponseHeaderCustody {
+  readonly locationCount: number
+  readonly headerTruncated: boolean
+}
+
+/**
+ * Broker binary custody of one response: canonical base64 of the raw bytes (clean non-UTF-8 bodies only; a secret-bearing
+ * or UTF-8 body carries none) plus whether the broker cut them at its response-size ceiling (`true` = a prefix only).
+ */
+export interface RuntimeResponseBinaryCustody {
+  readonly bodyBase64: string
+  readonly truncated: boolean
+}
+
+export interface RuntimeHttpResponse {
+  readonly status: number
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: string
+  /** Absent = no broker-captured raw bytes: a byte-exact consumer (ZIP entry parse) fails closed, never reads `body`. */
+  readonly binaryCustody?: RuntimeResponseBinaryCustody
+  /** Redacted response trailer fields (H1 chunked / H2 trailing HEADERS), lowercase names; absent = none arrived. */
+  readonly trailers?: Readonly<Record<string, string>>
+  /** Absent = no wire reader attested the raw header block: a `Location` consumer fails closed (never "clean"). */
+  readonly headerCustody?: RuntimeResponseHeaderCustody
+  /**
+   * The broker-attested wire credential fingerprint of an authenticated persona hop (never a secret). Absent = no
+   * attested persona credential rode the wire: the prove host records an authenticated persona's exchange only with an
+   * attested fingerprint and otherwise fails closed (`credential_fingerprint_unattested`), never synthesizing one.
+   */
+  readonly credentialFingerprint?: string
+  /** Absent = no broker attested the wire request: a CSRF token-carrier read fails closed (the token may have ridden). */
+  readonly wireRequest?: RuntimeWireRequestAttestation
+  /** Broker-observed local socket address of the exchange (never script-supplied); absent = unattested. */
+  readonly egressIp?: string
+  /** The broker's tag of a hop sent under a superseded persona credential generation; absent = no tag. */
+  readonly evidenceInvalid?: 'stale_generation'
+}
+
+/** A broker-observed wire template (method + path template); never carries credential values. */
+export interface RuntimeWireTemplate {
+  readonly method: string
+  readonly pathTemplate: string
+  readonly opId?: string
+}
+
+export interface RuntimeProveInput {
+  readonly oracle: string
+  readonly hypothesis: string
+  readonly opId?: string
+  readonly evidenceRefs: readonly string[]
+}
+
+export interface RuntimeProveResult {
+  readonly confirmed: boolean
+  readonly oracle: string
+  readonly reasonCode: string
+  readonly receiptId?: string
+}
+
+/** A live role-denial pair from the host's authoritative ledger, as projected into `/surface/role-denials.json`. */
+export interface RuntimeSurfaceRoleDenial {
+  readonly method: string
+  /** Query-stripped, secret-redacted path. */
+  readonly path: string
+  readonly allowedPersona: string
+  readonly deniedPersona: string
+  readonly deniedStatus: number
+}
+
+/** Where a projected template came from (static route-IR rows carry no source: `sources: []`). */
+export type RuntimeSurfaceTemplateSource = 'captured'
+
+/** A projected wire template (`/surface/wire-templates.json`) with its provenance. */
+export interface RuntimeSurfaceTemplate extends RuntimeWireTemplate {
+  readonly sources: readonly RuntimeSurfaceTemplateSource[]
+}
+
+/** A validated pre-computed advisory variant lead (`/surface/ghsa-variant-leads.json`): an unedited sibling file. */
+export interface RuntimeSurfaceVariantLead {
+  /** Repo-relative sibling file that shares structure with a patched file. */
+  readonly sibling: string
+  /** Repo-relative file the advisory fix patched. */
+  readonly patchedFile: string
+  readonly status: string
+  readonly score: number
+}
+
+/** Repo priority hints (`/surface/ghsa-variant-leads.json`); advisory only. */
+export interface RuntimeSurfacePriorityHints {
+  readonly variantLeads: readonly RuntimeSurfaceVariantLead[]
+}
+
+/** Parsed secret-free `/surface/` projection the host wrote for this run. */
+export interface RuntimeSurfaceSnapshot {
+  readonly templates: readonly RuntimeSurfaceTemplate[]
+  readonly roleDenials: readonly RuntimeSurfaceRoleDenial[]
+  /** Empty `variantLeads` when no variant-leads file was configured. */
+  readonly priorityHints: RuntimeSurfacePriorityHints
+  /** White-box `$0` repo topology digest (`repo-tree.md`); `null` on black-box runs (no repository). */
+  readonly repoTree: string | null
+}
