@@ -8,9 +8,10 @@
  * another object (a nested-entity ancestor, a same-response minted FK, an earlier-round parent, a B10a listing FK)
  * promotes the binding to it; every other outcome (the start node itself, a veto, an unsealable transcript) leaves the
  * start node bound, so a probe that addresses no object the selector admits faces the oracle's own target gates as an
- * unpromoted claim. A `listed_fk` promotion also needs the oracle's B10a listing audience witness. Single shrinking
- * legacy-caller ratchet (OB-B2 deletes it): the PRG outcomes (`redirect_created`, `prg_unbound`) never decide; the
- * legacy W10 created-object id stands for them.
+ * unpromoted claim. A `listed_fk` promotion also needs the oracle's B10a listing audience witness.
+ *
+ * OB-B2 PRG cutover: a server-rendered Post-Redirect-Get node binds ONLY through the k2 PRG leg (`prgNodeBinding`, over
+ * the same sealed view): the oracle's W10 created-object binding reads its verdict, and no legacy PRG binding remains.
  *
  * The graph then replays the bound node on the sealed transcript at its selected mint, consumed in REFUTATION polarity
  * only: a graph proof that the prober is the owner or minted the object id itself (`owner_is_probe_principal`) rejects
@@ -37,7 +38,8 @@ import { selectBoundObjectLeg } from './object-binding-legs.ts'
 import type { ObjectBindingLegsCase, PriorRunExchange } from './object-binding-legs.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
 import type { ScopeAnchorClaim } from './object-binding-scope.ts'
-import type { PrgClaim } from './object-binding-prg-legs.ts'
+import { prgObjectLeg, prgStartIds } from './object-binding-prg-legs.ts'
+import type { PrgArm, PrgClaim } from './object-binding-prg-legs.ts'
 import { sealedResponseHeaderValues } from './object-binding-types.ts'
 import type {
   BindingExchange,
@@ -382,7 +384,7 @@ function lazyShareFlags(build: () => ShareFlagPredicate): ShareFlagPredicate {
 
 /** The PRG claim of the probe over sealed ledger rows (`ref`: the row of one canary exchange, `null` = absent). */
 function prgClaimOf(
-  input: TenancyCanaryInput,
+  input: PrgRunInput,
   row: (x: TenancyCanaryExchange | undefined) => BindingExchange | null,
 ): PrgClaim {
   switch (input.mode) {
@@ -409,6 +411,47 @@ export interface VictimLegsInputs {
   readonly rowOfFact: (factId: string) => BindingExchange | null
 }
 
+/** ONE sealed view of the graph's facts with the probe and mint rows (`null`: unsealable, or the probe / mint absent). */
+interface SealedRun {
+  readonly view: EvidenceView
+  readonly ledger: readonly BindingExchange[]
+  readonly owner: PrincipalCustodyKey
+  readonly probeRow: BindingExchange
+  readonly mintRow: BindingExchange
+  readonly pool: readonly TenancyCanaryExchange[]
+  readonly refOf: (factId: string) => BindingExchange['ref'] | null
+  readonly rowOfFact: (factId: string) => BindingExchange | null
+  readonly row: (x: TenancyCanaryExchange | undefined) => BindingExchange | null
+}
+
+function sealedRun(
+  graph: EvidenceFactGraph,
+  input: PrgRunInput,
+  mintKey: string,
+  pending: readonly TenancyCanaryExchange[],
+  seal: TranscriptSealPort,
+): SealedRun | null {
+  const view = seal.sealFactTranscript(graph.exchanges.map(f => ({ ...f, status: f.status ?? 0 })))
+  const mint = graph.exchangesById.get(mintKey)
+  const owner = mint ? seal.factPrincipalKey(mint) : null
+  if (view === null || mint === undefined || owner === null) return null
+  const pool = [...pending, ...(input.transcript ?? [])]
+  const custody = poolCustody(pool)
+  const rows = graph.exchanges.map(f => bindingExchange(view, f, custody, seal))
+  const ledger = rows.filter((r): r is BindingExchange => r !== null)
+  const refOf = (id: string) => ledger.find(r => r.ref === view.ref(id))?.ref ?? null
+  const rowOfFact = (id: string) => {
+    const ref = refOf(id)
+    return ref === null ? null : (ledger.find(x => x.ref === ref) ?? null)
+  }
+  const row = (x: TenancyCanaryExchange | undefined) =>
+    x === undefined ? null : rowOfFact(oracleFactId(x))
+  const probeRow = row(input.probeExchange)
+  const mintRow = rowOfFact(mintKey)
+  if (ledger.length !== rows.length || probeRow === null || mintRow === null) return null
+  return { view, ledger, owner, probeRow, mintRow, pool, refOf, rowOfFact, row }
+}
+
 /**
  * The bound-object selector case of node `victimId` minted at fact `mintKey`, over ONE sealed view of the graph's facts
  * (`null`: the seal refused the transcript, an exchange is unsealable, or the probe / mint / effect claim is absent).
@@ -423,24 +466,13 @@ export function victimLegsInputs(
   seal: TranscriptSealPort,
   priorRun: EvidenceFactGraph,
 ): VictimLegsInputs | null {
-  const view = seal.sealFactTranscript(graph.exchanges.map(f => ({ ...f, status: f.status ?? 0 })))
-  const mint = graph.exchangesById.get(mintKey)
   const mintedId = objectBindingKey(victimPrivateObjectHandle(victimId))
-  const owner = mint ? seal.factPrincipalKey(mint) : null
-  if (view === null || mint === undefined || mintedId === null || owner === null) return null
-  const pool = [...pending, ...(input.transcript ?? [])]
-  const custody = poolCustody(pool)
-  const rows = graph.exchanges.map(f => bindingExchange(view, f, custody, seal))
-  const ledger = rows.filter((r): r is BindingExchange => r !== null)
-  const refOf = (id: string) => ledger.find(r => r.ref === view.ref(id))?.ref ?? null
-  const rowOf = (r: BindingExchange['ref'] | null) => ledger.find(x => x.ref === r) ?? null
-  const rowOfFact = (id: string) => rowOf(refOf(id))
+  const run = mintedId === null ? null : sealedRun(graph, input, mintKey, pending, seal)
+  if (run === null || mintedId === null) return null
+  const { view, ledger, owner, probeRow, mintRow, pool, refOf, rowOfFact } = run
   const effect = effectClaim(input, x => (x === undefined ? null : refOf(oracleFactId(x))))
-  const probeRow = rowOfFact(oracleFactId(input.probeExchange)),
-    mintRow = rowOfFact(mintKey),
-    anchorRow = rowOfFact(oracleFactId(anchor))
-  if (ledger.length !== rows.length || probeRow === null || mintRow === null || effect === null)
-    return null
+  const anchorRow = run.row(anchor)
+  if (effect === null) return null
   const hostIds = factIdsByHostId(pool)
   const legs: ObjectBindingLegsCase = {
     view,
@@ -460,9 +492,77 @@ export function victimLegsInputs(
       return fact === undefined || fact === null ? null : refOf(fact)
     },
     priorRun: priorRunView(priorRun, input.priorRunGrants ?? [], seal),
-    prg: prgClaimOf(input, x => (x === undefined ? null : rowOfFact(oracleFactId(x)))),
+    prg: prgClaimOf(input, run.row),
   }
   return { legs, effect, mintRow, pool, rowOfFact }
+}
+
+/** The canary input fields the sealed PRG run reads (every exchange the canary pools, plus the PRG claim). */
+export type PrgRunInput = Pick<
+  TenancyCanaryInput,
+  | 'mode'
+  | 'victimCanary'
+  | 'mutationCanary'
+  | 'victimSetupExchange'
+  | 'attackerBaselineExchange'
+  | 'beforeReadExchange'
+  | 'probeExchange'
+  | 'afterReadExchange'
+  | 'controlExchanges'
+  | 'anonExchanges'
+  | 'transcript'
+>
+
+/**
+ * The PRG-created node the k2 PRG leg binds (`id`: exactly as the create's `Location` / show page spells it), or a write
+ * that addresses it while its owner after-read never rendered the mutation canary (the id stands, the effect is unproven).
+ */
+export type PrgNodeBinding =
+  | { readonly kind: 'bound'; readonly id: string; readonly arm: PrgArm }
+  | { readonly kind: 'write_unlanded'; readonly id: string }
+
+/**
+ * OB-B2: the sole PRG binding of the probe over ONE sealed view of the graph's facts. The mint's PRG start id
+ * (`prgStartIds`) is judged in full by the k2 PRG leg; exactly ONE bound (or write-unlanded) node binds, and anything
+ * else (none, two, an unsealable transcript) binds nothing (fail closed).
+ */
+export function prgNodeBinding(
+  graph: EvidenceFactGraph,
+  input: PrgRunInput,
+  mintKey: string,
+  seal: TranscriptSealPort,
+): PrgNodeBinding | null {
+  const opt = (x: TenancyCanaryExchange | undefined) => (x === undefined ? [] : [x])
+  const pending = [
+    ...opt(input.victimSetupExchange),
+    input.probeExchange,
+    ...opt(input.attackerBaselineExchange),
+    ...opt(input.beforeReadExchange),
+    ...opt(input.afterReadExchange),
+    ...(input.controlExchanges ?? []),
+    ...(input.anonExchanges ?? []),
+  ]
+  const run = sealedRun(graph, input, mintKey, pending, seal)
+  if (run === null) return null
+  const sealed = {
+    view: run.view,
+    ledger: run.ledger,
+    probe: run.probeRow,
+    owner: run.owner,
+    nodeMint: run.mintRow,
+    canary: input.victimCanary,
+    responseHeaderValues: (x: BindingExchange) => x.responseHeaderValues,
+    prg: prgClaimOf(input, run.row),
+  }
+  const hits = prgStartIds(sealed).flatMap((id): PrgNodeBinding[] => {
+    const node = objectBindingKey(victimPrivateObjectHandle(id))
+    const leg = node === null ? null : prgObjectLeg({ ...sealed, node })
+    if (leg?.kind === 'bound') return [{ kind: 'bound', id, arm: leg.arm }]
+    return leg?.kind === 'refused' && leg.refusal === 'write_unlanded'
+      ? [{ kind: 'write_unlanded', id }]
+      : []
+  })
+  return hits.length === 1 ? hits[0]! : null
 }
 
 /** The graph's refutation of the bound node replayed at `replay`, or `null` (never a credit). */
