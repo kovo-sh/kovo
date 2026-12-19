@@ -1,0 +1,77 @@
+/**
+ * QA bug-hunt p4 guard: held-out seeds executed under the `'smoke'` HMAC domain are recorded in the
+ * exposure registry, so a later `--certify --seeds` reuse of an exposed smoke seed is refused and a
+ * certify draw never re-issues it.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { loadExposedSeedState } from '../scripts/bench-ledger.ts'
+import { parseMatrixArgs } from '../scripts/benchmark-agentic-matrix.ts'
+import { parseRealisticArgs } from '../scripts/benchmark-realistic-args.ts'
+import { recordMatrixSeedExposure } from '../scripts/lib/heldout-seed-exposure.ts'
+
+const env = { KOVO_RB_HELDOUT_SALT: 'synthetic-test-salt-0123456789ab' }
+
+function withRegistry(run: (path: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), 'heldout-smoke-exposure-'))
+  try {
+    run(join(dir, 'exposed.json'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test('smoke matrix draw records its seed under domain smoke; --certify --seeds reuse is refused', () => {
+  withRegistry(registry => {
+    const smoke = parseMatrixArgs(['--held-out', '--smoke', '--exposed-seeds', registry], env)
+    assert.equal(smoke.heldoutDraw?.domain, 'smoke')
+    assert.equal(smoke.seeds.length, 1)
+    recordMatrixSeedExposure(smoke, 'smoke-run', 'deadbeef')
+
+    const stored = JSON.parse(readFileSync(registry, 'utf8')) as {
+      highestIndex: number
+      records: { domain: string; seeds: number[] }[]
+    }
+    assert.deepEqual(stored.records.map(r => [r.domain, r.seeds]), [['smoke', smoke.seeds]])
+    assert.equal(stored.highestIndex, -1, 'smoke never advances the certify cursor')
+    assert.ok(loadExposedSeedState(registry).exposedSeeds.has(smoke.seeds[0]!))
+
+    const fresh = parseMatrixArgs(['--held-out', '--exposed-seeds', registry], env)
+    assert.ok(!fresh.seeds.includes(smoke.seeds[0]!), 'certify draw skips the exposed smoke seed')
+
+    const reuse = [smoke.seeds[0]!, ...fresh.seeds.slice(0, 2)].join(',')
+    assert.throws(
+      () => parseMatrixArgs(['--certify', '--seeds', reuse, '--exposed-seeds', registry], env),
+      /--certify refuses held-out seeds already exposed by an earlier run/,
+    )
+  })
+})
+
+test('realistic child re-recording a verified smoke claim is a no-op after the parent record', () => {
+  withRegistry(registry => {
+    const smoke = parseMatrixArgs(['--held-out', '--smoke', '--exposed-seeds', registry], env)
+    recordMatrixSeedExposure(smoke, 'parent-run', 'deadbeef')
+    const draw = smoke.heldoutDraw!
+    const child = parseRealisticArgs(
+      [
+        '--held-out',
+        '--seeds',
+        smoke.seeds.join(','),
+        '--heldout-smoke-draw',
+        `${draw.startIndex}:${draw.endIndex}`,
+        '--exposed-seeds',
+        registry,
+      ],
+      env,
+    )
+    recordMatrixSeedExposure(
+      { seeds: child.seeds, heldoutDraw: { domain: 'smoke', ...child.heldoutSmokeDraw! }, exposedSeedsPath: registry },
+      'child-run',
+      'deadbeef',
+    )
+    assert.equal(loadExposedSeedState(registry).records.length, 1)
+  })
+})
