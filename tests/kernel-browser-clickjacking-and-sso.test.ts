@@ -94,6 +94,27 @@ describe('CSO-W1 browser clickjacking + SSO corpus pins (@kernel)', () => {
     })
   }
 
+  it('binds the unauthenticated twin to the victim click (CSO-R3 mismatched-twin pins stay covered)', () => {
+    const twinBinding = cjPins.filter(
+      p => p.side === 'fp' && p.expected.reasonCode === 'clickjacking_unauth_twin_invalid',
+    )
+    for (const id of [
+      'cj-r3-fp-twin-framed-decoy-document',
+      'cj-r3-fp-twin-clicked-other-control',
+      'cj-r3-fp-twin-clicked-other-point',
+      'cj-r3-fp-twin-other-embedder-document',
+      'cj-r3-fp-twin-extra-action-before-click',
+      'cj-r3-fp-victim-action-site-unsealed',
+      'cj-r3-fp-twin-action-site-missing',
+    ]) {
+      assert.ok(
+        twinBinding.some(p => p.id === id),
+        `no rejecting twin-binding pin ${id}`,
+      )
+    }
+    assert.ok(cjPins.some(p => p.id === 'cj-r3-tp-twin-repeats-victim-click' && p.side === 'tp'))
+  })
+
   it('covers every negative-control and forgery matrix rejection', () => {
     const rejected = new Set(
       [...cjPins, ...ssoPins].filter(p => p.side === 'fp').map(p => p.expected.reasonCode),

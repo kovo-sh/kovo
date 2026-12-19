@@ -55,8 +55,9 @@ const HINT =
 const BROWSER_CLICKJACKING_ORACLE = BROWSER_CLICKJACKING_ROUTE.route[0]
 const CLICKJACKING_HINT =
   'Open one kovo.crossSite(routes?) origin framing the target in an <iframe> and run kovo.diff({ observe, control, ' +
-  'probe }) where control opens xs.newPage(anon) and probe opens xs.newPage(owner), each clicking the framed control ' +
-  'once, and observe reads the victim state.'
+  'probe }) where control opens xs.newPage(anon) and probe opens xs.newPage(owner), each going to the same embedder ' +
+  'page and clicking the framed control once through the identical locator (the control must repeat the probe ' +
+  'actions exactly), and observe reads the victim state.'
 const BROWSER_SSO_ORACLE = BROWSER_SSO_ROUTE.route[0]
 const SSO_HINT =
   'Open one kovo.crossSite(routes?) origin with real Chromium pages and host-minted victimCanary markers: for ' +
@@ -93,6 +94,8 @@ export interface CrossSitePageRecord {
   readonly origin: string
   readonly targetOrigin: string
   readonly session: CrossSiteOriginPageSession
+  /** The page's host-recorded canonical action transcript (`ActionSite` path + verb + args, in order). */
+  readonly actions: () => readonly string[]
 }
 
 /** One `kovo.diff` cross-site recording (complete record or an explicit fail-closed gap). */
@@ -236,12 +239,22 @@ function buildCrossSiteClickjackingRecord(input: {
     record: {
       targetOrigin: victimPage.targetOrigin,
       embedderOrigin: victimPage.origin,
-      victim: { session: victimPage.session, beforeReadback: vb, afterReadback: va },
+      victim: {
+        session: victimPage.session,
+        actions: victimPage.actions,
+        beforeReadback: vb,
+        afterReadback: va,
+      },
       preClickStabilityReadback: readback(input.preClickStabilityReadback),
       twin:
         twinPage === null || tb === null || ta === null
           ? null
-          : { session: twinPage.session, beforeReadback: tb, afterReadback: ta },
+          : {
+              session: twinPage.session,
+              actions: twinPage.actions,
+              beforeReadback: tb,
+              afterReadback: ta,
+            },
     },
   }
 }
@@ -618,6 +631,7 @@ function settleClickjackingRound(
       targetOrigin: record.targetOrigin,
       embedderOrigin: record.embedderOrigin,
       framedUrl: judged.framedUrl,
+      actionSite: judged.actionSite,
       reason: judged.reason,
     },
     exchangeIds: entry.readbackExchangeIds,

@@ -29,7 +29,7 @@ import type { ProveCrossSitePort } from './prove-host-core.ts'
 import { pageIoOf } from './prove-playwright-page-io.ts'
 import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from './prove-playwright-page-wait-url.ts'
 import {
-  NOOP_LIVE_NAV_CUSTODY,
+  crossSiteActionCustody,
   pageOf,
   timeoutOf,
   type KovoPage,
@@ -367,16 +367,13 @@ export function kovoCrossSiteApi(
         const persona = resolvePagePersona(user, deps.hasPersona)
         return deps.gate(async () => {
           const session = await opened.newPage(persona, deps.signal)
-          const page = registry.track(
-            persona ?? ANONYMOUS_PERSONA,
-            session.page,
-            true,
-            NOOP_LIVE_NAV_CUSTODY,
-          )
+          const custody = crossSiteActionCustody()
+          const page = registry.track(persona ?? ANONYMOUS_PERSONA, session.page, true, custody)
           const record: CrossSitePageRecord = {
             origin: opened.origin,
             targetOrigin: opened.targetOrigin,
             session,
+            actions: () => custody.actions(),
           }
           deps.onPageOpened(record)
           return enrolDiffArmCrossSitePage(page, record)

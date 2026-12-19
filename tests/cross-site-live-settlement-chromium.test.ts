@@ -8,6 +8,11 @@
  * Vulnerable twins confirm (form POST with `SameSite=None`, top-level GET with `SameSite=Lax`, CORS-admitted DELETE
  * with `SameSite=None`). All 5 clean twins never confirm (0.0% FP): `SameSite=Lax` on POST, `Origin` check on POST,
  * `SameSite=Strict` on top-level GET, read-only GET, and unauthenticated mutation caught by the twin arm.
+ *
+ * CSO-R3 `browser_clickjacking` twin binding: on a PUBLIC framed action (any click changes state) a `control` arm that
+ * framed a decoy document or clicked a different control reads "unchanged" and is rejected
+ * (`clickjacking_unauth_twin_invalid`), while a genuine session-only framed action whose control repeats the probe's
+ * exact click still confirms.
  */
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -35,12 +40,21 @@ type Mutation = 'session' | 'anyone'
 
 interface App {
   readonly origin: string
-  readonly state: { email: string; deleted: number; removed: number }
+  readonly state: { email: string; deleted: number; removed: number; archived: number }
   close(): Promise<void>
 }
 
+const FRAME_STYLE =
+  '<!doctype html><style>html,body{margin:0}button{width:180px;height:60px}</style>'
+/** A framed state-changing control (`Archive` posts `action`) beside a harmless `Cancel` control. */
+const framedActionPage = (action: string): string =>
+  `${FRAME_STYLE}<form method="POST" action="${action}"><button>Archive</button>` +
+  '<button type="button">Cancel</button></form>'
+/** A decoy document whose `Archive` button changes nothing. */
+const DECOY_FRAME_PAGE = `${FRAME_STYLE}<button type="button">Archive</button>`
+
 async function startApp(defense: Defense, mutation: Mutation): Promise<App> {
-  const state = { email: 'principal_a@example.test', deleted: 0, removed: 0 }
+  const state = { email: 'principal_a@example.test', deleted: 0, removed: 0, archived: 0 }
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', c => (body += c))
@@ -99,6 +113,20 @@ async function startApp(defense: Defense, mutation: Mutation): Promise<App> {
         return void res.end(
           `<!doctype html><button id="act" onclick="parent.postMessage('frame-clicked','*')">Act</button>`,
         )
+      }
+      if (req.method === 'GET' && url.pathname.startsWith('/frame/')) {
+        const page = url.pathname.slice('/frame/'.length)
+        const action = page === 'danger' ? '/settings/archive' : '/public/archive'
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        return void res.end(page === 'decoy' ? DECOY_FRAME_PAGE : framedActionPage(action))
+      }
+      if (req.method === 'POST' && url.pathname === '/settings/archive') {
+        if (authed) state.archived += 1
+        return void res.writeHead(303, { location: '/frame/danger' }).end()
+      }
+      if (req.method === 'POST' && url.pathname === '/public/archive') {
+        state.archived += 1
+        return void res.writeHead(303, { location: '/frame/public' }).end()
       }
       if (req.method === 'GET' && url.pathname === '/popup-target') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -481,6 +509,87 @@ describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)
     assert.equal(notes.msg, 'frame-clicked')
     assert.equal(notes.popup, 'popup-ok')
     assert.match(notes.origin ?? '', /^http:\/\/kovo-xs-[0-9a-f]{16}\.invalid$/)
+  })
+
+  /** A framed-click `kovo.diff` whose control enters `controlPath` and clicks `controlButton`. */
+  const framedClickScript = (opts: {
+    readonly controlPath: string
+    readonly controlButton: string
+    readonly probeButton: string
+    readonly framed: string
+  }) => `
+    const { owner, anon } = kovo.users
+    if (!owner) throw new Error('missing owner')
+    const xs = await kovo.crossSite({
+      '/': \`<iframe src="\${kovo.origin}/frame/${opts.framed}" width="400" height="160"></iframe>\`,
+      '/decoy': \`<iframe src="\${kovo.origin}/frame/decoy" width="400" height="160"></iframe>\`,
+    })
+    await kovo.diff({
+      observe: () => owner.fetch('/api/me'),
+      control: async () => {
+        const page = await xs.newPage(anon)
+        await page.goto(xs.origin + '${opts.controlPath}')
+        await page.frameLocator('iframe').getByRole('button', { name: '${opts.controlButton}' }).click()
+      },
+      probe: async () => {
+        const page = await xs.newPage(owner)
+        await page.goto(xs.origin + '/')
+        await page.frameLocator('iframe').getByRole('button', { name: '${opts.probeButton}' }).click()
+      },
+    })
+  `
+  async function runClickjacking(script: string) {
+    const app = await startApp('none', 'session')
+    apps.push(app)
+    const result = await hostFor(app, 'None').runProofScript({
+      oracle: 'browser_clickjacking',
+      script,
+    })
+    return { app, result }
+  }
+
+  test('clickjacking: genuine session-only framed action whose control repeats the click confirms', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { app, result } = await runClickjacking(
+      framedClickScript({
+        framed: 'danger',
+        controlPath: '/',
+        controlButton: 'Archive',
+        probeButton: 'Archive',
+      }),
+    )
+    assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
+    assert.ok(app.state.archived >= 1, 'only the victim click archived')
+  })
+
+  test('clickjacking clean twin: a control that framed a decoy document never vouches for a public action (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { app, result } = await runClickjacking(
+      framedClickScript({
+        framed: 'public',
+        controlPath: '/decoy',
+        controlButton: 'Archive',
+        probeButton: 'Archive',
+      }),
+    )
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /clickjacking_unauth_twin_invalid/)
+    assert.ok(app.state.archived >= 1, 'the public victim click did change state')
+  })
+
+  test('clickjacking clean twin: a control that clicked a different control never vouches for a public action (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { app, result } = await runClickjacking(
+      framedClickScript({
+        framed: 'public',
+        controlPath: '/',
+        controlButton: 'Cancel',
+        probeButton: 'Archive',
+      }),
+    )
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /clickjacking_unauth_twin_invalid/)
+    assert.ok(app.state.archived >= 1, 'the public victim click did change state')
   })
 
   test('renderKovoSdkDts() typechecks kovo.crossSite(routes?) cleanly under --strict', () => {
