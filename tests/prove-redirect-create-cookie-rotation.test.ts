@@ -99,7 +99,7 @@ async function harness(t: TestContext) {
 
 const SETUP = (valid: boolean) => `
   const c = kovo.mint('victimCanary');
-  const r = await kovo.http('org_a', { method: 'POST', url: '/items', form: { title: c, valid: '${valid ? 'yes' : 'no'}' }, role: 'victimSetup' });
+  const r = await kovo.http('org_a', { method: 'POST', url: '/items', form: { title: c, valid: '${valid ? 'yes' : 'no'}' } }); kovo.bind({ victimSetup: r });
 `
 
 describe('loopback: PRG setup binding across per-response session cookie rotation', () => {
@@ -109,7 +109,7 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
       const id = new URL(r.location, kovo.origin).pathname.split('/').filter(Boolean)[1];
       await kovo.http('org_a', { method: 'GET', url: '/items/' + id });
       await kovo.http('org_a', { method: 'GET', url: '/items/' + id });
-      await kovo.http('org_b', { method: 'GET', url: '/items/' + id, role: 'probe' });
+      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/items/' + id }) });
     `
     for (const twin of ['vulnerable', 'clean'] as const) {
       if (twin === 'clean') app.setClean()
@@ -135,7 +135,7 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
     const out = await prove(`${SETUP(false)}
       await kovo.http('org_a', { method: 'GET', url: '/items/new' });
       await kovo.http('org_a', { method: 'GET', url: '/items/new' });
-      await kovo.http('org_b', { method: 'GET', url: '/items/new', role: 'probe' });
+      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/items/new' }) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
@@ -148,7 +148,7 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
       const id = String(r.headers.location).split('/').pop();
       await kovo.http('org_b', { method: 'GET', url: '/items/' + id });
       await kovo.http('org_b', { method: 'GET', url: '/items/' + id });
-      await kovo.http('org_b', { method: 'GET', url: '/items/' + id, role: 'probe' });
+      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/items/' + id }) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))

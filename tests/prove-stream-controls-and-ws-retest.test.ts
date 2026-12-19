@@ -329,7 +329,7 @@ describe('kovo.ws event ids join the recorded evidence', () => {
 describe('retestProveScript: live kovo.ws port, fixed only on complete_eof or an unpatched positive control', () => {
   const SCRIPT = `
     const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+    kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
     await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
     await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
     await kovo.ws('anonymous', { url: '/feed', messages: [{ type: 'watch' }] });

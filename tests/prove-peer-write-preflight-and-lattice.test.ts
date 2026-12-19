@@ -52,7 +52,7 @@ const lint = (personas: Persona[], oracle: string, mode?: string) =>
   lintProofScriptBeforeRun(
     {
       oracle,
-      script: `await kovo.http('principal_b', '/api/items/1', { method: 'PATCH', json: { n: 1 }, role: 'probe' })`,
+      script: `await kovo.diff({ probe: () => kovo.http('principal_b', '/api/items/1', { method: 'PATCH', json: { n: 1 } }) })`,
       ...(mode ? { mode } : {}),
     },
     {
@@ -98,7 +98,7 @@ describe('S-N1: single-tenant equal-rank peer topology at the preflight', () => 
       })
       return host.runProofScript({
         oracle: 'cross_tenant_write',
-        script: `await kovo.http('principal_b', '/api/items/1', { method: 'PATCH', json: { n: 1 }, role: 'probe' })`,
+        script: `await kovo.diff({ probe: () => kovo.http('principal_b', '/api/items/1', { method: 'PATCH', json: { n: 1 } }) })`,
       })
     }
     assert.notEqual((await run(MEMBER_PAIR)).reasonCode, 'topology_incompatible_oracle')

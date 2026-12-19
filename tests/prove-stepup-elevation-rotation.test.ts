@@ -30,8 +30,8 @@ test('credential_rotation fails closed with the login-twin custody gap (no arms 
     oracle: 'step_up_bypass',
     args: { effect: 'credential_rotation', statePath: '/active' },
     script: `
-      await kovo.http('anonymous', '/login', { method: 'POST', json: {}, role: 'unauthControl' })
-      await kovo.http('anonymous', '/account/password', { method: 'POST', json: {}, role: 'probe' })
+      kovo.bind({ unauthControl: await kovo.http('anonymous', '/login', { method: 'POST', json: {} }) })
+      await kovo.diff({ probe: () => kovo.http('anonymous', '/account/password', { method: 'POST', json: {} }) })
     `,
   })
   assert.equal(out.confirmed, false)
@@ -48,8 +48,8 @@ test('session_elevation fails closed up front even without the five step-up arms
     oracle: 'step_up_bypass',
     args: { effect: 'session_elevation', statePath: '/active' },
     script: `
-      await kovo.http('anonymous', '/login', { method: 'POST', json: {}, role: 'probe' })
-      await kovo.http('anonymous', '/profile', { role: 'afterRead' })
+      await kovo.diff({ probe: () => kovo.http('anonymous', '/login', { method: 'POST', json: {} }) })
+      kovo.bind({ afterRead: await kovo.http('anonymous', '/profile') })
     `,
   })
   assert.equal(out.confirmed, false)
@@ -62,7 +62,7 @@ test('an unknown step-up effect is a malformed param naming every kernel effect'
   const out = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
     args: { effect: 'password_reset', statePath: '/active' },
-    script: `await kovo.http('anonymous', '/login', { method: 'POST', json: {}, role: 'probe' })`,
+    script: `await kovo.diff({ probe: () => kovo.http('anonymous', '/login', { method: 'POST', json: {} }) })`,
   })
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'protocol_state_param_malformed', JSON.stringify(out))

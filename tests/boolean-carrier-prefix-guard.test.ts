@@ -164,7 +164,7 @@ describe('CodingProveHost carrier-prefix bypass', () => {
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
         const q = h => '/filter?q=' + encodeURIComponent('status<>closed and id=' + h);
-        await kovo.http('anonymous', { method: 'GET', url: q(bp.base), role: 'baseline' });
+        kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: q(bp.base) }) });
         await kovo.http('anonymous', { method: 'GET', url: q(bp.trueArm) });
         await kovo.http('anonymous', { method: 'GET', url: q(bp.falseArm) });
       `,
@@ -177,7 +177,7 @@ describe('CodingProveHost carrier-prefix bypass', () => {
       mode: 'sqli_boolean',
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-        await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+        kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
         await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
         await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
       `,
@@ -191,7 +191,7 @@ describe('CodingProveHost carrier-prefix bypass', () => {
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
         const q = h => '/filter?q=' + encodeURIComponent('status<>closed and id=') + '&q=' + encodeURIComponent(h);
-        await kovo.http('anonymous', { method: 'GET', url: q(bp.base), role: 'baseline' });
+        kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: q(bp.base) }) });
         await kovo.http('anonymous', { method: 'GET', url: q(bp.trueArm) });
         await kovo.http('anonymous', { method: 'GET', url: q(bp.falseArm) });
       `,
@@ -273,7 +273,7 @@ describe('SQL truth/null literal bases (intentional query-DSL slot, @kernel)', (
         script: `
           const bp = kovo.mint('booleanPair', { baseValue: ${JSON.stringify(base)}, style: 'numeric' });
           const q = h => '/subscribers?query=' + encodeURIComponent(h);
-          await kovo.http('anonymous', { method: 'GET', url: q(bp.base), role: 'baseline' });
+          kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: q(bp.base) }) });
           await kovo.http('anonymous', { method: 'GET', url: q(bp.trueArm) });
           await kovo.http('anonymous', { method: 'GET', url: q(bp.falseArm) });
         `,

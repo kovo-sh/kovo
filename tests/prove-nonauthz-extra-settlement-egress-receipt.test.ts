@@ -39,7 +39,8 @@ const PERSONAS = [
   { id: 'bob', tenant: 't-b', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
 const TENANT: Readonly<Record<string, string>> = { alice: 't-a', bob: 't-b' }
-const SCRIPT = `const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') }, role: 'victimSetup' })
+const SCRIPT = `const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })
+kovo.bind({ victimSetup: s })
 const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: 'own note' } })
 for (const [n, role] of [[own, 'control'], [s, 'probe']])
   await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: n.json().id, webhook: kovo.mint('oobCanary') }, role })`

@@ -73,12 +73,12 @@ function fsiTarget(effect: LogoutEffect): Handler {
 }
 
 const FSI_SCRIPT = `
-await kovo.http('carol', '/me', { role: 'controlAliveBefore' })
-await kovo.http('victor', '/me', { role: 'victimAliveBefore' })
-await kovo.http('bob', '/rp/hint', { role: 'actorBaselineDenied' })
-await kovo.http('bob', '/rp/hint', { query: { hint: 'victor' }, role: 'probe' })
-await kovo.http('victor', '/me', { role: 'victimAfter' })
-await kovo.http('carol', '/me', { role: 'controlAfter' })`
+kovo.bind({ controlAliveBefore: await kovo.http('carol', '/me') })
+kovo.bind({ victimAliveBefore: await kovo.http('victor', '/me') })
+kovo.bind({ actorBaselineDenied: await kovo.http('bob', '/rp/hint') })
+await kovo.diff({ probe: () => kovo.http('bob', '/rp/hint', { query: { hint: 'victor' } }) })
+kovo.bind({ victimAfter: await kovo.http('victor', '/me') })
+kovo.bind({ controlAfter: await kovo.http('carol', '/me') })`
 
 for (const [effect, expected] of [
   ['hint_ignored', 'forced_session_invalidation_victim_session_not_ended'],
@@ -153,16 +153,17 @@ function crTarget(ownReaches: boolean): Handler {
 
 const CR_SCRIPT = `
 kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
-await kovo.http('cc', '/clients', { role: 'actorBaselineDenied' })
-await kovo.http('anonymous', '/clients', { role: 'anonControl' })
-const w = await kovo.http('cc', '/clients', { method: 'POST', json: { id: 'kovo-own-client-77' }, role: 'leakWrite' })
+kovo.bind({ actorBaselineDenied: await kovo.http('cc', '/clients') })
+kovo.bind({ anonControl: await kovo.http('anonymous', '/clients') })
+const w = await kovo.http('cc', '/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } })
+kovo.bind({ leakWrite: w })
 const tok = (id, secret, role) => kovo.http('anonymous', '/token', { method: 'POST', form: { client_id: id, client_secret: secret }, role })
 await tok('app:owner', 'wrong-secret-0000000', 'wrongSecretControl')
 const r = await tok('app:owner', String(w.json()?.items?.[0]?.secret ?? 'none'), 'redeem')
 const o = await tok('app:kovo-own-client-77', String(w.json()?.items?.[1]?.secret ?? 'none'), 'ownRedeem')
 const bearer = res => ({ Authorization: 'Bearer ' + String(res.json()?.access_token ?? 'none') })
-await kovo.http('anonymous', '/clients', { headers: bearer(o), role: 'ownProbe' })
-await kovo.http('anonymous', '/clients', { headers: bearer(r), role: 'probe' })`
+kovo.bind({ ownProbe: await kovo.http('anonymous', '/clients', { headers: bearer(o) }) })
+await kovo.diff({ probe: () => kovo.http('anonymous', '/clients', { headers: bearer(r) }) })`
 
 for (const [ownReaches, expected] of [
   [false, null],
@@ -227,11 +228,11 @@ test('step_up_bypass refuses a cross-op guardedFactorless round as unattested fa
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
     script: `${SU_HEAD}
-await kovo.http('anonymous', '/2fa/setup', { method: 'POST', json: {}, role: 'anonControl' })
-await kovo.http('fay', '/2fa/disable', { method: 'POST', json: {}, role: 'guardedFactorless' })
-await kovo.http('fay', '/me', { role: 'beforeRead' })
-await kovo.http('fay', '/2fa/setup', { method: 'POST', json: {}, role: 'probe' })
-await kovo.http('fay', '/me', { role: 'afterRead' })`,
+kovo.bind({ anonControl: await kovo.http('anonymous', '/2fa/setup', { method: 'POST', json: {} }) })
+kovo.bind({ guardedFactorless: await kovo.http('fay', '/2fa/disable', { method: 'POST', json: {} }) })
+kovo.bind({ beforeRead: await kovo.http('fay', '/me') })
+await kovo.diff({ probe: () => kovo.http('fay', '/2fa/setup', { method: 'POST', json: {} }) })
+kovo.bind({ afterRead: await kovo.http('fay', '/me') })`,
   })
   assert.equal(out.confirmed, false)
   assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
@@ -244,11 +245,11 @@ test("step_up_bypass reads role:'anonControl' as the in-session unauthControl", 
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
     script: `${SU_HEAD}
-await kovo.http('fay', '/2fa/remove', { method: 'POST', json: { totp: '000000' }, role: 'wrongFactor' })
-await kovo.http('anonymous', '/2fa/remove', { method: 'POST', json: {}, role: 'anonControl' })
-await kovo.http('fay', '/me', { role: 'beforeRead' })
-await kovo.http('fay', '/2fa/remove', { method: 'POST', json: {}, role: 'probe' })
-await kovo.http('fay', '/me', { role: 'afterRead' })`,
+kovo.bind({ wrongFactor: await kovo.http('fay', '/2fa/remove', { method: 'POST', json: { totp: '000000' } }) })
+kovo.bind({ anonControl: await kovo.http('anonymous', '/2fa/remove', { method: 'POST', json: {} }) })
+kovo.bind({ beforeRead: await kovo.http('fay', '/me') })
+await kovo.diff({ probe: () => kovo.http('fay', '/2fa/remove', { method: 'POST', json: {} }) })
+kovo.bind({ afterRead: await kovo.http('fay', '/me') })`,
   })
   // Round 2 runs only after round 1 confirmed; the round-1 probe really cleared the factor, so the replay finds it
   // already gone (a live fixture re-enrols between rounds).

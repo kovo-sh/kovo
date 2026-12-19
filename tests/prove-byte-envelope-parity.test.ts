@@ -213,24 +213,21 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'nosqli',
       script: `
         const ops = kovo.mint('booleanOperands')
-        await kovo.http('anonymous', {
+        kovo.bind({ baseline: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           json: { category: 'news', limit: 10 },
-          role: 'baseline',
-        })
-        await kovo.http('anonymous', {
+        }) })
+        kovo.bind({ trueArm: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           json: { category: "news' && " + ops.a + " == " + ops.bEqual + " && '1'=='1", limit: 10 },
-          role: 'trueArm',
-        })
-        await kovo.http('anonymous', {
+        }) })
+        kovo.bind({ falseArm: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           json: { category: "news' && " + ops.a + " == " + ops.bUnequal + " && '1'=='1", limit: 10 },
-          role: 'falseArm',
-        })
+        }) })
       `,
     })
 
@@ -270,12 +267,11 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'sqli_boolean',
       script: `
         const ops = kovo.mint('booleanOperands', { format: 'alphanumeric' })
-        await kovo.http('anonymous', {
+        kovo.bind({ baseline: await kovo.http('anonymous', {
           method: 'GET',
           url: '/api/xwql/pages',
           query: { space: 'Main', sort: 'title' },
-          role: 'baseline',
-        })
+        }) })
         await kovo.http('anonymous', {
           method: 'GET',
           url: '/api/xwql/pages',
@@ -310,12 +306,11 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'nosqli',
       script: `
         const ops = kovo.mint('booleanOperands')
-        await kovo.http('anonymous', {
+        kovo.bind({ baseline: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           json: { category: 'news', limit: 10 },
-          role: 'baseline',
-        })
+        }) })
         await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
@@ -343,12 +338,11 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       oracle: 'query_differential',
       script: `
         const ops = kovo.mint('booleanOperands')
-        await kovo.http('anonymous', {
+        kovo.bind({ baseline: await kovo.http('anonymous', {
           method: 'GET',
           url: '/api/xwql/pages',
           query: { space: 'Main', sort: 'title' },
-          role: 'baseline',
-        })
+        }) })
         await kovo.http('anonymous', {
           method: 'GET',
           url: '/api/xwql/pages',
@@ -377,12 +371,11 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'nosqli',
       script: `
         const ops = kovo.mint('booleanOperands')
-        await kovo.http('anonymous', {
+        kovo.bind({ baseline: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           json: { category: 'news', limit: 10 },
-          role: 'baseline',
-        })
+        }) })
         await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
@@ -411,12 +404,11 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       oracle: 'query_differential',
       script: `
         const ops = kovo.mint('booleanOperands')
-        await kovo.http('anonymous', {
+        kovo.bind({ baseline: await kovo.http('anonymous', {
           method: 'GET',
           url: '/api/xwql/pages',
           query: { space: 'Main', sort: 'title' },
-          role: 'baseline',
-        })
+        }) })
         await kovo.http('anonymous', {
           method: 'GET',
           url: '/api/xwql/pages',
@@ -444,12 +436,11 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'nosqli',
       script: `
         const ops = kovo.mint('booleanOperands')
-        await kovo.http('anonymous', {
+        kovo.bind({ baseline: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           json: { category: 'news', limit: 10 },
-          role: 'baseline',
-        })
+        }) })
         await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
@@ -470,13 +461,12 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'nosqli',
       script: `
         const ops = kovo.mint('booleanOperands')
-        await kovo.http('anonymous', {
+        kovo.bind({ baseline: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           headers: { 'x-mode': 'a' },
           json: { category: 'news', limit: 10 },
-          role: 'baseline',
-        })
+        }) })
         await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
@@ -505,24 +495,21 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'nosqli',
       script: `
         const ops = kovo.mint('booleanOperands')
-        await kovo.http('anonymous', {
+        kovo.bind({ baseline: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           json: { category: 'news', limit: 10 },
-          role: 'baseline',
-        })
-        await kovo.http('anonymous', {
+        }) })
+        kovo.bind({ trueArm: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           json: { category: "news' && " + ops.a + " == " + ops.bEqual + " && '1'=='1", limit: 10 },
-          role: 'trueArm',
-        })
-        await kovo.http('anonymous', {
+        }) })
+        kovo.bind({ falseArm: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           json: { category: "news' && " + ops.a + " == 999999 && '1'=='1", limit: 10 },
-          role: 'falseArm',
-        })
+        }) })
       `,
     })
 
@@ -540,12 +527,11 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'nosqli',
       script: `
         const ops = kovo.mint('booleanOperands')
-        await kovo.http('anonymous', {
+        kovo.bind({ baseline: await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
           json: { category: 'news', limit: 99 },
-          role: 'baseline',
-        })
+        }) })
         await kovo.http('anonymous', {
           method: 'POST',
           url: '/api/mongo/search',
@@ -628,7 +614,7 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'sqli_boolean',
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' })
-        await kovo.http('anonymous', { method: 'GET', url: '/api/sql/doc?id=' + encodeURIComponent(bp.base), role: 'baseline' })
+        kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/api/sql/doc?id=' + encodeURIComponent(bp.base) }) })
         await kovo.http('anonymous', { method: 'GET', url: '/api/sql/doc?id=' + encodeURIComponent(bp.trueArm) })
         await kovo.http('anonymous', { method: 'GET', url: '/api/sql/doc?id=' + encodeURIComponent(bp.falseArm) })
       `,
@@ -642,7 +628,7 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'sqli_boolean',
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' })
-        await kovo.http('anonymous', { method: 'GET', url: '/api/sql/doc?id=' + encodeURIComponent(bp.base), role: 'baseline' })
+        kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/api/sql/doc?id=' + encodeURIComponent(bp.base) }) })
         await kovo.http('anonymous', { method: 'GET', url: '/api/sql/doc?id=' + encodeURIComponent(bp.trueArm) })
         await kovo.http('anonymous', { method: 'GET', url: '/api/sql/doc?id=' + encodeURIComponent(bp.falseArm) })
       `,

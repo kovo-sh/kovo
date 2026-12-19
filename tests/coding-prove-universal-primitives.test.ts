@@ -77,13 +77,14 @@ async function notesRuntime(t: T, twin: Twin) {
 const SEEDED_WRITE = `
   const canary = kovo.mint('victimCanary')
   const created = await kovo.http('org_a', {
-    method: 'POST', url: '/form/notes', form: { title: 't', body: canary }, role: 'victimSetup',
+    method: 'POST', url: '/form/notes', form: { title: 't', body: canary },
   })
+  kovo.bind({ victimSetup: created })
   const id = (created.location ?? '').split('/').pop()
   const m = kovo.mint('mutationCanary')
-  await kovo.http('org_a', '/api/notes/' + id, { role: 'beforeRead' })
-  await kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m }, role: 'probe' })
-  await kovo.http('org_a', '/api/notes/' + id, { role: 'afterRead' })
+  kovo.bind({ beforeRead: await kovo.http('org_a', '/api/notes/' + id) })
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m } }) })
+  kovo.bind({ afterRead: await kovo.http('org_a', '/api/notes/' + id) })
 `
 
 describe('an owner PRG 303 create, then a read bracket (kernel judges)', () => {
@@ -147,10 +148,10 @@ const RACE = `
   kovo.bind({ params: { statePath: '/coupon/balance' } })
   const principal = kovo.personas.find(p => p.authenticated)
   const twin = async (role, send) => {
-    const code = (await kovo.http(principal.id, '/coupons', { method: 'POST', json: {}, role: 'freshState' })).json().code
-    await kovo.http(principal.id, '/coupon?code=' + code, { role: 'beforeRead' })
+    const code = (await kovo.http(principal.id, '/coupons', { method: 'POST', json: {} }).then(x => (kovo.bind({ freshState: x }), x))).json().code
+    kovo.bind({ beforeRead: await kovo.http(principal.id, '/coupon?code=' + code) })
     await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code }, role }))
-    await kovo.http(principal.id, '/coupon?code=' + code, { role: 'afterRead' })
+    kovo.bind({ afterRead: await kovo.http(principal.id, '/coupon?code=' + code) })
   }
   await twin('serial', async redeem => { for (let i = 0; i < 3; i++) await redeem() })
   await twin('parallel', redeem => kovo.sync([redeem, redeem, redeem]))

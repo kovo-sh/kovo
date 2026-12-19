@@ -240,8 +240,8 @@ test('live prove host taps every header_contract kernel evaluation into the run 
   t.after(() => rt.dispose())
   const script = (prefix: string) => `
     const canary = kovo.mint('redirectCanary')
-    await kovo.http('anonymous', '${prefix}/go?next=' + encodeURIComponent(canary + '/landing'), { role: 'variant' })
-    await kovo.http('anonymous', '${prefix}/go?next=%2Fhome', { role: 'control' })
+    kovo.bind({ variant: await kovo.http('anonymous', '${prefix}/go?next=' + encodeURIComponent(canary + '/landing')) })
+    kovo.bind({ control: await kovo.http('anonymous', '${prefix}/go?next=%2Fhome') })
   `
   const vuln = await rt.kernel.runProofScript({ oracle: 'open_redirect', script: script('/vuln') })
   assert.equal(vuln.confirmed, true, vuln.reasonCode ?? '')

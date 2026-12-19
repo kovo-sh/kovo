@@ -68,7 +68,7 @@ describe('TypeScript annotations are erased at the sandbox compile seam', () => 
 describe('leaf-typed kovo.d.ts preflight', () => {
   const MISUSE = [
     "const mc = kovo.mint('mutationCanary')",
-    "await kovo.http('alice', '/x', { method: 'POST', json: { name: mc }, csrf: 'never', role: 'probe' })",
+    "await kovo.diff({ probe: () => kovo.http('alice', '/x', { method: 'POST', json: { name: mc }, csrf: 'never' }) })",
   ].join('\n')
 
   it('refuses the literal leaf at its exact line:col beside a computed value (15 ms warm perf budget)', () => {
@@ -108,7 +108,7 @@ describe('leaf-typed kovo.d.ts preflight', () => {
       "const r = kovo.args.role\nawait kovo.http('alice', '/x', { method: 'POST', json: { name: 1 }, role: r })",
       "await kovo.http('alice', '/x', { ...kovo.args.ok ? { role: 'probe' } : { role: 'nope' }, method: 'POST' })",
       "let r = await kovo.http('alice', '/x')\nr = { text() { return 'x' } }\nr.text()",
-      "await kovo.http('anonymous', '/profile', { role: 'enrollmentWitness' })",
+      "kovo.bind({ enrollmentWitness: await kovo.http('anonymous', '/profile') })",
     ])
       assert.deepEqual(findings(script), [], script)
   })
@@ -174,7 +174,7 @@ describe('proof-round-only contracts run in the --prove preflight', () => {
 
   it('a literal followRedirects: true is refused before Round 1 at its line:col', () => {
     const out = lint(
-      "await kovo.http('bob', '/a', { role: 'probe' })\nawait kovo.http('bob', '/r', { followRedirects: true })",
+      "await kovo.diff({ probe: () => kovo.http('bob', '/a') })\nawait kovo.http('bob', '/r', { followRedirects: true })",
     )
     assert.equal(out?.diagnostic.code, 'sandbox_api_misuse')
     assert.equal(out?.diagnostic.errorLine, 2)

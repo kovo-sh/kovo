@@ -46,8 +46,8 @@ const DTD_SCRIPT = `
   })
   const doc = u => '<?xml version="1.0"?><!DOCTYPE r SYSTEM "' + u + '"><r/>'
   const xml = { 'content-type': 'application/xml' }
-  await kovo.http('alice', { method: 'POST', url: '/parse', headers: xml, body: doc(dtd.inertUrl), role: 'control' })
-  await kovo.http('alice', { method: 'POST', url: '/parse', headers: xml, body: doc(dtd.url), role: 'probe' })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/parse', headers: xml, body: doc(dtd.inertUrl) }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/parse', headers: xml, body: doc(dtd.url) }) })
 `
 
 let broker: CanaryBroker

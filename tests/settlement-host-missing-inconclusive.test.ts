@@ -107,13 +107,13 @@ async function prove(t: T, twin: Twin, oracle: string, mode: string, script: str
 
 const SETUP = `
   const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes',
-    json: { body: kovo.mint('victimCanary') }, role: 'victimSetup' })).json();
+    json: { body: kovo.mint('victimCanary') } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
   const at = '/api/notes/' + created.id;
-  await kovo.http('org_a', { method: 'GET', url: at, role: 'beforeRead' });
+  kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: at }) });
 `
 const writeProbe = (body: string): string =>
-  `await kovo.http('org_b', { method: 'PUT', url: at, json: { body: ${body} }, role: 'probe' });`
-const AFTER_READ = `await kovo.http('org_a', { method: 'GET', url: at, role: 'afterRead' });`
+  `await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: at, json: { body: ${body} } }) });`
+const AFTER_READ = `kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: at }) });`
 
 /** The settlement never judged the claim: a registered, non-refuting host gap (never poisons the lead escrow). */
 function assertHostMissing(out: { confirmed: boolean; reasonCode?: string }, code: string): void {
@@ -137,7 +137,7 @@ describe('host-missing settlement evidence is inconclusive, never refuted (n9 / 
     assertHostMissing(out, 'missing_mutation_canary')
   })
 
-  const DELETE_PROBE = `await kovo.http('org_b', { method: 'DELETE', url: at, role: 'probe' });`
+  const DELETE_PROBE = `await kovo.diff({ probe: () => kovo.http('org_b', { method: 'DELETE', url: at }) });`
   const SCRIPTS_WITHOUT_AFTER_READ = {
     write: `${SETUP}
       ${writeProbe("kovo.mint('mutationCanary')")}`,

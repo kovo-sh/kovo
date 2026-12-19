@@ -31,8 +31,8 @@ const IMDS_SUGGESTION = "re-run the probe with kovo.mint('oobCanary', { carrier:
 const SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert }, role: 'control' })
-  await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live }, role: 'probe' })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live } }) })
 `
 
 let broker: CanaryBroker

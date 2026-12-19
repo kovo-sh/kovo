@@ -123,7 +123,7 @@ describe('booleanOperands slot diagnostics + premise + SDK contract', () => {
       {
         oracle: 'query_differential',
         mode: 'sqli_error',
-        script: `await kovo.http('anonymous', { method: 'GET', url: '/x', role: 'baseline' })`,
+        script: `kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/x' }) })`,
       },
       () => {},
     )

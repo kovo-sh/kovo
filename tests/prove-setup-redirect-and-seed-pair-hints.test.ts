@@ -145,8 +145,8 @@ describe('a) a 3xx-only owner setup gets the PRG / redirect line', () => {
     const { app, prove } = await harness()
     const script = `
       const c = kovo.mint('victimCanary');
-      await kovo.http('org_a', { method: 'POST', url: '/form/notes', form: { body: c }, role: 'victimSetup' });
-      await kovo.http('org_b', { method: 'GET', url: '/api/notes/unknown', role: 'probe' });
+      kovo.bind({ victimSetup: await kovo.http('org_a', { method: 'POST', url: '/form/notes', form: { body: c } }) });
+      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/unknown' }) });
     `
     for (const twin of ['vulnerable', 'clean'] as const) {
       if (twin === 'clean') app.setClean()
@@ -184,9 +184,9 @@ describe('b) delete without a victimCanary names the missing seed-pair half; wri
   it('loopback: a write minting only mutationCanary gets the canary-less recipe (both twins reject)', async () => {
     const { app, prove } = await harness()
     const script = `
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/none', role: 'victimSetup' });
+      kovo.bind({ victimSetup: await kovo.http('org_a', { method: 'GET', url: '/api/notes/none' }) });
       const mut = kovo.mint('mutationCanary');
-      await kovo.http('org_b', { method: 'PUT', url: '/api/notes/none', json: { body: mut }, role: 'probe' });
+      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/none', json: { body: mut } }) });
     `
     for (const twin of ['vulnerable', 'clean'] as const) {
       if (twin === 'clean') app.setClean()

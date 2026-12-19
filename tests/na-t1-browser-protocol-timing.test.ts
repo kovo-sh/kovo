@@ -276,9 +276,9 @@ describe('timing_dose settlement (host-timed interleaved dose schedule -> evalua
 describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolStateOracle)', () => {
   it('jwt_oauth_bypass: alg:none accepted (vuln) confirms; HMAC-verifying clean twin rejects', async () => {
     const s = `
-      await kovo.http('member', kovo.args.base + '/me', { role: 'baseline' })
-      await kovo.http('anonymous', kovo.args.base + '/me', { headers: { authorization: 'Bearer junk.junk.junk' }, role: 'control' })
-      await kovo.http('anonymous', kovo.args.base + '/me', { headers: { authorization: 'Bearer ' + kovo.args.forged }, role: 'probe' })
+      kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me') })
+      kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me', { headers: { authorization: 'Bearer junk.junk.junk' } }) })
+      await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: { authorization: 'Bearer ' + kovo.args.forged } }) })
     `
     const args = { tamperKind: 'alg_none', forged: FORGED_JWT }
     // Pinned production-seam gap: the broker refuses a script-set `Authorization` header (`BROKER_DENIED
@@ -299,12 +299,12 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       const c = kovo.mint('mutationCanary')
       const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
       const control = { displayName: 'control-name-1', csrf: token }
-      await kovo.http('victim', kovo.args.base + '/profile', { method: 'POST', json: control, role: 'control' })
-      await kovo.http('anonymous', kovo.args.base + '/profile', { method: 'POST', json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
-      await kovo.http('victim', kovo.args.base + '/profile', { role: 'beforeRead' })
+      kovo.bind({ control: await kovo.http('victim', kovo.args.base + '/profile', { method: 'POST', json: control }) })
+      kovo.bind({ unauthControl: await kovo.http('anonymous', kovo.args.base + '/profile', { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+      kovo.bind({ beforeRead: await kovo.http('victim', kovo.args.base + '/profile') })
       const headers = { origin: 'https://attacker.example' }
-      await kovo.http('victim', kovo.args.base + '/profile', { method: 'POST', form: { displayName: c }, headers, csrf: 'omit', role: 'probe' })
-      await kovo.http('victim', kovo.args.base + '/profile', { role: 'afterRead' })
+      await kovo.diff({ probe: () => kovo.http('victim', kovo.args.base + '/profile', { method: 'POST', form: { displayName: c }, headers, csrf: 'omit' }) })
+      kovo.bind({ afterRead: await kovo.http('victim', kovo.args.base + '/profile') })
     `
     // The live fact log carries the broker-attested wire credential provenance, so the probe's victim cookie is
     // attested browser-ambient even with a CSRF token in the control's body; the token is the one the target
@@ -320,11 +320,11 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
     const twin = (role: 'parallel' | 'serial') => `
       {
         const c = kovo.mint('mutationCanary')
-        await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: { code: c }, role: 'freshState' })
-        await kovo.http('member', kovo.args.base + '/coupon?code=' + c, { role: 'beforeRead' })
+        kovo.bind({ freshState: await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: { code: c } }) })
+        kovo.bind({ beforeRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + c) })
         const send = () => kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code: c }, role: '${role}' })
         ${role === 'parallel' ? 'await Promise.all([send(), send(), send(), send()])' : 'for (let i = 0; i < 4; i++) await send()'}
-        await kovo.http('member', kovo.args.base + '/coupon?code=' + c, { role: 'afterRead' })
+        kovo.bind({ afterRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + c) })
       }
     `
     const s = `${twin('parallel')}\n${twin('serial')}`

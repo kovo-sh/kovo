@@ -123,7 +123,7 @@ describe('oracle preflight ↔ routing bijection', () => {
         assert.ok(hint.includes(canonical), `${name}: ${hint}`)
       const out = await h.runProofScript({
         oracle: name,
-        script: `await kovo.http('alice', '/items', { role: 'probe' })`,
+        script: `await kovo.diff({ probe: () => kovo.http('alice', '/items') })`,
       })
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'oracle_not_routable', name)
@@ -162,7 +162,7 @@ describe('oracle preflight ↔ routing bijection', () => {
     for (const oracle of ['xss', 'markup', 'html_injection']) {
       const out = await h.runProofScript({
         oracle,
-        script: `await kovo.http('alice', '/board', { role: 'probe' })`,
+        script: `await kovo.diff({ probe: () => kovo.http('alice', '/board') })`,
       })
       assert.equal(out.confirmed, false, oracle)
       assert.match(out.reasonCode ?? '', /^browser_exec_/, `${oracle}: ${out.reasonCode}`)

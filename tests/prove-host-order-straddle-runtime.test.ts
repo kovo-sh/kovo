@@ -67,9 +67,9 @@ async function run(t: TestContext, afterRead: string, vulnerable = false) {
       afterEach(async () => {
         await kovo.http('admin_a', { method: 'PATCH', url: '${ROLE_PATH}', json: { role: 'member' } });
       });
-      await kovo.http('admin_a', { method: 'PATCH', url: '${ROLE_PATH}', json: { role: 'member' }, role: 'privilegedControl' });
-      await kovo.http('admin_a', { method: 'GET', url: '${ROLE_PATH}', role: 'beforeRead' });
-      await kovo.http('member_a', { method: 'PATCH', url: '${ROLE_PATH}', json: { role: 'admin' }, role: 'probe' });
+      kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: '${ROLE_PATH}', json: { role: 'member' } }) });
+      kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: '${ROLE_PATH}' }) });
+      await kovo.diff({ probe: () => kovo.http('member_a', { method: 'PATCH', url: '${ROLE_PATH}', json: { role: 'admin' } }) });
       ${afterRead}
     `,
   })
@@ -81,7 +81,7 @@ describe('BH83 prove host event order: owner write straddling the after-read (re
       t,
       `await Promise.all([
         kovo.http('admin_a', { method: 'POST', url: '${OWNER_WRITE_PATH}', json: { role: 'admin' } }),
-        kovo.http('admin_a', { method: 'GET', url: '${ROLE_PATH}', role: 'afterRead' }),
+        kovo.http('admin_a', { method: 'GET', url: '${ROLE_PATH}' }).then(x => (kovo.bind({ afterRead: x }), x)),
       ]);`,
     )
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -91,7 +91,7 @@ describe('BH83 prove host event order: owner write straddling the after-read (re
   it('vulnerable twin: member role write applies, sequential after-read -> confirmed (host stamps keep TPs)', async t => {
     const out = await run(
       t,
-      `await kovo.http('admin_a', { method: 'GET', url: '${ROLE_PATH}', role: 'afterRead' });`,
+      `kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: '${ROLE_PATH}' }) });`,
       true,
     )
     assert.equal(out.confirmed, true, JSON.stringify(out))

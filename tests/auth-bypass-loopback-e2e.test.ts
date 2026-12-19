@@ -42,10 +42,10 @@ for (const [name, acceptsForwardedIdentity] of [
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
       script: `
-        await kovo.http('anonymous', { method: 'GET', url: '/admin', role: 'control' });
-        await kovo.http('anonymous', {
-          method: 'GET', url: '/admin', headers: { 'x-forwarded-user': 'qa-reviewer' }, role: 'probe'
-        });
+        kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/admin' }) });
+        await kovo.diff({ probe: () => kovo.http('anonymous', {
+          method: 'GET', url: '/admin', headers: { 'x-forwarded-user': 'qa-reviewer' }
+        }) });
       `,
     })
     assert.ok(seen.includes(false), 'anonymous control reached the loopback target')

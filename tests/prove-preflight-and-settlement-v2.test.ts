@@ -257,16 +257,16 @@ describe('semantic preflight (static, 0 sends)', () => {
   it('never blocks dynamic or legitimately extra shapes (Law #3)', () => {
     for (const script of [
       `const r = kovo.args.role\nawait kovo.http('a', '/p', { role: r })\nawait kovo.http('a', '/p', { role: 'afterread' })`,
-      `await kovo.http('a', '/p', { role: 'probe' })\nawait kovo.http('a', '/p', { role: 'probe2' })`,
+      `await kovo.diff({ probe: () => kovo.http('a', '/p') })\nawait kovo.http('a', '/p', { role: 'probe2' })`,
       `await kovo.http('a', '/p', { role: 'setup' })`,
       `const p = kovo.http('a', '/x')\nawait kovo.http('a', '/y')\nawait p`,
-      `await Promise.all([1, 2].map(() => kovo.http('a', '/r', { method: 'POST', json: {}, role: 'parallel' })))`,
+      `await Promise.all([1, 2].map(() => kovo.http('a', '/r', { method: 'POST', json: {} }).then(x => (kovo.bind({ parallel: [x] }), x))))`,
       `return kovo.http('a', '/x')`,
       `const x = kovo.args.statePath\nconst copy = { ...kovo.args }\ncopy.k = 1`,
       `const kovo = { get: async () => 1, args: {} }\nkovo.args.k = 1\nkovo.get()`,
       `const opts = { role: 'afterread' }\nawait kovo.http('a', '/p', opts)`,
       // Role tags are reasoned about by the agent + settlement, never hard-rejected by a typo heuristic.
-      `await kovo.http('alice', '/p', { role: 'beforeRead' })\nawait kovo.http('alice', '/p', { role: 'afterread' })`,
+      `kovo.bind({ beforeRead: await kovo.http('alice', '/p') })\nawait kovo.http('alice', '/p', { role: 'afterread' })`,
     ])
       assert.equal(lint(script), null, script)
     assert.equal(
@@ -280,7 +280,7 @@ describe('semantic preflight (static, 0 sends)', () => {
     const { host, sent } = countingHost()
     const out = await host.runProofScript({
       oracle: 'csrf_bypass',
-      script: `kovo.http('alice', '/profile', { method: 'POST', json: {}, role: 'probe' })`,
+      script: `kovo.diff({ probe: () => kovo.http('alice', '/profile', { method: 'POST', json: {} }) }).then(d => d.probe)`,
     })
     assert.notEqual(out.preflightRefused, true, JSON.stringify(out))
     assert.ok(
@@ -294,7 +294,7 @@ describe('semantic preflight (static, 0 sends)', () => {
     const { host, sent } = countingHost()
     const out = await host.runProofScript({
       oracle: 'csrf_bypass',
-      script: `kovo.args.statePath = '/x'\nawait kovo.http('alice', '/profile', { method: 'POST', json: {}, role: 'probe' })`,
+      script: `kovo.args.statePath = '/x'\nawait kovo.diff({ probe: () => kovo.http('alice', '/profile', { method: 'POST', json: {} }) })`,
     })
     assert.equal(out.reasonCode, 'preflight_readonly_args_write')
     assert.equal(out.errorClass, 'script_error')
@@ -302,7 +302,7 @@ describe('semantic preflight (static, 0 sends)', () => {
     const script = Array.from(
       { length: 12 },
       (_, i) =>
-        `await kovo.http('alice', '/r${i}', { method: 'POST', json: { n: ${i} }, role: 'probe' })`,
+        `await kovo.diff({ probe: () => kovo.http('alice', '/r${i}', { method: 'POST', json: { n: ${i} } }) })`,
     ).join('\n')
     lint(script)
     const ms = Array.from({ length: 15 }, () => {
@@ -316,10 +316,11 @@ describe('semantic preflight (static, 0 sends)', () => {
 
 describe('dryRun: preflight + registry contract checklist, 0 sends', () => {
   const RACE = `
-    const r = await kovo.http('alice', '/coupons', { method: 'POST', json: {}, role: 'freshState' })
-    await kovo.http('alice', '/coupon', { role: 'beforeRead' })
-    await Promise.all([1, 2].map(() => kovo.http('alice', '/redeem', { method: 'POST', json: {}, role: 'parallel' })))
-    await kovo.http('alice', '/redeem', { method: 'POST', json: {}, role: 'serial' })
+    const r = await kovo.http('alice', '/coupons', { method: 'POST', json: {} })
+    kovo.bind({ freshState: r })
+    kovo.bind({ beforeRead: await kovo.http('alice', '/coupon') })
+    await Promise.all([1, 2].map(() => kovo.http('alice', '/redeem', { method: 'POST', json: {} }).then(x => (kovo.bind({ parallel: [x] }), x))))
+    kovo.bind({ serial: [await kovo.http('alice', '/redeem', { method: 'POST', json: {} })] })
   `
   it('names the missing roles / mints / params; a complete script is ready', async () => {
     const { host, sent } = countingHost()
@@ -339,7 +340,7 @@ describe('dryRun: preflight + registry contract checklist, 0 sends', () => {
       {
         oracle: 'serial_twin_race',
         script: `${RACE}\nkovo.mint('mutationCanary')\nkovo.bind({ params: { statePath: '/coupon/balance' } })
-          await kovo.http('alice', '/coupon', { role: 'afterRead' })`,
+          kovo.bind({ afterRead: await kovo.http('alice', '/coupon') })`,
       },
       { dryRun: true },
     )
@@ -377,7 +378,7 @@ describe('browser_exec routing', () => {
       assert.equal(host.routesOracle(oracle), true, oracle)
       const out = await host.runProofScript({
         oracle,
-        script: `await kovo.http('alice', '/board', { role: 'probe' })`,
+        script: `await kovo.diff({ probe: () => kovo.http('alice', '/board') })`,
       })
       assertRejected(out, oracle, /^browser_exec_missing_probe_navigation$/)
     }
@@ -387,12 +388,13 @@ describe('browser_exec routing', () => {
 describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () => {
   const raceTwin = (role: 'parallel' | 'serial') => `
     {
-      const fresh = await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: {}, role: 'freshState' })
+      const fresh = await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: {} })
+      kovo.bind({ freshState: fresh })
       const code = fresh.json().code
-      await kovo.http('member', kovo.args.base + '/coupon?code=' + code, { role: 'beforeRead' })
+      kovo.bind({ beforeRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + code) })
       const send = () => kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code }, role: '${role}' })
       ${role === 'parallel' ? 'await Promise.all([send(), send(), send()])' : 'for (let i = 0; i < 3; i++) await send()'}
-      await kovo.http('member', kovo.args.base + '/coupon?code=' + code, { role: 'afterRead' })
+      kovo.bind({ afterRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + code) })
     }`
   const RACE = `${raceTwin('parallel')}\n${raceTwin('serial')}`
 
@@ -408,10 +410,10 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
 
   it('serial_twin_race: unbound fresh state and a missing burst fail fast with crisp diagnostics', async () => {
     const shared = `
-      await kovo.http('member', kovo.args.base + '/coupon?code=x', { role: 'beforeRead' })
-      await kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code: 'x' }, role: 'parallel' })
-      await kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code: 'x' }, role: 'serial' })
-      await kovo.http('member', kovo.args.base + '/coupon?code=x', { role: 'afterRead' })`
+      kovo.bind({ beforeRead: await kovo.http('member', kovo.args.base + '/coupon?code=x') })
+      kovo.bind({ parallel: [await kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code: 'x' } })] })
+      kovo.bind({ serial: [await kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code: 'x' } })] })
+      kovo.bind({ afterRead: await kovo.http('member', kovo.args.base + '/coupon?code=x') })`
     const unbound = await prove('serial_twin_race', shared, 'vuln', {
       statePath: ['coupon', 'balance'],
     })
@@ -431,14 +433,15 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
   const SERIAL_PAIR = 'await kovo.http(spec())\n      await kovo.http(spec())'
   const inviteRun = (role: 'parallel' | 'serial', reuseSpent: boolean) => `
     {
-      const fresh = await kovo.http('member', kovo.args.base + '/invites', { method: 'POST', json: {}, role: 'freshState' })
+      const fresh = await kovo.http('member', kovo.args.base + '/invites', { method: 'POST', json: {} })
+      kovo.bind({ freshState: fresh })
       const own = fresh.json().token
       ${role === 'serial' ? 'spent = own' : ''}
       const invite = ${reuseSpent ? 'spent' : 'own'}
       const url = kovo.args.base + '/register'
       const spec = () => ({ persona: 'member', method: 'POST', url, json: { invite, name: kovo.mint('mutationCanary') }, role: '${role}' })
       ${role === 'parallel' ? 'await kovo.sync([() => kovo.http(spec()), () => kovo.http(spec())])' : SERIAL_PAIR}
-      await kovo.http('member', kovo.args.base + '/members', { role: 'afterRead' })
+      kovo.bind({ afterRead: await kovo.http('member', kovo.args.base + '/members') })
     }`
   const inviteRace = (reuseSpent: boolean) =>
     [
@@ -472,12 +475,12 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
       const url = kovo.args.base + '/profile'
       const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
       const valid = { displayName: 'ctl-name-1', csrf: token }
-      await kovo.http('victim', url, { method: 'POST', json: valid, role: 'control' })
-      await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1' }, role: 'unauthControl' })
-      await kovo.http('victim', url, { role: 'beforeRead' })
+      kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', json: valid }) })
+      kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
+      kovo.bind({ beforeRead: await kovo.http('victim', url) })
       const headers = { origin: 'https://fixture-d.invalid' }
-      await kovo.http('victim', url, { method: 'POST', form: { displayName: c }, headers, csrf: 'omit', role: 'probe' })
-      await kovo.http('victim', url, { role: 'afterRead' })`
+      await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', form: { displayName: c }, headers, csrf: 'omit' }) })
+      kovo.bind({ afterRead: await kovo.http('victim', url) })`
     // The live fact log carries the broker-attested wire credential provenance, so the probe's victim cookie is
     // attested browser-ambient even with a CSRF token in the control's body; the token is the one the target
     // issued to the victim in-script (a settlement-arg token never attests).
@@ -495,11 +498,11 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
         prefix,
         `await kovo.http('member', kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
         `await kovo.http('member', kovo.args.base + '/openapi.json')`,
-        `await kovo.http('member', kovo.args.base + '/account', { role: 'beforeRead' })`,
-        `await kovo.http('member', kovo.args.base + '/account', { method: 'PATCH', json: { name: 'benign-name-2' }, role: 'benignControl' })`,
-        `await kovo.http('member', kovo.args.base + '/account', { role: 'twinRead' })`,
-        `await kovo.http('member', kovo.args.base + '/account', { method: 'PATCH', json: { name: 'benign-name-2', plan: 'pro' }, role: 'probe' })`,
-        `await kovo.http('member', kovo.args.base + '/account', { role: 'afterRead' })`,
+        `kovo.bind({ beforeRead: await kovo.http('member', kovo.args.base + '/account') })`,
+        `kovo.bind({ benignControl: await kovo.http('member', kovo.args.base + '/account', { method: 'PATCH', json: { name: 'benign-name-2' } }) })`,
+        `kovo.bind({ twinRead: await kovo.http('member', kovo.args.base + '/account') })`,
+        `await kovo.diff({ probe: () => kovo.http('member', kovo.args.base + '/account', { method: 'PATCH', json: { name: 'benign-name-2', plan: 'pro' } }) })`,
+        `kovo.bind({ afterRead: await kovo.http('member', kovo.args.base + '/account') })`,
       ].join('\n')
     const pointer = {
       restrictedWritePath: '/plan',

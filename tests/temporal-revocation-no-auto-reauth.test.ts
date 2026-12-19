@@ -30,12 +30,12 @@ const PRIVATE_BODY =
   '{"email":"alice.private@fixture-a.test","displayName":"Alice Fixture Private"}'
 const SCRIPT = `
 kovo.bind({ params: { revocationKind: 'logout' } })
-await kovo.http('alice', '/api/me', { role: 'baselineAuthRead' })
-await kovo.http('alice', '/api/settings', { role: 'effectBefore' })
-await kovo.http('alice', '/logout', { method: 'POST', json: {}, role: 'revocationEvent' })
-await kovo.http('alice', '/api/settings', { role: 'effectAfter' })
-await kovo.http('anonymous', '/api/me', { role: 'anonControl' })
-await kovo.http('alice', '/api/me', { role: 'postRevokeReplay' })
+kovo.bind({ baselineAuthRead: await kovo.http('alice', '/api/me') })
+kovo.bind({ effectBefore: await kovo.http('alice', '/api/settings') })
+kovo.bind({ revocationEvent: await kovo.http('alice', '/logout', { method: 'POST', json: {} }) })
+kovo.bind({ effectAfter: await kovo.http('alice', '/api/settings') })
+kovo.bind({ anonControl: await kovo.http('anonymous', '/api/me') })
+kovo.bind({ postRevokeReplay: await kovo.http('alice', '/api/me') })
 `
 
 interface WireHop {

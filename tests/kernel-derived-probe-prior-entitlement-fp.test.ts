@@ -208,8 +208,8 @@ async function harness(t: TestContext, vulnerable: boolean) {
 const script = (field: 'description' | 'webhookSecret') => `
   const canary = kovo.mint('victimCanary');
   const json = { name: 'quarterly', description: 'public', ${field}: canary };
-  const id = (await kovo.http('owner', { method: 'POST', url: '/templates', json, role: 'victimSetup' })).json().id;
-  await kovo.http('other', { method: 'POST', url: '/generate', json: { templateId: id }, role: 'probe' });
+  const id = (await kovo.http('owner', { method: 'POST', url: '/templates', json }).then(x => (kovo.bind({ victimSetup: x }), x))).json().id;
+  await kovo.diff({ probe: () => kovo.http('other', { method: 'POST', url: '/generate', json: { templateId: id } }) });
 `
 /** Prober (`tenant-b`) reads of the source template item. */
 const sourceCalls = (seen: readonly { tenant: string | null; method: string; url: string }[]) =>

@@ -378,7 +378,7 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
       oracle: 'intra_tenant_rbac',
       script: `
         const c = await kovo.http('owner', { method: 'PATCH', url: '/api/teams/42', json: { name: 'a' } })
-        await kovo.http('member', { method: 'PATCH', url: '/api/teams/42', json: { name: 'b' }, role: 'probe' })
+        await kovo.diff({ probe: () => kovo.http('member', { method: 'PATCH', url: '/api/teams/42', json: { name: 'b' } }) })
         kovo.bind({ control: c, guardAnchor: 'src/routes/teams.ts:4' })`,
     })
     assert.equal(out.confirmed, false)

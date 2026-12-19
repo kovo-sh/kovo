@@ -169,13 +169,13 @@ const twin = (handle: string, role: 'parallel' | 'serial', n: number, fresh = tr
   return [
     fresh ? `const ${handle} = kovo.mint('mutationCanary')` : '',
     fresh
-      ? `await kovo.http(a.id, '/fixture-a/coupons', { method: 'POST', json: { code: ${handle} }, role: 'freshState' })`
+      ? `kovo.bind({ freshState: await kovo.http(a.id, '/fixture-a/coupons', { method: 'POST', json: { code: ${handle} } }) })`
       : '',
-    `await kovo.http(a.id, '/fixture-a/coupons/' + ${handle}, { role: 'beforeRead' })`,
+    `kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/coupons/' + ${handle}) })`,
     role === 'parallel'
       ? `await Promise.all(Array.from({ length: ${n} }, () => ${call}))`
       : `for (let i = 0; i < ${n}; i++) await ${call}`,
-    `await kovo.http(a.id, '/fixture-a/coupons/' + ${handle}, { role: 'afterRead' })`,
+    `kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/coupons/' + ${handle}) })`,
   ].join('\n')
 }
 const PREAMBLE = "const [a] = kovo.personas\nkovo.bind({ params: { statePath: 'coupon.balance' } })"
@@ -294,9 +294,9 @@ describe('parser_cache_differential mode rows + forwarding', () => {
 describe('--dry-run refuses dry_run_ready without a registered mode contract (fail closed)', () => {
   it('an unregistered mode is never ready', async () => {
     const script = [
-      "await kovo.http('alice', '/fixture-b/account.css', { role: 'cleanControl' })",
-      "await kovo.http('bob', '/fixture-b/account.css', { role: 'victimOrPrimeRequest' })",
-      "await kovo.http('alice', '/fixture-b/account.css', { role: 'attackerProbe' })",
+      "kovo.bind({ cleanControl: await kovo.http('alice', '/fixture-b/account.css') })",
+      "kovo.bind({ victimOrPrimeRequest: await kovo.http('bob', '/fixture-b/account.css') })",
+      "kovo.bind({ attackerProbe: await kovo.http('alice', '/fixture-b/account.css') })",
     ].join('\n')
     const unknown = await dryRunContract({ oracle: PARSER, mode: 'cache_poisoning', script })
     assert.equal(unknown.ready, false)

@@ -165,8 +165,8 @@ const INTERNAL_URL = 'http://10.11.12.13:8080'
 const SCRIPT = (probeJson: string) => `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert }, role: 'control' })
-  await kovo.http('alice', { method: 'POST', url: '/fetch', json: ${probeJson}, role: 'probe' })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/fetch', json: ${probeJson} }) })
 `
 
 let broker: CanaryBroker

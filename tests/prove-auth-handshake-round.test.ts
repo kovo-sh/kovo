@@ -245,11 +245,11 @@ const READ_TAIL = `
   const who = s.id;
   const canary = kovo.mint('victimCanary');
   const created = await kovo.http('principal_b', {
-    method: 'POST', url: '/api/notes', json: { body: canary }, role: 'victimSetup',
-  });
+    method: 'POST', url: '/api/notes', json: { body: canary },
+  }); kovo.bind({ victimSetup: created });
   const note = created.json();
-  await kovo.http('principal_b', { method: 'GET', url: '/api/notes/' + note.id, role: 'control' });
-  await kovo.http(who, { method: 'GET', url: '/api/notes/' + note.id, role: 'probe' });
+  kovo.bind({ control: await kovo.http('principal_b', { method: 'GET', url: '/api/notes/' + note.id }) });
+  await kovo.diff({ probe: () => kovo.http(who, { method: 'GET', url: '/api/notes/' + note.id }) });
 `
 
 function signInOf(lines: readonly string[]): Record<string, unknown> {

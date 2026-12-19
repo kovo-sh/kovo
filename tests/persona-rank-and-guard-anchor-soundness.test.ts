@@ -327,10 +327,10 @@ describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loo
   const script = (path: string, method = 'PATCH') => `
     const m = kovo.mint('mutationCanary');
     afterEach(async () => { await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }); });
-    await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' }, role: 'privilegedControl' });
-    await kovo.http('admin_a', { method: 'GET', url: '${path}', role: 'beforeRead' });
-    await kovo.http('member_a', { method: '${method}', url: '${path}', json: { title: m }, role: 'probe' });
-    await kovo.http('admin_a', { method: 'GET', url: '${path}', role: 'afterRead' });
+    kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }) });
+    kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: '${path}' }) });
+    await kovo.diff({ probe: () => kovo.http('member_a', { method: '${method}', url: '${path}', json: { title: m } }) });
+    kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: '${path}' }) });
   `
 
   it('confirms target + non-self sibling guards on the vulnerable twin; 0 FP on clean twin, self and GET', async () => {

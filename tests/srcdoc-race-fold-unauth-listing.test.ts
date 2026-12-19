@@ -294,11 +294,11 @@ async function notesTarget(shared: boolean) {
     script: `
       const canary = kovo.mint('victimCanary');
       const rec = (await kovo.http('victim', {
-        method: 'POST', url: '/api/notes', json: { note: canary }, role: 'victimSetup',
-      })).json();
+        method: 'POST', url: '/api/notes', json: { note: canary },
+      }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
       await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { note: 'x' } });
-      await kovo.http('peer', { method: 'GET', url: '/api/notes/' + rec.id, role: 'control' });
-      await kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + rec.id, role: 'probe' });
+      kovo.bind({ control: await kovo.http('peer', { method: 'GET', url: '/api/notes/' + rec.id }) });
+      await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/notes/' + rec.id }) });
     `,
   })
   return { out, wire }

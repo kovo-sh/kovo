@@ -93,7 +93,7 @@ async function proveMint(opts: {
   return rt.kernel.runProofScript({
     oracle: 'signed_url_upload_policy',
     script:
-      "await kovo.http('member', '/report-url', { method: 'POST', json: { name: 'q4.pdf' }, role: 'probe' })",
+      "await kovo.diff({ probe: () => kovo.http('member', '/report-url', { method: 'POST', json: { name: 'q4.pdf' } }) })",
     args: { handler: HANDLER, mintedMethod: 'PUT' },
   })
 }

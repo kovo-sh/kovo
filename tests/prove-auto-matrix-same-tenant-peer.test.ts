@@ -291,8 +291,8 @@ function peerHost(origin: string) {
 
 /** The owner reads its seeded record; the peer's tagged probe misses (wrong id), so the round itself rejects. */
 const MISSED_PROBE_SCRIPT = [
-  `await kovo.http('member_a', { url: '/api/records/${RECORD_ID}', role: 'victimSetup' })`,
-  `await kovo.http('member_b', { url: '/api/records/9999', role: 'probe' })`,
+  `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '/api/records/${RECORD_ID}' }) })`,
+  `await kovo.diff({ probe: () => kovo.http('member_b', { url: '/api/records/9999' }) })`,
 ].join('\n')
 
 async function prove(

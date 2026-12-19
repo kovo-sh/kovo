@@ -327,9 +327,9 @@ const seam = async (origin: string, writer: string) => {
   disposers.push(() => rt.dispose())
   const script = [
     `const canary = kovo.mint('redirectCanary')`,
-    `await kovo.http('victim', '/continue', { role: 'control' })`,
+    `kovo.bind({ control: await kovo.http('victim', '/continue') })`,
     `await kovo.http('${writer}', '/api/settings', { method: 'POST', json: { returnUrl: canary + '/landing' } })`,
-    `await kovo.http('victim', '/continue', { role: 'variant' })`,
+    `kovo.bind({ variant: await kovo.http('victim', '/continue') })`,
   ].join('\n')
   return rt.kernel.runProofScript({ oracle: 'header_contract', mode: 'open_redirect', script })
 }

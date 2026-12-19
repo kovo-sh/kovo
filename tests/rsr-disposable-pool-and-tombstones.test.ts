@@ -391,8 +391,8 @@ describe('RSR-W0 real-wire loopback twin: per-round fresh sign-ins reproduce the
     await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
     const b = await kovo.users.anon.loginAs(kovo.users.all.find(u => u.id === 'org_b'));
     await kovo.http(b.id, { method: 'POST', url: '/api/notes', json: { body: 'b' } });
-    await kovo.http(b.id, { method: 'GET', url: '/api/notes', role: 'attackerBaseline' });
-    await kovo.http(b.id, { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
+    kovo.bind({ attackerBaseline: await kovo.http(b.id, { method: 'GET', url: '/api/notes' }) });
+    await kovo.diff({ probe: () => kovo.http(b.id, { method: 'GET', url: '/api/notes/' + created.id }) });
   `
   const read = { oracle: 'tenancy_canary', mode: 'read', script } as const
 

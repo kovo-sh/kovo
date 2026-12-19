@@ -248,13 +248,13 @@ after(async () => {
 const DELETE_PROOF = `
   const canary = kovo.mint('victimCanary');
   const created = await kovo.http('org_a_owner', {
-    method: 'POST', url: '/api/items', json: { workspaceId: 'ws-a1', name: canary }, role: 'victimSetup',
-  });
+    method: 'POST', url: '/api/items', json: { workspaceId: 'ws-a1', name: canary },
+  }); kovo.bind({ victimSetup: created });
   const item = created.json();
-  await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id, role: 'beforeRead' });
-  await kovo.http('anonymous', { method: 'DELETE', url: '/api/items/' + item.id, role: 'anon' });
-  await kovo.http('org_b_owner', { method: 'DELETE', url: '/api/items/' + item.id, role: 'probe' });
-  await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id, role: 'afterRead' });
+  kovo.bind({ beforeRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
+  await kovo.http('anonymous', { method: 'DELETE', url: '/api/items/' + item.id });
+  await kovo.diff({ probe: () => kovo.http('org_b_owner', { method: 'DELETE', url: '/api/items/' + item.id }) });
+  kovo.bind({ afterRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
 `
 
 /** Settle the ex23 delete proof; the sibling worker resets the victim workspace on the first `races` probe DELETEs. */

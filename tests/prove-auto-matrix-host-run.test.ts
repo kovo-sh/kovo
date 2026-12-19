@@ -156,7 +156,7 @@ function ownerReadsScript(rows: readonly string[], probe: { persona: PersonaId; 
   )
   return [
     ...reads,
-    `await kovo.http('${probe.persona}', { url: '${probe.url}', role: 'probe' })`,
+    `await kovo.diff({ probe: () => kovo.http('${probe.persona}', { url: '${probe.url}' }) })`,
   ].join('\n')
 }
 
@@ -318,8 +318,8 @@ describe('d) selection parity with the planted matrix admission', () => {
     const script = [
       ...echoes,
       `await kovo.http('alice', { url: '/api/records/${TWO_ROWS[1]}?echo=${markerOf(5)}' })`,
-      `await kovo.http('alice', { url: '/api/records/${TWO_ROWS[0]}', role: 'victimSetup' })`,
-      `await kovo.http('bob', { url: '/api/profile/me', role: 'probe' })`,
+      `kovo.bind({ victimSetup: await kovo.http('alice', { url: '/api/records/${TWO_ROWS[0]}' }) })`,
+      `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/profile/me' }) })`,
     ].join('\n')
     const { out, app, counter, sweeps } = await prove(t, {
       twin: 'vulnerable',

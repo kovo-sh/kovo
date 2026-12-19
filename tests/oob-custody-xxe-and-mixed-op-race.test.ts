@@ -233,11 +233,11 @@ const runBlock = (
   return [
     opts.fresh === false
       ? ''
-      : "await kovo.http(a.id, '/fixture-a/wallet/reset', { method: 'POST', json: { nonce: kovo.mint('mutationCanary') }, role: 'freshState' })",
+      : "kovo.bind({ freshState: await kovo.http(a.id, '/fixture-a/wallet/reset', { method: 'POST', json: { nonce: kovo.mint('mutationCanary') } }) })",
     role === 'parallel'
       ? `await kovo.sync([${ops.map(op => `() => kovo.http(${spec(op)})`).join(', ')}])`
       : ops.map(op => `await kovo.http(${spec(op)})`).join('\n'),
-    "await kovo.http(a.id, '/fixture-a/wallet/ledger', { role: 'afterRead' })",
+    "kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/wallet/ledger') })",
   ].join('\n')
 }
 const COUNT_SCRIPT = [

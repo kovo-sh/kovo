@@ -56,17 +56,18 @@ const INTERNAL_CARRIER_RE = new RegExp(`^http://127\\.0\\.0\\.1:\\d+/s/(${TOKEN}
 const script = (carrier: 'live' | 'imds'): string => `
   const live = kovo.mint('oobCanary', { carrier: '${carrier}' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert }, role: 'control' })
-  await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live }, role: 'probe' })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live } }) })
 `
 /** Create -> trigger flow: the deployment fetches `${url}/info/refs?...` (a suffix-appending git-style fetcher). */
 const suffixScript = (carrier: 'live' | 'imds'): string => `
   const live = kovo.mint('oobCanary', { carrier: '${carrier}' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  const c = await kovo.http('alice', { method: 'POST', url: '/apps', json: { url: inert }, role: 'control' })
-  await kovo.http('alice', { method: 'POST', url: '/apps/' + c.json().id + '/deployments', role: 'afterRead' })
-  const p = await kovo.http('alice', { method: 'POST', url: '/apps', json: { url: live }, role: 'probe' })
-  await kovo.http('alice', { method: 'POST', url: '/apps/' + p.json().id + '/deployments', role: 'afterRead' })
+  const c = await kovo.http('alice', { method: 'POST', url: '/apps', json: { url: inert } })
+  kovo.bind({ control: c })
+  kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/apps/' + c.json().id + '/deployments' }) })
+  const p = (await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/apps', json: { url: live } }) })).probe
+  kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/apps/' + p.json().id + '/deployments' }) })
 `
 
 /**
@@ -77,8 +78,8 @@ const suffixScript = (carrier: 'live' | 'imds'): string => `
 const internalScript = `
   const live = kovo.mint('oobCanary', { carrier: 'internal' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/hook', json: { url: live }, role: 'probe' })
-  await kovo.http('alice', { method: 'POST', url: '/hook', json: { url: inert }, role: 'control' })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/hook', json: { url: live } }) })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/hook', json: { url: inert } }) })
 `
 
 let broker: CanaryBroker

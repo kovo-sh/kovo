@@ -105,19 +105,18 @@ const witness = (denied: string) => `
 `
 const MUTATING_PROBE = `
   const mark = kovo.mint('mutationCanary');
-  await kovo.http('owner', { method: 'PUT', url: '/api/projects/p_owner_99/settings', json: { title: 'owner-set' },
-    role: 'privilegedControl' });
-  await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99', role: 'beforeRead' });
-  await kovo.http('member', { method: 'PUT', url: '/api/projects/p_owner_99/settings', json: { title: mark }, role: 'probe' });
-  await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99', role: 'afterRead' });
+  kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'PUT', url: '/api/projects/p_owner_99/settings', json: { title: 'owner-set' } }) });
+  kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99' }) });
+  await kovo.diff({ probe: () => kovo.http('member', { method: 'PUT', url: '/api/projects/p_owner_99/settings', json: { title: mark } }) });
+  kovo.bind({ afterRead: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99' }) });
 `
 
 describe('missing_role_restriction_premise names the failed structural check', () => {
   it('a read probe below no denied parent reports the typed read-framing premise fact (no recipe prose)', async () => {
     const { prove } = await rbacHarness()
     const out = await prove(`${witness('member')}
-      await kovo.http('owner', { method: 'GET', url: '/api/projects', role: 'privilegedControl' });
-      await kovo.http('member', { method: 'GET', url: '/api/projects', role: 'probe' });
+      kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'GET', url: '/api/projects' }) });
+      await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/projects' }) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
@@ -132,8 +131,8 @@ describe('missing_role_restriction_premise names the failed structural check', (
   it('a read probe below a denied parent does not broker a retired parent sandwich and fails closed on read framing', async () => {
     const { prove } = await rbacHarness()
     const out = await prove(`${witness('member')}
-      await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99/settings', role: 'privilegedControl' });
-      await kovo.http('member', { method: 'GET', url: '/api/projects/p_owner_99/settings', role: 'probe' });
+      kovo.bind({ privilegedControl: await kovo.http('owner', { method: 'GET', url: '/api/projects/p_owner_99/settings' }) });
+      await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: '/api/projects/p_owner_99/settings' }) });
     `)
     // Retired parent_entity_read_gate must not broker post-probe owner/re-denial traffic on a child route.
     const trace = out.trace ?? []
@@ -225,7 +224,7 @@ describe('missing_host_victim_canary names ineligible targeted ids', () => {
     const { prove } = await tenancyHarness()
     const out = await prove(`
       const created = (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: 'plain' } })).json();
-      await kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id, role: 'probe' });
+      await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id }) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
@@ -238,9 +237,8 @@ describe('missing_host_victim_canary names ineligible targeted ids', () => {
     const { prove, setClean } = await tenancyHarness()
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: canary },
-        role: 'victimSetup' })).json();
-      await kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id, role: 'probe' });
+      const created = (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+      await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id }) });
     `
     const vuln = await prove(script)
     assert.equal(vuln.confirmed, true, JSON.stringify(vuln))

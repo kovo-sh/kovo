@@ -103,7 +103,7 @@ async function harness(
 }
 
 const CREATE =
-  "(await kovo.http('owner', { method: 'POST', url: '/cards', json: { title: canary }, role: 'victimSetup' })).json()"
+  "(await kovo.http('owner', { method: 'POST', url: '/cards', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()"
 const GET = (persona: string, role: string) =>
   `(await kovo.http('${persona}', { method: 'GET', url: '/cards/' + id, role: '${role}' })).json()`
 
@@ -143,7 +143,7 @@ test('write: a mutating probe is never replayed as the owner', async t => {
     const id = ${CREATE}.id;
     ${GET('owner', 'beforeRead')};
     const mutation = kovo.mint('mutationCanary');
-    await kovo.http('other', { method: 'PATCH', url: '/cards/' + id, json: { title: mutation }, role: 'probe' });
+    await kovo.diff({ probe: () => kovo.http('other', { method: 'PATCH', url: '/cards/' + id, json: { title: mutation } }) });
     ${GET('owner', 'afterRead')};
   `,
     'write',

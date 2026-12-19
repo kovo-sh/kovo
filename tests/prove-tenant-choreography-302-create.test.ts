@@ -106,14 +106,14 @@ async function prove(t: T, twin: 'vulnerable' | 'clean', mode: 'read' | 'write',
 const prgWriteScript = (status: 302 | 303) => `
   const v = kovo.mint('victimCanary');
   const created = await kovo.http('org_a', { method: 'POST', url: '/form/notes?status=${status}',
-    form: { title: 't', body: v }, role: 'victimSetup' });
+    form: { title: 't', body: v } }); kovo.bind({ victimSetup: created });
   const location = created.headers['location'];
   const id = location.split('/').pop();
   await kovo.http('org_a', { method: 'GET', url: location });
-  await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id, role: 'beforeRead' });
+  kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id }) });
   const m = kovo.mint('mutationCanary');
-  await kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m }, role: 'probe' });
-  await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id, role: 'afterRead' });
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m } }) });
+  kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id }) });
 `
 
 /** A setup that never created anything, followed by owner reads and a cross-tenant write probe on a guessed id. */
@@ -121,9 +121,9 @@ const failedSetupScript = (setup: string, reads: string) => `
   const v = kovo.mint('victimCanary');
   const created = await kovo.http('org_a', ${setup});
   ${reads}
-  await kovo.http('org_a', { method: 'GET', url: '/api/notes', role: 'beforeRead' });
+  kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes' }) });
   const m = kovo.mint('mutationCanary');
-  await kovo.http('org_b', { method: 'PUT', url: '/api/notes/missing', json: { body: m }, role: 'probe' });
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/missing', json: { body: m } }) });
 `
 
 describe('PRG create + owner readback binds the seed (kernel judges)', () => {

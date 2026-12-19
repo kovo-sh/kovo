@@ -166,7 +166,7 @@ describe('CodingProveHost kovo.mint("booleanPair") clean twin', () => {
       mode: 'sqli_boolean',
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: 'status<>closed', style: 'numeric' });
-        await kovo.http('anonymous', { method: 'GET', url: '/filter?q=' + encodeURIComponent(bp.base), role: 'baseline' });
+        kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/filter?q=' + encodeURIComponent(bp.base) }) });
         await kovo.http('anonymous', { method: 'GET', url: '/filter?q=' + encodeURIComponent(bp.trueArm) });
         await kovo.http('anonymous', { method: 'GET', url: '/filter?q=' + encodeURIComponent(bp.falseArm) });
       `,
@@ -183,7 +183,7 @@ describe('CodingProveHost kovo.mint("booleanPair") clean twin', () => {
       mode: 'sqli_boolean',
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-        await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+        kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
         await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
         await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
       `,

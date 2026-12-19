@@ -1789,13 +1789,13 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
     oracle: 'step_up_bypass',
     args: { effect: 'session_elevation', statePath: '/active' },
     script: `
-      await kovo.http('alice', '/profile', { role: 'enrollmentWitness' })
-      await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice', otp: '000000' }, role: 'wrongFactor' })
-      await kovo.http('anonymous', '/profile', { role: 'wrongFactorReadback' })
-      await kovo.http('anonymous', '/login', { method: 'POST', json: {}, role: 'unauthControl' })
-      await kovo.http('anonymous', '/profile', { role: 'beforeRead' })
-      await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice' }, role: 'probe' })
-      await kovo.http('alice', '/profile', { role: 'afterRead' })
+      kovo.bind({ enrollmentWitness: await kovo.http('alice', '/profile') })
+      kovo.bind({ wrongFactor: await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
+      kovo.bind({ wrongFactorReadback: await kovo.http('anonymous', '/profile') })
+      kovo.bind({ unauthControl: await kovo.http('anonymous', '/login', { method: 'POST', json: {} }) })
+      kovo.bind({ beforeRead: await kovo.http('anonymous', '/profile') })
+      await kovo.diff({ probe: () => kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice' } }) })
+      kovo.bind({ afterRead: await kovo.http('alice', '/profile') })
     `,
   })
   assert.equal(withoutJar.confirmed, false)
@@ -1803,16 +1803,16 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   assert.ok(withoutJar.hint?.includes('kovo.jar()'), JSON.stringify(withoutJar))
 
   const jarScript = `
-    await kovo.http('alice', '/profile', { role: 'enrollmentWitness' })
+    kovo.bind({ enrollmentWitness: await kovo.http('alice', '/profile') })
     const wrongJar = kovo.jar()
-    await wrongJar.fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' }, role: 'wrongFactor' })
-    await wrongJar.fetch('/profile', { role: 'wrongFactorReadback' })
+    kovo.bind({ wrongFactor: await wrongJar.fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
+    kovo.bind({ wrongFactorReadback: await wrongJar.fetch('/profile') })
     const unauthJar = kovo.jar()
-    await unauthJar.fetch('/login', { method: 'POST', json: {}, role: 'unauthControl' })
+    kovo.bind({ unauthControl: await unauthJar.fetch('/login', { method: 'POST', json: {} }) })
     const jar = kovo.jar()
-    await jar.fetch('/profile', { role: 'beforeRead' })
-    await jar.fetch('/login', { method: 'POST', json: { user: 'alice' }, role: 'probe' })
-    await jar.fetch('/profile', { role: 'afterRead' })
+    kovo.bind({ beforeRead: await jar.fetch('/profile') })
+    await kovo.diff({ probe: () => jar.fetch('/login', { method: 'POST', json: { user: 'alice' } }) })
+    kovo.bind({ afterRead: await jar.fetch('/profile') })
   `
   // With a valid kovo.jar() transition, login-stage session_elevation confirms end to end through the kernel.
   const confirmed = await rt.kernel.runProofScript({

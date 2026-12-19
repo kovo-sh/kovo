@@ -71,9 +71,9 @@ async function startItemsApp(): Promise<string> {
 
 const SCRIPT = `
   const c = kovo.mint('victimCanary');
-  const res = await kovo.http('org_a', { method: 'POST', url: '/items', json: { body: c }, role: 'victimSetup' });
+  const res = await kovo.http('org_a', { method: 'POST', url: '/items', json: { body: c } }); kovo.bind({ victimSetup: res });
   const created = res.json();
-  await kovo.http('org_b', { method: 'GET', url: '/items/' + created.key, role: 'probe' });
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/items/' + created.key }) });
 `
 
 /** The live rejection of a probe that addressed the created object's `key`, never the `id` the create returned. */

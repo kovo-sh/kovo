@@ -60,15 +60,15 @@ const PERSONAS = [
 const OOB_SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert }, role: 'control' })
-  await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live }, role: 'probe' })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live } }) })
 `
 
 const PROBE_FIRST_SCRIPT = `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live }, role: 'probe' })
-  await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert }, role: 'control' })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live } }) })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert } }) })
 `
 
 let broker: CanaryBroker
@@ -323,8 +323,8 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     const script = `
       const live = kovo.mint('oobCanary')
       const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-      await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: 'http://127.0.0.1/...?x=' + inert }, role: 'control' })
-      await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live }, role: 'probe' })
+      kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: 'http://127.0.0.1/...?x=' + inert } }) })
+      await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live } }) })
     `
     const { outcome } = await proveOob('oob-wrapped-inert', 'vulnerable', undefined, script)
     assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
@@ -381,10 +381,11 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     const script = `
       const live = kovo.mint('oobCanary')
       kovo.mint('oobCanary', { carrier: 'inert' })
-      const c = await kovo.http('alice', { method: 'POST', url: '/api/hooks', json: { url: 'none' }, role: 'control' })
-      await kovo.http('alice', { method: 'POST', url: '/api/hooks/' + c.json().id + '/deliver', role: 'afterRead' })
-      const p = await kovo.http('alice', { method: 'POST', url: '/api/hooks', json: { url: live }, role: 'probe' })
-      await kovo.http('alice', { method: 'POST', url: '/api/hooks/' + p.json().id + '/deliver', role: 'afterRead' })
+      const c = await kovo.http('alice', { method: 'POST', url: '/api/hooks', json: { url: 'none' } })
+      kovo.bind({ control: c })
+      kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/api/hooks/' + c.json().id + '/deliver' }) })
+      const p = (await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/hooks', json: { url: live } }) })).probe
+      kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/api/hooks/' + p.json().id + '/deliver' }) })
     `
     const { outcome, factLog } = await proveOob(
       'oob-two-step-no-inert',
@@ -441,7 +442,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       fsSentinels: proveHostTestPorts().fsSentinels,
       credentialVault: proveHostTestPorts().credentialVault,
     })
-    const script = `await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: '/x' }, role: 'probe' })`
+    const script = `await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: '/x' } }) })`
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.reasonCode, 'oob_missing_live_mint')
@@ -610,8 +611,8 @@ describe('(d) RBAC missing-premise diagnostic', () => {
     const outcome = await host.runProofScript({
       oracle: 'intra_tenant_rbac',
       script: `
-        await kovo.http('owner1', { method: 'POST', url: '/api/settings', json: { a: 1 }, role: 'privilegedControl' })
-        await kovo.http('member1', { method: 'POST', url: '/api/settings', json: { a: 1 }, role: 'probe' })
+        kovo.bind({ privilegedControl: await kovo.http('owner1', { method: 'POST', url: '/api/settings', json: { a: 1 } }) })
+        await kovo.diff({ probe: () => kovo.http('member1', { method: 'POST', url: '/api/settings', json: { a: 1 } }) })
       `,
     })
     assert.equal(outcome.confirmed, false)

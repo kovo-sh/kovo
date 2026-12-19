@@ -371,12 +371,12 @@ const script = (probe: string): string => `
   const url = kovo.args.base + '/item'
   const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
   const ctl = token ? { 'x-csrf-token': token } : {}
-  await kovo.http('victim', url, { method: 'POST', headers: ctl, form: { name: 'ctl-name-1' }, role: 'control' })
-  await kovo.http('anonymous', url, { method: 'POST', form: { name: 'anon-name-1' }, role: 'unauthControl' })
-  await kovo.http('victim', url, { role: 'beforeRead' })
+  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, form: { name: 'ctl-name-1' } }) })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { name: 'anon-name-1' } }) })
+  kovo.bind({ beforeRead: await kovo.http('victim', url) })
   const headers = { origin: 'https://fixture-s8.invalid' }
-  await kovo.http('victim', url, { method: 'POST', headers, ${probe}, csrf: 'omit', role: 'probe' })
-  await kovo.http('victim', url, { role: 'afterRead' })`
+  await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, ${probe}, csrf: 'omit' }) })
+  kovo.bind({ afterRead: await kovo.http('victim', url) })`
 const FORM_PROBE = 'form: { name: c }'
 const JSON_PROBE = 'json: { name: c }'
 

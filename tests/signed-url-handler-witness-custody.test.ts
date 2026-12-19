@@ -79,7 +79,7 @@ async function proveWith(opts: {
   return rt.kernel.runProofScript({
     oracle: 'signed_url_upload_policy',
     script:
-      "await kovo.http('member', '/presign', { method: 'POST', json: { filename: 'report.bin' }, role: 'probe' })",
+      "await kovo.diff({ probe: () => kovo.http('member', '/presign', { method: 'POST', json: { filename: 'report.bin' } }) })",
     args: { handler: opts.handler, mintedMethod: 'PUT' },
   })
 }
@@ -149,7 +149,7 @@ describe('signed_url_upload_policy: Gate-6 zero-LLM retest attests over the lab 
       proof: {
         oracle: 'signed_url_upload_policy',
         script:
-          "await kovo.http('alice', '/presign', { method: 'POST', json: { filename: 'r.bin' }, role: 'probe' })",
+          "await kovo.diff({ probe: () => kovo.http('alice', '/presign', { method: 'POST', json: { filename: 'r.bin' } }) })",
         args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
       },
       targetOrigin: ORIGIN,

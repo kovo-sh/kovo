@@ -62,12 +62,12 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
       `
       const c = kovo.mint('mutationCanary')
       const token = (await kovo.http('victim', '/csrf')).json().token
-      await kovo.http('victim', '/api/a', { method: 'POST', headers: { 'x-csrf-token': token }, json: { name: 'ctl' }, role: 'control' })
-      await kovo.http('anonymous', '/api/b', { method: 'POST', json: { name: 'anon' }, role: 'unauthControl' })
-      await kovo.http('victim', '/api/b', { role: 'beforeRead' })
+      kovo.bind({ control: await kovo.http('victim', '/api/a', { method: 'POST', headers: { 'x-csrf-token': token }, json: { name: 'ctl' } }) })
+      kovo.bind({ unauthControl: await kovo.http('anonymous', '/api/b', { method: 'POST', json: { name: 'anon' } }) })
+      kovo.bind({ beforeRead: await kovo.http('victim', '/api/b') })
       const headers = { origin: 'https://fixture-x.invalid' }
-      await kovo.http('victim', '/api/b?access_token=${QUERY_SECRET}', { method: 'POST', headers, json: { name: c }, role: 'probe' })
-      await kovo.http('victim', '/api/b', { role: 'afterRead' })`,
+      await kovo.diff({ probe: () => kovo.http('victim', '/api/b?access_token=${QUERY_SECRET}', { method: 'POST', headers, json: { name: c } }) })
+      kovo.bind({ afterRead: await kovo.http('victim', '/api/b') })`,
     )
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /target_mismatch/, brief(out))
@@ -87,11 +87,11 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
       `
       const c = kovo.mint('mutationCanary')
       const token = (await kovo.http('victim', '/csrf')).json().token
-      await kovo.http('victim', '/api/b', { method: 'POST', headers: { 'x-csrf-token': token }, json: { name: 'ctl' }, role: 'control' })
-      await kovo.http('anonymous', '/api/b', { method: 'POST', json: { name: 'anon' }, role: 'unauthControl' })
-      await kovo.http('victim', '/api/b', { role: 'beforeRead' })
-      await kovo.http('victim', '/api/b?access_token=${QUERY_SECRET}', { method: 'POST', json: { name: c }, role: 'probe' })
-      await kovo.http('victim', '/api/b', { role: 'afterRead' })`,
+      kovo.bind({ control: await kovo.http('victim', '/api/b', { method: 'POST', headers: { 'x-csrf-token': token }, json: { name: 'ctl' } }) })
+      kovo.bind({ unauthControl: await kovo.http('anonymous', '/api/b', { method: 'POST', json: { name: 'anon' } }) })
+      kovo.bind({ beforeRead: await kovo.http('victim', '/api/b') })
+      await kovo.diff({ probe: () => kovo.http('victim', '/api/b?access_token=${QUERY_SECRET}', { method: 'POST', json: { name: c } }) })
+      kovo.bind({ afterRead: await kovo.http('victim', '/api/b') })`,
     )
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /missing_protocol_state_custody/, brief(out))

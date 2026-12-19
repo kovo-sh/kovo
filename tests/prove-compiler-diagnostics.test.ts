@@ -471,7 +471,7 @@ describe('contract + literal-id recall: diagnostics agree with the preflight res
   })
 
   it('a literal id lints as an advisory field, never a fix: line', () => {
-    const script = "await kovo.http('peer', '/accounts/1/members', { role: 'probe' })"
+    const script = "await kovo.diff({ probe: () => kovo.http('peer', '/accounts/1/members') })"
     const { out, hint } = reject(
       { oracle: 'cross_tenant_read', script },
       { reasonCode: 'probe_missing_canary' },

@@ -603,8 +603,8 @@ describe('loopback twin: a script without a script binding settles through first
       const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json();
       await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
       await kovo.http('org_b', { method: 'POST', url: '/api/notes', json: { body: 'b' } });
-      await kovo.http('org_b', { method: 'GET', url: '/api/notes', role: 'attackerBaseline' });
-      await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
+      kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
+      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const vulnerable = await app.prove(script)
     assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
@@ -721,8 +721,8 @@ describe('brokered real-kernel twin: no script binding settles through firstSigh
     const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json();
     await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
     await kovo.http('org_b', { method: 'POST', url: '/api/notes', json: { body: 'b' } });
-    await kovo.http('org_b', { method: 'GET', url: '/api/notes', role: 'attackerBaseline' });
-    await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
+    kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
+    await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
   `
   it('the vulnerable app confirms on the fed inference; the clean twin rejects naming it', async () => {
     const app = await startNotesApp()

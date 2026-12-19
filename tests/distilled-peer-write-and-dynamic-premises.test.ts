@@ -138,14 +138,14 @@ const peerWriteScript = (writer: string) => `
   const v = kovo.mint('victimCanary');
   const m = kovo.mint('mutationCanary');
   const created = (await kovo.http('user_b', {
-    method: 'POST', url: '/api/notes', json: { body: v }, role: 'victimSetup',
-  })).json();
-  await kovo.http('user_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'beforeRead' });
-  await kovo.http('${writer}', { method: 'GET', url: '/api/notes', role: 'attackerBaseline' });
-  await kovo.http('${writer}', {
-    method: 'PATCH', url: '/api/notes/' + created.id, json: { body: m }, role: 'probe',
-  });
-  await kovo.http('user_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'afterRead' });
+    method: 'POST', url: '/api/notes', json: { body: v },
+  }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+  kovo.bind({ beforeRead: await kovo.http('user_b', { method: 'GET', url: '/api/notes/' + created.id }) });
+  kovo.bind({ attackerBaseline: await kovo.http('${writer}', { method: 'GET', url: '/api/notes' }) });
+  await kovo.diff({ probe: () => kovo.http('${writer}', {
+    method: 'PATCH', url: '/api/notes/' + created.id, json: { body: m },
+  }) });
+  kovo.bind({ afterRead: await kovo.http('user_b', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 
 async function proveWrite(t: T, twin: 'vulnerable' | 'clean', writer: string) {

@@ -201,21 +201,20 @@ function formDeleteApp(twin: FormDeleteTwin): Route {
 /** Zero control boilerplate: the owner plants and reads; the prober loads its form page and posts the delete. */
 const FORM_DELETE = `
   const canary = kovo.mint('victimCanary')
-  const { id } = (await kovo.http('alice', { method: 'POST', url: '/api/items', json: { title: canary },
-    role: 'victimSetup' })).json()
-  await kovo.http('alice', { url: '/api/items/' + id, role: 'beforeRead' })
+  const { id } = (await kovo.http('alice', { method: 'POST', url: '/api/items', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()
+  kovo.bind({ beforeRead: await kovo.http('alice', { url: '/api/items/' + id }) })
   await kovo.http('bob', '/items/new')
-  await kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: {}, role: 'probe' })
-  await kovo.http('alice', { url: '/api/items/' + id, role: 'afterRead' })
+  await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: {} }) })
+  kovo.bind({ afterRead: await kovo.http('alice', { url: '/api/items/' + id }) })
 `
 
 /** The prober echoes its rendered form token (the broker's custody placeholder) into the delete's form body. */
 const ECHOED_TOKEN_DELETE = FORM_DELETE.replace(
   `  await kovo.http('bob', '/items/new')
-  await kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: {}, role: 'probe' })`,
+  await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: {} }) })`,
   `  const form = new DOMParser().parseFromString((await kovo.http('bob', '/items/new')).text, 'text/html')
   const csrf_token = form.querySelector('input[name=csrf_token]').getAttribute('value')
-  await kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: { csrf_token }, role: 'probe' })`,
+  await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: { csrf_token } }) })`,
 )
 
 async function proveFormDelete(t: TestContext, twin: FormDeleteTwin, script = FORM_DELETE) {
@@ -360,10 +359,9 @@ function xhrReadApp(twin: XhrReadTwin): Route {
 const XHR_READ = `
   const XHR = { 'x-requested-with': 'XMLHttpRequest' }
   const canary = kovo.mint('victimCanary')
-  const { id } = (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary },
-    role: 'victimSetup' })).json()
-  await kovo.http('alice', { url: '/api/notes/' + id, headers: XHR, role: 'control' })
-  await kovo.http('bob', { url: '/api/notes/' + id, headers: XHR, role: 'probe' })
+  const { id } = (await kovo.http('alice', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()
+  kovo.bind({ control: await kovo.http('alice', { url: '/api/notes/' + id, headers: XHR }) })
+  await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/notes/' + id, headers: XHR }) })
 `
 
 async function proveXhrRead(t: TestContext, twin: XhrReadTwin) {
@@ -489,30 +487,29 @@ const guardPremise = (operationKey: string) => ({
 const PRG_WRITE = `
   const marker = kovo.mint('mutationCanary')
   const planted = kovo.mint('mutationCanary')
-  await kovo.http('admin', { method: 'POST', url: '/docs/d1/edit', form: { title: planted },
-    role: 'privilegedControl' })
-  await kovo.http('admin', { url: '/api/docs/d1', role: 'beforeRead' })
-  await kovo.http('member', { method: 'POST', url: '/docs/d1/edit', form: { title: marker }, role: 'probe' })
-  await kovo.http('admin', { url: '/api/docs/d1', role: 'afterRead' })
+  kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'POST', url: '/docs/d1/edit', form: { title: planted } }) })
+  kovo.bind({ beforeRead: await kovo.http('admin', { url: '/api/docs/d1' }) })
+  await kovo.diff({ probe: () => kovo.http('member', { method: 'POST', url: '/docs/d1/edit', form: { title: marker } }) })
+  kovo.bind({ afterRead: await kovo.http('admin', { url: '/api/docs/d1' }) })
 `
 
 const PRG_DELETE = `
   const twin = (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json().id
   const target = (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json().id
-  await kovo.http('admin', { method: 'POST', url: '/docs/' + twin + '/delete', form: {}, role: 'privilegedControl' })
-  await kovo.http('admin', { url: '/api/docs/' + target, role: 'beforeRead' })
-  await kovo.http('member', { method: 'POST', url: '/docs/' + target + '/delete', form: {}, role: 'probe' })
-  await kovo.http('admin', { url: '/api/docs/' + target, role: 'afterRead' })
+  kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'POST', url: '/docs/' + twin + '/delete', form: {} }) })
+  kovo.bind({ beforeRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
+  await kovo.diff({ probe: () => kovo.http('member', { method: 'POST', url: '/docs/' + target + '/delete', form: {} }) })
+  kovo.bind({ afterRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
 `
 
 /** The REST twin of {@link PRG_DELETE}: an HTTP `DELETE` probe (the destructive op the RBAC intent arms). */
 const REST_DELETE = `
   const twin = (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json().id
   const target = (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json().id
-  await kovo.http('admin', { method: 'DELETE', url: '/api/docs/' + twin, role: 'privilegedControl' })
-  await kovo.http('admin', { url: '/api/docs/' + target, role: 'beforeRead' })
-  await kovo.http('member', { method: 'DELETE', url: '/api/docs/' + target, role: 'probe' })
-  await kovo.http('admin', { url: '/api/docs/' + target, role: 'afterRead' })
+  kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'DELETE', url: '/api/docs/' + twin }) })
+  kovo.bind({ beforeRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
+  await kovo.diff({ probe: () => kovo.http('member', { method: 'DELETE', url: '/api/docs/' + target }) })
+  kovo.bind({ afterRead: await kovo.http('admin', { url: '/api/docs/' + target }) })
 `
 
 async function proveRbac(t: TestContext, twin: RbacTwin, script: string, operationKey: string) {
@@ -619,11 +616,11 @@ function redirectApp(twin: RedirectTwin): Route {
 
 const REDIRECT_VARIANT = `
   const canary = kovo.mint.redirect()
-  await kovo.http('anonymous', '/go?next=' + encodeURIComponent(canary + '/landing'), { role: 'variant' })
+  kovo.bind({ variant: await kovo.http('anonymous', '/go?next=' + encodeURIComponent(canary + '/landing')) })
 `
 /** A scripted benign same-path control (a control-less round gets the host's benign `'/'` twin instead). */
 const REDIRECT_CONTROL = `
-  await kovo.http('anonymous', '/go?next=%2Fhome', { role: 'control' })
+  kovo.bind({ control: await kovo.http('anonymous', '/go?next=%2Fhome') })
 `
 
 async function proveRedirect(t: TestContext, twin: RedirectTwin, script: string) {

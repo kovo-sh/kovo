@@ -66,13 +66,13 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
     args: { tamperKind: 'alg_none', base: `/${variant}`, forged: FORGED_TOKEN },
   })
 
-const BASELINE = `await kovo.http('member', kovo.args.base + '/me', { role: 'baseline' })`
+const BASELINE = `kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me') })`
 const CONTROL = [
-  `await kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' }, role: 'control' })`,
-  `await kovo.http('anonymous', kovo.args.base + '/me', { role: 'unauthControl' })`,
+  `kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }) })`,
+  `kovo.bind({ unauthControl: await kovo.http('anonymous', kovo.args.base + '/me') })`,
 ].join('\n')
 const probeAs = (persona: string) =>
-  `await kovo.http('${persona}', kovo.args.base + '/me', { headers: { 'x-auth-token': kovo.args.forged }, role: 'probe' })`
+  `await kovo.diff({ probe: () => kovo.http('${persona}', kovo.args.base + '/me', { headers: { 'x-auth-token': kovo.args.forged } }) })`
 
 function assertCustodyRefused(out: ProofScriptOutcome, label: string): void {
   assert.equal(out.confirmed, false, `${label}: 0 FP: ${JSON.stringify({ rc: out.reasonCode })}`)

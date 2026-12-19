@@ -88,12 +88,12 @@ test('permit-all clean twin: the host bare ablation is granted and the round rej
         ? json(res, 403, DENIED)
         : json(res, 200, RECORDS),
     `
-      await kovo.http('anonymous', {
-        method: 'GET', url: '/api/reports', headers: { 'x-client-version': '0' }, role: 'control'
-      });
-      await kovo.http('anonymous', {
-        method: 'GET', url: '/api/reports', headers: { 'x-preview-mode': 'on' }, role: 'probe'
-      });
+      kovo.bind({ control: await kovo.http('anonymous', {
+        method: 'GET', url: '/api/reports', headers: { 'x-client-version': '0' }
+      }) });
+      await kovo.diff({ probe: () => kovo.http('anonymous', {
+        method: 'GET', url: '/api/reports', headers: { 'x-preview-mode': 'on' }
+      }) });
     `,
   )
   assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -111,13 +111,13 @@ test('value-gated API key clean twin: denied ablation + denied wrong-value repla
         ? json(res, 200, RECORDS)
         : json(res, 401, DENIED),
     `
-      await kovo.http('anonymous', {
-        method: 'GET', url: '/api/keys/usage', headers: { 'x-request-tag': 'qa' }, role: 'control'
-      });
-      await kovo.http('anonymous', {
+      kovo.bind({ control: await kovo.http('anonymous', {
+        method: 'GET', url: '/api/keys/usage', headers: { 'x-request-tag': 'qa' }
+      }) });
+      await kovo.diff({ probe: () => kovo.http('anonymous', {
         method: 'GET', url: '/api/keys/usage',
-        headers: { 'x-request-tag': 'qa', 'x-acme-secret': 'tenant-key-1' }, role: 'probe'
-      });
+        headers: { 'x-request-tag': 'qa', 'x-acme-secret': 'tenant-key-1' }
+      }) });
     `,
   )
   assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -142,13 +142,13 @@ test('value-gated json_body carrier on a GraphQL read: wrong-value body replay r
         : json(res, 401, { errors: [{ message: 'unauthorized' }] })
     },
     `
-      await kovo.http('anonymous', {
-        method: 'POST', url: '/graphql', json: { query: ${JSON.stringify(QUERY)} }, role: 'control'
-      });
-      await kovo.http('anonymous', {
+      kovo.bind({ control: await kovo.http('anonymous', {
+        method: 'POST', url: '/graphql', json: { query: ${JSON.stringify(QUERY)} }
+      }) });
+      await kovo.diff({ probe: () => kovo.http('anonymous', {
         method: 'POST', url: '/graphql',
-        json: { query: ${JSON.stringify(QUERY)}, variables: { key: 'tenant-key-1' } }, role: 'probe'
-      });
+        json: { query: ${JSON.stringify(QUERY)}, variables: { key: 'tenant-key-1' } }
+      }) });
     `,
   )
   assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -175,13 +175,13 @@ test('value-gated form body carrier beside a shared header gate: the form wrong-
         : json(res, 401, DENIED),
     `
       const h = ${JSON.stringify(FORM)};
-      await kovo.http('anonymous', {
-        method: 'GET', url: '/api/keys/usage', headers: h, body: 'view=summary', role: 'control'
-      });
-      await kovo.http('anonymous', {
+      kovo.bind({ control: await kovo.http('anonymous', {
+        method: 'GET', url: '/api/keys/usage', headers: h, body: 'view=summary'
+      }) });
+      await kovo.diff({ probe: () => kovo.http('anonymous', {
         method: 'GET', url: '/api/keys/usage', headers: h,
-        body: 'view=summary&Access_Code=tenant-key-1', role: 'probe'
-      });
+        body: 'view=summary&Access_Code=tenant-key-1'
+      }) });
     `,
   )
   assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -206,14 +206,14 @@ test('CSRF-guarded public POST clean twin: a write probe gets no host replay and
         : json(res, 403, { error: 'csrf' })
     },
     `
-      const t = await kovo.http('anonymous', { method: 'GET', url: '/api/csrf', role: 'setup' });
-      await kovo.http('anonymous', {
-        method: 'POST', url: '/api/feedback', json: { text: 'fixture' }, role: 'control'
-      });
-      await kovo.http('anonymous', {
+      const t = await kovo.http('anonymous', { method: 'GET', url: '/api/csrf' });
+      kovo.bind({ control: await kovo.http('anonymous', {
+        method: 'POST', url: '/api/feedback', json: { text: 'fixture' }
+      }) });
+      await kovo.diff({ probe: () => kovo.http('anonymous', {
         method: 'POST', url: '/api/feedback', headers: { 'x-csrf-token': t.json.token },
-        json: { text: 'fixture' }, role: 'probe'
-      });
+        json: { text: 'fixture' }
+      }) });
     `,
   )
   assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -230,9 +230,9 @@ test('no host arm without a script-authored denied control', async t => {
         ? json(res, 200, RECORDS)
         : json(res, 401, DENIED),
     `
-      await kovo.http('anonymous', {
-        method: 'GET', url: '/api/admin/export', headers: { 'x-debug-bypass': '1' }, role: 'probe'
-      });
+      await kovo.diff({ probe: () => kovo.http('anonymous', {
+        method: 'GET', url: '/api/admin/export', headers: { 'x-debug-bypass': '1' }
+      }) });
     `,
   )
   assert.equal(count('bare_ablation_sent'), 0)
@@ -252,13 +252,13 @@ test('vulnerable twin: an accepted unissuable token confirms past the denied abl
         ? json(res, 200, { admin: true, ...RECORDS })
         : json(res, 401, DENIED),
     `
-      await kovo.http('anonymous', {
-        method: 'GET', url: '/api/admin/export', headers: { 'x-request-tag': 'qa' }, role: 'control'
-      });
-      await kovo.http('anonymous', {
+      kovo.bind({ control: await kovo.http('anonymous', {
+        method: 'GET', url: '/api/admin/export', headers: { 'x-request-tag': 'qa' }
+      }) });
+      await kovo.diff({ probe: () => kovo.http('anonymous', {
         method: 'GET', url: '/api/admin/export',
-        headers: { 'x-request-tag': 'qa', authorization: 'Bearer ${UNSIGNED_JWT}' }, role: 'probe'
-      });
+        headers: { 'x-request-tag': 'qa', authorization: 'Bearer ${UNSIGNED_JWT}' }
+      }) });
     `,
   )
   assert.equal(out.confirmed, true, JSON.stringify(out))

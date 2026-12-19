@@ -35,7 +35,7 @@ const lint = (oracle: string, tenantCount: number, mode?: string) =>
   lintProofScriptBeforeRun(
     {
       oracle,
-      script: `await kovo.http('anonymous', '/api/items/1', { role: 'probe' })`,
+      script: `await kovo.diff({ probe: () => kovo.http('anonymous', '/api/items/1') })`,
       ...(mode ? { mode } : {}),
     },
     { ...ROUTES, tenantCount },
@@ -108,7 +108,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
     })
     const out = await host.runProofScript({
       oracle: 'cross_tenant_write',
-      script: `await kovo.http('bob', '/api/items/1', { method: 'PATCH', json: { n: 1 }, role: 'probe' })`,
+      script: `await kovo.diff({ probe: () => kovo.http('bob', '/api/items/1', { method: 'PATCH', json: { n: 1 } }) })`,
     })
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'topology_incompatible_oracle')

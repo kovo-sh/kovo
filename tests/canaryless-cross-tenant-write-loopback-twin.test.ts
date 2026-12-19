@@ -203,13 +203,12 @@ async function prove(
   const script = `
     ${selfWrite}
     ${link}
-    const created = await kovo.http('bob', { method: 'POST', url: '/api/items', json: { title: 'quarterly' },
-      role: 'victimSetup' });
+    const created = await kovo.http('bob', { method: 'POST', url: '/api/items', json: { title: 'quarterly' } }); kovo.bind({ victimSetup: created });
     const id = created.json().id;
-    await kovo.http('bob', { method: 'GET', url: '/api/items/' + id, role: 'beforeRead' });
+    kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id }) });
     ${reRead ? "await kovo.http('bob', { method: 'GET', url: '/api/items/' + id });" : ''}
-    await kovo.http('alice', { method: 'PATCH', url: '/api/items/' + id, json: { archived: true }, role: 'probe' });
-    await kovo.http('bob', { method: 'GET', url: '/api/items/' + id, role: 'afterRead' });
+    await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '/api/items/' + id, json: { archived: true } }) });
+    kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id }) });
   `
   return host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })
 }
