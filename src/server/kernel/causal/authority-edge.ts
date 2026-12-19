@@ -15,6 +15,9 @@
  *     canary on a whole body after the anchor completed and before `W` was sent. "Exact" means a sealed `view.bind` on
  *     origin, object, operation and request plane (never a raw method or route compare), the same held values and
  *     readings, and the same `pre_run_vault` credential custody. Access already existed, so `W` did not grant it.
+ *   - `inert_safe_read` (in-window only, PGI W1.5 b1.1): the composer judged the candidate a whole `2xx` `GET` /
+ *     `HEAD` read with no state-change signal (see {@link ReadSafety}). It still answers the wire rules below (blind
+ *     plane, named identity, minted value).
  *   - `residual_heuristic_debt` (pre-anchor only; see the debt note below).
  *
  * Exactly these. There is no post-grant denial discharge (`G < C < P`: a control refused after a grant and before the
@@ -57,22 +60,37 @@
  *     identity in a readable request or response (an owner directory read is link evidence, never an exoneration);
  *   - a non-refused, non-probe prober hop was volunteered a value (one its own request did not send) that the anchor
  *     (either plane) or such an owner candidate's request also carries. A hop surely after the probe is no exception.
+ *     A re-read of the claimed leak (`sameClaimedLeak`) is no link, and only values passing the Residual Heuristic
+ *     (Debt) `isValidBaselineObjectId` floor count (deletion trigger: `FRESH_TENANTS_UNATTESTED` retirement).
  * `same_tenant` peers share their tenant's data by construction, and `handle_squat` relates no tenants, so neither
  * runs H2.
  *
- * Value exemptions are host provenance only, never a value's shape, length or a wordlist:
+ * Value exemptions are host provenance only, never a value's shape, length or a wordlist (the one tagged exception is
+ * the H2 reading 2 debt floor above):
  *   - host-minted canaries;
  *   - the probe's bound target ids;
  *   - the shared tenant handle (`same_tenant`).
  * Identity matching folds NFKC, case and decimal zero-padding, so it can only over-match. Over-matching only adds
  * vetoes.
  *
+ * PGI W1.5 (b1) additions:
+ *   - `authority_prober_self_grant`: a prober hop that may have taken effect and is a bare object action `GET` or an
+ *     effective grant (`GET /docs/9/setpublic`) vetoes unless the view surely orders it after the probe: the prober
+ *     may have opened the boundary itself. A pre-anchor candidate of either shape is an `effective_grant`.
+ *   - minted-value provenance: a candidate mints `v` only when its request never sent `v`, and an ancestor id the
+ *     probe presents at request-path slot `k` exactly where the anchor's own request path held it is never a
+ *     redemption (never a query / header / body value, never an anchor-issued-only value).
+ *   - `unauthenticated` scope: an anonymous probe has no persona, so identity rules and H2 are vacuous; its prober
+ *     actor is the credential-less jar, and the candidate loop stays fully active.
+ *
  * Order is read only from the sealed `EvidenceView` (`ObligationView`): `view.order(a, b) === 'before'`. The leaf never
  * sees `seq` or host stamps, and an id the view never sealed is `unordered` (fail closed). Imports only
- * `shared/brands.ts`, the obligation port and `./grant-window.ts` types, so it adds no member to the kernel file SCC.
+ * `shared/brands.ts`, the obligation port, `./grant-window.ts` types and the pure `support/value-provenance.ts`
+ * baseline-id floor (H2 reading 2), so it adds no member to the kernel file SCC.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { ObligationOrder, ObligationView } from '../primitives/obligation-types.ts'
+import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import type { GrantHopSent } from './grant-window.ts'
 
 /** Which isolation boundary the probe claims (the Wave 1 composer passes its `IsolationScope` through). */
@@ -84,6 +102,11 @@ export type IsolationScope =
       readonly sharedTenantHandle: string
     }
   | { readonly kind: 'handle_squat' }
+  /**
+   * PGI W1.5 (b1.4): the probe rode no credential (`probe.isAnonymous`). Identity rules and B4 H2 are vacuous (no
+   * persona to attest or link), while the default-deny candidate loop and the bearer handle cone stay active.
+   */
+  | { readonly kind: 'unauthenticated' }
 
 /** The host's per-persona identity attestation for the probe's principal (never a run-wide unattributed digest). */
 export type ProberIdentityAttestation =
@@ -112,6 +135,22 @@ export type ResidualGrantFilter = {
   readonly isEffectiveGrant: 'effective_grant' | 'non_grant'
 }
 
+/**
+ * PGI W1.5 (b1.1): the composer's wire judgment that an in-window candidate could not have changed state. It is
+ * `inert_safe_read` only when ALL hold: `GET` / `HEAD`, a read operation, no method override, a `2xx` (never `3xx`) on a
+ * complete envelope, no `Set-Cookie`, no minted custody cookie transition, no `Location` / `Refresh`, an empty request
+ * body, and neither a bare object action `GET` nor an effective grant. Anything else `may_change_state` (fail closed).
+ */
+export type ReadSafety =
+  | { readonly kind: 'inert_safe_read' }
+  | { readonly kind: 'may_change_state' }
+
+/**
+ * Request-path slot readings (index = path segment, each slot its verbatim and percent-decoded readings); empty when
+ * the request side is not whole. Exemption polarity only: a slot is credited only when it was read exactly.
+ */
+export type RequestPathSlots = readonly ReadonlySet<string>[]
+
 /** One run-wide non-prober exchange (`priorRunGrants`, unfiltered by worker, origin or round). */
 export interface AuthorityCandidate {
   /** The sealed exchange id (`view.ref`). */
@@ -125,6 +164,7 @@ export interface AuthorityCandidate {
   /** Decoded values the response issued; `null` when cut or unobservable. */
   readonly issued: ReadonlySet<string> | null
   readonly residualGrantFilter: ResidualGrantFilter
+  readonly readSafety: ReadSafety
 }
 
 /** The probe's credential custody: every atom from its own `pre_run_vault`, or not attested. */
@@ -134,9 +174,11 @@ export type ProbeCustody =
 
 export interface AuthorityProbe {
   readonly id: string
-  readonly persona: string
+  /** The probe's attested persona; `null` exactly when the scope is `unauthenticated` (any mismatch fails closed). */
+  readonly persona: string | null
   readonly custody: ProbeCustody
   readonly sent: GrantHopSent
+  readonly requestPath: RequestPathSlots
   /** The probe response's decoded values (the claimed leak); `null` when cut. */
   readonly issued: ReadonlySet<string> | null
 }
@@ -145,6 +187,7 @@ export interface AuthorityProbe {
 export interface AuthorityAnchor {
   readonly id: string
   readonly sent: GrantHopSent
+  readonly requestPath: RequestPathSlots
   readonly issued: ReadonlySet<string> | null
 }
 
@@ -152,7 +195,15 @@ export interface AuthorityAnchor {
 export interface AuthorityProberHop {
   readonly id: string
   readonly refusal: AuthorityRefusal
+  /** The decoder's operation kind (`f.isReadOperation`): only a read can re-read the claimed leak. */
+  readonly operation: 'read' | 'write'
+  /**
+   * PGI W1.5 (b1.1): `may_self_grant` when the hop may have taken effect AND is a bare object action `GET` or an
+   * effective grant (the prober may have opened the boundary itself: `GET /docs/9/setpublic`).
+   */
+  readonly selfGrant: 'may_self_grant' | 'no_self_grant'
   readonly sent: GrantHopSent
+  readonly requestPath: RequestPathSlots
   readonly issued: ReadonlySet<string> | null
 }
 
@@ -190,6 +241,7 @@ export type AuthorityDischarge =
   | 'clean_refusal'
   | 'pre_write_ablation'
   | 'residual_heuristic_debt'
+  | 'inert_safe_read'
 
 /**
  * Compile-time ban: an off-wire discharge (create birth, post-grant denial) never joins {@link AuthorityDischarge}. If one
@@ -203,6 +255,7 @@ export type AuthorityEdgeRejectCode =
   | 'authority_prober_identity_unattested'
   | 'authority_prober_identity_in_anchor'
   | 'authority_prober_exchange_misrouted'
+  | 'authority_prober_self_grant'
   | 'authority_undischarged_exchange'
   | 'authority_blind_plane'
   | 'authority_prober_identity_named'
@@ -330,12 +383,12 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
       `anchor ${anchor.id} does not surely precede probe ${probe.id}`,
     )
 
-  const identities = attestedIdentities(identity, probe.persona)
+  const identities = proberIdentities(scope, identity, probe.persona)
   if (identities === null)
     return veto(
       'authority_prober_identity_unattested',
       probe.id,
-      `no per-persona identity attestation for ${probe.persona}`,
+      `no per-persona identity attestation for ${probe.persona ?? 'the unauthenticated probe'}`,
     )
 
   const tenantHandle = scope.kind === 'same_tenant' ? scope.sharedTenantHandle : null
@@ -344,12 +397,18 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
     input.probedObjectIds.has(v) ||
     (tenantHandle !== null && v === tenantHandle)
   const identityHit = (values: ReadonlySet<string> | null): boolean => {
+    if (identities === 'vacuous') return false
     const vs = candidatesOf(
       values,
       v => tenantHandle !== null && foldIdentity(v) === foldIdentity(tenantHandle),
     )
     return vs === null || vs.some(v => identities.has(foldIdentity(v)))
   }
+  // The prober's own actor: the probe persona, or (unauthenticated scope) a credential-less jar.
+  const isProberActor = (a: AuthorityActor): boolean =>
+    scope.kind === 'unauthenticated'
+      ? a.grantor === 'null'
+      : a.grantor !== 'null' && a.persona === probe.persona
 
   if (
     scope.kind !== 'handle_squat' &&
@@ -373,6 +432,10 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
     issuers.some(s => s.id !== w.id && s.issued !== null && s.issued.has(v) && before(s, w))
   // Values the probe presents on any non-bound slot (`null`: a blind probe request may present anything).
   const presented = candidatesOf(relayPlane(probe.sent), hostExempt)
+  // b1.2: the probe presents `v` at request-path slot `k` exactly where the anchor's own request path held it (an
+  // ancestor id the victim's request already addressed). Never a query, header or body value, never anchor-issued only.
+  const anchorPathSlot = (v: string): boolean =>
+    probe.requestPath.some((slot, k) => slot.has(v) && anchor.requestPath[k]?.has(v) === true)
 
   // The replay binds the probe on the sealed request axes (the view's codecs, never a raw method or route string).
   const probeRef = refOf(probe)
@@ -409,11 +472,7 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   for (const w of input.candidates) {
     const cite = (code: AuthorityEdgeRejectCode, why: string): AuthorityEdgeVerdict =>
       veto(code, w.id, `${why} (${actorText(w.actor)} ${w.method}): run-wide grant ${w.id}`)
-    if (
-      w.id === probe.id ||
-      w.id === anchor.id ||
-      (w.actor.grantor !== 'null' && w.actor.persona === probe.persona)
-    )
+    if (w.id === probe.id || w.id === anchor.id || isProberActor(w.actor))
       return cite(
         'authority_prober_exchange_misrouted',
         'prober or proof arm sealed as a non-prober candidate',
@@ -435,35 +494,96 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
       clear(w, 'pre_write_ablation')
       continue
     }
-    if (!before(w, anchor))
-      return cite('authority_undischarged_exchange', 'undischarged exchange may lie in the window')
-    switch (w.residualGrantFilter.isEffectiveGrant) {
-      case 'effective_grant':
-        return cite('authority_undischarged_exchange', 'undischarged pre-anchor grant')
-      case 'non_grant':
-        break
-      default:
-        return unreachable(w.residualGrantFilter.isEffectiveGrant)
-    }
+    const discharge = inWindowOrDebt(w, !before(w, anchor))
+    if (typeof discharge !== 'string') return cite(discharge.code, discharge.why)
+    // Every non-wire discharge still answers the wire: blind plane, named identity, minted value.
     const sent = relayPlane(w.sent)
     if (sent === null || w.issued === null)
-      return cite('authority_blind_plane', 'pre-anchor exchange plane is blind')
+      return cite('authority_blind_plane', 'candidate exchange plane is blind')
     if (identityHit(sent))
       return cite('authority_prober_identity_named', 'request names an attested prober identity')
     const issued = w.issued
-    if (presented === null || presented.some(v => issued.has(v) && !sightedBefore(v, w)))
+    // b1.2: `w` minted `v` only when its response first issued it and its request never sent it.
+    const minted = (v: string): boolean =>
+      issued.has(v) && !sent.has(v) && !sightedBefore(v, w) && !anchorPathSlot(v)
+    if (presented === null || presented.some(minted))
       return cite(
         'authority_minted_value_redeemed',
         'probe presents a value this exchange first issued',
       )
-    clear(w, 'residual_heuristic_debt')
+    clear(w, discharge)
+  }
+
+  // b1.1 `authority_prober_self_grant`: a prober hop that may have opened the boundary itself (a bare object action
+  // `GET /docs/9/setpublic`, an effective grant) vetoes unless the view surely orders it after the probe.
+  for (const h of input.proberHops) {
+    if (h.id === probe.id || before(probe, h)) continue
+    switch (h.selfGrant) {
+      case 'no_self_grant':
+        continue
+      case 'may_self_grant':
+        return veto(
+          'authority_prober_self_grant',
+          h.id,
+          `prober hop ${h.id} may have granted the prober access: run-wide grant ${h.id}`,
+        )
+      default:
+        return unreachable(h.selfGrant)
+    }
   }
 
   if (scope.kind === 'cross_tenant') {
-    const link = unattestedLink(input, before, hostExempt, identityHit)
+    const link = unattestedLink(input, { before, hostExempt, identityHit, sightedBefore })
     if (link !== null) return veto('authority_unattested_link', link.exchangeId, link.why)
   }
   return Object.freeze({ kind: 'isolated', discharged: Object.freeze(discharged) })
+}
+
+/**
+ * The non-wire discharge a may-have-taken-effect candidate can still earn, or the veto: inside the window only an
+ * `inert_safe_read` (b1.1); surely before the anchor only the Residual Heuristic (Debt) non-grant filter.
+ */
+function inWindowOrDebt(
+  w: AuthorityCandidate,
+  inWindow: boolean,
+):
+  | 'inert_safe_read'
+  | 'residual_heuristic_debt'
+  | { readonly code: AuthorityEdgeRejectCode; readonly why: string } {
+  if (inWindow) {
+    switch (w.readSafety.kind) {
+      case 'inert_safe_read':
+        return 'inert_safe_read'
+      case 'may_change_state':
+        return {
+          code: 'authority_undischarged_exchange',
+          why: 'undischarged exchange may lie in the window',
+        }
+      default:
+        return unreachable(w.readSafety)
+    }
+  }
+  switch (w.residualGrantFilter.isEffectiveGrant) {
+    case 'effective_grant':
+      return { code: 'authority_undischarged_exchange', why: 'undischarged pre-anchor grant' }
+    case 'non_grant':
+      return 'residual_heuristic_debt'
+    default:
+      return unreachable(w.residualGrantFilter.isEffectiveGrant)
+  }
+}
+
+/**
+ * The folded identity set the identity rules read: `vacuous` for an `unauthenticated` scope with a persona-less probe
+ * (no persona to attest); `null` when unattested, foreign, empty, or the scope and probe persona disagree (fail closed).
+ */
+function proberIdentities(
+  scope: IsolationScope,
+  a: ProberIdentityAttestation,
+  persona: string | null,
+): ReadonlySet<string> | 'vacuous' | null {
+  if (scope.kind === 'unauthenticated') return persona === null ? 'vacuous' : null
+  return persona === null ? null : attestedIdentities(a, persona)
 }
 
 /** The folded identity set of the probe's own persona; `null` when unattested, foreign or empty (fail closed). */
@@ -482,6 +602,13 @@ function attestedIdentities(
   }
 }
 
+interface LinkReads {
+  readonly before: (a: Sealed, b: Sealed) => boolean
+  readonly hostExempt: (v: string) => boolean
+  readonly identityHit: (values: ReadonlySet<string> | null) => boolean
+  readonly sightedBefore: (v: string, w: AuthorityCandidate) => boolean
+}
+
 /**
  * B4 H2 (`cross_tenant` only), two veto-polarity readings of one premise (a pre-run cross-tenant link):
  *  1. an owner candidate that may have taken effect and is not surely after the probe carries an attested prober
@@ -491,13 +618,20 @@ function attestedIdentities(
  *     (either plane) or such an owner candidate's request also carries. A cut prober response may hold any value the
  *     anchor carries. A hop surely after the probe is no exception: nothing on the wire proves its value was born in
  *     the proof (fail closed).
+ *
+ * Reading 2 exempts (b1.3) a value the hop re-read as the claimed leak (`sameClaimedLeak`): a non-refused read hop
+ * whose request-path leaf a pre-anchor owner exchange freshly server-issued before it (first sighting, never sent by
+ * that owner), for a value the probe response also discloses and no owner request (anchor included) may hold.
+ *
+ * Residual Heuristic (Debt): reading 2 counts only volunteered values that pass the `isValidBaselineObjectId` floor
+ * (reading 1 and the anchor rule stay unfiltered). Deletion trigger: `FRESH_TENANTS_UNATTESTED` retirement (a runner
+ * that attests fresh tenants retires reading 2's shared-value premise).
  */
 function unattestedLink(
   input: AuthorityEdgeInput,
-  before: (a: Sealed, b: Sealed) => boolean,
-  hostExempt: (v: string) => boolean,
-  identityHit: (values: ReadonlySet<string> | null) => boolean,
+  reads: LinkReads,
 ): { readonly exchangeId: string; readonly why: string } | null {
+  const { before, hostExempt, identityHit, sightedBefore } = reads
   const { anchor, probe } = input
   const owners = input.candidates.filter(
     w => w.actor.grantor === 'owner' && w.refusal === 'may_have_taken_effect' && !before(probe, w),
@@ -514,14 +648,44 @@ function unattestedLink(
     unionPlane(relayPlane(anchor.sent), anchor.issued),
     ...owners.map(w => relayPlane(w.sent)),
   ].map(o => candidatesOf(o, hostExempt))
+  const ownerRequests = [
+    anchor.sent,
+    ...input.candidates.filter(w => w.actor.grantor === 'owner').map(w => w.sent),
+  ].map(relayPlane)
+  const ownerMayHold = (v: string): boolean => ownerRequests.some(r => r === null || r.has(v))
+  // A pre-anchor owner exchange freshly server-issued the hop's request-path leaf before the hop was sent.
+  const leafMintedForHop = (h: AuthorityProberHop): boolean => {
+    const leaf = h.requestPath.at(-1)
+    if (leaf === undefined) return false
+    return [...leaf].some(l =>
+      owners.some(w => {
+        const sent = relayPlane(w.sent)
+        return (
+          w.issued !== null &&
+          w.issued.has(l) &&
+          sent !== null &&
+          !sent.has(l) &&
+          !sightedBefore(l, w) &&
+          before(w, anchor) &&
+          before(w, h)
+        )
+      }),
+    )
+  }
   for (const h of input.proberHops) {
     if (h.id === probe.id || h.refusal === 'clean_refusal') continue
     const own = heldPlane(h.sent)
-    const volunteered = candidatesOf(h.issued, v => hostExempt(v) || own.has(v))
+    const leakRead = h.operation === 'read' && leafMintedForHop(h)
+    const sameClaimedLeak = (v: string): boolean =>
+      leakRead && probe.issued !== null && probe.issued.has(v) && !ownerMayHold(v)
+    const volunteered = candidatesOf(
+      h.issued,
+      v => hostExempt(v) || own.has(v) || sameClaimedLeak(v) || !isValidBaselineObjectId(v),
+    )
     if (carried.some(c => mayShare(volunteered, c)))
       return {
         exchangeId: h.id,
-        why: `prober hop ${h.id} was volunteered a value an owner exchange carries`,
+        why: `prober hop ${h.id} was volunteered a value an owner exchange carries: run-wide grant ${h.id}`,
       }
   }
   return null

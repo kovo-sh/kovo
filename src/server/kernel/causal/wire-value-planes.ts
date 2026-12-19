@@ -196,6 +196,18 @@ const htmlReadings = (raw: string): readonly string[] => [
   ...new Set([raw, decodeHtmlCharRefs(raw, 'attribute'), decodeHtmlCharRefs(raw, 'text')]),
 ]
 
+/**
+ * HTML form controls whose `name` attribute is a field name (WHATWG HTML §4.10.19.1 form-associated, submittable
+ * elements): it reads as a `key`, exactly like the query / form / JSON field name it submits as (PGI W1.5 b2 R5).
+ */
+// @syntactic-regex: WHATWG HTML submittable form-control element names (markup syntax, not app vocabulary).
+const FORM_CONTROL_ELEMENTS: ReadonlySet<string> = new Set([
+  'input',
+  'select',
+  'textarea',
+  'button',
+])
+
 function htmlValues(s: Side, plane: WirePlane, text: string): void {
   const doc = htmlWireValues(text)
   if (doc.truncated) markBlind(s, 'html_truncated')
@@ -206,7 +218,11 @@ function htmlValues(s: Side, plane: WirePlane, text: string): void {
         : v.kind === 'rawText'
           ? `html:${v.element}`
           : `html:#${v.kind}`
-    for (const reading of htmlReadings(v.raw)) push(s, plane, key, 'value', reading)
+    const role: WireValueRole =
+      v.kind === 'attribute' && v.name === 'name' && FORM_CONTROL_ELEMENTS.has(v.element)
+        ? 'key'
+        : 'value'
+    for (const reading of htmlReadings(v.raw)) push(s, plane, key, role, reading)
     if (v.kind === 'rawText' && startsJsonDocument(v.raw)) jsonDocumentValues(s, plane, v.raw, key)
   }
 }
@@ -314,7 +330,11 @@ function responseSide(view: FactCustodyView, f: FactExchange): WireSidePlanes {
     }
     for (const line of setCookieLines(value)) {
       const cookie = setCookieAttributes(line)
-      if (cookie !== null) push(s, 'set_cookie', cookie.name, 'value', cookie.value)
+      if (cookie === null) continue
+      push(s, 'set_cookie', cookie.name, 'value', cookie.value)
+      // PGI W1.5 b2 R5: attribute values (`Path`, `Domain`, ...) stay decoded values once raw text leaves the hay.
+      for (const [attr, attrValue] of cookie.attributeList)
+        push(s, 'response_header', `set-cookie:${attr}`, 'value', attrValue)
     }
   }
   const contentType = f.responseHeaders['content-type'] ?? ''

@@ -23,6 +23,20 @@
  * values did not confer access, so they are not a bearer capability. One control must cover the whole match, so two
  * values that are a capability only together are never discharged piecemeal by two controls.
  *
+ * W1.5 ruling (b2) refinements, each a wire fact:
+ *  - R1 order axis: `unstampedAxis: 'single_timeline'` (host-attested: every exchange's `seq` is its fact-log sequence)
+ *    lets two UNSTAMPED exchanges order by the view's completion sequence; a mixed pair still never orders.
+ *  - R2 subject: the probe's bound target ids the anchor's planes carry leave the probe's `path` / `query` /
+ *    `request_body` tokens, and a cone hop's request-path segments `1..k` that byte-match the anchor's own request
+ *    path prefix leave its path tokens (the claimed object address is the attack, not a relay; never a credential
+ *    plane). The anchor stays an issuer of every other value.
+ *  - R3 prior knowledge: a matched token a cone hop or credential-less anonymous hop presented on a whole request
+ *    strictly before the issuer was sent was not handed over by that issuer (seen or blind).
+ *  - R4 issuer haystack: decoded `value` + `key` roles only (never `raw` source text).
+ *  - R6 credential carriers: a `cookie` or RFC 9110 `authorization` / `proxy-authorization` value presents its whole
+ *    value and the scheme-stripped reading only (never its unreserved runs).
+ *  - R7 `publicBeforeIssue` (`./handle-flow-discharges.ts`).
+ *
  * Scope: bearer flow only. A grant bound to the prober's identity (an owner write naming the prober) is the causal
  * authority edge's burden; a composed isolation verdict requires both.
  *
@@ -32,10 +46,12 @@ import type { WireBindingHmac, WireCredentialCarrier } from '../../core/ports/ke
 import { sealFactCustodyView, type FactCustodyView } from '../evidence-view/custody-view.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
+import { publicBeforeIssue, type DischargeReads } from './handle-flow-discharges.ts'
 import {
   exchangeValuePlanes,
   type ExchangeValuePlanes,
   type WirePlane,
+  type WirePlaneValue,
 } from './wire-value-planes.ts'
 
 /**
@@ -49,6 +65,19 @@ export type PreRunVaultCustody =
     }
   | { readonly kind: 'unattested'; readonly reason: string }
 
+/**
+ * R1: how two unstamped exchanges order. `single_timeline` only when the host attested one sequence axis (no
+ * `priorRunGrants`, or every exchange's `seq` is its host fact-log sequence); `none` never orders an unstamped pair.
+ */
+export type UnstampedAxis = 'single_timeline' | 'none'
+
+/** R2: the claimed attack's subject (the anchor stays an issuer of every other value). */
+export interface HandleFlowSubject {
+  readonly anchor: FactExchange
+  /** Leaf target object id(s) the probe directly addresses (its bound slot). */
+  readonly probedObjectIds: ReadonlySet<string>
+}
+
 export interface HandleFlowInput {
   readonly probe: FactExchange
   /** Tenant whose object the probe claims to reach (its controls are never third-tenant). */
@@ -56,6 +85,8 @@ export interface HandleFlowInput {
   /** Every other exchange of the proof round and of the run (`priorRunGrants`), on the one run axis. */
   readonly exchanges: readonly FactExchange[]
   readonly vault: PreRunVaultCustody
+  readonly unstampedAxis: UnstampedAxis
+  readonly subject: HandleFlowSubject
 }
 
 /** A presented value no discharge cleared, at its request coordinate. */
@@ -99,6 +130,14 @@ const isUnreserved = (c: string | undefined): boolean =>
     c === '.' ||
     c === '_' ||
     c === '~')
+
+/** R6: RFC 9110 credential header fields (`authorization` §11.6.2, `proxy-authorization` §11.7.2). */
+// @syntactic-regex: RFC 9110 credential header field names (protocol syntax, not app vocabulary).
+const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set(['authorization', 'proxy-authorization'])
+
+/** R6: a credential carrier presents its whole value (and, via the planes, its scheme-stripped reading) only. */
+const isCredentialCarrier = (v: WirePlaneValue): boolean =>
+  v.plane === 'cookie' || (v.plane === 'request_header' && CREDENTIAL_HEADERS.has(v.key))
 
 /** A presented value's readings: the whole value plus, when it holds other characters, each maximal unreserved run. */
 function tokenReadings(value: string): readonly string[] {
@@ -168,7 +207,7 @@ function envelopeOf(view: FactCustodyView, f: FactExchange): ResponseEnvelope {
   }
 }
 
-/** Issuer haystacks: decoded values only (matched by presented field names) and every value, key and raw text. */
+/** Issuer haystacks: decoded values only (matched by presented field names) and every decoded value and key (R4). */
 interface IssuerHay {
   readonly blind: boolean
   readonly values: string
@@ -185,6 +224,8 @@ interface FlowRun {
   readonly planes: (f: FactExchange) => ExchangeValuePlanes
   readonly hay: (issuer: FactExchange) => IssuerHay
   readonly controlCoordinates: (control: FactExchange) => ReadonlySet<string>
+  /** R3: every token the exchange presented on a whole request (no carrier subtracted); `null` when not whole. */
+  readonly presentedTokens: (f: FactExchange) => ReadonlySet<string> | null
 }
 
 function memo<T>(read: (f: FactExchange) => T): (f: FactExchange) => T {
@@ -195,11 +236,15 @@ function memo<T>(read: (f: FactExchange) => T): (f: FactExchange) => T {
   }
 }
 
-function sealRun(view: FactCustodyView, probe: FactExchange): FlowRun {
+function sealRun(view: FactCustodyView, probe: FactExchange, axis: UnstampedAxis): FlowRun {
   const planes = memo(f => exchangeValuePlanes(view, f))
   return {
     probe,
-    follows: (a, b) => a.hostOrder !== null && b.hostOrder !== null && view.before(a, b),
+    follows: (a, b) => {
+      const stamped = a.hostOrder !== null && b.hostOrder !== null
+      const unstamped = axis === 'single_timeline' && a.hostOrder === null && b.hostOrder === null
+      return (stamped || unstamped) && view.before(a, b)
+    },
     refusal: (f, scope) =>
       isCleanWireRefusal(f, scope, envelopeOf(view, f)) &&
       (f.responseHeaders['set-cookie'] ?? '') === '' &&
@@ -211,24 +256,34 @@ function sealRun(view: FactCustodyView, probe: FactExchange): FlowRun {
       return {
         blind: response.kind === 'blind',
         values: values.flatMap(v => (v.role === 'value' ? [v.value] : [])).join(SEP),
-        all: values.map(v => v.value).join(SEP),
+        all: values.flatMap(v => (v.role === 'raw' ? [] : [v.value])).join(SEP),
       }
     }),
     // A control is not the prober: none of its carriers is ever subtracted.
     controlCoordinates: memo(c => new Set((presented(planes(c), new Set()) ?? []).map(coordinate))),
+    presentedTokens: memo(f => {
+      const tokens = presented(planes(f), new Set())
+      return tokens === null ? null : new Set(tokens.map(t => t.token))
+    }),
   }
 }
+
+/** R2 subtraction of one presented token (the claimed object address: never a relay, never a credential plane). */
+type SubjectDrop = (v: WirePlaneValue, token: string) => boolean
+const NO_DROP: SubjectDrop = () => false
 
 /** The request's presented tokens minus the subtracted `carriers` (`null`: the request is not whole). */
 function presented(
   planes: ExchangeValuePlanes,
   carriers: ReadonlySet<string>,
+  drop: SubjectDrop = NO_DROP,
 ): readonly Presented[] | null {
   if (planes.request.kind === 'blind') return null
   const out = new Map<string, Presented>()
   for (const v of planes.request.values) {
     if (v.role === 'raw' || carriers.has(carrierAt(v.plane, v.key))) continue
-    for (const token of tokenReadings(v.value)) {
+    for (const token of isCredentialCarrier(v) ? [v.value] : tokenReadings(v.value)) {
+      if (drop(v, token)) continue
       const t = { plane: v.plane, key: v.key, token }
       const at = coordinate(t)
       out.set(at, { ...t, asKey: (out.get(at)?.asKey ?? true) && v.role === 'key' })
@@ -282,21 +337,53 @@ const isThirdTenantControl = (run: FlowRun, victimTenant: string, c: FactExchang
 const byExchangeId = (a: FactExchange, b: FactExchange): number =>
   a.exchangeId < b.exchangeId ? -1 : a.exchangeId > b.exchangeId ? 1 : 0
 
+/** R2: the planes the probe's bound target ids leave (never a credential plane). */
+const SUBJECT_PLANES: ReadonlySet<WirePlane> = new Set(['path', 'query', 'request_body'])
+
+/** Raw request-path segments, split exactly as the value planes key them (index 0 precedes the leading `/`). */
+const rawPathSegments = (f: FactExchange): readonly string[] => {
+  const q = f.pathAndQuery.indexOf('?')
+  return (q < 0 ? f.pathAndQuery : f.pathAndQuery.slice(0, q)).split('/')
+}
+
+/** R2: the path keys `1..k` where `hop`'s raw segments byte-match the anchor's own request path prefix. */
+function anchorPathPrefix(hop: FactExchange, anchor: FactExchange): ReadonlySet<string> {
+  const out = new Set<string>()
+  if (hop.origin !== anchor.origin) return out
+  const [a, h] = [rawPathSegments(anchor), rawPathSegments(hop)]
+  if (a[0] !== h[0]) return out
+  for (let i = 1; i < a.length && i < h.length && a[i] === h[i]; i++) out.add(`${i}`)
+  return out
+}
+
+/** Every exact decoded value of an exchange's whole sides (a blind side credits none: exemption polarity). */
+function wholeValues(planes: ExchangeValuePlanes): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const side of [planes.request, planes.response])
+    if (side.kind === 'complete')
+      for (const v of side.values) if (v.role !== 'raw') out.add(v.value)
+  return out
+}
+
 /**
  * The bearer handle-flow verdict of `input.probe`: `clear` (with the cone's exchange ids) when no issuer may have handed
  * the prober's principal state any value it presented, else the first veto in exchange-id order. `exchanges` must not repeat
  * the probe: a repeated exchange id makes the custody seal refuse (`unsealed`).
  */
 export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict {
-  const { probe, victimTenant } = input
+  const { probe, victimTenant, subject } = input
   const view = sealFactCustodyView([probe, ...input.exchanges])
   if (view === null) return { kind: 'veto', veto: { kind: 'unsealed' } }
-  const run = sealRun(view, probe)
+  const run = sealRun(view, probe, input.unstampedAxis)
   const others = [...input.exchanges].sort(byExchangeId)
   const proberAtoms = new Set(atomHmacsOf(probe))
+  const credentialLess = (f: FactExchange): boolean => f.isAnonymous && atomHmacsOf(f).length === 0
+  // An anonymous probe's principal state is the credential-less jar (W1.5 b1.4).
   const principal = (f: FactExchange): boolean =>
-    (probe.actorPersona !== null && f.actorPersona === probe.actorPersona) ||
-    atomHmacsOf(f).some(h => proberAtoms.has(h))
+    probe.isAnonymous
+      ? f.isAnonymous
+      : (probe.actorPersona !== null && f.actorPersona === probe.actorPersona) ||
+        atomHmacsOf(f).some(h => proberAtoms.has(h))
   const cone = [
     probe,
     ...others.filter(
@@ -306,9 +393,40 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
   const issuers = others.filter(f => !principal(f))
   const foreign = new Set(issuers.flatMap(f => [...atomHmacsOf(f), ...mintedHmacsOf(f)]))
   const controls = issuers.filter(c => isThirdTenantControl(run, victimTenant, c))
+  // R2: the subject anchor counts only when it is one of the sealed exchanges (else no subtraction: fail closed).
+  const anchor = others.find(f => f === subject.anchor) ?? null
+  const anchorIds =
+    anchor === null
+      ? new Set<string>()
+      : (() => {
+          const carried = wholeValues(run.planes(anchor))
+          return new Set([...subject.probedObjectIds].filter(v => carried.has(v)))
+        })()
+  const dropOf = (hop: FactExchange): SubjectDrop => {
+    if (anchor === null) return NO_DROP
+    const prefix = anchorPathPrefix(hop, anchor)
+    const ids = hop === probe ? anchorIds : new Set<string>()
+    return (v, token) =>
+      (v.plane === 'path' && prefix.has(v.key)) || (SUBJECT_PLANES.has(v.plane) && ids.has(token))
+  }
+  // R3: whoever may have presented a token before an issuer acted (the cone and the credential-less jar).
+  const presenters = [...cone, ...others.filter(f => credentialLess(f) && !cone.includes(f))]
+  const knownBefore = (token: string, issuer: FactExchange): boolean =>
+    presenters.some(x => run.follows(x, issuer) && run.presentedTokens(x)?.has(token) === true)
+  const reads: DischargeReads = {
+    follows: run.follows,
+    refused: f => run.refusal(f, 'denied_or_not_found'),
+    credentialLess,
+    servedWhole: (f, token) => {
+      const hay = run.hay(f)
+      return !hay.blind && occursBounded(token, hay.all)
+    },
+  }
   for (const hop of cone) {
-    const tokens = presented(run.planes(hop), vaultCarriers(input, hop, foreign))
-    const veto = hopVeto(run, hop, tokens, issuers, controls)
+    const tokens = presented(run.planes(hop), vaultCarriers(input, hop, foreign), dropOf(hop))
+    const discharged = (token: string, issuer: FactExchange): boolean =>
+      knownBefore(token, issuer) || publicBeforeIssue(reads, token, hop, issuers)
+    const veto = hopVeto(run, hop, tokens, issuers, controls, discharged)
     if (veto !== null) return { kind: 'veto', veto }
   }
   return { kind: 'clear', cone: cone.map(f => f.exchangeId) }
@@ -321,6 +439,7 @@ function hopVeto(
   tokens: readonly Presented[] | null,
   issuers: readonly FactExchange[],
   controls: readonly FactExchange[],
+  discharged: (token: string, issuer: FactExchange) => boolean,
 ): HandleFlowVeto | null {
   for (const issuer of issuers) {
     // `hop_precedes_issuer` (`sent_after_probe` for the probe) and the clean-denial issuer discharge.
@@ -328,9 +447,11 @@ function hopVeto(
     const ids = { issuer: issuer.exchangeId, hop: hop.exchangeId }
     if (tokens === null) return { kind: 'blind_hop', ...ids }
     const hay = run.hay(issuer)
-    const matched = hay.blind
-      ? tokens
-      : tokens.filter(t => occursBounded(t.token, t.asKey ? hay.values : hay.all))
+    const matched = (
+      hay.blind
+        ? tokens
+        : tokens.filter(t => occursBounded(t.token, t.asKey ? hay.values : hay.all))
+    ).filter(t => !discharged(t.token, issuer))
     if (matched.length === 0) continue
     // `control_ablated_token`: ONE control sent after the issuer presented the whole match.
     const eligible = controls.filter(c => run.follows(issuer, c)).map(run.controlCoordinates)
