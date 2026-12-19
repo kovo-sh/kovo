@@ -291,14 +291,33 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     const sel = selection(cold.stdout) as { mode: string; closureTests: string[] }
     assert.equal(sel.mode, 'scoped', cold.stdout)
     assert.deepEqual(sel.closureTests, ['tests/a.test.ts', 'tests/b.test.ts'])
-    // The fixture tree is always keyable; the selector checkout (this repo) is too unless it is mid-edit.
-    const graphLine = (stderr: string): string | undefined =>
-      /test-impact: graph_cache slot=graph outcome=(\w+)(?: reason=(".*"))?/
-        .exec(stderr)
-        ?.slice(1)
-        .join(' ')
-    const w = graphLine(warm.stderr)
-    assert.ok(w, warm.stderr)
-    if (!w.startsWith('hit')) assert.match(w, new RegExp(`^bypass "${REPO_ROOT}: `), warm.stderr)
+    // The fixture tree is always keyable; the selector checkout (this live repo) is too unless it is mid-edit. Each
+    // process reads that checkout's identity ONCE (memoized across its slots), but concurrent gate lanes may dirty or
+    // clean it between the two processes. So the guards slot (same trees, constant args) reports which identity each
+    // process saw: an equal guards key means an equal identity, and then the warm graph lookup must hit cold's entry.
+    const lines = (run: typeof cold) => {
+      const slot = (name: string) => {
+        const m = new RegExp(
+          `test-impact: graph_cache slot=${name} outcome=(\\w+)(?: key=(\\w+))?(?: reason=(".*"))?`,
+        ).exec(run.stderr)
+        assert.ok(m, run.stderr)
+        const [, outcome, key, reason] = m
+        if (outcome === 'bypass')
+          assert.ok((JSON.parse(reason!) as string).startsWith(`${REPO_ROOT}: `), run.stderr)
+        return { outcome, key }
+      }
+      return { guards: slot('guards'), graph: slot('graph') }
+    }
+    const [c, w] = [lines(cold), lines(warm)]
+    if (c.guards.key !== undefined && c.guards.key === w.guards.key) {
+      assert.equal(w.graph.outcome, 'hit', warm.stderr)
+      assert.equal(w.graph.key, c.graph.key, warm.stderr)
+    } else {
+      assert.notEqual(
+        w.graph.outcome,
+        'hit',
+        `the selector checkout changed between runs\n${warm.stderr}`,
+      )
+    }
   })
 })
