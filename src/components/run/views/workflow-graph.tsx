@@ -687,7 +687,14 @@ export function WorkflowGraph({ L: fullL, selId, nomatch, onSelect, onExpand, on
       {!L.nodes.length && <div className="pointer-events-none absolute inset-0 flex items-center justify-center"><span className="text-[12.5px] text-fg-subtle">No workers match.</span></div>}
     </div>
 
-    <PhaseNavBar heads={L.heads} phaseCur={phaseCur} collapsed={collapsed} onJump={jumpToPhase} followLive={followLive} onToggleFollow={toggleFollow} />
+    <PhaseNavBar
+      heads={L.heads}
+      phaseCur={phaseCur}
+      collapsed={collapsed}
+      onJump={jumpToPhase}
+      followLive={followLive}
+      onToggleFollow={toggleFollow}
+    />
 
     <ZoomLegend zlRef={zlRef} onZoom={centerZoom} onFit={fit} edges={L.edges} steps={model.detail.chainSteps} />
 
