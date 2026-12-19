@@ -103,6 +103,7 @@ import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.t
 import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
+import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 
 const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
 
@@ -393,6 +394,15 @@ export function openRoundSandbox(
     })
   }
   const mint = roundMintApi(core, state, usedPlaintexts, input.mode)
+  const jar = openRoundAuthJars({
+    core,
+    state,
+    scriptFile,
+    normalizeScoped,
+    frameAt,
+    gate: op => callGate(op),
+    cleanupWarnings,
+  })
   const sync = function sync(thunks: unknown) {
     const framed = frameAt(captureScriptCall(sync, scriptFile, 'kovo.sync'))
     return callGate(() =>
@@ -480,6 +490,7 @@ export function openRoundSandbox(
     args: Object.freeze({ ...(input.args ?? {}) }),
     ...scopeMetadata,
     http,
+    jar,
     // Live page + same-origin script assets over the round's brokered `kovo.http` GET: the method is pinned, so a
     // `'METHOD /path'` pagePath (or asset url) naming any other method fails closed as `method given twice`.
     fetchPageBundles: kovoFetchPageBundles(

@@ -1,12 +1,19 @@
 /**
  * Prove-host `step_up_bypass` settlement shaping (`layer: verify`) behind `oracles/protocol-state/step-up-bypass.variant.ts`:
  * one exhaustive switch over every kernel step-up effect. In-session effects shape the 5-arm request through the shared
- * custody adapter (`stepUpBypassCustodyRequest`, host-attested factor twin); login-stage effects (`session_elevation`,
- * `credential_rotation`) fail closed up front with a named custody gap. The caller owns param parsing and error typing
- * (`StepUpSettlementParams`), so a malformed / absent `effect` keeps its original fail-closed position.
+ * custody adapter (`stepUpBypassCustodyRequest`, host-attested factor twin); `session_elevation` shapes the 7-arm login
+ * elevation request only when `sealAuthJarTransition` attests a fresh `kovo.jar()` wire credential transition from
+ * `beforeRead -> probe -> afterRead`; `credential_rotation` still fails closed up front with a named custody gap. The
+ * caller owns param parsing and error typing (`StepUpSettlementParams`), so a malformed / absent `effect` keeps its
+ * original fail-closed position.
  */
+import { createHash } from 'node:crypto'
+import type { WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
+import { safeJsonParse } from '../../core/ports/store-primitives.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
 import type {
   CredentialRotationInput,
+  StepUpArm,
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
 import { assertNever } from '../../run-status.ts'
@@ -14,16 +21,23 @@ import {
   stepUpBypassCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
-import { STEP_UP_FACTOR_TWIN_GAP } from '../inline/step-up-factor-twin.ts'
+import { STEP_UP_FACTOR_TWIN_GAP, stepUpFactorTwinAttested } from '../inline/step-up-factor-twin.ts'
+import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
+import { sealAuthJarTransition, type AuthJarTransitionFact } from './prove-auth-jar-transition.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { firstRoleArm } from './prove-oracle-routing.ts'
-import { CROSS_OP_FACTOR_GUARD_GAP, CROSS_OP_GUARD_ROLE } from './prove-protocol-state-contracts.ts'
+import {
+  CROSS_OP_FACTOR_GUARD_GAP,
+  CROSS_OP_GUARD_ROLE,
+  paramsOf,
+  protocolCustodyRequest,
+  timedArmOf,
+} from './prove-protocol-state-contracts.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ResolvedProtocolCustodySubGap } from './prove-reject-facts-types.ts'
 import { armTargetMismatchOf, type ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
 import type { RoundState } from './prove-round-state.ts'
-import type { OracleModeSpec } from './oracle-spec-registry.ts'
 
 /** The round's `step_up_bypass` params and contract, as the protocol-state settlement parses them. */
 export interface StepUpSettlementParams {
@@ -64,17 +78,9 @@ const STEP_UP_EFFECTS = [
   'credential_rotation',
 ] as const satisfies readonly StepUpEffect[]
 
-/**
- * Login-stage elevation needs the credential the factor-less PROBE login minted, bound to the principal it resolves to.
- * The host attests credential identity per persona (`credentialFingerprintOf`), and a `persona_login` generation
- * (`<persona>#g<n>`) rides a credential the broker's own vault login minted, not the probe: crediting it would pass the
- * kernel's freshness invariant on a clean twin whose factor-less login only reaches a pending second factor. Settlement
- * refuses the effect up front instead of shaping an input the kernel would mis-credit (pmr-da5088bd3bea).
- */
-const LOGIN_SESSION_CUSTODY_GAP =
-  "effect 'session_elevation' is not settleable: the host attests credential identity per persona (and per " +
-  'persona_login vault generation), not the session a factor-less probe login mints, so it cannot prove the after ' +
-  'readback rides a probe-minted credential'
+/** Prefix for login-stage elevation custody refusals when no host-attested `kovo.jar()` transition exists. */
+const LOGIN_SESSION_CUSTODY_GAP_PREFIX =
+  "effect 'session_elevation' is not settleable without a host-attested kovo.jar() transition"
 
 /**
  * C56 M10a rotation needs recorded anonymous login twins (original / old-credential replay / canary-credential twin)
@@ -89,7 +95,7 @@ const ROTATION_LOGIN_CUSTODY_GAP =
 /** Step-up arms in the shaper's slot order (wrong factor, anonymous control, before, factorless probe, after). */
 const STEP_UP_ARMS = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
 
-/** Step-up factor bypass: an exhaustive switch over the kernel's effects (login-stage effects fail closed up front). */
+/** Step-up factor bypass: an exhaustive switch over the kernel's effects. */
 export function shapeStepUp(
   core: ProveHostCore,
   state: RoundState,
@@ -108,11 +114,7 @@ export function shapeStepUp(
     case 'identity_rebind':
       return shapeInSessionStepUp(core, state, params, { kind: 'known', effect })
     case 'session_elevation':
-      return {
-        reasonCode: 'missing_protocol_state_custody',
-        gap: LOGIN_SESSION_CUSTODY_GAP,
-        subGap: null,
-      }
+      return shapeSessionElevation(core, state, params)
     case 'credential_rotation':
       return {
         reasonCode: 'missing_protocol_state_custody',
@@ -176,4 +178,225 @@ function shapeInSessionStepUp(
     return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP, subGap }
   }
   return { request, cited: arms, vulnClass: 'auth_bypass' }
+}
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+const isNonEmptyScalar = (v: unknown): v is string | number =>
+  (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))
+
+function readJsonLeaf(root: unknown, segs: readonly string[]): unknown {
+  let cur = root
+  for (const seg of segs) {
+    if (!isRecord(cur) || !Object.hasOwn(cur, seg)) return undefined
+    cur = cur[seg]
+  }
+  return cur
+}
+
+/**
+ * True iff `enroll` carries a leaf equal to one of `identities` (the enrolled persona id / named tenant) at some
+ * own-property JSON path where `after` carries a DIFFERENT non-empty scalar (another principal elevated).
+ */
+function hasPrincipalLeafMismatch(
+  enrollJson: unknown,
+  afterJson: unknown,
+  identities: ReadonlySet<string>,
+): boolean {
+  if (!isRecord(enrollJson) || !isRecord(afterJson) || identities.size === 0) return false
+  const stack: Array<
+    readonly [Readonly<Record<string, unknown>>, Readonly<Record<string, unknown>>]
+  > = [[enrollJson, afterJson]]
+  for (let next = stack.pop(); next; next = stack.pop()) {
+    const [eObj, aObj] = next
+    for (const [k, ev] of Object.entries(eObj)) {
+      if (!Object.hasOwn(aObj, k)) continue
+      const av = aObj[k]
+      if (isRecord(ev) && isRecord(av)) {
+        stack.push([ev, av])
+      } else if (
+        typeof ev === 'string' &&
+        identities.has(ev.trim().toLowerCase()) &&
+        isNonEmptyScalar(av) &&
+        String(av).trim().toLowerCase() !== ev.trim().toLowerCase()
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * Principal attributed to `afterRead` once `AuthJarTransitionFact` seals the fresh probe-minted cookie transition.
+ * Returns `null` (so the kernel rejects `after_readback_persona_mismatch`) when `enrollmentWitness` is unauthenticated,
+ * when `selfIdentityPath` disagrees between `enrollmentWitness` and `afterRead`, or when `afterRead` explicitly names
+ * a different principal at a path where `enrollmentWitness` carried the enrolled principal / tenant identity.
+ */
+function resolveElevatedPrincipal(
+  core: ProveHostCore,
+  state: RoundState,
+  enroll: RecordedRoundExchange,
+  after: RecordedRoundExchange,
+): string | null {
+  const enrollInfo = personaInfoOf(core, enroll.actorPersona)
+  if (!enrollInfo.authenticated) return null
+  const rawSelfPath = paramsOf(state)['selfIdentityPath']
+  if (rawSelfPath !== undefined) {
+    let segs: readonly string[]
+    try {
+      segs = parseProveJsonPath(rawSelfPath as string | readonly string[])
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err
+      return null
+    }
+    const eLeaf = readJsonLeaf(enroll.responseJson, segs)
+    const aLeaf = readJsonLeaf(after.responseJson, segs)
+    if (!isNonEmptyScalar(eLeaf) || !isNonEmptyScalar(aLeaf) || eLeaf !== aLeaf) return null
+  }
+  const identities = new Set<string>([enroll.actorPersona.trim().toLowerCase()])
+  if (enrollInfo.tenant && enrollInfo.tenant !== 'unresolved') {
+    identities.add(enrollInfo.tenant.trim().toLowerCase())
+  }
+  if (hasPrincipalLeafMismatch(enroll.responseJson, after.responseJson, identities)) return null
+  return enroll.actorPersona
+}
+
+/** Non-empty digest of wire credential atoms on an anonymous exchange so cookie-bearing pre-login arms never look sessionless. */
+function wireAtomsFingerprint(atoms: readonly WireCredentialAtom[]): string {
+  const key = atoms
+    .map(a => `${a.carrier}:${a.name}:${a.valueHmac}`)
+    .sort()
+    .join('\0')
+  return `wire-atoms:${createHash('sha256').update(key).digest('hex').slice(0, 32)}`
+}
+
+/** Shape one recorded exchange into a `StepUpArm` for `session_elevation` over host fact-log wire bytes & jar custody. */
+function sessionElevationArmOf(
+  core: ProveHostCore,
+  state: RoundState,
+  factLog: HostFactLog,
+  ex: RecordedRoundExchange,
+  jarFact: AuthJarTransitionFact,
+  afterPrincipal: string | null,
+  stepUpFactor?: 'invalid' | 'omitted',
+): StepUpArm {
+  const base = timedArmOf(core, state, ex)
+  const fact = factLog.getExchange(ex.exchangeId)
+  const rawReqBody = fact?.rawRequestBody ?? base.requestBody
+  const rawResBody = fact?.rawResponseBody ?? base.responseBody ?? ''
+  const reqJson = rawReqBody ? safeJsonParse<unknown>(rawReqBody, undefined) : undefined
+  const resJson = rawResBody ? safeJsonParse<unknown>(rawResBody, undefined) : undefined
+  let principalId: string | null
+  let credentialFingerprint: string | null
+  if (ex.exchangeId === jarFact.afterExchangeId) {
+    principalId = afterPrincipal
+    credentialFingerprint = jarFact.elevatedCredentialFingerprint
+  } else if (personaInfoOf(core, ex.actorPersona).authenticated) {
+    principalId = ex.actorPersona
+    credentialFingerprint = credentialFingerprintOf(core, ex.actorPersona)
+  } else {
+    const atoms = fact?.wireAuthCustody?.wireCredentialAtoms ?? []
+    principalId = null
+    credentialFingerprint = atoms.length > 0 ? wireAtomsFingerprint(atoms) : null
+  }
+  return {
+    ...base,
+    requestHeaders: fact?.requestHeaders ?? base.requestHeaders,
+    responseHeaders: fact?.responseHeaders ?? base.responseHeaders,
+    ...(rawReqBody !== undefined ? { requestBody: rawReqBody } : {}),
+    responseBody: rawResBody,
+    ...(reqJson !== undefined ? { requestJson: reqJson } : {}),
+    ...(resJson !== undefined ? { responseJson: resJson } : {}),
+    principalId,
+    credentialFingerprint,
+    ...(stepUpFactor ? { stepUpFactor } : {}),
+  }
+}
+
+/**
+ * Login-stage `step_up_bypass` (`effect: 'session_elevation'`) over host-attested `AuthJarTransitionFact` custody.
+ * Fails closed with `missing_protocol_state_custody` whenever no verified `kovo.jar()` transition seals
+ * `beforeRead -> probe -> afterRead`, when any of the 7 arms is missing, or when `wrongFactor` is not the wire factor
+ * twin of `probe`. Otherwise shapes the 7-arm `SessionElevationInput` for the untouched confirmation kernel.
+ */
+function shapeSessionElevation(
+  core: ProveHostCore,
+  state: RoundState,
+  params: StepUpSettlementParams,
+): StepUpShape {
+  const factLog = evidenceFactLog(core.evidence)
+  if (!factLog) {
+    return {
+      reasonCode: 'missing_protocol_state_custody',
+      gap: `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: host fact log is unbound`,
+      subGap: null,
+    }
+  }
+  const contract = [params.contract]
+  const enroll = state.exchanges.find(ex => ex.roleTag === 'enrollmentWitness')
+  const wrong = firstRoleArm(state.exchanges, contract, 'wrongFactor')
+  const wrongRb = state.exchanges.find(ex => ex.roleTag === 'wrongFactorReadback')
+  const unauth = firstRoleArm(state.exchanges, contract, 'unauthControl')
+  const before = firstRoleArm(state.exchanges, contract, 'beforeRead')
+  const probe = firstRoleArm(state.exchanges, contract, 'probe')
+  const after = firstRoleArm(state.exchanges, contract, 'afterRead')
+  if (!before || !probe || !after) {
+    return {
+      reasonCode: 'missing_protocol_state_custody',
+      gap:
+        `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: record enrollmentWitness, wrongFactor, wrongFactorReadback, ` +
+        'unauthControl, and beforeRead -> probe -> afterRead on one kovo.jar()',
+      subGap: null,
+    }
+  }
+  const sealed = sealAuthJarTransition(core, state, { before, probe, after })
+  if (sealed.kind === 'unattested') {
+    return {
+      reasonCode: 'missing_protocol_state_custody',
+      gap: `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: ${sealed.detail}`,
+      subGap: null,
+    }
+  }
+  if (!enroll || !wrong || !wrongRb || !unauth) {
+    return {
+      reasonCode: 'missing_protocol_state_custody',
+      gap:
+        `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: record all 7 login-stage arms ` +
+        '(enrollmentWitness, wrongFactor, wrongFactorReadback, unauthControl, beforeRead, probe, afterRead)',
+      subGap: null,
+    }
+  }
+  const wrongFact = factLog.getExchange(wrong.exchangeId)
+  const probeFact = factLog.getExchange(probe.exchangeId)
+  if (!wrongFact || !probeFact) return null
+  if (!stepUpFactorTwinAttested(wrongFact, probeFact)) {
+    const subGap = armTargetMismatchOf(contract[0]!, state.exchanges, 'wrongFactor')
+    return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP, subGap }
+  }
+  const statePath = params.statePath()
+  const afterPrincipal = resolveElevatedPrincipal(core, state, enroll, after)
+  const arm = (ex: RecordedRoundExchange, factor?: 'invalid' | 'omitted') =>
+    sessionElevationArmOf(core, state, factLog, ex, sealed.fact, afterPrincipal, factor)
+  const request = protocolCustodyRequest({
+    oracle: 'step_up_bypass',
+    input: {
+      effect: 'session_elevation',
+      statePath: [...statePath],
+      enrollmentWitness: arm(enroll),
+      wrongFactorControl: arm(wrong, 'invalid'),
+      wrongFactorReadback: arm(wrongRb),
+      unauthControl: arm(unauth),
+      beforeStateReadback: arm(before),
+      factorlessProbe: arm(probe, 'omitted'),
+      afterStateReadback: arm(after),
+      transcript: state.exchanges.map(ex => arm(ex)),
+    },
+  })
+  return {
+    request,
+    cited: [enroll, wrong, wrongRb, unauth, before, probe, after],
+    vulnClass: 'auth_bypass',
+  }
 }

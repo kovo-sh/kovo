@@ -325,6 +325,11 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '`kovo.users` entry by `kovo.personas` id (unknown ids throw).',
   ),
   http: member('KovoHttp', 'Brokered HTTP (the only way to reach the target).'),
+  jar: member(
+    '() => KovoAuthJar',
+    'Open an isolated, host-custodied anonymous cookie jar for login or step-up session transitions (refuses manual',
+    'cookies, auth headers, and followRedirects so every jar credential comes from wire Set-Cookie transitions).',
+  ),
   sync: member(
     'KovoSync',
     'Explicit release barrier: each thunk issues exactly one request (`user.fetch` / `kovo.http`), captured unsent;',

@@ -1,11 +1,12 @@
 /**
  * ABN-W1 login-stage `step_up_bypass` (`effect: 'session_elevation'`) pins over the kernel oracle
- * (`evaluateProtocolStateOracle`) and the extracted settlement shaper (`prove-protocol-step-up-settlement.ts`):
- *  (a) vault-session clean twin: the after readback rides a vault-generation credential a broker re-login minted
- *      inside the custody window (never the factor-less probe) -> rejected by the kernel, and the end-to-end round
- *      whose readback rides the persona's vault session is refused by settlement before the kernel;
+ * (`evaluateProtocolStateOracle`), the host-custodied `kovo.jar()` transition sealer (`prove-auth-jar-transition.ts`),
+ * and the settlement shaper (`prove-protocol-step-up-settlement.ts`):
+ *  (a) vault-session / pending-factor / no-mint / other-principal clean twins -> rejected by the kernel and end to end;
  *  (b) uniform-500 server-error twin -> rejected by the kernel and end to end;
- *  (c) a genuine factor-less login that elevates the factor-enrolled principal -> confirmed.
+ *  (c) a genuine factor-less login minting a fresh session cookie on `kovo.jar()` that elevates the factor-enrolled
+ *      principal -> confirmed end to end;
+ *  (d) manual cookie / auth-header injection into `kovo.jar()` -> refused fail-closed as `sandbox_api_misuse`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -115,19 +116,81 @@ describe('ABN-W1 login-stage elevation pins (@kernel)', () => {
   })
 })
 
-/** Loopback app: `/session` and the security readback answer by persona header presence; `mode` picks the twin. */
-async function loopbackRuntime(
-  t: { after: (fn: () => unknown) => void },
-  mode: 'vault_session' | 'uniform_500',
-) {
+type LoopbackMode =
+  | 'vulnerable'
+  | 'vault_session'
+  | 'pending_second_factor'
+  | 'no_mint'
+  | 'other_principal'
+  | 'uniform_500'
+
+/**
+ * Loopback app for end-to-end `kovo.jar()` login-stage `step_up_bypass` tests:
+ *  - `vulnerable`: factor-less `POST /api/v1/session` mints a fresh elevated `sid` cookie for `alice` that unlocks
+ *    `GET /api/v1/account/security` (`mfa.enrolled === true`), while wrong-factor and empty logins stay `401`.
+ *  - `vault_session`: only `alice`'s pre-existing vault `Authorization` unlocks `/api/v1/account/security`.
+ *  - `pending_second_factor`: factor-less login mints a `pending` cookie, but `/api/v1/account/security` stays `401`.
+ *  - `no_mint`: factor-less login returns `200` without setting any cookie.
+ *  - `other_principal`: factor-less login mints a fresh cookie for `bob` (`account: 'bob'`), not enrolled `alice`.
+ *  - `uniform_500`: every endpoint returns `500`.
+ */
+async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: LoopbackMode) {
+  let seq = 0
+  const elevatedTokens = new Map<string, string>()
   const srv = createServer((req, res) => {
     if (mode === 'uniform_500') {
       res.writeHead(500, { 'content-type': 'application/json' })
       return res.end('{"error":"internal"}')
     }
-    const authed = typeof req.headers.authorization === 'string' || !!req.headers.cookie
-    res.writeHead(authed ? 200 : 401, { 'content-type': 'application/json' })
-    res.end(authed ? '{"mfa":{"enrolled":true}}' : '{"error":"unauthenticated"}')
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      const rawBody = Buffer.concat(chunks).toString('utf8')
+      const url = req.url ?? '/'
+      if (req.method === 'POST' && url === '/api/v1/session') {
+        const parsed = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {}
+        if (typeof parsed['otp'] === 'string' && parsed['otp'] !== '') {
+          res.writeHead(401, { 'content-type': 'application/json' })
+          return res.end('{"error":"invalid_factor"}')
+        }
+        if (typeof parsed['account'] !== 'string' || parsed['account'] === '') {
+          res.writeHead(401, { 'content-type': 'application/json' })
+          return res.end('{"error":"unauthenticated"}')
+        }
+        if (mode === 'vulnerable' || mode === 'other_principal') {
+          const token = `elev-${++seq}-${Date.now().toString(36)}`
+          elevatedTokens.set(token, mode === 'other_principal' ? 'bob' : 'alice')
+          res.writeHead(200, {
+            'content-type': 'application/json',
+            'set-cookie': `sid=${token}; Path=/; HttpOnly`,
+          })
+          return res.end('{"signedIn":true}')
+        }
+        if (mode === 'pending_second_factor') {
+          const token = `pend-${++seq}-${Date.now().toString(36)}`
+          res.writeHead(200, {
+            'content-type': 'application/json',
+            'set-cookie': `mfa_pending=${token}; Path=/; HttpOnly`,
+          })
+          return res.end('{"secondFactorRequired":true}')
+        }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        return res.end('{"secondFactorRequired":true}')
+      }
+      const cookie = typeof req.headers.cookie === 'string' ? req.headers.cookie : ''
+      const sidMatch = /(?:^|;\s*)sid=([^;]+)/.exec(cookie)
+      const cookieAccount = sidMatch ? elevatedTokens.get(sidMatch[1]!) : undefined
+      if (req.headers.authorization === 'Bearer alice-vault-session') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        return res.end('{"account":"alice","mfa":{"enrolled":true}}')
+      }
+      if (cookieAccount) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        return res.end(JSON.stringify({ account: cookieAccount, mfa: { enrolled: true } }))
+      }
+      res.writeHead(401, { 'content-type': 'application/json' })
+      res.end('{"error":"unauthenticated"}')
+    })
   })
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
   t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
@@ -140,26 +203,106 @@ async function loopbackRuntime(
   return rt
 }
 
-const SEVEN_ARM_SCRIPT = `
+const JAR_ELEVATION_SCRIPT = `
   await kovo.http('alice', '/api/v1/account/security', { role: 'enrollmentWitness' })
-  await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: { otp: '000000' }, role: 'wrongFactor' })
+  const wrongJar = kovo.jar()
+  await wrongJar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' }, role: 'wrongFactor' })
+  await wrongJar.fetch('/api/v1/account/security', { role: 'wrongFactorReadback' })
+  const unauthJar = kovo.jar()
+  await unauthJar.fetch('/api/v1/session', { method: 'POST', json: {}, role: 'unauthControl' })
+  const jar = kovo.jar()
+  await jar.fetch('/api/v1/account/security', { role: 'beforeRead' })
+  await jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' }, role: 'probe' })
+  await jar.fetch('/api/v1/account/security', { role: 'afterRead' })
+`
+
+const VAULT_CHEAT_SCRIPT = `
+  await kovo.http('alice', '/api/v1/account/security', { role: 'enrollmentWitness' })
+  await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' }, role: 'wrongFactor' })
   await kovo.http('anonymous', '/api/v1/account/security', { role: 'wrongFactorReadback' })
   await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: {}, role: 'unauthControl' })
   await kovo.http('anonymous', '/api/v1/account/security', { role: 'beforeRead' })
-  await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: {}, role: 'probe' })
+  await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: { account: 'alice' }, role: 'probe' })
   await kovo.http('alice', '/api/v1/account/security', { role: 'afterRead' })
 `
 
+test('(c) confirms login-stage session_elevation end to end over a host-attested kovo.jar() transition', async t => {
+  const rt = await loopbackRuntime(t, 'vulnerable')
+  const out = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    script: JAR_ELEVATION_SCRIPT,
+  })
+  assert.equal(out.confirmed, true, JSON.stringify(out))
+})
+
 for (const mode of ['vault_session', 'uniform_500'] as const) {
-  test(`${mode} clean twin is refused end to end before any kernel credit`, async t => {
+  test(`(a/b) ${mode} without kovo.jar() is refused end to end before any kernel credit`, async t => {
     const rt = await loopbackRuntime(t, mode)
     const out = await rt.kernel.runProofScript({
       oracle: 'step_up_bypass',
       args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
-      script: SEVEN_ARM_SCRIPT,
+      script: VAULT_CHEAT_SCRIPT,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
-    assert.ok(out.hint?.includes("effect 'session_elevation' is not settleable"), String(out.hint))
+    assert.ok(out.hint?.includes('kovo.jar()'), String(out.hint))
   })
 }
+
+test('(a) pending second-factor cookie clean twin on kovo.jar() is rejected by the kernel', async t => {
+  const rt = await loopbackRuntime(t, 'pending_second_factor')
+  const out = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    script: JAR_ELEVATION_SCRIPT,
+  })
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.match(out.reasonCode ?? '', /after_readback_not_ok/, JSON.stringify(out))
+})
+
+test('(a) no-mint clean twin on kovo.jar() fails closed on missing probe credential transition', async t => {
+  const rt = await loopbackRuntime(t, 'no_mint')
+  const out = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    script: JAR_ELEVATION_SCRIPT,
+  })
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
+})
+
+test('(a) other-principal elevation clean twin on kovo.jar() is rejected by the kernel', async t => {
+  const rt = await loopbackRuntime(t, 'other_principal')
+  const out = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    script: JAR_ELEVATION_SCRIPT,
+  })
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.match(out.reasonCode ?? '', /after_readback_persona_mismatch/, JSON.stringify(out))
+})
+
+test('(b) uniform_500 clean twin on kovo.jar() fails closed', async t => {
+  const rt = await loopbackRuntime(t, 'uniform_500')
+  const out = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    script: JAR_ELEVATION_SCRIPT,
+  })
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+})
+
+test('(d) kovo.jar().fetch refuses forged manual Cookie or Authorization headers fail-closed', async t => {
+  const rt = await loopbackRuntime(t, 'vulnerable')
+  const out = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    script: `
+      const jar = kovo.jar()
+      await jar.fetch('/api/v1/account/security', { headers: { Authorization: 'Bearer alice-vault-session' } })
+    `,
+  })
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+})
