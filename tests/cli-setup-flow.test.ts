@@ -42,8 +42,8 @@ test('Linux setup walks the ordered steps, boots the chosen repo and opens the d
     'project-1',
   )
   assert.equal((await cli(['setup', '--json', '--resume'])).code, 0)
-  // A booted lab is probed through the engine, so the re-run brings the engine up in the start job first; the
-  // unchanged, healthy stack is not started again, and no step is redone.
+  // A booted lab is probed through the engine, so the re-run proves the engine first; the unchanged, healthy stack
+  // runs no start job, and no step is redone.
   assert.deepEqual(calls.slice(8), ['ensure_running'])
 })
 
@@ -515,10 +515,13 @@ test('Windows restart prompt is never blocked by a pending sign-in or an unpicke
     waiting.envelope?.remediation.map(item => item.command),
     ['kovo setup --restart-now --json', 'kovo setup --restart-later --json'],
   )
-  assert.deepEqual(
-    waiting.envelope?.warnings.map(item => item.code),
-    ['model_key_pending', 'app_pending'],
+  // The guide has the agent relay `message`: it carries the sign-in link and the app question, then the restart choice.
+  assert.equal(
+    waiting.data.message,
+    'Waiting for the OpenRouter sign-in. Which app should Kovo test? Choose a folder, a GitHub repository or a running ' +
+      'URL. Windows needs to restart to finish Kovo. Choose Restart now or Later.',
   )
+  assert.deepEqual(waiting.envelope?.warnings, [])
   assert.equal(waiting.data.signInUrl, signInUrl)
   assert.equal(waiting.data.images, 'started')
   assert.deepEqual(win, ['prefetch:2'])

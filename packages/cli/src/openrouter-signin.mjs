@@ -209,7 +209,7 @@ function spawnDetached(ctx, config) {
   return startDetachedNode({ entry: fileURLToPath(import.meta.url), payload: config, env: ctx.env })
 }
 
-const waitingResult = (url, fresh) => ({
+export const waitingResult = (url, fresh) => ({
   kind: /** @type {const} */ ('needs_human'),
   reason: fresh
     ? `Sign in to OpenRouter and approve Kovo: ${url} (a browser tab may already be open).`

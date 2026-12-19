@@ -4,9 +4,9 @@
 import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
 import { onKovoVm } from './lab-vm.mjs'
-import { pendingKeyFile } from './openrouter-signin.mjs'
+import { isPidAlive, pendingKeyFile, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { normalizeRemediation, modelOutcome } from './setup-recovery.mjs'
-import { loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
+import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
 import { resolveStackConfig } from './stack.mjs'
 
 export const restartChoices = [
@@ -172,13 +172,15 @@ async function prepareImages(ctx, deps, runtime, home) {
 export async function handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit) {
   const warnings = []
   const data = {}
+  /** What the agent relays from `message` before the restart: the live sign-in link, then the app question. */
+  const asks = []
   if (!existsSync(pendingKeyFile(home)) && !flags['skip-model-key']) {
     show('model_key', true)
     const key = await frontLoadModelKey(ctx, flags, deps, home)
     // The sign-in records (or supersedes) its failure in the state file: later saves must not write it back.
     state = loadSetupState(home, ctx.now())
     if (key.kind === 'pending') {
-      warnings.push({ code: 'model_key_pending', message: redactText(key.reason) })
+      asks.push(redactText(key.reason))
       data.signInUrl = key.signInUrl
     }
   }
@@ -189,7 +191,7 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
       state = { ...state, app: pick.app }
       saveSetupState(home, state)
     } else {
-      warnings.push({ code: 'app_pending', message: pick.reason })
+      asks.push(pick.reason)
       data.candidates = pick.candidates
     }
   }
@@ -217,9 +219,23 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
     const restarting = 'Windows is restarting. Kovo setup opens again when you sign in.'
     return emit('needs_human', restarting, { ...statusData(state), ...data }, [], warnings)
   }
-  const message =
+  const restart =
     choice === 'later'
       ? 'Restart Windows when you are ready. Kovo setup opens again when you sign in and shows a notification when the dashboard is ready.'
       : 'Windows needs to restart to finish Kovo. Choose Restart now or Later.'
-  return emit('needs_human', message, { ...statusData(state), ...data }, restartChoices, warnings)
+  return emit('needs_human', [...asks, restart].join(' '), { ...statusData(state), ...data }, restartChoices, warnings)
+}
+
+/**
+ * `kovo status --json` while a Windows restart is pending: the front-loaded browser sign-in that is still waiting
+ * (live listener, link not expired), so a resumed agent can share its link again without running setup.
+ * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {number} nowMs
+ * @returns {{ kind: 'waiting', reason: string, url: string } | { kind: 'none' }}
+ */
+export function waitingRestartSignIn(home, state, nowMs) {
+  if (isPassed(state.steps.model_key)) return { kind: 'none' }
+  const listener = readSignInState(home)
+  if (listener?.kind !== 'waiting' || listener.sink !== 'stage' || !isPidAlive(listener.pid) || nowMs >= listener.expiresAt)
+    return { kind: 'none' }
+  return { kind: 'waiting', reason: waitingResult(listener.url, false).reason, url: listener.url }
 }

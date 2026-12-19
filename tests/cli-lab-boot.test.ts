@@ -20,6 +20,7 @@ import {
   LAB_BOOT_LOG_TAIL_LINES,
   LAB_COLD_BOOT_DISCOVERY_MAX_MS,
   ORIGIN_RECOVERY_PROBE_BUDGETS,
+  resolveOriginRestartGraceMs,
 } from '../src/server/run-safety-budgets.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -790,11 +791,13 @@ test('repoTar writes PAX records for long and non-ASCII paths', async t => {
   assert.ok(names.includes(`shop/${deep}/`))
 })
 
-test('CLI mirrors stay pinned to the registered server budgets and RPCs', () => {
+test('CLI mirrors stay pinned to the registered server budgets and RPCs', async () => {
   assert.equal(lab.LAB_BOOT_LOG_TAIL_LINES, LAB_BOOT_LOG_TAIL_LINES)
   assert.equal(lab.LAB_BOOT_WAIT_MS, LAB_COLD_BOOT_DISCOVERY_MAX_MS)
   assert.equal(lab.LAB_PROBE_ATTEMPT_TIMEOUT_MS, ORIGIN_RECOVERY_PROBE_BUDGETS.attemptTimeoutMs)
   assert.equal(lab.LAB_PROBE_PAUSE_MS, ORIGIN_RECOVERY_PROBE_BUDGETS.pollIntervalMs)
+  const restore = await import(pathToFileURL(join(PKG_SRC, 'lab-restore.mjs')).href)
+  assert.equal(restore.LAB_LIVENESS_GRACE_MS, resolveOriginRestartGraceMs({}))
   for (const name of ['createProject', 'addProjectAsset', 'workspaceData', 'projectData']) {
     assert.ok(Object.hasOwn(wire.SERVER_FNS, name), `${name} is reachable through rpcCall`)
   }

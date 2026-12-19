@@ -4,6 +4,7 @@ import * as fsp from 'node:fs/promises'
 import { createInterface } from 'node:readline/promises'
 import { resolve } from 'node:path'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { JOB_STARTING } from './background-job.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
@@ -47,6 +48,7 @@ import {
   presentWindowsDashboard,
   restartChoices,
   setupSurface,
+  waitingRestartSignIn,
   windowOutput,
   windowProgressLine,
 } from './setup-windows.mjs'
@@ -363,7 +365,9 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       // The window has no agent to call back: it keeps polling a running job and prints its progress instead.
       if (window && data.next?.kind === 'running') {
         const line = `        ${progressText(data.job.progress)}`
-        if (line !== lastProgress) ctx.err(line)
+        // A job that has not published progress yet has nothing to show under its step line.
+        const placeholder = data.job.progress.label === JOB_STARTING.label && data.job.progress.step === JOB_STARTING.step
+        if (line !== lastProgress && !placeholder) ctx.err(line)
         lastProgress = line
         return AGENT_EXIT_CODES[status]
       }
@@ -723,7 +727,9 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     if (state.restartPending) {
       // A sign-in front-loaded before the restart that failed leads, with its fixes before the restart choices.
       const restart = restartStatusWithSignIn(state, message, restartChoices)
-      return emit('ok', restart.message, data, restart.fixes)
+      const signIn = waitingRestartSignIn(home, state, ctx.now())
+      if (signIn.kind === 'none') return emit('ok', restart.message, data, restart.fixes)
+      return emit('ok', `${signIn.reason} ${restart.message}`, { ...data, signInUrl: signIn.url }, restart.fixes)
     }
     const fixes = data.complete
         ? skippedFixes(state)

@@ -1,6 +1,6 @@
 // Live re-verify of a booted lab. "lab_boot done" is history, not liveness: after a reboot the lab containers have
-// exited (or the recreated Kovo server lost its lab network). `labLive` probes the registered origin once from inside
-// Kovo; `labRestore` brings the recorded compose project back (`compose up -d` with the same alias override), re-joins
+// exited (or the recreated Kovo server lost its lab network). `labLive` probes the registered origin from inside Kovo
+// until it answers, its entry service is gone, or the liveness grace runs out; `labRestore` brings the recorded compose project back (`compose up -d` with the same alias override), re-joins
 // Kovo to its network and probes again, so status/setup never report ready for a dead lab. On the Kovo VM a lab is
 // also down when a port it had forwarded to host 127.0.0.1 no longer accepts (a reboot restarts the VM without its
 // lab forwards); the restore job publishes the ports again.
@@ -42,10 +42,17 @@ const REBOOT = 'Run `kovo lab boot --json` to boot the lab again'
 
 /** How long one host port check waits for 127.0.0.1 to accept. */
 const HOST_PORT_TIMEOUT_MS = 2_000
+/**
+ * How long a recorded lab origin may stay unanswered before `labLive` calls it down. Mirror of the registered server
+ * budget for the same question (`resolveOriginRestartGraceMs()` default, `src/server/run-safety-budgets.ts`), pinned
+ * equal by `tests/cli-lab-boot.test.ts`. One slow `docker exec node` on a busy VM is not a down lab; a lab whose entry
+ * service has no running container (e.g. after a reboot) is called down after its first unanswered probe.
+ */
+export const LAB_LIVENESS_GRACE_MS = 60_000
 
 /**
- * One probe of the registered lab origin from inside the Kovo server, then one connect to each recorded host port
- * (no waiting, no side effects).
+ * Probe the registered lab origin from inside the Kovo server (retrying within {@link LAB_LIVENESS_GRACE_MS} while its
+ * entry service runs), then one connect to each recorded host port. No side effects.
  * @param {Clock} ctx @param {LabEngine} engine @param {string} home @param {string} repo host repo path
  * @param {HostPortOpen} hostPortOpen @returns {Promise<LabLiveness>}
  */
@@ -54,7 +61,12 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen) {
   if (record === null || record.origin === '') return { kind: 'unrecorded' }
   const kovo = await kovoContainer(engine)
   if (kovo.kind === 'failed') return { kind: 'down', reason: kovo.reason }
-  const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, ctx.now(), { kind: 'none' })
+  /** @type {import('./lab-network.mjs').ProbeWatch} */
+  const watch =
+    record.restore === null
+      ? { kind: 'none' }
+      : { kind: 'service', project: labProjectName(repo), service: record.restore.service }
+  const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, ctx.now() + LAB_LIVENESS_GRACE_MS, watch)
   if (probe.kind !== 'answered') return { kind: 'down', reason: probe.reason }
   for (const port of record.hostPorts)
     if (!(await hostPortOpen(port)))
