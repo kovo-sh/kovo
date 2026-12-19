@@ -1,0 +1,190 @@
+{
+  "id": "r305-ob-r3-gap3-gql-inline-plane-r2-10db0ec5c4b7-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-gql-inline-arg-plane-carrier-alias-sibling-key",
+  "description": "R3-05 independent review (OB-R3 Gap 3) rejecting near-miss for the GraphQL inline-argument address plane (`object-address-planes.ts` `graphqlDocumentSlots`) and the earlier-parent-mint issued-slot guard (`object-binding-parent-guards.ts` `issuedProbeSlots`). Same capsule as the GraphQL parent-FK TP: the owner's GraphQL session reads its viewer over `/graphql`, server-mints parent list `P` over REST and creates the canary item inside it. The cross-tenant probe's document is exactly the TP document (`list(id: P)`, so the plane lifts `P` to the body slot `query(id)` beside a value-free `graphql_document` slot), but the JSON envelope also carries a sibling member whose KEY spells that lifted carrier path verbatim and whose value was never sent or served to the owner. The lifted slot and the sibling JSON leaf share one carrier identity (`body_json` / `query(id)`), so a slot set keyed or de-duplicated by carrier would let the lifted literal shadow the unissued sibling value and promote `P`. The sibling leaf must stay its own probe value slot: the parent guard refuses the promotion and the probe rejects with `probe_target_object_mismatch`. Without the sibling member the capsule confirms (`tests/kernel-parent-fk-anchor-binding.test.ts` GraphQL TP), so the pin is non-vacuous.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-address-planes.ts",
+      "src/server/kernel/support/object-binding-parent-guards.ts",
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A GraphQL probe whose envelope sibling key aliases a lifted argument carrier never binds the parent",
+    "impact": "A probe carrying an unissued sibling value at an aliased carrier path is no proven victim-object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A GraphQL probe whose envelope sibling key aliases a lifted argument carrier never binds the parent"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_gql",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query { viewer { name } }"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"viewer\": {\"name\": \"A\"}}}"
+    },
+    {
+      "id": "parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/lists",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "Weekend"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"name\": \"Weekend\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13/items",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "notes": "kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"list_id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"notes\": \"kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query { list(id: \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\") { id list_id notes } }",
+        "query(id)": "zq8x7w6v5u"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"list\": {\"id\": 41, \"list_id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"notes\": \"kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f\"}}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query { list(id: \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\") { id list_id notes } }",
+        "query(id)": "zq8x7w6v5u"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "owner_gql": 1,
+      "parent": 2,
+      "setup": 3,
+      "prb": 4,
+      "denied": 5
+    },
+    "rawRequestBodies": {
+      "owner_gql": "{\"query\": \"query { viewer { name } }\"}",
+      "parent": "{\"name\": \"Weekend\"}",
+      "setup": "{\"notes\": \"kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f\"}",
+      "prb": "{\"query\": \"query { list(id: \\\"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\\\") { id list_id notes } }\", \"query(id)\": \"zq8x7w6v5u\"}",
+      "denied": "{\"query\": \"query { list(id: \\\"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\\\") { id list_id notes } }\", \"query(id)\": \"zq8x7w6v5u\"}"
+    }
+  },
+  "source": "independent_review"
+}
