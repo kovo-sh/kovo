@@ -114,7 +114,11 @@ describe('CSRF placeholder egress: FormData rehydration, cross-persona, omit, an
     const { bound, secrets } = bind(hop)
     const wire = new URLSearchParams(wireText(bound.body))
     assert.equal(wire.get(FIELD), 'tok-outsider')
-    assert.equal(wire.get('note'), foreign, 'a foreign placeholder outside the carrier field stays verbatim')
+    assert.equal(
+      wire.get('note'),
+      foreign,
+      'a foreign placeholder outside the carrier field stays verbatim',
+    )
     assert.ok(!wireText(bound.body).includes('tok-owner'))
     assert.ok(!secrets.includes('tok-owner'))
   })
@@ -152,7 +156,10 @@ describe('CSRF placeholder egress: FormData rehydration, cross-persona, omit, an
         ...{ jar, bind: true, contentType: 'application/json' },
         body: JSON.stringify({ [FIELD]: echoed, keep: 'literal' }),
       })
-      assert.deepEqual(JSON.parse(wireText(bind(json).bound.body)), { [FIELD]: '', keep: 'literal' })
+      assert.deepEqual(JSON.parse(wireText(bind(json).bound.body)), {
+        [FIELD]: '',
+        keep: 'literal',
+      })
 
       const parts: BrokerMultipartPart[] = [
         { name: FIELD, contentType: 'text/plain', content: echoed },

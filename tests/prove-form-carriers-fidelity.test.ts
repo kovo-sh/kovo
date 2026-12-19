@@ -143,7 +143,7 @@ describe('kovo.http form carriers', { skip: LINKEDOM_MISSING }, () => {
       await kovo.http('alice', 'POST /f', { form: { a: '1' } })
       await kovo.http('alice', 'GET /q', { query: Object.assign(Object.create(null), { b: '2' }) })
       await kovo.http('alice', 'POST /j', { body: [{ c: 3 }] })`)
-    assert.equal(out.reasonCode === 'sandbox_api_misuse', false, out.hint)
+    assert.notEqual(out.reasonCode, 'sandbox_api_misuse', out.hint ?? '')
     assert.deepEqual(
       sent.map(s => [s.url.slice(s.url.lastIndexOf('/')), s.body]),
       [
