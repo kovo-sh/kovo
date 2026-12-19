@@ -26,7 +26,10 @@ function checkout(t: { after: (fn: () => void) => void }, flip: boolean): string
     ['verdict-flip & gate-repair guard', 'node', 'scripts/check-verdict-flip.ts', '--base', 'main'],
   ]
   const tsv = specs.map(s => s.join('\t')).join('\n')
-  writeFileSync(join(wt, 'scripts/worker-gate.sh'), `#!/usr/bin/env bash\nprintf '%s\\n' '${tsv}'\n`)
+  writeFileSync(
+    join(wt, 'scripts/worker-gate.sh'),
+    `#!/usr/bin/env bash\nprintf '%s\\n' '${tsv}'\n`,
+  )
   chmodSync(join(wt, 'scripts/worker-gate.sh'), 0o755)
   writeFileSync(join(wt, 'scripts/check-layer-boundaries.ts'), 'process.exit(0)\n')
   writeFileSync(join(wt, 'scripts/check-contract-change.ts'), 'process.exit(0)\n')
@@ -54,7 +57,10 @@ test('real process: a verdict-flip trailer failure is a pre-R3-05 static verdict
   assert.equal(failing.verdict.kind, 'fail')
   assert.equal(failing.verdict.failure.reason, 'verdict-flip')
   assert.match(failing.verdict.failure.firstError, /^verdict-flip & gate-repair guard: .*FAIL/)
-  assert.match(failing.verdict.failure.detail, /flips a pinned verdict without a Verdict-flip: trailer/)
+  assert.match(
+    failing.verdict.failure.detail,
+    /flips a pinned verdict without a Verdict-flip: trailer/,
+  )
   const clean = runGate(checkout(t, false))
   assert.deepEqual([clean.status, clean.verdict], [0, { kind: 'pass', steps: 3 }])
 })
@@ -89,12 +95,16 @@ test('a pre-R3-05 verdict-flip failure short-circuits before the review and the 
       preReviewGuard: () => null,
       recheckFlake: () => ({ kind: 'ineligible', why: 'not-fast-test' }),
       reviewFailureDetail: 'kernel review failed',
-      git: () => ({ code: 0, stdout: head }),
+      git: () => ({ code: 0, stdout: head, stderr: '' }),
       repoRoot: ROOT,
       say: line => void lines.push(line),
     },
   )
-  assert.deepEqual(started, [], 'neither the R3-05 review nor the pre-enqueue check (shards) started')
+  assert.deepEqual(
+    started,
+    [],
+    'neither the R3-05 review nor the pre-enqueue check (shards) started',
+  )
   assert.equal(out.preReview.kind, 'failed')
   assert.equal(out.pre && !out.pre.ok ? out.pre.reason : null, 'verdict-flip')
   assert.ok(lines.some(l => /PRE_R305_STATIC_ABORT job=kernel-fix reason=verdict-flip/.test(l)))

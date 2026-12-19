@@ -17,7 +17,10 @@ const SCHEDULER = join(ROOT, 'scripts/pool-scheduler.mjs')
 const NODE = 'kovo-test-node-a'
 const QUEUE_SCHEMA = 'kovo.merge-train-queue/v1'
 
-type Pick = { readonly decision: { action: string; reason?: string; node?: string }; readonly stderr: string }
+type Pick = {
+  readonly decision: { action: string; reason?: string; node?: string }
+  readonly stderr: string
+}
 
 function fixture(t: { after: (fn: () => void) => void }) {
   const dir = mkdtempSync(join(tmpdir(), 'gate-reserve-demand-'))
@@ -67,7 +70,10 @@ test('real process: a live gate lease with no gate waiting does not hold a pre-e
     setup()
     const check = pick('pre-enqueue-check', '--dry-run')
     assert.deepEqual([check.decision.action, check.decision.node], ['place', NODE])
-    assert.match(check.stderr, /POOL_GATE_CORE_RESERVE_IDLE job=pre-enqueue-check gate_cores_leased=\d/)
+    assert.match(
+      check.stderr,
+      /POOL_GATE_CORE_RESERVE_IDLE job=pre-enqueue-check gate_cores_leased=\d/,
+    )
   }
 })
 

@@ -411,7 +411,9 @@ function deferLoadFlake(
     ? recordFlakeRecheckOutcome(queueDir(deps), head, v, { kind: 'inconclusive', diagnostic })
     : ({ kind: 'not-ledgered', why: 'head-moved' } as const)
   if (ledger.kind === 'ledgered') {
-    deps.say(`${tag} ${PRE_ENQUEUE_LOAD_FLAKE} files=${v.files.join(',')} (AUTO_REPAIR skipped; merge gate re-gates)`)
+    deps.say(
+      `${tag} ${PRE_ENQUEUE_LOAD_FLAKE} files=${v.files.join(',')} (AUTO_REPAIR skipped; merge gate re-gates)`,
+    )
     return v
   }
   deps.say(`${tag} load-flake-not-ledgered why=${ledger.why} (failure stands)`)

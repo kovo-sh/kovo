@@ -58,15 +58,23 @@ test('a 55s wall-cap kill with zero assertion failures and a saturated pool is a
 
 test('real assertion failures keep the normal repair route', () => {
   assert.equal(recheck(ASSERTION_FAIL, saturated).verdict.kind, 'capacity-timeout')
-  assert.equal(recheck(`${WALL_CAP_KILL}\n${KILLED_AFTER_FAIL}`, saturated).verdict.kind, 'capacity-timeout')
+  assert.equal(
+    recheck(`${WALL_CAP_KILL}\n${KILLED_AFTER_FAIL}`, saturated).verdict.kind,
+    'capacity-timeout',
+  )
   // Assertion evidence anywhere in the log disqualifies every timeout beside it.
   assert.equal(
-    recheck(`${WALL_CAP_KILL}\n    AssertionError [ERR_ASSERTION]: Expected values to be strictly equal`, saturated)
-      .verdict.kind,
+    recheck(
+      `${WALL_CAP_KILL}\n    AssertionError [ERR_ASSERTION]: Expected values to be strictly equal`,
+      saturated,
+    ).verdict.kind,
     'capacity-timeout',
   )
   // The isolated retry ran and failed: a code verdict, never a load flake.
-  const ran = recheck(WALL_CAP_KILL, { kind: 'failed', detail: 'exit=1 not ok 1 - renders big table' })
+  const ran = recheck(WALL_CAP_KILL, {
+    kind: 'failed',
+    detail: 'exit=1 not ok 1 - renders big table',
+  })
   assert.equal(ran.verdict.kind, 'still-failing')
   assert.equal(recheck(WALL_CAP_KILL, { kind: 'passed' }).verdict.kind, 'recovered')
 })
@@ -75,7 +83,10 @@ test('the load flake replaces exactly its own FAIL row with an inconclusive defe
   const dir = mkdtempSync(join(tmpdir(), 'pre-enqueue-load-flake-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const head = { branch: 'agents/feat', sha: 'c'.repeat(40) }
-  const final = { kind: 'inconclusive' as const, diagnostic: 'timeout pre-enqueue wall-cap load flake' }
+  const final = {
+    kind: 'inconclusive' as const,
+    diagnostic: 'timeout pre-enqueue wall-cap load flake',
+  }
   assert.deepEqual(recordFlakeRecheckOutcome(dir, head, { files: [FILE] }, final), {
     kind: 'not-ledgered',
     why: 'no-full-check-verdict',
@@ -84,7 +95,9 @@ test('the load flake replaces exactly its own FAIL row with an inconclusive defe
   assert.equal(preEnqueueStanding(dir, head.branch, head.sha).kind, 'refused')
   const other = recordFlakeRecheckOutcome(dir, head, { files: ['tests/other.test.ts'] }, final)
   assert.equal(other.kind, 'not-ledgered', 'a recheck of other files never rewrites the row')
-  assert.deepEqual(recordFlakeRecheckOutcome(dir, head, { files: [FILE] }, final), { kind: 'ledgered' })
+  assert.deepEqual(recordFlakeRecheckOutcome(dir, head, { files: [FILE] }, final), {
+    kind: 'ledgered',
+  })
   const standing = preEnqueueStanding(dir, head.branch, head.sha)
   assert.deepEqual(standing, {
     kind: 'admitted',

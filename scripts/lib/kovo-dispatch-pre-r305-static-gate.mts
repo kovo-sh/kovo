@@ -118,12 +118,11 @@ export async function runPreR305StaticGate(
   )
   if (registry.kind === 'inconclusive') return { kind: 'fault', detail: registry.detail }
   const steps: Step[] = [
-    ...registry.value
-      .flatMap(s => {
-        const reason = PRE_R305_STATIC_CHECKS.get(specId(s))
-        if (!reason || !existsSync(join(wt, s.script))) return []
-        return [{ label: s.label, argv: [s.script, ...s.args], reason, suite: null }]
-      }),
+    ...registry.value.flatMap(s => {
+      const reason = PRE_R305_STATIC_CHECKS.get(specId(s))
+      if (!reason || !existsSync(join(wt, s.script))) return []
+      return [{ label: s.label, argv: [s.script, ...s.args], reason, suite: null }]
+    }),
     ...PRE_R305_STATIC_SUITES.filter(t => existsSync(join(wt, t))).map(t => ({
       label: t,
       argv: ['--test', '--test-reporter=tap', t],
