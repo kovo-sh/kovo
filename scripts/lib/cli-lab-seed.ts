@@ -531,7 +531,11 @@ export async function rehydrateSeedExtHost(input: {
   workDir: string
   socketBaseDir: string
   signal: AbortSignal
-}): Promise<{ oidc: SeedExtOidcSurvival; binding: LabRunExtServicesBinding; close(): Promise<void> }> {
+}): Promise<{
+  oidc: SeedExtOidcSurvival
+  binding: LabRunExtServicesBinding
+  close(): Promise<void>
+}> {
   const statePath = join(input.workDir, 'ext-host-state.json')
   copyFileSync(
     join(input.generationDir, 'ext-host-state.json'),

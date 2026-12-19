@@ -56,7 +56,9 @@ export class LabRunExtServices {
   }
 
   async releaseAll(): Promise<void> {
-    const outcomes = await Promise.allSettled([...this.#runs.keys()].map(runId => this.release(runId)))
+    const outcomes = await Promise.allSettled(
+      [...this.#runs.keys()].map(runId => this.release(runId)),
+    )
     const errors = outcomes.flatMap(o => (o.status === 'rejected' ? [o.reason as unknown] : []))
     if (errors.length === 1) throw errors[0]
     if (errors.length > 1)

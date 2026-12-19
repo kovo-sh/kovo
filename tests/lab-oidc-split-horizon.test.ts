@@ -311,9 +311,8 @@ test('PersonaAuthManager completes an OIDC code exchange through mock-idp withou
 
 describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wiring', () => {
   const serverHandles = (): number =>
-    process
-      .getActiveResourcesInfo()
-      .filter(kind => kind === 'TCPServerWrap' || kind === 'PipeWrap').length
+    process.getActiveResourcesInfo().filter(kind => kind === 'TCPServerWrap' || kind === 'PipeWrap')
+      .length
 
   async function startRunHost(): Promise<{
     runDir: string
@@ -323,7 +322,12 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
     const runDir = mkdtempSync(join(tmpdir(), 'kovo-split-run-'))
     const runHost = await LabExternalServicesHost.create(
       { issuer: ISSUER, tokenLifetimeSec: 300, captureBudgetBytes: 256 * 1024 },
-      { statePath: join(runDir, 'ext.json'), socketDir: runDir, loopback: 'enabled', nowMs: Date.now },
+      {
+        statePath: join(runDir, 'ext.json'),
+        socketDir: runDir,
+        loopback: 'enabled',
+        nowMs: Date.now,
+      },
     )
     return { runDir, runHost, runEndpoints: await runHost.start() }
   }
@@ -386,7 +390,11 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
       assert.ok(opener)
       await opener({ targetOrigin: 'http://app.lab.test' } as Parameters<typeof opener>[0])
       assert.deepEqual([...(seen[0] as Map<string, unknown>)], expected)
-      assert.equal(serverHandles(), handlesBefore + 6, 'oidc + smtp + http: one AF_UNIX + one loopback listener each')
+      assert.equal(
+        serverHandles(),
+        handlesBefore + 6,
+        'oidc + smtp + http: one AF_UNIX + one loopback listener each',
+      )
 
       await runner.stopLabTarget('run-ext-a')
       assert.equal(closes, 1)
