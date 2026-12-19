@@ -37,6 +37,7 @@ import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const TARGET = `${ORIGIN}/`
@@ -397,6 +398,7 @@ describe('(c) runDepthZeroBrowserBootstrap', () => {
         notes: [],
         exchanges: [],
         browserExchanges: 0,
+        autoSettle: NO_AUTO_SETTLE,
         error: {
           name: 'ProveHttpTransportError',
           message: 'BROKER_CIRCUIT_OPEN',

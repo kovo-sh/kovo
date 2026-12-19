@@ -8,13 +8,17 @@
 import { renderOracleRecipe } from '../kovo-run-grammar.ts'
 import { resolveOracleRoute, oracleModeContractsOf } from '../prove-oracle-routing.ts'
 import type { RoundRejectFacts, RoundRejectKind } from '../prove-reject-facts-types.ts'
+import type { RejectCodeCardKind } from './reject-code-card.ts'
 
 /** Every witness family a card documents (`unwitnessed` carries no fields to document). */
-export type ErrorCardKind = Exclude<RoundRejectKind, 'unwitnessed'>
+export type WitnessCardKind = Exclude<RoundRejectKind, 'unwitnessed'>
 
-type FactsOf<K extends ErrorCardKind> = Extract<RoundRejectFacts, { readonly kind: K }>
+/** Every `/kovo-sdk/errors/<kind>.md` card: a witness family's, or a PROVEDX-W2 reject code's. */
+export type ErrorCardKind = WitnessCardKind | RejectCodeCardKind
 
-export interface KovoSdkErrorCard<K extends ErrorCardKind> {
+type FactsOf<K extends WitnessCardKind> = Extract<RoundRejectFacts, { readonly kind: K }>
+
+export interface KovoSdkErrorCard<K extends WitnessCardKind> {
   readonly kind: K
   /** The example's `kovo-run --prove <oracle> --mode <mode>` call (exactly one registry row). */
   readonly oracle: string
@@ -44,9 +48,25 @@ export function errorCardRoleRows(oracle: string, mode: string): readonly string
   ]
 }
 
+/** The `## Roles:` recipe + registry role table and the SDK v2 example every card ends with. */
+export function contractAndExampleLines(oracle: string, mode: string, example: string): string[] {
+  const { canonical, row } = contractOf(oracle, mode)
+  return [
+    `## Roles: \`${renderOracleRecipe(canonical, row)}\``,
+    '',
+    '| role | required | synonyms |',
+    '| --- | --- | --- |',
+    ...errorCardRoleRows(oracle, mode),
+    '',
+    '```ts',
+    example.trimEnd(),
+    '```',
+    '',
+  ]
+}
+
 /** The card's Markdown: glossary, recipe + role table, SDK v2 example. */
-export function renderErrorCard<K extends ErrorCardKind>(card: KovoSdkErrorCard<K>): string {
-  const { canonical, row } = contractOf(card.oracle, card.mode)
+export function renderErrorCard<K extends WitnessCardKind>(card: KovoSdkErrorCard<K>): string {
   const glossary: readonly (readonly [string, string])[] = Object.entries(card.fields)
   return [
     `# ${card.kind}`,
@@ -57,15 +77,6 @@ export function renderErrorCard<K extends ErrorCardKind>(card: KovoSdkErrorCard<
     '| --- | --- |',
     ...glossary.map(([f, gloss]) => `| \`${f}\` | ${gloss} |`),
     '',
-    `## Roles: \`${renderOracleRecipe(canonical, row)}\``,
-    '',
-    '| role | required | synonyms |',
-    '| --- | --- | --- |',
-    ...errorCardRoleRows(card.oracle, card.mode),
-    '',
-    '```ts',
-    card.example.trimEnd(),
-    '```',
-    '',
+    ...contractAndExampleLines(card.oracle, card.mode, card.example),
   ].join('\n')
 }

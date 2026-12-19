@@ -1,7 +1,7 @@
 {
   "schema": "kovo.coaching-prose-baseline/v1",
-  "totalProseBytes": 49969,
-  "totalProseLines": 813,
+  "totalProseBytes": 55217,
+  "totalProseLines": 897,
   "files": {
     "src/server/verify/coding-prove/oracle-spec-registry.ts": {
       "bytes": 14491,
@@ -74,7 +74,7 @@
       "literals": 7
     },
     "src/server/verify/coding-prove/kovo-sdk-error-cards/index.ts": {
-      "bytes": 103,
+      "bytes": 88,
       "lines": 4,
       "literals": 7
     },
@@ -112,6 +112,31 @@
       "bytes": 640,
       "lines": 12,
       "literals": 5
+    },
+    "src/server/verify/coding-prove/kovo-sdk-error-cards/caller-rendering-calibration.ts": {
+      "bytes": 1346,
+      "lines": 20,
+      "literals": 7
+    },
+    "src/server/verify/coding-prove/kovo-sdk-error-cards/invalid-privileged-control.ts": {
+      "bytes": 1201,
+      "lines": 17,
+      "literals": 8
+    },
+    "src/server/verify/coding-prove/kovo-sdk-error-cards/reject-code-card.ts": {
+      "bytes": 194,
+      "lines": 5,
+      "literals": 7
+    },
+    "src/server/verify/coding-prove/kovo-sdk-error-cards/slot-delta-readback.ts": {
+      "bytes": 1144,
+      "lines": 19,
+      "literals": 9
+    },
+    "src/server/verify/coding-prove/kovo-sdk-error-cards/small-int-fk-unproven.ts": {
+      "bytes": 1378,
+      "lines": 23,
+      "literals": 8
     }
   }
 }

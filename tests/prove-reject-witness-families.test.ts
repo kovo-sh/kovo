@@ -48,6 +48,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { unarmedControlGapOf } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts'
 import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove-xff-ratelimit-route.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -529,6 +530,7 @@ describe('typed autoMatrixSweep', () => {
         notes: [],
         exchanges: [],
         browserExchanges: 0,
+        autoSettle: NO_AUTO_SETTLE,
         autoMatrix: [{ ...row, verdict: { kind: 'pending' } }],
       },
       { kind: 'ungated', reason: 'no_engine_stop_gate' },

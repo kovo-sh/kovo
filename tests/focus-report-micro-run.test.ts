@@ -40,6 +40,7 @@ import type {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const ORIGIN = 'http://127.0.0.1:9'
@@ -194,6 +195,7 @@ function harness(status: number) {
           notes: [],
           exchanges: [],
           browserExchanges: 0,
+          autoSettle: NO_AUTO_SETTLE,
         }
       },
     },

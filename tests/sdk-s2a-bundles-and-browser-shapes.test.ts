@@ -133,8 +133,11 @@ describe('browser grant result shape', () => {
 describe('kovo.bind key tables', () => {
   test('the rendered .d.ts KovoBindSlots lists every binder slot and param', () => {
     const dts = renderKovoSdkDts()
-    const body = /interface KovoBindSlots \{([\s\S]*?)\n\}/.exec(dts)?.[1] ?? ''
-    const lines = new Set(body.split('\n').map(l => l.trim()))
+    // Slots in `KovoBindSlots`; the top-level param keys in the `KovoBindParamKeys` it extends.
+    const slots =
+      /interface KovoBindSlots extends KovoBindParamKeys \{([\s\S]*?)\n\}/.exec(dts)?.[1] ?? ''
+    const params = /interface KovoBindParamKeys \{([\s\S]*?)\n\}/.exec(dts)?.[1] ?? ''
+    const lines = new Set(`${slots}\n${params}`.split('\n').map(l => l.trim()))
     for (const k of SINGLE_SLOTS) assert.ok(lines.has(`${k}?: KovoExchangeRef`), k)
     for (const k of ARRAY_SLOTS.keys()) assert.ok(lines.has(`${k}?: readonly KovoExchangeRef[]`), k)
     for (const k of CONFIGURE_PARAM_KINDS.keys()) {
@@ -143,7 +146,7 @@ describe('kovo.bind key tables', () => {
         k,
       )
     }
-    assert.match(body, /params\?: KovoBindParams/)
+    assert.match(slots, /params\?: KovoBindParams/)
   })
 
   test('param errors name kovo.bind, never the nonexistent kovo.configure', () => {

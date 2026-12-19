@@ -38,7 +38,7 @@ interface TrackedHandle {
 
 const SELF_PATH = fileURLToPath(import.meta.url)
 const REPO_ROOT = resolve(dirname(SELF_PATH), '..', '..')
-const BASELINE_PATH = join(REPO_ROOT, 'scripts', 'handle-leak-baseline.json')
+const BASELINE_PATH = join(REPO_ROOT, 'scripts/handle-leak-baseline.json')
 /** Timers shorter than this are treated as in-flight work, not leaks. */
 const LONG_TIMER_MS = 1000
 const SETTLE_POLL_MS = 25

@@ -6,15 +6,12 @@ import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { main } from '../scripts/check-prose-coaching-ratchet.mts'
-import {
-  gateStaticSpecs,
-  scriptContractSuites,
-} from '../scripts/lib/pre-enqueue-static-ratchets.mts'
+import { gateStaticSpecs } from '../scripts/lib/pre-enqueue-static-ratchets.mts'
+import { dataFileRoute } from '../scripts/lib/test-impact.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SCRIPT = 'scripts/check-prose-coaching-ratchet.mts'
 const BASELINE = 'scripts/prose-coaching-baseline.json'
-const SUITE = 'tests/check-prose-coaching-ratchet.test.ts'
 const PROVE = 'src/server/verify/coding-prove'
 const SWARM = 'src/server/engine/coding-swarm'
 const FROZEN = PROVE + '/prove-next-move.ts'
@@ -74,8 +71,12 @@ test('the current tree passes and both gate entry points use the new checker', (
     specs.value.some(spec => spec.script === 'scripts/check-coaching-prose-ratchet.mts'),
     false,
   )
-  assert.ok(scriptContractSuites(ROOT, [SCRIPT]).tests.includes(SUITE))
-  assert.ok(scriptContractSuites(ROOT, [BASELINE]).tests.includes(SUITE))
+  // The baseline's derived data route traces it through its reader (the checker, naming it by path), which this
+  // suite imports; the real-graph selection is pinned once in tests/scripts-json-selector-coverage.test.ts.
+  assert.equal(dataFileRoute(BASELINE)?.mode, 'referrers')
+  assert.ok(readFileSync(join(ROOT, SCRIPT), 'utf8').includes(`'${BASELINE}'`))
+  // A ratchet baseline routes through its readers only, never escalating the train to a full run.
+  assert.notEqual(dataFileRoute(BASELINE)?.mode, 'full')
 })
 
 test('the five rules detect folded and short prose, discriminants, typed catalog copies, and witness debt', t => {

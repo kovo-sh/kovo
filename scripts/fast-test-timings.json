@@ -408,7 +408,6 @@
   "tests/check-lossless-binding-firewall-json-first-body.test.ts": 400,
   "tests/check-lossless-binding-firewall.test.ts": 6000,
   "tests/check-no-arbitrary-caps.test.ts": 2200,
-  "tests/check-no-brittle-test-timeouts.test.ts": 400,
   "tests/check-no-flash-orchestrator.test.ts": 200,
   "tests/check-no-semantic-regex.test.ts": 3300,
   "tests/check-oxfmt-changed.test.ts": 1200,

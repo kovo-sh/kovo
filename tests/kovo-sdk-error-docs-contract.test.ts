@@ -4,7 +4,8 @@
  *      `--prove` preflight, names no deleted SDK v1 alias and never passes `role` to `user.fetch`;
  *   2. every role table equals its contract's `oracleModeContractsOf` row (roles, required flag, synonyms);
  *   3. `RoundRejectKind` is disjoint from every closed reject-code registry;
- *   4. card modules on disk and the docs table agree one-to-one (no hand-kept list drifts);
+ *   4. card modules on disk and the docs table agree one-to-one (no hand-kept list drifts); every PROVEDX-W2
+ *      reject-code card answers registered codes, leads with the valid-role guardrail and routes by exact code;
  *   5. Ratchet A (real process) fails closed (exit 2) on a card file with no baseline entry, and the base-ref check
  *      refuses a newly measured entry recorded above its measured bytes.
  */
@@ -24,7 +25,11 @@ import { dirname, join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
-import { KOVO_SDK_ERROR_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-error-cards/index.ts'
+import {
+  KOVO_SDK_ERROR_DOCS,
+  rejectCodeCardOf,
+} from '../src/server/verify/coding-prove/kovo-sdk-error-cards/index.ts'
+import type { RejectCodeCardKind } from '../src/server/verify/coding-prove/kovo-sdk-error-cards/reject-code-card.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import {
   oracleModeContractsOf,
@@ -135,12 +140,25 @@ function userFetchRoleSites(script: string): string[] {
   return sites
 }
 
+/** Compile-time closed set of the PROVEDX-W2 reject-code cards and the exact codes each one answers. */
+const REJECT_CODE_CARDS = {
+  invalid_privileged_control: ['invalid_privileged_control'],
+  small_int_fk_unproven: ['small_int_fk_unproven'],
+  slot_delta_readback: ['missing_readback_field'],
+  caller_rendering_calibration: ['read_only_response_mismatch'],
+} as const satisfies Record<RejectCodeCardKind, readonly string[]>
+
+const HELPER_MODULES = new Set(['index.ts', 'card.ts', 'reject-code-card.ts'])
+
 describe('/kovo-sdk/errors cards', () => {
-  it('one card per witness family, and the card modules on disk match the docs table', () => {
-    const expected = Object.keys(ALL_KINDS).filter(k => k !== 'unwitnessed')
+  it('one card per witness family and reject-code card, and the card modules on disk match the docs table', () => {
+    const expected = [
+      ...Object.keys(ALL_KINDS).filter(k => k !== 'unwitnessed'),
+      ...Object.keys(REJECT_CODE_CARDS),
+    ]
     assert.deepEqual(cards.map(c => c.kind).sort(), [...expected].sort())
     const modules = readdirSync(join(REPO, CARD_DIR))
-      .filter(f => f.endsWith('.ts') && f !== 'index.ts' && f !== 'card.ts')
+      .filter(f => f.endsWith('.ts') && !HELPER_MODULES.has(f))
       .map(f => f.slice(0, -3).replaceAll('-', '_'))
       .sort()
     assert.deepEqual(modules, [...expected].sort())
@@ -200,6 +218,29 @@ describe('/kovo-sdk/errors cards', () => {
       const end = lines.indexOf('', head)
       assert.deepEqual(lines.slice(head + 2, end), expected, c.kind)
     }
+  })
+
+  it('PROVEDX-W2: every reject-code card answers registered codes, leads with the valid-role guardrail and routes', () => {
+    const registered = new Set(
+      ORACLE_REJECT_CODE_REGISTRIES.flatMap(r => [
+        ...Object.keys(r.kernel),
+        ...Object.keys(r.host),
+        ...Object.keys(r.refuted),
+      ]),
+    )
+    for (const [kind, codes] of Object.entries(REJECT_CODE_CARDS)) {
+      assert.ok(!(kind in ALL_KINDS), `${kind} collides with a witness family`)
+      const md = KOVO_SDK_ERROR_DOCS[`errors/${kind}.md`]!()
+      assert.match(md, /^NEVER invent a custom `role` tag or `kovo\.bind` slot: /m, kind)
+      assert.match(md, /^1\. \S/m, `${kind}: numbered next moves`)
+      for (const code of codes) {
+        assert.ok(registered.has(code), `${kind}: ${code} is no registered reject code`)
+        assert.ok(md.includes(`\`${code}\``), `${kind}: names ${code}`)
+        assert.equal(rejectCodeCardOf(code), kind)
+      }
+    }
+    assert.equal(rejectCodeCardOf('missing_privileged_control'), null)
+    assert.equal(rejectCodeCardOf(undefined), null)
   })
 
   it('RoundRejectKind is disjoint from every closed reject-code registry', () => {

@@ -11,6 +11,7 @@ import type {
 } from '../../core/ports/explore-auto-settle.ts'
 import { assertNever } from '../../run-status.ts'
 import type { KovoRunArgs } from './kovo-run-render.ts'
+import type { CodingSwarmToolOutput } from './tool-surface.ts'
 
 type Settle<K extends ExploreAutoSettle['kind']> = Extract<ExploreAutoSettle, { readonly kind: K }>
 
@@ -89,4 +90,15 @@ export function autoSettleProveArgs(
     parentReceiptIds: [],
     ...(explore.args ? { args: explore.args } : {}),
   }
+}
+
+/**
+ * The tool result of a promoted round: the explore round's text, then the proof run's. It exits with the PROOF run's
+ * code (`0` confirmed, else its reject / preflight / host-error code), never the explore round's own `0`.
+ */
+export function promotedRoundOutput(
+  exploreText: string,
+  proved: CodingSwarmToolOutput,
+): CodingSwarmToolOutput {
+  return { exitCode: proved.exitCode, text: `${exploreText}\n${proved.text}` }
 }

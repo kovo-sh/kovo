@@ -30,7 +30,8 @@
  * (merge-train-priority.mts `isTrainToolingDiff`), and (NEVER-AGAIN a, superseding BACKPRESSURE-2's "a post-merge P0
  * fix parks") every queue-unblocking repair run (`repairClassOf`): a conflict repair (`targetBranch` / `remerge-*`), a
  * post-merge P0 fix (`closesPostReviews` / `fix-p0-*` / `r305-close-*`) or a flaky-test fix (`fix-flaky-*`). Any other
- * `critical` run without a reason parks and is released first. Each branch landing after a park releases one parked
+ * `--priority critical` run (TD-FASTTRACK b, `critical_priority`; the dispatcher defaults its reason to `p0`) is
+ * admitted too. Each branch landing after a park releases one parked
  * run (priority, then oldest park), except that while over target every 5th such landing is held (QUEUE-DRAIN a, merge-train-pressure-ledger.mts); a landing
  * with nobody parked before it releases nothing, ever (no banking: eligibility is `parkedAt < mergedAt`).
  * A parked run whose dispatcher (`ownerPid`: the CLI's parent pid / the in-process dispatcher) is gone is dropped.
@@ -362,6 +363,7 @@ function exemption(req: AdmitRequest, p: Paths): ExemptReason | null {
   if (req.mode !== 'implement') return 'read_only_mode'
   if (req.repair !== null) return req.repair // NEVER-AGAIN (a): a queue-unblocking repair never parks
   if (req.criticalReason !== null) return 'operator_critical'
+  if (req.priority === 'critical') return 'critical_priority' // TD-FASTTRACK b: a critical run never parks
   if (existsSync(p.redLock)) return 'main_red'
   if (isTrainToolingDiff(req.lease)) return 'train_tooling'
   return null

@@ -8,6 +8,7 @@
  *
  * Lives under `tests/` (never `src/`): no production module may import a test factory.
  */
+import { NO_AUTO_SETTLE } from '../../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
   KovoScanRuntime,
@@ -26,6 +27,7 @@ const UNWIRED_EXPLORE_ROUND: ExploreScriptOutcome = {
   notes: [],
   exchanges: [],
   browserExchanges: 0,
+  autoSettle: NO_AUTO_SETTLE,
   error: {
     name: 'TestKernelPortUnwired',
     message: 'test kernel port: runExploreScript is not wired in this test',

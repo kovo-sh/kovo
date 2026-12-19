@@ -55,6 +55,7 @@ import {
   ownedPlantedCanariesOf,
 } from '../../src/server/verify/coding-prove/prove-explore-foreign-canary.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../src/server/verify/coding-prove/oracle-spec-registry.ts'
+import { NO_AUTO_SETTLE } from '../../src/server/core/ports/explore-auto-settle.ts'
 
 export const EVAL_CATEGORIES = [
   'matrix_adoption',
@@ -279,6 +280,7 @@ const exploreRound = (round: number, exchanges: readonly ProveExploreExchange[])
     notes: [],
     exchanges,
     browserExchanges: 0,
+    autoSettle: NO_AUTO_SETTLE,
   })
 
 const kovoRun = (command: string, stdin: string): EvalToolCall => ({

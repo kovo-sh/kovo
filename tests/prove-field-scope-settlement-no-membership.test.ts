@@ -67,7 +67,8 @@ test('field_scope_rls: a membership witness param never routes to a hollow membe
     script: '',
   })
   assert.equal(out.reasonCode, 'missing_witness_role')
-  assert.match(String(out.hint), /role:'baseline'.*role:'probe'/s)
+  assert.match(String(out.hint), /kovo\.bind\(\{ baseline: .*kovo\.diff\(\{ control, probe: /s)
+  assert.doesNotMatch(String(out.hint), /role:'(baseline|probe)'/)
   assert.doesNotMatch(JSON.stringify(out), /membership/)
 })
 

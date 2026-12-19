@@ -46,6 +46,7 @@ import {
   changedFilesSince,
   computeImpactedTests,
   dataFileRoute,
+  dataReaders,
   isCodeFile,
   listFastTests,
   toPosixRel,
@@ -210,12 +211,21 @@ function shortestHops(
   return hops
 }
 
-/** Registered guard suites of changed data files, and runtime loaders naming an ancestor directory of one. */
+/**
+ * Routed guard suites of changed data files, the readers of a `referrers`-routed JSON (test-impact `dataReaders`),
+ * and runtime loaders naming an ancestor directory of a changed data file.
+ */
 function dataObservers(graph: Graph, changed: readonly string[]): string[] {
   const out: string[] = []
+  const readerJson: string[] = []
   for (const f of changed) {
     const route = dataFileRoute(f)
-    if (route && route.mode !== 'full') out.push(...route.tests)
+    if (route?.mode === 'scoped' || route?.mode === 'kernel-metadata') out.push(...route.tests)
+    if (route?.mode === 'referrers') readerJson.push(f)
+  }
+  if (readerJson.length > 0) {
+    const { reverse } = buildReverseEdges(graph)
+    for (const f of readerJson) out.push(...dataReaders(graph, reverse, f))
   }
   for (const [dir, loaders] of graph.runtimeDirRefs)
     if (changed.some(f => !isCodeFile(f) && f.startsWith(`${dir}/`))) out.push(...loaders)

@@ -111,7 +111,7 @@ export {
   type HeaderContractInput,
   type HeaderContractVerdict,
 } from './oracles/header-contract.ts'
-export type { BrowserNavCarrier, BrowserNavWitness } from './support/redirect-browser-nav.ts'
+export type { BrowserNavCarrier } from './support/redirect-browser-nav.ts'
 export {
   evaluateTemporalRevocation,
   type RevocationKind,

@@ -90,7 +90,13 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
         peers: ['alice'],
       }
     case 'field_scope_claim_gap':
-      return { kind, binarySteps: [2], contentType: 'T/pdf' }
+      return {
+        kind,
+        binarySteps: [2],
+        contentType: 'T/pdf',
+        baselinePersona: 'alice',
+        probePersona: 'bob',
+      }
     case 'causal_transition_gap':
       return { kind, reason: 'owner_readback_missing', probeStep: 3, ownerReadSteps: [2] }
     case 'private_read_custody_gap':

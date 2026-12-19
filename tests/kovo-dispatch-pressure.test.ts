@@ -274,25 +274,27 @@ describe('kovo-dispatch merge-train pressure handshake', { concurrency: true }, 
     )
   })
 
-  test('a critical-lane run that is no repair (no operator reason) parks first in line and takes the next landing', async t => {
+  test('TD-FASTTRACK b: a critical run without a reason defaults to p0 and is admitted far over target', async t => {
     const s = sandbox(t)
     overTarget(s)
     const h = harness(s)
-    const older = h.dispatch([job('older')])
-    await until('older park', parkedIn(s, 'older'))
-    const p0 = h.dispatch([job('p0-fix', { mergePriority: 'critical' })])
-    await until('p0 park', parkedIn(s, 'p0-fix'))
-    const p0Park = s.ledger().find(r => r.stream === 'p0-fix')!
-    assert.deepEqual([p0Park.priority, p0Park.position], ['critical', 1])
-    assert.deepEqual(h.executed, [], 'not exempt: no fabricated critical reason, no repair class')
-    s.landing('agents/y', Date.now() + 1)
-    assert.equal((await p0).exitCode, 0)
-    assert.deepEqual(h.executed, [['p0-fix']])
-    assert.ok(
-      parkedIn(s, 'older')() && !s.ledger().some(r => r.kind === 'release' && r.stream === 'older'),
+    await h.dispatch([job('p0-fix', { mergePriority: 'critical' })])
+    await h.dispatch([job('p0-fleet', { priority: 'critical' })])
+    await h.dispatch([job('p0-infra', { priority: 'critical', criticalReason: 'merge-infra' })])
+    assert.deepEqual(h.executed, [['p0-fix'], ['p0-fleet'], ['p0-infra']])
+    assert.deepEqual(
+      s.ledger().map(r => [r.kind, r.stream, r.why.reason]),
+      [
+        ['admit', 'p0-fix', 'operator_critical'],
+        ['admit', 'p0-fleet', 'operator_critical'],
+        ['admit', 'p0-infra', 'operator_critical'],
+      ],
     )
-    h.signals.emit('SIGTERM')
-    assert.equal((await older).exitCode, 130)
+    assert.deepEqual(h.lines, [
+      '[kovo-dispatch] PRESSURE_ADMIT stream=p0-fix why=operator_critical',
+      '[kovo-dispatch] PRESSURE_ADMIT stream=p0-fleet why=operator_critical',
+      '[kovo-dispatch] PRESSURE_ADMIT stream=p0-infra why=operator_critical',
+    ])
   })
 
   test('cancel and timeout abandon the park without a release; unreadable pressure state fails open', async t => {

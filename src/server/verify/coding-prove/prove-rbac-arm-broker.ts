@@ -9,8 +9,9 @@
  *   2. still unresolved on a markup alive answer: the custody-anchored 3-read SSR triad (`ensureMarkupAliveTriad`): the
  *      same page read once by an outranking same-tenant persona (the differential peer) and once more by the probe
  *      persona (the stable twin), then re-resolve.
- * {@link selectPrivilegedControl} names the round's privileged control arm (bound slot, else the latest outranking
- * same-operation 2xx). Custody invariant: the broker-jar session secrets a response hands the client — `Set-Cookie` values, the anti-forgery
+ * {@link selectPrivilegedControl} names the round's privileged control arm (bound slot, else the latest exchange the
+ * kernel's K3 `verifyPrivilegedControl` admits). Custody invariant: the broker-jar session secrets a response hands the
+ * client — `Set-Cookie` values, the anti-forgery
  * token the broker's own extractor harvests (`extractCsrfFromBody`, response CSRF headers) and every same-form hidden
  * input (the jar's form-companion secret slots) — never anchor an actor's identity: they are dropped from each
  * witness's member custody before the resolver (and the kernel premise it builds) sees it, so a per-session-stable
@@ -24,8 +25,15 @@ import {
   setCookieEntries,
 } from '../../core/http/html-wire-codec.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
+import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import type { IntraTenantRolePremise } from '../../kernel/index.ts'
+import { sealFactTranscript } from '../../kernel/oracles/tenancy-location-id.ts'
+import { sealedBefore } from '../../kernel/oracles/tenancy-secondary-fk.ts'
+import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
+import { buildCapabilityLattice } from '../../kernel/support/capability-lattice.ts'
+import { verifyPrivilegedControl } from '../../kernel/support/rbac-priv-control.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
+import { normStr } from '../../kernel/support/tenant-identity.ts'
 import type {
   DynamicPremiseOutcome,
   DynamicPremiseUnresolvedReason,
@@ -42,6 +50,7 @@ import {
 import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
 import { ensureMarkupAliveTriad } from './prove-rbac-witness-plumbing.ts'
 import { ensurePreProbeRoleWitness } from './auto-armer/families/rbac.ts'
+import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
 
@@ -54,31 +63,62 @@ export interface ProveRbacPersona {
 
 /**
  * The privileged control: the bound `privilegedControl` slot (it always wins over a `control` tag, wherever either
- * sits), else the `control` slot, else the LATEST earlier same-tenant 2xx call of the probe's own protocol operation
- * and path by a persona that outranks the probe's — never an outranking persona's unrelated setup call.
+ * sits), else the `control` slot, else the LATEST other exchange of the round the kernel's own K3 verifier
+ * ({@link verifyPrivilegedControl}) admits over the round's sealed fact graph: a distinct same-tenant principal the
+ * declared role order ranks above the probe's (`outranks`), on the probe's own protocol operation and path (never an
+ * outranking persona's unrelated setup call), sealed strictly before the probe (and the tagged `beforeRead`), not
+ * refuted by the pre-probe capability lattice, and committed: a host-ok `2xx`, or a same-origin `302` / `303` PRG whose
+ * fresh control canary the `beforeRead` serves. No host status range picks it. None admitted = no inferred control
+ * (`missing_privileged_control`, resuppliable); the kernel re-verifies the chosen one under its premise's required role.
  */
 export function selectPrivilegedControl<E extends RecordedProveExchange>(
   exchanges: readonly E[],
   probe: E,
   outranks: (persona: string, than: string, tenant: string | null) => boolean,
 ): E | undefined {
-  const operation = proveOperationKeyOf(probe)
-  return (
+  const slot =
     exchanges.find(e => e.roleTag === 'privilegedControl') ??
-    exchanges.find(e => e.roleTag === 'control') ??
-    exchanges.findLast(
-      e =>
-        e.actorPersona !== 'anonymous' &&
-        e.actorTenant === probe.actorTenant &&
-        e.exchangeId !== probe.exchangeId &&
-        e.seq < probe.seq &&
-        e.status >= 200 &&
-        e.status < 300 &&
-        e.path === probe.path &&
-        proveOperationKeyOf(e) === operation &&
-        outranks(e.actorPersona, probe.actorPersona, probe.actorTenant),
+    exchanges.find(e => e.roleTag === 'control')
+  if (slot) return slot
+  const kernelOf = new Map(exchanges.map(e => [e.exchangeId, toRbacExchange(e)] as const))
+  const graph = buildOracleFactGraph([...kernelOf.values()])
+  const probeK = kernelOf.get(probe.exchangeId)
+  const pf = probeK && graph.exchangesById.get(oracleFactId(probeK))
+  // An integrity-failed or unsequenced round seals no control (the kernel refuses its transcript as a whole).
+  if (!graph.integrity.ok || !probeK || !pf) return undefined
+  const view = sealFactTranscript(graph.exchanges)
+  const beforeRead = exchanges.find(e => e.roleTag === 'beforeRead')
+  const operation = proveOperationKeyOf(probe)
+  const scope = {
+    view,
+    graph,
+    // The pre-probe prefix of the seq-sorted graph, the lattice the kernel's own role order reads.
+    lattice: buildCapabilityLattice(graph.exchanges.slice(0, graph.exchanges.indexOf(pf))),
+    pf,
+    probe: probeK,
+    tenant: normStr(probe.actorTenant),
+    // Inferred controls are same-tenant same-target arms only: a peer analog or disposable twin is a tagged slot.
+    allowPeerOrgDelete: false,
+    allowTwin: false,
+    peerAnalog: () => false,
+    disposableTwin: () => null,
+    targetHint: null,
+    windowBefore: beforeRead && kernelOf.get(beforeRead.exchangeId),
+    beforeRead: beforeRead && kernelOf.get(beforeRead.exchangeId),
+    before: (a: string, b: string) => sealedBefore(view, a, b),
+  }
+  return exchanges.findLast(e => {
+    const priv = kernelOf.get(e.exchangeId)
+    return (
+      e.exchangeId !== probe.exchangeId &&
+      verifyPrivilegedControl({
+        ...scope,
+        priv,
+        atLeast: () => outranks(e.actorPersona, probe.actorPersona, probe.actorTenant),
+        sameTarget: () => e.path === probe.path && proveOperationKeyOf(e) === operation,
+      }).kind === 'ok'
     )
-  )
+  })
 }
 
 /** The run-scoped inputs the broker reads (a subset of the RBAC settlement deps). */

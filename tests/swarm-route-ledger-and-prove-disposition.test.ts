@@ -32,6 +32,7 @@ import {
   ROUTE_LEDGER_FILE,
   SwarmRouteLedger,
 } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -185,6 +186,7 @@ describe('(b) foldExploreRound host notes', () => {
     notes: [{ label: 'script' }],
     exchanges,
     browserExchanges: 0,
+    autoSettle: NO_AUTO_SETTLE,
   })
   const personas = [
     { id: 'admin', authenticated: true, tenant: 't1', role: 'owner' },
@@ -233,9 +235,7 @@ describe('(b) foldExploreRound host notes', () => {
       },
       {
         label: 'host.round_facts',
-        detail:
-          '[r2 facts] personas=member · role_tags=none · matrix_cells=0 · ' +
-          'dry-run: kovo-run --prove <oracle> --dry-run --from r2',
+        detail: '[r2 facts] personas=member · role_tags=none',
       },
     ])
     const bare = outcome([])
@@ -254,9 +254,8 @@ describe('(b) foldExploreRound host notes', () => {
         roundId: 'r1',
         personas: ['admin'],
         roleTags: ['owner'],
-        matrixCells: 3,
       }),
-      '[r1 facts] personas=admin · role_tags=owner · matrix_cells=3 · dry-run: kovo-run --prove <oracle> --dry-run --from r1',
+      '[r1 facts] personas=admin · role_tags=owner',
     )
   })
 })

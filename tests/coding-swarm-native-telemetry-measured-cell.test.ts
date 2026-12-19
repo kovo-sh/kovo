@@ -31,6 +31,7 @@ import {
   type SwarmLlmRequest,
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const roots: string[] = []
@@ -210,6 +211,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
                 : [],
           })),
           browserExchanges: 0,
+          autoSettle: NO_AUTO_SETTLE,
         }),
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

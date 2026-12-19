@@ -47,7 +47,9 @@ const RESIDUE: Readonly<Record<string, number>> = {
 /** The four oracle sites c60-4dbb02aa5b routed through the canonical predicate, and the call each must keep. */
 const ROUTED: Readonly<Record<string, RegExp>> = {
   'src/server/kernel/oracles/intra-tenant-rbac.ts': /\bisAnonReplayRefused\(anonArmOf\(/,
-  'src/server/kernel/oracles/auth-state-machine.ts': /\bconst isDenied = isRefusedExchange\b/,
+  // pmr-554a9fe98d60: the canonical call stays, conjoined with the wire / structured-code basis (C70-W1A).
+  'src/server/kernel/oracles/auth-state-machine.ts':
+    /\bconst isDenied = \(ex: FactExchange\): boolean => isRefusedExchange\(ex\) && wireOrCode\(ex\)/,
   'src/server/kernel/oracles/tenancy-prior-grant-scope.ts': /!isRefusedExchange\(f\)/,
   'src/server/kernel/oracles/tenancy-context-swap.ts': /\bisAnonReplayRefused\(anonArmOf\(/,
 }

@@ -44,7 +44,6 @@ import {
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { openGateMemo } from './pre-enqueue-tree-attestation.mts'
 import { selectPreEnqueueTests } from './preflight-test-select.ts'
-import { SCRIPTS_JSON_TEST_ROUTING } from './test-impact.ts'
 import {
   GATE_SPECS_TIMEOUT_MS,
   parseStaticCheckSpecs,
@@ -249,7 +248,7 @@ interface ScriptContractRule {
   readonly suites: readonly string[]
 }
 
-/** Fixed script contract rules. Data-backed checker rules come from the JSON routing table. */
+/** Fixed script contract rules (a baseline JSON's own checker suites are selected through its graph referrers). */
 export const SCRIPT_CONTRACT_SUITES: readonly ScriptContractRule[] = [
   {
     why: 'worker-gate.sh / scripts/check-*',
@@ -287,22 +286,8 @@ export const SCRIPT_CONTRACT_SUITES: readonly ScriptContractRule[] = [
     suites: ['tests/scripts-json-selector-coverage.test.ts'],
   },
 ]
-const SCRIPT_CONTRACT_RULES: readonly ScriptContractRule[] = [
-  ...SCRIPT_CONTRACT_SUITES,
-  ...Object.entries(SCRIPTS_JSON_TEST_ROUTING).flatMap(([baseline, route]) => {
-    if (route.mode !== 'scoped' || route.preEnqueueChecker === null) return []
-    const checker = route.preEnqueueChecker
-    return [
-      {
-        why: `${checker} / ${baseline}`,
-        trigger: (path: string) => path === checker || path === baseline,
-        suites: route.tests,
-      },
-    ]
-  }),
-]
 const ALL_CONTRACT_SUITES: ReadonlySet<string> = new Set(
-  SCRIPT_CONTRACT_RULES.flatMap(r => r.suites),
+  SCRIPT_CONTRACT_SUITES.flatMap(r => r.suites),
 )
 
 /**
@@ -314,7 +299,7 @@ export function scriptContractSuites(
   changed: readonly string[],
 ): { tests: string[]; triggers: string[] } {
   const paths = changed.map(p => p.trim()).filter(Boolean)
-  const hits = SCRIPT_CONTRACT_RULES.map(r => ({ r, by: paths.filter(r.trigger) })).filter(
+  const hits = SCRIPT_CONTRACT_SUITES.map(r => ({ r, by: paths.filter(r.trigger) })).filter(
     h => h.by.length,
   )
   const tests = hits.flatMap(h => h.r.suites).filter(t => existsSync(join(root, t)))
@@ -344,7 +329,7 @@ export function preEnqueueContractFailure(
   if (failedContractSuites.length === 0) return null
   failedContractSuites.sort()
   const why = (suite: string) =>
-    SCRIPT_CONTRACT_RULES.filter(x => x.suites.includes(suite))
+    SCRIPT_CONTRACT_SUITES.filter(x => x.suites.includes(suite))
       .map(x => x.why)
       .join('; ')
   const first = r.firstError.replace(/\s+/g, ' ').trim()

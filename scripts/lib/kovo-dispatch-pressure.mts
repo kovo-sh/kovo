@@ -11,11 +11,13 @@
  * afresh. An unexpected admission error fails OPEN (one PRESSURE_FAIL_OPEN line, the job proceeds), matching
  * merge-train-pressure.mts's own fail-open rule, so a broken pressure state never deadlocks dispatch.
  *
- * Request: stream, priority = the job's merge lane (`effectiveMergeLane`, default normal), mode, the operator's
- * `--critical-reason` (never fabricated), the DAG node lease, and the repair class (NEVER-AGAIN a, `repairClassOf`):
+ * Request: stream, priority = the job's merge lane (`effectiveMergeLane`, default normal), mode, the job's critical
+ * reason (`jobCriticalReason`: its DAG `criticalReason`, else `--critical-reason`, else `p0` for a job whose merge or
+ * fleet lane is `critical`, TD-FASTTRACK b), the DAG node lease, and the repair class (NEVER-AGAIN a, `repairClassOf`):
  * the job's effective `targetBranch` (CLI `--target-branch` or the DAG node's own) makes it a conflict repair, its
  * `closesPostReviews` a post-merge P0 fix, else its stream prefix decides; a repair run is admitted, never parked.
  * A stream admitted once stays admitted for the rest of this dispatch run (auto-escalation tiers, timeout resumes).
+ * A critical admission (`operator_critical` / `critical_priority`) logs `PRESSURE_ADMIT ... why=<reason>` at once.
  */
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -35,6 +37,8 @@ import type { RunMode } from './merge-train-pressure-ledger.mts'
 import type { CriticalReason, TicketPriority } from './merge-train-priority.mts'
 
 export const CRITICAL_REASON_FLAG = '--critical-reason'
+/** The reason a `critical` job carries when the operator names none (TD-FASTTRACK b). */
+export const DEFAULT_CRITICAL_REASON: CriticalReason = 'p0'
 const SIGNALS = ['SIGINT', 'SIGTERM'] as const
 const errText = (err: unknown): string =>
   err instanceof Error ? err.message : String((err as { message?: unknown } | null)?.message ?? err)
@@ -47,18 +51,21 @@ interface LaneFields {
   readonly mergePriority?: TicketPriority
   readonly priority?: TicketPriority
 }
+/** A job's / the CLI's explicit critical reason (DAG `criticalReason`, `--critical-reason`). */
+interface CriticalFields {
+  readonly criticalReason?: CriticalReason | null
+}
 /** One dispatch job as the dispatcher (kovo-dispatch.mjs) hands it over. */
-interface DispatchJob extends LaneFields {
+interface DispatchJob extends LaneFields, CriticalFields {
   readonly stream: string
   readonly mode: RunMode
   readonly model?: string
   readonly closesPostReviews?: readonly string[]
 }
 /** The dispatcher options this handshake reads. */
-interface DispatchOpts extends LaneFields {
+interface DispatchOpts extends LaneFields, CriticalFields {
   readonly jobs: readonly DispatchJob[]
   readonly dryRun?: boolean
-  readonly criticalReason?: CriticalReason | null
   /** The job's integration branch (`--target-branch`, or the DAG node's effective target); null = lands on main. */
   readonly targetBranch?: string | null
   readonly queuePollMs?: number
@@ -102,6 +109,21 @@ interface ParkCtx {
   readonly signalTarget: SignalTarget
 }
 
+/**
+ * The critical reason one job carries (TD-FASTTRACK b): its own (DAG `criticalReason`), else the CLI
+ * `--critical-reason`, else DEFAULT_CRITICAL_REASON when its merge lane or fleet lane is `critical`; else null.
+ */
+export function jobCriticalReason(
+  job: LaneFields & CriticalFields,
+  opts: LaneFields & CriticalFields,
+): CriticalReason | null {
+  const explicit = job.criticalReason ?? opts.criticalReason ?? null
+  if (explicit !== null) return explicit
+  const critical =
+    effectiveMergeLane(job, opts) === 'critical' || (job.priority ?? opts.priority) === 'critical'
+  return critical ? DEFAULT_CRITICAL_REASON : null
+}
+
 /** The merge-train-pressure admission request of one dispatch job (`planJob`: its plan entry, carrying a DAG lease). */
 export function pressureRequest(
   job: DispatchJob,
@@ -112,7 +134,7 @@ export function pressureRequest(
     stream: job.stream,
     priority: effectiveMergeLane(job, opts) ?? 'normal',
     mode: job.mode,
-    criticalReason: opts.criticalReason ?? null,
+    criticalReason: jobCriticalReason(job, opts),
     lease: Array.isArray(planJob?.lease) ? (planJob.lease as string[]) : [],
     repair: repairClassOf({
       stream: job.stream,
@@ -159,8 +181,8 @@ export async function awaitPressureAdmission(
           say(
             `[kovo-dispatch] PRESSURE_FAIL_OPEN stream=${req.stream} error=${JSON.stringify(d.why.error)}`,
           )
-        else if (parked)
-          say(`[kovo-dispatch] PRESSURE_ADMIT stream=${req.stream} why=${d.why.kind}`)
+        else if (parked || isCriticalAdmission(d.why))
+          say(`[kovo-dispatch] PRESSURE_ADMIT stream=${req.stream} why=${admitTag(d.why)}`)
         return { kind: 'admitted' }
       }
       if (!parked) {
@@ -185,6 +207,14 @@ export async function awaitPressureAdmission(
     for (const s of SIGNALS) signalTarget.off(s, wake)
   }
 }
+
+type AdmitWhy = Extract<Decision, { kind: 'admit' }>['why']
+const isCriticalAdmission = (why: AdmitWhy): boolean =>
+  why.kind === 'exempt' &&
+  (why.reason === 'operator_critical' || why.reason === 'critical_priority')
+/** `critical_priority` / `operator_critical` for a critical exemption, else the admission kind. */
+const admitTag = (why: AdmitWhy): string =>
+  isCriticalAdmission(why) && why.kind === 'exempt' ? why.reason : why.kind
 
 async function sleep(ms: number, signal: AbortSignal): Promise<'slept' | 'aborted'> {
   try {
