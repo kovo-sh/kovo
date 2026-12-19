@@ -14,12 +14,11 @@ import type { AgyNodeRecord } from '../scripts/lib/agy-node-registry.mts'
 import {
   KERNEL_REVIEW_ROUTE_FILE,
   R305_GEMINI_SPILLOVER_OPUS_RETRY_MS,
-  clearOpusOutage,
   decideKernelReviewRoute,
   kernelReviewRouteStatusLines,
   nextKernelReviewRoute,
   parseOpusQuotaOutage,
-  recordOpusOutage,
+  recordReviewerSessionEnd,
 } from '../scripts/lib/kernel-review-route.mts'
 import { appendLedger, ledgerPath } from '../scripts/lib/post-merge-review-ledger.mts'
 
@@ -40,6 +39,24 @@ const stateDir = (t: TestContext) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
+/** A reviewer session on the Opus route proved an outage (open or re-stamp). */
+const recordOpusOutage = (dir: string, detail: string, now: number) =>
+  recordReviewerSessionEnd({
+    stateDir: dir,
+    reviewId: 'k-probe',
+    route: { kind: 'opus' },
+    end: { kind: 'quota_outage', detail },
+    now,
+  })
+/** An Opus reviewer reached a verdict: whether it cleared an outage. */
+const clearOpusOutage = (dir: string) =>
+  recordReviewerSessionEnd({
+    stateDir: dir,
+    reviewId: 'k-probe',
+    route: { kind: 'opus' },
+    end: { kind: 'verdict', status: 'approved' },
+    now: T0,
+  }).includes('opus_outage_cleared')
 const OUTAGE_LINE = JSON.stringify({
   type: 'assistant',
   message: {
@@ -66,7 +83,14 @@ test('parseOpusQuotaOutage reads the typed 429/503 API error, also inside a stre
 
 test('no outage: Opus, without reading the AgY registry', () => {
   const nodes = () => assert.fail('registry read without an outage')
-  const d = decideKernelReviewRoute({ outage: { kind: 'none' }, nodes, now: T0 })
+  const none = { kind: 'none' } as const
+  const d = decideKernelReviewRoute({
+    outage: none,
+    cyberOutage: none,
+    stopped: [],
+    nodes,
+    now: T0,
+  })
   assert.deepEqual(d, { route: { kind: 'opus' }, probe: false })
 })
 
