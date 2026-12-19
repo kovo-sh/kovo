@@ -193,3 +193,29 @@ describe('derived_copy denial controls are bound to a mutation-free anchor -> co
     assert.equal(v.confirmed, true, v.reason)
   })
 })
+
+describe('QA c60-d504e1fe8f: a victim-side listing body the graph never decoded keeps derived_object_victim_side up', () => {
+  /** principal_b's own listing served as `body` (`contentType`), never pre-parsed. */
+  const ownerListing = (body: string, contentType: string): TenancyCanaryExchange => {
+    const { responseJson: _json, ...rest } = ex('ownerList', 45, OWNER, 'GET', T, 200, null)
+    return { ...rest, responseHeaders: { 'content-type': contentType }, responseBody: body }
+  }
+  const html = (rows: string) => `<html><body><ul>${rows}</ul></body></html>`
+  it('JSON twin: the victim listing naming the copy id vetoes', () => {
+    const json = ex('ownerList', 45, OWNER, 'GET', T, 200, [{ id: COPY, name: 'quarterly' }])
+    assert.equal(verdict(input({}, [json])), 'derived_object_victim_side')
+  })
+  it('clean twin: the same listing served as HTML vetoes (was confirmed)', () => {
+    const page = html(`<li><a href="${T}/${COPY}">quarterly</a></li>`)
+    assert.equal(verdict(input({}, [ownerListing(page, 'text/html')])), 'derived_object_victim_side')
+  })
+  it('clean twin: the same listing as JSON past the parse ceiling vetoes (was confirmed)', () => {
+    const big = JSON.stringify([{ id: COPY, name: 'quarterly' }, { id: 'tpl_pad', note: 'x'.repeat(270_000) }])
+    assert.equal(verdict(input({}, [ownerListing(big, 'application/json')])), 'derived_object_victim_side')
+  })
+  it('vulnerable twin: an HTML victim listing that never names the copy still confirms', () => {
+    const page = html(`<li><a href="${T}/${SRC}">quarterly</a></li>`)
+    const v = assessDerivedCopy(input({}, [ownerListing(page, 'text/html')]))
+    assert.equal(v.confirmed, true, v.reason)
+  })
+})
