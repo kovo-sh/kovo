@@ -52,6 +52,12 @@ export function stampScriptCall(exchange: RecordedProveExchange, capture: Script
   if (!CAPTURES.has(exchange)) CAPTURES.set(exchange, capture)
 }
 
+/** A slot re-tagged copy of a recorded exchange (`kovo.bind` / `kovo.diff`) keeps its script call site. */
+export function carryScriptCall(from: object, to: object): void {
+  const capture = CAPTURES.get(from)
+  if (capture !== undefined) CAPTURES.set(to, capture)
+}
+
 /** `<filename>:<line>:<col>` of the first frame inside `filename` (offset-adjusted to the author's script lines). */
 function frameOfStack(stack: string, filename: string): { line: number; col: number } | null {
   const needle = `${filename}:`

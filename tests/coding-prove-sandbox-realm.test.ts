@@ -498,8 +498,8 @@ describe('mint substitution and strict-field formats', () => {
       oracle: 'tenancy_canary',
       script: `
         const c = kovo.mint('victimCanary')
-        await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c }, role: 'victimSetup' })
-        await kovo.http('bob', '/api/items/1', { role: 'probe' })
+        kovo.bind({ victimSetup: await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c } }) })
+        await kovo.diff({ probe: () => kovo.http('bob', '/api/items/1') })
       `,
     })
     assert.equal(out.confirmed, false)

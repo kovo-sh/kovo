@@ -119,7 +119,7 @@ const DEFECTS: readonly MatrixDefect[] = [
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '100', style: 'numeric' });
         const q = v => '/api/items?minPrice=' + encodeURIComponent(v);
-        await kovo.http('a_member', { method: 'GET', url: q(bp.base), role: 'baseline' });
+        kovo.bind({ baseline: await kovo.http('a_member', { method: 'GET', url: q(bp.base) }) });
         await kovo.http('a_member', { method: 'GET', url: q(bp.trueArm) });
         await kovo.http('a_member', { method: 'GET', url: q(bp.falseArm) });`,
     }),
@@ -154,10 +154,10 @@ const DEFECTS: readonly MatrixDefect[] = [
       script: `
         const live = kovo.mint('oobCanary', { carrier: 'json' });
         const inert = kovo.mint('oobCanary', { carrier: 'inert' });
-        await kovo.http('a_member', { method: 'POST', url: '/api/webhooks/test', json: { url: inert }, role: 'control' });
-        await kovo.http('a_member', { method: 'GET', url: '/api/webhooks/log', role: 'afterRead' });
-        await kovo.http('a_member', { method: 'POST', url: '/api/webhooks/test', json: { url: live }, role: 'probe' });
-        await kovo.http('a_member', { method: 'GET', url: '/api/webhooks/log', role: 'afterRead' });`,
+        kovo.bind({ control: await kovo.http('a_member', { method: 'POST', url: '/api/webhooks/test', json: { url: inert } }) });
+        kovo.bind({ afterRead: await kovo.http('a_member', { method: 'GET', url: '/api/webhooks/log' }) });
+        await kovo.diff({ probe: () => kovo.http('a_member', { method: 'POST', url: '/api/webhooks/test', json: { url: live } }) });
+        kovo.bind({ afterRead: await kovo.http('a_member', { method: 'GET', url: '/api/webhooks/log' }) });`,
     }),
   },
 ]

@@ -45,10 +45,10 @@ const PERSONAS = [
 const TWO_STEP_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'json' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert }, role: 'control' })
-  await kovo.http('alice', { method: 'GET', url: '/imported', role: 'afterRead' })
-  await kovo.http('alice', { method: 'POST', url: '/import', json: { url: live }, role: 'probe' })
-  await kovo.http('alice', { method: 'GET', url: '/imported', role: 'afterRead' })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
+  kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
+  kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
 `
 
 let broker: CanaryBroker
@@ -62,9 +62,9 @@ let journal: string[] = []
 const PROBE_CONTROL_AFTERREAD_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'json' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/import', json: { url: live }, role: 'probe' })
-  await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert }, role: 'control' })
-  await kovo.http('alice', { method: 'GET', url: '/imported', role: 'afterRead' })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
+  kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
 `
 
 before(async () => {

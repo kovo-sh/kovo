@@ -188,7 +188,7 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
     const unrecorded = await prove(`kovo.bind({ probe: 'not-an-exchange' })`, 'read')
     assert.match(unrecorded.hint ?? '', /not a recorded exchange of this round/)
     const conflict = await prove(
-      `const r = await kovo.http('org_a', '/api/projects', { role: 'victimSetup' });
+      `const r = await kovo.http('org_a', '/api/projects'); kovo.bind({ victimSetup: r });
        kovo.bind({ probe: r })`,
       'read',
     )

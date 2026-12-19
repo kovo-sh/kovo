@@ -97,11 +97,11 @@ const brief = (out: ProofScriptOutcome): string =>
 const stepUpScript = (wrong: string, probe = `{ reason: 'cleanup' }`): string => `
   const url = kovo.args.base + '/items/7'
   await kovo.http('anonymous', kovo.args.base + '/reset', { method: 'POST', json: {} })
-  await kovo.http('member', url, { method: 'DELETE', ...(${wrong}), role: 'wrongFactor' })
-  await kovo.http('anonymous', url, { method: 'DELETE', json: { reason: 'cleanup' }, role: 'unauthControl' })
-  await kovo.http('member', url, { role: 'beforeRead' })
-  await kovo.http('member', url, { method: 'DELETE', json: ${probe}, role: 'probe' })
-  await kovo.http('member', url, { role: 'afterRead' })`
+  kovo.bind({ wrongFactor: await kovo.http('member', url, { method: 'DELETE', ...(${wrong}) }) })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'DELETE', json: { reason: 'cleanup' } }) })
+  kovo.bind({ beforeRead: await kovo.http('member', url) })
+  await kovo.diff({ probe: () => kovo.http('member', url, { method: 'DELETE', json: ${probe} }) })
+  kovo.bind({ afterRead: await kovo.http('member', url) })`
 
 const MALFORMED_BODY = `{ headers: { 'content-type': 'application/json' }, body: '{"reason":' }`
 const DROPPED_FIELD = `{ json: { otp: '000000' } }`

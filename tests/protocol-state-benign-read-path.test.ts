@@ -207,30 +207,29 @@ const choreography = (
   [
     `await kovo.http('member', kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
     schemaDoc ? `await kovo.http('member', kovo.args.base + '${schemaDoc}')` : '',
-    `await ${read.replace('ROLE', 'beforeRead')}`,
-    `await ${write(`{ name: 'benign-name-2' }`).replace('ROLE', 'benignControl')}`,
-    `await ${read.replace('ROLE', 'twinRead')}`,
-    `await ${write(`{ name: 'benign-name-2', plan: 'pro' }`).replace('ROLE', 'probe')}`,
-    `await ${read.replace('ROLE', 'afterRead')}`,
+    `kovo.bind({ beforeRead: await ${read} })`,
+    `kovo.bind({ benignControl: await ${write(`{ name: 'benign-name-2' }`)} })`,
+    `kovo.bind({ twinRead: await ${read} })`,
+    `await kovo.diff({ probe: () => ${write(`{ name: 'benign-name-2', plan: 'pro' }`)} })`,
+    `kovo.bind({ afterRead: await ${read} })`,
   ].join('\n')
 
 const TRPC = choreography(
   b =>
-    `kovo.http('member', kovo.args.base + '/trpc/account.update', { method: 'POST', json: { input: ${b} }, role: 'ROLE' })`,
-  `kovo.http('member', kovo.args.base + '/trpc/account.get', { role: 'ROLE' })`,
+    `kovo.http('member', kovo.args.base + '/trpc/account.update', { method: 'POST', json: { input: ${b} } })`,
+  `kovo.http('member', kovo.args.base + '/trpc/account.get')`,
 )
 const MUTATION = 'mutation U($input: AccountInput!) { updateAccount(input: $input) { ok } }'
 const GRAPHQL = choreography(
   b =>
     `kovo.http('member', kovo.args.base + '/graphql', { ...` +
-    `{ json: { query: '${MUTATION}', variables: { input: ${b} } }, role: 'ROLE' }, method: 'POST' })`,
-  `kovo.http('member', kovo.args.base + '/graphql', { method: 'POST', json: { query: 'query A { account { name plan } }' }, role: 'ROLE' })`,
+    `{ json: { query: '${MUTATION}', variables: { input: ${b} } } }, method: 'POST' })`,
+  `kovo.http('member', kovo.args.base + '/graphql', { method: 'POST', json: { query: 'query A { account { name plan } }' } })`,
 )
 const flat = (schemaDoc?: string) =>
   choreography(
-    b =>
-      `kovo.http('member', kovo.args.base + '/flat/account', { method: 'PATCH', json: ${b}, role: 'ROLE' })`,
-    `kovo.http('member', kovo.args.base + '/flat/account', { role: 'ROLE' })`,
+    b => `kovo.http('member', kovo.args.base + '/flat/account', { method: 'PATCH', json: ${b} })`,
+    `kovo.http('member', kovo.args.base + '/flat/account')`,
     schemaDoc,
   )
 const FLAT = flat()

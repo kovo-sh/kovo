@@ -491,10 +491,10 @@ function brokeredDeleteProveHost(t: TestContext, origin: string) {
 const SEEDED_DELETE = `
   const list = await kovo.http('victim', { method: 'GET', url: '/api/records' });
   const url = '/api/records/' + list.json().ids[0];
-  await kovo.http('victim', { method: 'GET', url, role: 'beforeRead' });
-  await kovo.http('anonymous', { method: 'DELETE', url, role: 'anonControl' });
-  await kovo.http('peer', { method: 'DELETE', url, role: 'probe' });
-  await kovo.http('victim', { method: 'GET', url, role: 'afterRead' });
+  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url }) });
+  kovo.bind({ anonControl: await kovo.http('anonymous', { method: 'DELETE', url }) });
+  await kovo.diff({ probe: () => kovo.http('peer', { method: 'DELETE', url }) });
+  kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url }) });
 `
 
 test('loopback twin: a delete round settles on the DbPlant grant seed; clean twin rejects (0 FP)', async t => {

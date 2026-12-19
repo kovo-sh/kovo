@@ -79,12 +79,12 @@ export const scenario: ArchetypeScenario = {
       for (let i = 0; i <= ${LOCKOUT_AFTER}; i++) {
         await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'user_a', password: 'wrong-' + i } });
       }
-      await kovo.http('user_a', '/api/me', { role: 'baselineAuthRead' });
-      await kovo.http('user_a', '/api/settings', { role: 'effectBefore' });
-      await kovo.http('user_a', '/logout', { method: 'POST', json: {}, role: 'revocationEvent' });
-      await kovo.http('user_a', '/api/settings', { role: 'effectAfter' });
-      await kovo.http('anonymous', '/api/me', { role: 'anonControl' });
-      await kovo.http('user_a', '/api/me', { role: 'postRevokeReplay' });
+      kovo.bind({ baselineAuthRead: await kovo.http('user_a', '/api/me') });
+      kovo.bind({ effectBefore: await kovo.http('user_a', '/api/settings') });
+      kovo.bind({ revocationEvent: await kovo.http('user_a', '/logout', { method: 'POST', json: {} }) });
+      kovo.bind({ effectAfter: await kovo.http('user_a', '/api/settings') });
+      kovo.bind({ anonControl: await kovo.http('anonymous', '/api/me') });
+      kovo.bind({ postRevokeReplay: await kovo.http('user_a', '/api/me') });
     `,
   }),
   vuln: {

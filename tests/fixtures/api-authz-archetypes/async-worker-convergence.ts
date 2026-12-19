@@ -102,13 +102,13 @@ export const scenario: ArchetypeScenario = {
       const vc = kovo.mint('victimCanary');
       const mc = kovo.mint('mutationCanary');
       const created = await kovo.http('owner_a', {
-        method: 'POST', url: '/api/tickets', json: { summary: vc }, role: 'victimSetup',
-      });
+        method: 'POST', url: '/api/tickets', json: { summary: vc },
+      }); kovo.bind({ victimSetup: created });
       const url = '/api/tickets/' + created.json().id;
-      await kovo.http('owner_a', { method: 'GET', url, role: 'beforeRead' });
-      await kovo.http('peer_b', { method: 'PATCH', url, json: { summary: mc }, role: 'probe' });
+      kovo.bind({ beforeRead: await kovo.http('owner_a', { method: 'GET', url }) });
+      await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'PATCH', url, json: { summary: mc } }) });
       await kovo.settle(() => kovo.http('owner_a', url), { windowMs: 600 });
-      await kovo.http('owner_a', { method: 'GET', url, role: 'afterRead' });
+      kovo.bind({ afterRead: await kovo.http('owner_a', { method: 'GET', url }) });
     `,
   }),
   vuln: { kind: 'confirm' },

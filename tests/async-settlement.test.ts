@@ -81,7 +81,7 @@ function deferredNotesApp(): Handler {
 const storedScript = (board: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
   const n = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-  const render = id => kovo.http('anonymous', '/${board}/render?signature=' + id, { role: 'afterRead' })
+  const render = id => kovo.http('anonymous', '/${board}/render?signature=' + id).then(x => (kovo.bind({ afterRead: x }), x))
   await render(0)
   for (const v of [m.benign, m.expr, n.expr]) {
     const { id } = (await kovo.http('anonymous', '/${board}/notes', { method: 'POST', json: { body: v } })).json()
@@ -165,13 +165,13 @@ function asyncExportApp(secretFile: string): Handler {
 
 const exportScript = (twin: string) => `
   const s = kovo.mint('fsSentinel', { webRoot: ${JSON.stringify(PUBLIC_DIR)} })
-  const readback = () => kovo.http('anonymous', '/${twin}/exports/latest', { role: 'afterRead' })
-  await kovo.http('anonymous', '/${twin}/export?name=readme.txt', { role: 'baseline' })
-  await kovo.http('anonymous', '/${twin}/export?name=about.txt', { role: 'benignControl' })
+  const readback = () => kovo.http('anonymous', '/${twin}/exports/latest').then(x => (kovo.bind({ afterRead: x }), x))
+  kovo.bind({ baseline: await kovo.http('anonymous', '/${twin}/export?name=readme.txt') })
+  kovo.bind({ benignControl: await kovo.http('anonymous', '/${twin}/export?name=about.txt') })
   await readback()
   await readback()
   const rel = s.traversalFrom(${JSON.stringify(PUBLIC_DIR)})
-  await kovo.http('anonymous', '/${twin}/export?name=' + encodeURIComponent(rel), { role: 'variant' })
+  kovo.bind({ variant: await kovo.http('anonymous', '/${twin}/export?name=' + encodeURIComponent(rel)) })
   await readback()
   await readback()
 `

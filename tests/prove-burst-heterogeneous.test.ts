@@ -132,8 +132,8 @@ describe('kovo.sync: host-synchronized heterogeneous and homogeneous barriers', 
       timeoutMs: 4_000,
       script: `
         const [a, b] = await kovo.sync([
-          () => kovo.http({ persona: 'alice', method: 'POST', url: '/het/redeem', json: { op: 'redeem' }, role: 'parallel' }),
-          () => kovo.http({ persona: 'alice', method: 'PATCH', url: '/het/limit', json: { op: 'limit' }, role: 'parallel' }),
+          () => kovo.http({ persona: 'alice', method: 'POST', url: '/het/redeem', json: { op: 'redeem' } }).then(x => (kovo.bind({ parallel: [x] }), x)),
+          () => kovo.http({ persona: 'alice', method: 'PATCH', url: '/het/limit', json: { op: 'limit' } }).then(x => (kovo.bind({ parallel: [x] }), x)),
         ])
         const ja = a.json(), jb = b.json()
         return [a.status, b.status, ja.path, jb.path, ja.body, jb.together]`,
@@ -206,8 +206,8 @@ describe('kovo.sync: host-synchronized heterogeneous and homogeneous barriers', 
       oracle: 'protocol_state',
       mode: 'serial_twin_race',
       script: `
-        await kovo.sync(Array.from({ length: 3 }, () => () => kovo.http('alice', '/clone/r', { method: 'POST', json: {}, role: 'parallel' })))
-        for (let i = 0; i < 3; i++) await kovo.http('alice', '/serial/r', { method: 'POST', json: {}, role: 'serial' })`,
+        await kovo.sync(Array.from({ length: 3 }, () => () => kovo.http('alice', '/clone/r', { method: 'POST', json: {} }).then(x => (kovo.bind({ parallel: [x] }), x))))
+        for (let i = 0; i < 3; i++) kovo.bind({ serial: [await kovo.http('alice', '/serial/r', { method: 'POST', json: {} })] })`,
     })
     const tokens = new Set(seen.map(s => s.leaseToken))
     assert.equal(seen.length, 6, JSON.stringify(seen))

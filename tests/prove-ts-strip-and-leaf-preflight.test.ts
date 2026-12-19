@@ -68,7 +68,7 @@ describe('TypeScript annotations are erased at the sandbox compile seam', () => 
 describe('leaf-typed kovo.d.ts preflight', () => {
   const MISUSE = [
     "const mc = kovo.mint('mutationCanary')",
-    "await kovo.http('alice', '/x', { method: 'POST', json: { name: mc }, csrf: 'never', role: 'probe' })",
+    "await kovo.diff({ probe: () => kovo.http('alice', '/x', { method: 'POST', json: { name: mc }, csrf: 'never' }) })",
   ].join('\n')
 
   it('refuses the literal leaf at its exact line:col beside a computed value (15 ms warm perf budget)', () => {
@@ -103,12 +103,12 @@ describe('leaf-typed kovo.d.ts preflight', () => {
     )
   })
 
-  it('never flags a computed leaf, a conditional branch, a reassigned response or a custom role tag', () => {
+  it('never flags a computed slot, a conditional branch, a reassigned response or a host-read slot', () => {
     for (const script of [
-      "const r = kovo.args.role\nawait kovo.http('alice', '/x', { method: 'POST', json: { name: 1 }, role: r })",
-      "await kovo.http('alice', '/x', { ...kovo.args.ok ? { role: 'probe' } : { role: 'nope' }, method: 'POST' })",
+      "const r = kovo.args.role\nkovo.bind({ [r]: await kovo.http('alice', '/x', { method: 'POST', json: { name: 1 } }) })",
+      "await kovo.http('alice', '/x', { ...kovo.args.ok ? { csrf: 'omit' } : { csrf: 'auto' }, method: 'POST' })",
       "let r = await kovo.http('alice', '/x')\nr = { text() { return 'x' } }\nr.text()",
-      "await kovo.http('anonymous', '/profile', { role: 'enrollmentWitness' })",
+      "kovo.bind({ enrollmentWitness: await kovo.http('anonymous', '/profile') })",
     ])
       assert.deepEqual(findings(script), [], script)
   })
@@ -127,7 +127,7 @@ describe('registry-derived role and param catalogs', () => {
     assert.ok(registryRoles.size >= 30, `${registryRoles.size} registry roles`)
     for (const role of registryRoles) {
       assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.exchangeRoles, role), role)
-      const script = `await kovo.http('alice', '/x', { role: '${role}' })`
+      const script = `kovo.bind({ ${role}: await kovo.http('alice', '/x') })`
       assert.deepEqual(findings(script), [], script)
     }
   })
@@ -174,7 +174,7 @@ describe('proof-round-only contracts run in the --prove preflight', () => {
 
   it('a literal followRedirects: true is refused before Round 1 at its line:col', () => {
     const out = lint(
-      "await kovo.http('bob', '/a', { role: 'probe' })\nawait kovo.http('bob', '/r', { followRedirects: true })",
+      "await kovo.diff({ probe: () => kovo.http('bob', '/a') })\nawait kovo.http('bob', '/r', { followRedirects: true })",
     )
     assert.equal(out?.diagnostic.code, 'sandbox_api_misuse')
     assert.equal(out?.diagnostic.errorLine, 2)

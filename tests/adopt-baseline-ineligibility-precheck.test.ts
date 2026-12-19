@@ -40,9 +40,10 @@ async function proveAdoptOnly(t: TestContext, id: string) {
     oracle: 'tenancy_canary',
     mode: 'read',
     script: `
-      const r = await kovo.http('org_a', '/items', { method: 'POST', json: { name: 'owner-item' }, role: 'victimSetup' })
+      const r = await kovo.http('org_a', '/items', { method: 'POST', json: { name: 'owner-item' } })
+      kovo.bind({ victimSetup: r })
       const id = r.json().id
-      await kovo.http('org_b', '/items/' + id, { role: 'probe' })
+      await kovo.diff({ probe: () => kovo.http('org_b', '/items/' + id) })
     `,
   })
 }

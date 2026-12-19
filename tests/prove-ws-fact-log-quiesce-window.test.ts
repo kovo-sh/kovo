@@ -172,7 +172,7 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
         Promise.all(lb.closed),
         new Promise((_, reject) => setTimeout(() => reject(new Error('socket left open')), 2_000)),
       ])
-      await runProveWebsocket(core, ['alice', { ...subscribe, role: 'afterRead' }], state)
+      await runProveWebsocket(core, ['alice', { ...subscribe }], state)
       const [first, second] = state.exchanges
       assert.ok(first && second)
       const fact = log.getExchange(first.exchangeId)

@@ -247,7 +247,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
 }
 
 /** The host-authored owner-readback proof an explore row settles through (`prove-explore-auto-matrix.ts`). */
-const OWNER_READBACK = `await kovo.http('alice', { url: '${RECORD}', role: 'victimSetup' })`
+const OWNER_READBACK = `kovo.bind({ victimSetup: await kovo.http('alice', { url: '${RECORD}' }) })`
 
 /**
  * Every proof round's exclusive hold (granted .. released) and the sibling `PATCH`es around it: none served inside a
@@ -312,7 +312,7 @@ describe('window isolation: a concurrent sibling PATCH never lands inside the au
     const out = await prove(`
       ${OWNER_READBACK}
       await kovo.http('alice', { method: 'POST', url: '${RECORD}/shares', json: { grantee: 'bob' } })
-      await kovo.http('bob', { url: '${RECORD}', role: 'probe' })
+      await kovo.diff({ probe: () => kovo.http('bob', { url: '${RECORD}' }) })
     `)
     await sibling.stop()
     assert.equal(out.confirmed, false)

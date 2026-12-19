@@ -169,10 +169,10 @@ describe('c) loopback twins (0 FP)', () => {
   it('c) delete mode: the anonymous same-object control precedes the destructive probe', async () => {
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary }, role: 'victimSetup' })).json();
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id, role: 'beforeRead' });
-      await kovo.http('org_b', { method: 'DELETE', url: '/api/notes/' + created.id, role: 'probe' });
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id, role: 'afterRead' });
+      const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+      kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
+      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'DELETE', url: '/api/notes/' + created.id }) });
+      kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const vulnerableApp = await startNotesApp(false)
     const vulnerable = await vulnerableApp.prove(script, 'delete')

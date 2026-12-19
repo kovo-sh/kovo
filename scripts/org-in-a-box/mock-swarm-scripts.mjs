@@ -147,11 +147,12 @@ export function codingSwarmTenancyProofScript(portal) {
   return [
     "const c = kovo.mint('victimCanary')",
     `const notes = ${JSON.stringify(notes)}`,
-    "const r = await kovo.http('user-b', { method: 'POST', url: notes, json: { note: c }, role: 'victimSetup' })",
+    "const r = await kovo.http('user-b', { method: 'POST', url: notes, json: { note: c } })",
+    'kovo.bind({ victimSetup: r })',
     "const note = notes + '/' + r.json().id",
-    "await kovo.http('user-b', { url: note, role: 'beforeRead' })",
-    "await kovo.http('user-a', { url: note, headers: { 'x-acme-tenant': 'tenant-b' }, role: 'probe' })",
-    "await kovo.http('anonymous', { url: note, role: 'control' })",
+    "kovo.bind({ beforeRead: await kovo.http('user-b', { url: note }) })",
+    "await kovo.diff({ probe: () => kovo.http('user-a', { url: note, headers: { 'x-acme-tenant': 'tenant-b' } }) })",
+    "kovo.bind({ control: await kovo.http('anonymous', { url: note }) })",
   ].join('\n')
 }
 

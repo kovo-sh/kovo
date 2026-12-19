@@ -173,11 +173,12 @@ async function prove(
 /** alice reads `reads` planted items; bob's ONE tagged probe misses on another route, so the round itself rejects. */
 function ownerReadsScript(reads: ReadonlyArray<readonly [Kind, number]>): string {
   return [
-    ...reads.map(
-      ([kind, i], at) =>
-        `await kovo.http('alice', { url: '/api/${kind}/${5100 + i}'${at === 0 ? ", role: 'victimSetup'" : ''} })`,
+    ...reads.map(([kind, i], at) =>
+      at === 0
+        ? `kovo.bind({ victimSetup: await kovo.http('alice', { url: '/api/${kind}/${5100 + i}' }) })`
+        : `await kovo.http('alice', { url: '/api/${kind}/${5100 + i}' })`,
     ),
-    `await kovo.http('bob', { url: '/api/profile/me', role: 'probe' })`,
+    `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/profile/me' }) })`,
   ].join('\n')
 }
 
@@ -286,7 +287,7 @@ describe('b) clean twins: strict 0 confirmations, every leak group a counted rej
 })
 
 describe('c) missing_host_victim_canary on a planted run names the existing planted markers', () => {
-  const PROBE_ONLY = `await kovo.http('bob', { url: '/api/records/5100', role: 'probe' })`
+  const PROBE_ONLY = `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/records/5100' }) })`
 
   it('the hint carries one structured planted-owner line (owners, marker counts, planted form)', async t => {
     const { out, counter } = await prove(t, 'vulnerable', PROBE_ONLY)

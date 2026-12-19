@@ -130,7 +130,7 @@ describe('script preflight: undefined globals + unknown request option keys', ()
       `return [new URL('http://x'), btoa('a'), Buffer, TextEncoder, JSON, Math, Promise, console, kovo.args]`,
       `/** @type {Foo} */ const x = 1; label: for (const q of [x]) { if (q) break label }`,
       `const opts = { data: 1 }; await kovo.http('alice', '/x', { ...opts, method: 'POST' }); await kovo.http('alice', '/y', { method: 'POST', ...opts })`,
-      `await kovo.http({ persona: 'alice', path: '/x', role: 'probe', query: { a: '1' } })`,
+      `await kovo.diff({ probe: () => kovo.http({ persona: 'alice', path: '/x', query: { a: '1' } }) })`,
     ]) {
       assert.equal(lint(script), null, script)
     }

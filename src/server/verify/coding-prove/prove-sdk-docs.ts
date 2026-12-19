@@ -262,10 +262,12 @@ const websockets = (): string =>
   page(
     'WebSockets',
     '`kovo.ws(persona, { url, messages, ... })` runs one host-brokered WebSocket conversation and returns its',
-    'recorded frames (`out.connected`, `out.frames`). A cross-site `origin` must be a `kovo.mint("corsCanaryOrigin")` value.',
+    'recorded frames (`out.connected`, `out.frames`) and `exchangeId` (slot it with `kovo.bind`). A cross-site `origin`',
+    'must be a `kovo.mint("corsCanaryOrigin")` value.',
     '',
     ...fence(
-      "const conv = await kovo.ws(outsider.id, { url: '/ws', messages: [{ type: 'subscribe', topic }], role: 'probe' })",
+      "const conv = await kovo.ws(outsider.id, { url: '/ws', messages: [{ type: 'subscribe', topic }] })",
+      'kovo.bind({ probe: conv })',
     ),
     '',
     '`{ binaryBase64 }` sends one binary frame; `untilFirstNext` stops a subscription after its first `next`.',

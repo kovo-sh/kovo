@@ -231,7 +231,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
   },
 }
 
-/** Role tags the host settlements read off `kovo.http(..., { role })` (any other tag is recorded verbatim). */
+/** Slot tags the host settlements read off `kovo.diff` arms and `kovo.bind` slots (plus host-sent tags). */
 const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
   probe: 'The attack request the oracle judges.',
   control: 'Paired twin of the probe the target must deny or answer benignly.',
@@ -283,7 +283,7 @@ const KOVO_WS_RECIPE: readonly string[] = [
   `Signature: ${KOVO_WS_USAGE}.`,
   "Recipe: `const out = await kovo.ws(a.id, { url: '/graphql', protocol: 'graphql-transport-ws', initMessage: " +
     "{ type: 'connection_init' }, subscribeMessage: { id: '1', type: 'subscribe', payload: { query } }, " +
-    "untilFirstNext: true, role: 'probe' })`",
+    'untilFirstNext: true }); kovo.bind({ probe: out })`',
   'then read `out.connected`, `out.graphqlWs?.nextCount` and `out.frames` (plain sockets: `messages: [...]`).',
   'Connect params ride `query: { k: v }` (appended to the same-origin upgrade URL); a `{ binaryBase64 }` message is ' +
     "one binary frame, and binary `out.frames` (`opcode: 'binary'`) carry base64 `data`.",
@@ -454,8 +454,6 @@ interface KovoHttpOptions {
    * token). Never call account-deletion or other destructive self-service endpoints on seeded personas.
    */
   csrf?: 'auto' | 'omit'
-  /** Settlement role tag of this exchange (custom tags are recorded verbatim). */
-  role?: KovoExchangeRole | (string & {})
   /** Explore-only redirect following (the host decides whether it is allowed). */
   followRedirects?: boolean
 }
@@ -501,8 +499,8 @@ interface KovoHttp {
 type KovoSync = (thunks: ReadonlyArray<() => Promise<KovoResponse>>) => Promise<KovoResponse[]>
 /** One host-custodied cookie jar. */
 interface KovoJar {
-  /** No \`role\`: \`kovo.diff\` attributes by jar. \`csrf\` defaults to \`'auto'\` (\`anon\` too: its own jar's token). */
-  fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'role'>): Promise<KovoResponse>
+  /** \`kovo.diff\` attributes by jar. \`csrf\` defaults to \`'auto'\` (\`anon\` too: its own jar's token). */
+  fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects'>): Promise<KovoResponse>
 }
 /** One \`kovo.users\` entry: its \`kovo.personas\` view plus brokered capabilities bound to it. */
 interface KovoUser extends KovoPersona, KovoJar {
@@ -632,7 +630,6 @@ interface KovoWsRequest {
   /** Connect query params, URL-encoded onto the same-origin upgrade URL (mint handles resolved). */
   query?: Record<string, string>
   initMessage?: KovoWsMessage; subscribeMessage?: KovoWsMessage; messages?: KovoWsMessage[]
-  role?: KovoExchangeRole | (string & {})
   /** Stop a GraphQL-over-WS subscription after its first \`next\`. */
   untilFirstNext?: boolean
   timeoutMs?: number
@@ -650,6 +647,8 @@ interface KovoWsOutcome {
   readonly captureTruncated: boolean; readonly truncatedFrames: number; readonly truncatedBytes: number
   readonly originAttestation:
     | { readonly kind: 'same_origin' } | { readonly kind: 'host_minted_cross_site'; readonly canaryOrigin: string } | null
+  /** Pass to \`kovo.bind\` (\`kovo.bind({ probe: conv })\`). */
+  readonly exchangeId: string
 }
 
 interface KovoWs {
@@ -703,8 +702,8 @@ interface KovoLoginError extends Error {
   readonly status: number | null
 }
 
-/** An exchangeId or a \`kovo.http\` response of this round. */
-type KovoExchangeRef = string | KovoResponse
+/** An exchangeId, a \`kovo.http\` response or a \`kovo.ws\` conversation of this round. */
+type KovoExchangeRef = string | KovoResponse | KovoWsOutcome
 
 /** The known settlement param keys; path params take a pointer, dotted path or segments. */
 interface KovoBindParamKeys {

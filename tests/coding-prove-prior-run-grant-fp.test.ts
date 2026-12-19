@@ -139,11 +139,11 @@ const SIBLING_THIRD_PARTY = `
 const PROOF = `
   const canary = kovo.mint('victimCanary');
   const created = await kovo.http('org_a_owner', {
-    method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: canary }, role: 'victimSetup',
-  });
+    method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: canary },
+  }); kovo.bind({ victimSetup: created });
   const note = created.json();
-  await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id, role: 'control' });
-  await kovo.http('org_b_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id, role: 'probe' });
+  kovo.bind({ control: await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id }) });
+  await kovo.diff({ probe: () => kovo.http('org_b_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/' + note.id }) });
 `
 const proofInput = { oracle: 'tenancy_canary', mode: 'read', script: PROOF } as const
 

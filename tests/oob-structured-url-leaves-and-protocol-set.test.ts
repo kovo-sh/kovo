@@ -122,11 +122,11 @@ describe('OOB_CONFIRMING_PROTOCOLS: one canonical host set', () => {
 const RELAY_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'json' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert }, role: 'control' })
-  await kovo.http('alice', { method: 'POST', url: '/import', json: { url: live }, role: 'probe' })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
   const peek = (await kovo.http('alice', { method: 'GET', url: '/peek' })).json()
   await kovo.http('alice', { method: 'POST', url: '/note', json: { note: String(peek.kovo_readback ?? '') } })
-  await kovo.http('alice', { method: 'GET', url: '/imported', role: 'afterRead' })
+  kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
 `
 
 let broker: CanaryBroker

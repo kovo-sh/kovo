@@ -45,8 +45,8 @@ const TOKEN_RE = /kovo-canary-[0-9a-f]{32}/g
 const REDIRECT_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'redirect' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert }, role: 'control' })
-  await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live }, role: 'probe' })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live } }) })
 `
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 

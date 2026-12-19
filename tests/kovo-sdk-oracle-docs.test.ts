@@ -6,8 +6,9 @@
  *     topic doc, README, tool description, preamble or help text names either;
  *   - pure SDK v2 teaching: no live render (SDK docs, topic docs, plane README, every session's system prompt, Root /
  *     coordinator / worker tool schemas, briefs, focus lines, preamble, CLI help, `kovo.d.ts`) names the retired
- *     `kovo.matrix` / `--cell`, a shorthand `{ role }` tag or the `role:'<slot>'` prose spelling (slots are
- *     `kovo.diff` arms / `kovo.bind`);
+ *     `kovo.matrix` / `--cell`, a shorthand `{ role }` tag, the `role:'<slot>'` prose spelling or a longhand
+ *     `role: '<slot>'` option on a `kovo.http` / `kovo.ws` / `.fetch` request (slots are `kovo.diff` arms /
+ *     `kovo.bind`; a JSON body field named `role` and the browser_exec visit slot are not request tags);
  *   - the rendered `kovo.d.ts` stays a pure-signature declaration file: concise JSDoc (no code fences, headings or
  *     multi-paragraph tutorials; prose guides live in `/kovo-sdk/*.md`) and no inlined per-oracle contract. Its member
  *     surface is held by `scripts/check-sdk-surface-allowlist.ts`, not a byte ceiling.
@@ -128,19 +129,72 @@ function liveRenders(): ReadonlyArray<readonly [string, string]> {
   return out
 }
 
-/**
- * Retired SDK v1 teaching. `role?:` property signatures (`KovoHttpOptions`, `kovo.ws`, browser visits) never match:
- * they stay declared until `fcj-s1b3` deletes them.
- */
-const LEGACY_V1_TEACHING: ReadonlyArray<readonly [string, RegExp]> = [
-  ['kovo.matrix', /kovo\.matrix/],
-  ['--cell', /--cell\b/],
-  ['shorthand { role } tag', /[{,]\s*role\s*[},]/],
-  ["role:'<slot>' prose", /role:['"]/],
+/** End index of the bracket closing the one opened just before `from` (quotes skipped), or -1. */
+function closingBracket(text: string, from: number): number {
+  let depth = 1
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]!
+    if (c === '\\') i++
+    else if (c === "'" || c === '"' || c === '`') {
+      const end = text.indexOf(c, i + 1)
+      if (end < 0) return -1
+      i = end
+    } else if ('([{'.includes(c)) depth++
+    else if (')]}'.includes(c) && --depth === 0) return i
+  }
+  return -1
+}
+
+/** Top-level keys of every object-literal argument of `args` (a call's argument text). */
+function topLevelArgKeys(args: string): string[] {
+  const keys: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const c = args[i]!
+    if (c === "'" || c === '"' || c === '`') {
+      i = Math.max(i, args.indexOf(c, i + 1))
+    } else if (c === '(' || c === '[') {
+      i = Math.max(i, closingBracket(args, i + 1))
+    } else if (c === '{') {
+      const end = closingBracket(args, i + 1)
+      if (end < 0) break
+      let depth = 0
+      for (let j = i + 1; j < end; j++) {
+        const d = args[j]!
+        if (d === "'" || d === '"' || d === '`') j = Math.max(j, args.indexOf(d, j + 1))
+        else if ('([{'.includes(d)) depth++
+        else if (')]}'.includes(d)) depth--
+        else if (depth === 0 && /[\s{,]/.test(args[j - 1] ?? '{')) {
+          const key = /^([A-Za-z_$][\w$]*)\s*[:,}]/.exec(args.slice(j, end + 1))?.[1]
+          if (key) keys.push(key)
+        }
+      }
+      i = end
+    }
+  }
+  return keys
+}
+
+/** A `role` option on any `kovo.http(` / `kovo.ws(` / `.fetch(` request in `text` (shorthand or longhand). */
+function requestRoleOption(text: string): boolean {
+  for (const m of text.matchAll(/(?:kovo\.(?:http|ws)|\.fetch)\(/g)) {
+    const open = m.index + m[0].length
+    const close = closingBracket(text, open)
+    if (close >= 0 && topLevelArgKeys(text.slice(open, close)).includes('role')) return true
+  }
+  return false
+}
+
+/** Retired SDK v1 teaching. A `role?:` property signature (browser visits) never matches. */
+const LEGACY_V1_TEACHING: ReadonlyArray<readonly [string, (text: string) => boolean]> = [
+  ['kovo.matrix', t => /kovo\.matrix/.test(t)],
+  ['--cell', t => /--cell\b/.test(t)],
+  ['shorthand { role } tag', t => /[{,]\s*role\s*[},]/.test(t)],
+  ["role:'<slot>' prose", t => /role:['"]/.test(t)],
+  ["request role: '<slot>' option", requestRoleOption],
 ]
 
 describe('pure SDK v2 live renders', () => {
-  it("no live render teaches kovo.matrix, --cell, a shorthand { role } tag or role:'<slot>' prose", () => {
+  it("no live render teaches kovo.matrix, --cell, a { role } tag, role:'<slot>' prose or a request role option", () => {
     const renders = liveRenders()
     for (const kind of [
       'system:',
@@ -156,29 +210,40 @@ describe('pure SDK v2 live renders', () => {
       )
     assert.ok(renders.some(([where]) => where === '/kovo-sdk/kovo.d.ts'))
     const hits = renders.flatMap(([where, text]) =>
-      LEGACY_V1_TEACHING.filter(([, re]) => re.test(text)).map(([name]) => `${where}: ${name}`),
+      LEGACY_V1_TEACHING.filter(([, hit]) => hit(text)).map(([name]) => `${where}: ${name}`),
     )
     assert.deepEqual(hits, [])
   })
 
   it('the guard is not vacuous: every legacy spelling is caught, v2 slots and role?: signatures are not', () => {
     const caught = (text: string) =>
-      LEGACY_V1_TEACHING.filter(([, re]) => re.test(text)).map(([n]) => n)
-    const v1: ReadonlyArray<readonly [string, string]> = [
-      ["await kovo.matrix({ template: '/n/1' })", 'kovo.matrix'],
-      ['kovo-run --prove bola --cell 1', '--cell'],
+      LEGACY_V1_TEACHING.filter(([, hit]) => hit(text)).map(([n]) => n)
+    const shorthand = ['shorthand { role } tag', "request role: '<slot>' option"]
+    const longhand = ["request role: '<slot>' option"]
+    const v1: ReadonlyArray<readonly [string, readonly string[]]> = [
+      ["await kovo.matrix({ template: '/n/1' })", ['kovo.matrix']],
+      ['kovo-run --prove bola --cell 1', ['--cell']],
+      ["for (const role of ['probe']) await kovo.http(a.id, url, { role })", shorthand],
+      ['await kovo.http(a.id, url, { json: {}, role })', shorthand],
+      ["a role:'probe' read", ["role:'<slot>' prose"]],
+      ["await kovo.http(a.id, url, { role: 'probe' })", longhand],
       [
-        "for (const role of ['probe']) await kovo.http(a.id, url, { role })",
-        'shorthand { role } tag',
+        'await kovo.http(a.id, { url, method: \'POST\', json: { n: 1 }, role:  "control" })',
+        longhand,
       ],
-      ['await kovo.http(a.id, url, { json: {}, role })', 'shorthand { role } tag'],
-      ["a role:'probe' read", "role:'<slot>' prose"],
+      ["await kovo.http({ persona: a.id, url,\n  role: 'afterRead' })", longhand],
+      ["const out = await kovo.ws(a.id, { url: '/ws', messages: [m], role: 'probe' })", longhand],
+      ["await jar.fetch('/login', { method: 'POST', role: 'probe' })", longhand],
     ]
-    for (const [text, name] of v1) assert.deepEqual(caught(text), [name], text)
-    assert.deepEqual(
-      caught("kovo.bind({ probe: await owner.fetch(url) })\n  role?: 'probe' | 'control'"),
-      [],
-    )
+    for (const [text, names] of v1) assert.deepEqual(caught(text), names, text)
+    for (const v2 of [
+      "kovo.bind({ probe: await owner.fetch(url) })\n  role?: 'probe' | 'control'",
+      "await kovo.diff({ probe: () => kovo.http(b.id, 'PATCH ' + me, { json: { role: 'admin' } }) })",
+      "kovo.bind({ twinProbe: await kovo.http(t.id, url, { json: { role: 'admin' }, headers: { 'x-role': 'a' } }) })",
+      "await kovo.browser.visit(b.id, '/comments', { attestationNonce: n, role: 'probe' })",
+      "kovo.bind({ probe: await kovo.ws(a.id, { url: '/ws', untilFirstNext: true }) })",
+    ])
+      assert.deepEqual(caught(v2), [], v2)
   })
 })
 

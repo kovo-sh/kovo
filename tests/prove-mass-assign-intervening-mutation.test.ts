@@ -112,11 +112,11 @@ const prove = (script: string, variant: Variant): Promise<ProofScriptOutcome> =>
   })
 
 const read = (role: string) =>
-  `await kovo.http('member', kovo.args.base + '/account', { role: '${role}' })`
+  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/account') })`
 const write = (body: string, role: string) =>
-  `await kovo.http('member', kovo.args.base + '/account', { method: 'PATCH', json: ${body}, role: '${role}' })`
+  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/account', { method: 'PATCH', json: ${body} }) })`
 const capability = (role: string) =>
-  `await kovo.http('member', kovo.args.base + '/reports/export', { role: '${role}' })`
+  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/reports/export') })`
 const ADMIN_WRITE = `await kovo.http('admin', kovo.args.base + '/admin/account', { method: 'POST', json: { plan: 'pro' } })`
 
 /** Seven-arm twin with an optional uncited admin write before the after readback or before `capabilityGranted`. */

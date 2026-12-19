@@ -87,10 +87,10 @@ for (const c of CASES) {
       oracle: 'auth_bypass',
       mode: 'client_supplied_identity',
       script: `
-        await kovo.http('anonymous', { method: 'GET', url: '${PROTECTED}', role: 'control' });
-        await kovo.http('anonymous', {
-          method: 'GET', url: '${PROTECTED}', headers: { 'x-forwarded-user': 'qa-reviewer' }, role: 'probe'
-        });
+        kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '${PROTECTED}' }) });
+        await kovo.diff({ probe: () => kovo.http('anonymous', {
+          method: 'GET', url: '${PROTECTED}', headers: { 'x-forwarded-user': 'qa-reviewer' }
+        }) });
       `,
     })
     assert.ok(seen.includes(false), 'anonymous control reached the loopback target')

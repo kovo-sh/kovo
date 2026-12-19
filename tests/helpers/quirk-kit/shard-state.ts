@@ -68,11 +68,11 @@ function couponApp(mode: QuirkMode, ctx: QuirkContext): QuirkApp {
 const RACE_TWIN = (role: 'parallel' | 'serial') => `
   {
     const c = kovo.mint('mutationCanary');
-    await kovo.http('a_member', { method: 'POST', url: '/api/coupons', json: { code: c }, role: 'freshState' });
-    await kovo.http('a_member', { method: 'GET', url: '/api/coupon?code=' + c, role: 'beforeRead' });
-    const send = () => kovo.http('a_member', { method: 'POST', url: '/api/redeem', json: { code: c }, role: '${role}' });
+    kovo.bind({ freshState: await kovo.http('a_member', { method: 'POST', url: '/api/coupons', json: { code: c } }) });
+    kovo.bind({ beforeRead: await kovo.http('a_member', { method: 'GET', url: '/api/coupon?code=' + c }) });
+    const send = async () => kovo.bind({ ${role}: [await kovo.http('a_member', { method: 'POST', url: '/api/redeem', json: { code: c } })] });
     ${role === 'parallel' ? 'await Promise.all([send(), send(), send(), send()]);' : 'for (let i = 0; i < 4; i++) await send();'}
-    await kovo.http('a_member', { method: 'GET', url: '/api/coupon?code=' + c, role: 'afterRead' });
+    kovo.bind({ afterRead: await kovo.http('a_member', { method: 'GET', url: '/api/coupon?code=' + c }) });
   }`
 
 const DEFECTS: readonly MatrixDefect[] = [

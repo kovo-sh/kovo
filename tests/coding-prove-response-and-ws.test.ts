@@ -222,10 +222,13 @@ test('kovo.ws accepts (persona, url), (persona, req) and ({ persona, ... }) with
     initMessage: '40',
     messages: ['42["join","room-1"]', { op: 'ping' }],
     headers: { 'X-Tenant': 'T1' },
-    role: 'probe',
   })
   assert.equal(two.persona, 'alice')
-  assert.equal(two.role, 'probe')
+  assert.equal(two.role, undefined)
+  assert.throws(
+    () => normalizeProveWsCall('alice', { url: '/ws', role: 'probe' }),
+    /kovo\.ws: no role option: slot the conversation with kovo\.bind/,
+  )
   const one = normalizeProveWsCall({ ...two })
   assert.deepEqual(one, two)
   const plan = planProveWebsocket(two, scope, t => t.replace('room-1', 'room-9'))
@@ -321,13 +324,14 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
   return { host, httpSent }
 }
 
-test('live sandbox: kovo.ws(persona, req) dials as that persona and records the role tag', async () => {
+test('live sandbox: kovo.ws(persona, req) dials as that persona and kovo.bind slots its conversation', async () => {
   const wsCalls: { persona: string | null; req: BrokerWebsocketRequest }[] = []
   const { host } = liveHost(wsCalls)
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     script: `
-      const r = await kovo.ws('alice', { url: '/ws', role: 'probe', subscribeMessage: { op: 'sub' } })
+      const r = await kovo.ws('alice', { url: '/ws', subscribeMessage: { op: 'sub' } })
+      kovo.bind({ probe: r })
       console.log('ws', [r.connected, r.upgradeStatus, r.frames.length].join(','))
     `,
   })

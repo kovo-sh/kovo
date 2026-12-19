@@ -71,12 +71,12 @@ async function startFixture(mode: Mode) {
 const seedScript = (tail = '') => `
   const canary = kovo.mint('victimCanary');
   const created = await kovo.http('victim', {
-    method: 'POST', url: '/api/records', json: { note: canary }, role: 'victimSetup',
-  });
+    method: 'POST', url: '/api/records', json: { note: canary },
+  }); kovo.bind({ victimSetup: created });
   const rec = created.json();
   afterEach(async () => { await kovo.http('victim', { method: 'DELETE', url: '/api/records/' + rec.id }) });
-  await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id, role: 'control' });
-  await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id, role: 'probe' });
+  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
+  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
   ${tail}
 `
 

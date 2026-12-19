@@ -15,7 +15,7 @@ const artifact = buildPersistedProveArtifact({
   proof: {
     oracle: 'tenancy_canary',
     mode: 'read',
-    script: "await kovo.http('bob', { url: '/api/items/1', role: 'probe' })",
+    script: "await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/items/1' }) })",
   },
   targetOrigin: 'https://app.test',
   personas: [

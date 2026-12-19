@@ -108,7 +108,7 @@ describe('prove host credential identity is broker-attested, never synthesized',
   })
 
   it('createCodingProveHost: an unattested authenticated send rejects the round; an attested one proceeds', async () => {
-    const script = "await kovo.http('alice', '/api/me', { role: 'probe' })"
+    const script = "await kovo.diff({ probe: () => kovo.http('alice', '/api/me') })"
     const unattested = createCodingProveHost(options(async () => OK))
     const out = await unattested.runProofScript({ oracle: 'tenancy_canary', script })
     assert.equal(out.confirmed, false)
@@ -147,7 +147,7 @@ describe('real in-process seam: live egress forwards the broker attestation onto
     disposers.push(() => rt.dispose())
     const out = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
-      script: "await kovo.http('alice', '/api/me', { role: 'probe' })",
+      script: "await kovo.diff({ probe: () => kovo.http('alice', '/api/me') })",
     })
     assert.equal(out.confirmed, false, 'a lone probe never confirms')
     assert.notEqual(out.reasonCode, 'credential_fingerprint_unattested', JSON.stringify(out))

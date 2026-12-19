@@ -25,6 +25,7 @@ import {
   wireTextOfBytes,
   type ProveMultipartWirePart,
 } from './prove-http-body.ts'
+import { carryScriptCall } from './unsat-callsite-table.ts'
 
 /** Structured byte-transport body: exactly one of `multipartParts` / `bodyBase64` (never beside a text `body`). */
 export interface ProveWireBody {
@@ -166,7 +167,10 @@ export function rememberProveWireBody(exchange: object, body: ProveWireBody | un
   if (body) WIRE_BODY_OF_EXCHANGE.set(exchange, body)
 }
 
-/** A re-tagged copy of a recorded exchange keeps its wire body (settlement replays still resend the exact bytes). */
+/**
+ * A re-tagged copy of a recorded exchange keeps its wire body (settlement replays still resend the exact bytes) and its
+ * script call site (a rejection still carets the bound slot's `kovo.http` call).
+ */
 export function retagRecordedExchange<E extends { readonly roleTag?: string }>(
   ex: E,
   roleTag?: string,
@@ -174,6 +178,7 @@ export function retagRecordedExchange<E extends { readonly roleTag?: string }>(
   const { roleTag: _prior, ...rest } = ex
   const copy = (roleTag === undefined ? rest : { ...rest, roleTag }) as E
   rememberProveWireBody(copy, WIRE_BODY_OF_EXCHANGE.get(ex))
+  carryScriptCall(ex, copy)
   return copy
 }
 

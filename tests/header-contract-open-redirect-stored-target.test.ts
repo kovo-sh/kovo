@@ -80,13 +80,13 @@ const run = async (origin: string, body: string) => {
   return rt.kernel.runProofScript({ oracle: 'header_contract', mode: 'open_redirect', script })
 }
 const STORE = `await kovo.http('anonymous', '/api/links/A', { method: 'PATCH', json: { target: canary + '/landing' } })`
-const VARIANT = `await kovo.http('anonymous', '/r?id=A&next=' + encodeURIComponent(canary + '/landing'), { role: 'variant' })`
+const VARIANT = `kovo.bind({ variant: await kovo.http('anonymous', '/r?id=A&next=' + encodeURIComponent(canary + '/landing')) })`
 
 describe('header_contract open_redirect: stored redirect target is not input-controlled', () => {
   it('rejects a control that addresses another object (query is part of the object address)', async () => {
     const out = await run(
       await linkApp(false),
-      `${STORE}\nawait kovo.http('anonymous', '/r?id=B', { role: 'control' })\n${VARIANT}`,
+      `${STORE}\nkovo.bind({ control: await kovo.http('anonymous', '/r?id=B') })\n${VARIANT}`,
     )
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'redirect_control_object_mismatch')
@@ -95,7 +95,7 @@ describe('header_contract open_redirect: stored redirect target is not input-con
   it('rejects any other exchange in the round: a write may store the target in any encoding', async () => {
     const out = await run(
       await linkApp(false),
-      `await kovo.http('anonymous', '/r?id=A&next=%2Fhome', { role: 'control' })\n${STORE}\n${VARIANT}`,
+      `kovo.bind({ control: await kovo.http('anonymous', '/r?id=A&next=%2Fhome') })\n${STORE}\n${VARIANT}`,
     )
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'redirect_round_exchange_outside_arms')
@@ -105,7 +105,7 @@ describe('header_contract open_redirect: stored redirect target is not input-con
     const out = await run(
       await linkApp(false),
       [
-        `await kovo.http('anonymous', '/r?id=A&next=%2Fhome', { role: 'control' })`,
+        `kovo.bind({ control: await kovo.http('anonymous', '/r?id=A&next=%2Fhome') })`,
         `await kovo.http('anonymous', '/api/links/A/set?target=' + encodeURIComponent(canary + '/landing'))`,
         VARIANT,
       ].join('\n'),
@@ -119,8 +119,8 @@ describe('header_contract open_redirect: stored redirect target is not input-con
       await stateApp(),
       [
         `const state = encodeURIComponent(btoa('{"url":"' + canary.replace('.invalid', '\\\\u002einvalid') + '/x"}'))`,
-        `await kovo.http('anonymous', '/s?state=' + state, { role: 'control' })`,
-        `await kovo.http('anonymous', '/s?state=' + state + '&next=' + encodeURIComponent(canary + '/x'), { role: 'variant' })`,
+        `kovo.bind({ control: await kovo.http('anonymous', '/s?state=' + state) })`,
+        `kovo.bind({ variant: await kovo.http('anonymous', '/s?state=' + state + '&next=' + encodeURIComponent(canary + '/x')) })`,
       ].join('\n'),
     )
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -131,8 +131,8 @@ describe('header_contract open_redirect: stored redirect target is not input-con
     const out = await run(
       await linkApp(true),
       [
-        `await kovo.http('anonymous', '/go?id=A&next=' + encodeURIComponent(canary + '/x'), { role: 'variant' })`,
-        `await kovo.http('anonymous', '/go?id=A&next=%2Fhome', { role: 'control' })`,
+        `kovo.bind({ variant: await kovo.http('anonymous', '/go?id=A&next=' + encodeURIComponent(canary + '/x')) })`,
+        `kovo.bind({ control: await kovo.http('anonymous', '/go?id=A&next=%2Fhome') })`,
       ].join('\n'),
     )
     assert.equal(out.confirmed, true, JSON.stringify(out))

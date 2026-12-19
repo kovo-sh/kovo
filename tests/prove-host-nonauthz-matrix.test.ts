@@ -312,8 +312,14 @@ function assertRejected(out: ProofScriptOutcome): void {
   assert.equal(out.receiptId, undefined, 'no receipt is minted for a rejection')
 }
 
-const http = (url: string, extra = ''): string =>
-  `await kovo.http('anonymous', { method: 'GET', url: kovo.args.base + ${url}${extra} });`
+/** One anonymous GET; `role` binds its slot (`probe`: a `kovo.diff` probe arm). */
+const http = (url: string, extra = '', role?: string): string => {
+  const call = `kovo.http('anonymous', { method: 'GET', url: kovo.args.base + ${url}${extra} })`
+  if (role === undefined) return `await ${call};`
+  return role === 'probe'
+    ? `await kovo.diff({ probe: () => ${call} });`
+    : `kovo.bind({ ${role}: await ${call} });`
+}
 
 const CELLS: readonly MatrixCell[] = [
   {
@@ -322,7 +328,7 @@ const CELLS: readonly MatrixCell[] = [
     mode: 'sqli_boolean',
     script: `
       const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-      ${http(`'/rows?id=' + encodeURIComponent(bp.base)`, ", role: 'baseline'")}
+      ${http(`'/rows?id=' + encodeURIComponent(bp.base)`, '', 'baseline')}
       ${http(`'/rows?id=' + encodeURIComponent(bp.trueArm)`)}
       ${http(`'/rows?id=' + encodeURIComponent(bp.falseArm)`)}
     `,
@@ -334,7 +340,7 @@ const CELLS: readonly MatrixCell[] = [
     oracle: 'sqli_boolean',
     script: `
       const bp = kovo.mint('booleanPair', { baseValue: 'widget', style: 'single_quote' });
-      ${http(`'/products?sku=' + encodeURIComponent(bp.base)`, ", role: 'baseline'")}
+      ${http(`'/products?sku=' + encodeURIComponent(bp.base)`, '', 'baseline')}
       ${http(`'/products?sku=' + encodeURIComponent(bp.trueArm)`)}
       ${http(`'/products?sku=' + encodeURIComponent(bp.falseArm)`)}
     `,
@@ -369,8 +375,8 @@ const CELLS: readonly MatrixCell[] = [
     id: 'auth_state_machine/gateway rewrite header',
     oracle: 'auth_state_machine',
     script: `
-      ${http(`'/admin/report'`, ", role: 'control'")}
-      ${http(`'/admin/report'`, ", headers: { 'x-original-url': '/healthz' }, role: 'probe'")}
+      ${http(`'/admin/report'`, '', 'control')}
+      ${http(`'/admin/report'`, ", headers: { 'x-original-url': '/healthz' }", 'probe')}
     `,
     kind: 'wired',
     cleanReasons: ['oracle_disagreement'],
@@ -381,8 +387,8 @@ const CELLS: readonly MatrixCell[] = [
     script: `
       const c = kovo.mint('oobCanary');
       const inert = kovo.mint('oobCanary', { carrier: 'inert' });
-      ${http(`'/fetch?url=' + encodeURIComponent(inert)`, ", role: 'control'")}
-      ${http(`'/fetch?url=' + encodeURIComponent(c)`, ", role: 'probe'")}
+      ${http(`'/fetch?url=' + encodeURIComponent(inert)`, '', 'control')}
+      ${http(`'/fetch?url=' + encodeURIComponent(c)`, '', 'probe')}
     `,
     // Wired (C94 M3): the fetcher is blind (it echoes only the upstream status), so the plain live carrier settles
     // `oob_external_blind_webhook_only`; the host then replays the probe over broker-attested Tier-B sentinels and the
@@ -397,9 +403,9 @@ const CELLS: readonly MatrixCell[] = [
     mode: 'out_of_root_read',
     script: `
       const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
-      ${http(`'/read?file=index.txt'`, ", role: 'baseline'")}
-      ${http(`'/read?file=notes.txt'`, ", role: 'benignControl'")}
-      ${http(`'/read?file=' + encodeURIComponent(kovo.args.relPrefix + s.path)`, ", role: 'variant'")}
+      ${http(`'/read?file=index.txt'`, '', 'baseline')}
+      ${http(`'/read?file=notes.txt'`, '', 'benignControl')}
+      ${http(`'/read?file=' + encodeURIComponent(kovo.args.relPrefix + s.path)`, '', 'variant')}
     `,
     args: { webRoot: WEB_ROOT, relPrefix: relative(WEB_ROOT, '/') },
     kind: 'wired',
@@ -428,8 +434,8 @@ const CELLS: readonly MatrixCell[] = [
     id: 'parser_cache_differential/header normalization',
     oracle: 'parser_cache_differential',
     script: `
-      ${http(`'/config'`, ", role: 'cleanControl'")}
-      ${http(`'/config'`, ", headers: { 'x-rewrite-url': '/internal/config' }, role: 'differentialProbe'")}
+      ${http(`'/config'`, '', 'cleanControl')}
+      ${http(`'/config'`, ", headers: { 'x-rewrite-url': '/internal/config' }", 'differentialProbe')}
     `,
     // Gap: src/server/verify/coding-prove/prove-terminal-evidence.ts — v8 `rawInput` carries only role-tag bindings;
     // a proof script cannot supply `differentialKind` / `differentialFeature` (failedStage `terminal_oracle`).

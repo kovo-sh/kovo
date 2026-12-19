@@ -115,9 +115,9 @@ function hostOver(opts: { readonly sanitize: boolean; readonly custody: Custody 
 
 const SCRIPT = `
 const k = kovo.mint('archiveEntryCanary')
-await kovo.http('alice', '/files', { method: 'POST', json: { name: '../../' + k + '.txt' }, role: 'upload' })
-await kovo.http('bob', '/files.zip', { query: { from: 'bob' }, role: 'benignControl' })
-await kovo.http('bob', '/files.zip', { query: { from: 'alice' }, role: 'variant' })
+kovo.bind({ upload: await kovo.http('alice', '/files', { method: 'POST', json: { name: '../../' + k + '.txt' } }) })
+kovo.bind({ benignControl: await kovo.http('bob', '/files.zip', { query: { from: 'bob' } }) })
+kovo.bind({ variant: await kovo.http('bob', '/files.zip', { query: { from: 'alice' } }) })
 `
 const prove = (host: ReturnType<typeof hostOver>, script = SCRIPT) =>
   host.runProofScript({ oracle: 'file_boundary', mode: 'archive_entry_traversal', script })

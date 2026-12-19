@@ -52,7 +52,7 @@ async function loopback(evaluates: boolean): Promise<string> {
 
 const BOOLEAN_SCRIPT = `
   const bp = kovo.mint.boolean({ baseValue: '1', style: 'numeric' });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+  kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
   await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
   await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
 `
@@ -105,7 +105,7 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
         const o = kovo.mint.canary({ kind: 'owner', format: 'uuid' })
         const cb = kovo.mint.callback()
         console.log('pair', [typeof cb.url, typeof cb.inertUrl, cb.url !== cb.inertUrl].join('/'))
-        await kovo.http('alice', { method: 'POST', url: '/api/x', json: { m, o }, role: 'setup' })
+        await kovo.http('alice', { method: 'POST', url: '/api/x', json: { m, o } })
         String(cb)
       `,
     })
@@ -213,7 +213,7 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
       typed.join('\n'),
     )
     const none = lines(
-      `await kovo.http('anonymous', { method: 'GET', url: '/x', role: 'baseline' })`,
+      `kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/x' }) })`,
     )
     assert.ok(
       none.some(l => /mints [^;]*missing/.test(l)),

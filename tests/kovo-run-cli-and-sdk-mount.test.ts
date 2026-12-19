@@ -246,7 +246,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
       { command: `kovo-run --args '{"base":"/fixture-a"}'`, stdin: 'return kovo.args.base' },
       {
         command: 'kovo-run --prove bola --dry-run --args \'{"base":"/fixture-a"}\'',
-        stdin: "await kovo.http('alice', kovo.args.base + '/items/1', { role: 'probe' })",
+        stdin: "await kovo.diff({ probe: () => kovo.http('alice', kovo.args.base + '/items/1') })",
       },
     ].map((args, i) => ({
       id: `c${i}`,

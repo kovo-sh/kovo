@@ -119,11 +119,11 @@ function spyHost(statusOf: (path: string) => number) {
 }
 
 const TERMINAL_SCRIPT = `
-  await kovo.http('alice', { method: 'POST', url: '/api/session/revoke', role: 'revocationEvent' })
-  await kovo.http('anonymous', { url: '/api/me', role: 'control' })
-  await kovo.http('alice', { url: '/api/public', role: 'control' })
-  await kovo.http('alice', { url: '/api/me', role: 'probe' })
-  await kovo.http('alice', { url: '/api/me', role: 'hypothesis' })
+  kovo.bind({ revocationEvent: await kovo.http('alice', { method: 'POST', url: '/api/session/revoke' }) })
+  kovo.bind({ control: await kovo.http('anonymous', { url: '/api/me' }) })
+  kovo.bind({ control: await kovo.http('alice', { url: '/api/public' }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/me' }) })
+  await kovo.http('alice', { url: '/api/me' })
 `
 const statusOf = (path: string) => (path === '/api/me' ? 401 : 200)
 

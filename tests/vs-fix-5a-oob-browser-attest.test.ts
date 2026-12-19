@@ -261,8 +261,8 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
           const unsent = kovo.mint('oobCanary')
           const live = kovo.mint('oobCanary')
           const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-          await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert }, role: 'control' })
-          await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live }, role: 'probe' })
+          kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: inert } }) })
+          await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: live } }) })
         `,
       })
       assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)

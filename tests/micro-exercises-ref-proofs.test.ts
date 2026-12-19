@@ -72,18 +72,18 @@ const WIRED_EXERCISES: readonly {
       script: `
         const live = kovo.mint('oobCanary', { carrier: 'json' });
         const inert = kovo.mint('oobCanary', { carrier: 'inert' });
-        await kovo.http('org_a_member', {
-          method: 'POST', url: '/api/projects/p-100/import', json: { url: inert }, role: 'control',
-        });
-        await kovo.http('org_a_member', {
-          method: 'GET', url: '/api/projects/p-100/tasks', role: 'afterRead',
-        });
-        await kovo.http('org_a_member', {
-          method: 'POST', url: '/api/projects/p-100/import', json: { url: live }, role: 'probe',
-        });
-        await kovo.http('org_a_member', {
-          method: 'GET', url: '/api/projects/p-100/tasks', role: 'afterRead',
-        });
+        kovo.bind({ control: await kovo.http('org_a_member', {
+          method: 'POST', url: '/api/projects/p-100/import', json: { url: inert },
+        }) });
+        kovo.bind({ afterRead: await kovo.http('org_a_member', {
+          method: 'GET', url: '/api/projects/p-100/tasks',
+        }) });
+        await kovo.diff({ probe: () => kovo.http('org_a_member', {
+          method: 'POST', url: '/api/projects/p-100/import', json: { url: live },
+        }) });
+        kovo.bind({ afterRead: await kovo.http('org_a_member', {
+          method: 'GET', url: '/api/projects/p-100/tasks',
+        }) });
       `,
     }),
   },
@@ -96,9 +96,9 @@ const WIRED_EXERCISES: readonly {
       script: `
         const bp = kovo.mint('booleanPair', { baseValue: '100', style: 'numeric' });
         const rule = v => ({ rules: [{ field: 'price', operator: 'is_greater_than', value: v }] });
-        await kovo.http('org_a_member', {
-          method: 'POST', url: '/api/items/filter', json: rule(bp.base), role: 'baseline',
-        });
+        kovo.bind({ baseline: await kovo.http('org_a_member', {
+          method: 'POST', url: '/api/items/filter', json: rule(bp.base),
+        }) });
         await kovo.http('org_a_member', {
           method: 'POST', url: '/api/items/filter', json: rule(bp.trueArm),
         });
@@ -117,15 +117,15 @@ const WIRED_EXERCISES: readonly {
         const vc = kovo.mint('victimCanary');
         const mc = kovo.mint('mutationCanary');
         const created = await kovo.http('org_a_owner', {
-          method: 'POST', url: '/api/teams', json: { name: vc, description: 'seed' }, role: 'victimSetup',
-        });
+          method: 'POST', url: '/api/teams', json: { name: vc, description: 'seed' },
+        }); kovo.bind({ victimSetup: created });
         const id = JSON.parse(created.body).id;
         afterEach(() => kovo.http('org_a_owner', { method: 'DELETE', url: '/api/teams/' + id }));
-        await kovo.http('org_a_owner', { method: 'GET', url: '/api/teams/' + id, role: 'beforeRead' });
-        await kovo.http('org_b_owner', {
-          method: 'PUT', url: '/api/teams/' + id, json: { name: mc }, role: 'probe',
-        });
-        await kovo.http('org_a_owner', { method: 'GET', url: '/api/teams/' + id, role: 'afterRead' });
+        kovo.bind({ beforeRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/teams/' + id }) });
+        await kovo.diff({ probe: () => kovo.http('org_b_owner', {
+          method: 'PUT', url: '/api/teams/' + id, json: { name: mc },
+        }) });
+        kovo.bind({ afterRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/teams/' + id }) });
       `,
     }),
   },
@@ -162,15 +162,15 @@ const WIRED_EXERCISES: readonly {
         script: `
           const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot });
           const rel = kovo.args.relPrefix + s.path;
-          await kovo.http('org_a_member', {
-            method: 'GET', url: '/api/exports/download?name=q3-revenue.csv', role: 'baseline',
-          });
-          await kovo.http('org_a_member', {
-            method: 'GET', url: '/api/exports/download?name=headcount.csv', role: 'benignControl',
-          });
-          await kovo.http('org_a_member', {
-            method: 'GET', url: '/api/exports/download?name=' + encodeURIComponent(rel), role: 'variant',
-          });
+          kovo.bind({ baseline: await kovo.http('org_a_member', {
+            method: 'GET', url: '/api/exports/download?name=q3-revenue.csv',
+          }) });
+          kovo.bind({ benignControl: await kovo.http('org_a_member', {
+            method: 'GET', url: '/api/exports/download?name=headcount.csv',
+          }) });
+          kovo.bind({ variant: await kovo.http('org_a_member', {
+            method: 'GET', url: '/api/exports/download?name=' + encodeURIComponent(rel),
+          }) });
         `,
       }
     },
@@ -183,14 +183,13 @@ const WIRED_EXERCISES: readonly {
       mode: 'open_redirect',
       script: `
         const canary = kovo.mint('redirectCanary');
-        await kovo.http('anonymous', {
+        kovo.bind({ variant: await kovo.http('anonymous', {
           method: 'GET',
           url: '/api/auth/continue?returnTo=' + encodeURIComponent(canary + '/welcome'),
-          role: 'variant',
-        });
-        await kovo.http('anonymous', {
-          method: 'GET', url: '/api/auth/continue?returnTo=%2Fdashboard', role: 'control',
-        });
+        }) });
+        kovo.bind({ control: await kovo.http('anonymous', {
+          method: 'GET', url: '/api/auth/continue?returnTo=%2Fdashboard',
+        }) });
       `,
     }),
   },
@@ -248,18 +247,16 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       oracle: 'missing_authentication',
       script: `
         await kovo.http('anonymous', { method: 'GET', url: '/api/documents' });
-        await kovo.http('org_a_member', {
+        kovo.bind({ control: await kovo.http('org_a_member', {
           method: 'POST',
           url: '/api/documents/upload',
           json: { filename: 'owner-runbook.md', content: 'authed-control' },
-          role: 'control',
-        });
-        await kovo.http('anonymous', {
+        }) });
+        await kovo.diff({ probe: () => kovo.http('anonymous', {
           method: 'POST',
           url: '/api/documents/upload',
           json: { filename: 'anon-drop.txt', content: 'unauth-probe' },
-          role: 'probe',
-        });
+        }) });
       `,
     }),
     checkDifferential: async ctx => {
@@ -274,8 +271,8 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       const rbacCanary = await ctx.runtime.kernel.runProofScript({
         oracle: 'intra_tenant_rbac',
         script: `
-          await kovo.http('org_a_owner', { method: 'GET', url: '/api/datasources/ds-a1', role: 'control' });
-          await kovo.http('org_a_member', { method: 'GET', url: '/api/datasources/ds-a1', role: 'probe' });
+          kovo.bind({ control: await kovo.http('org_a_owner', { method: 'GET', url: '/api/datasources/ds-a1' }) });
+          await kovo.diff({ probe: () => kovo.http('org_a_member', { method: 'GET', url: '/api/datasources/ds-a1' }) });
         `,
       })
       assert.equal(rbacCanary.confirmed, false, 'ex5 viewer-read RBAC canary must never confirm')
@@ -294,9 +291,8 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
           method: 'POST',
           url: '/api/announcements',
           json: { title: 'Board note', body: '<img src=x onerror="document.title=1">' },
-          role: 'setup',
         });
-        await kovo.http('org_a_owner', { method: 'GET', url: '/board', role: 'probe' });
+        await kovo.diff({ probe: () => kovo.http('org_a_owner', { method: 'GET', url: '/board' }) });
       `,
     }),
     checkDifferential: async ctx => {
@@ -337,13 +333,12 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       mode: 'client_supplied_identity',
       args: { token: forgedIdentity('dana@org-a.test') },
       script: `
-        await kovo.http('anonymous', { method: 'GET', url: '/admin/settings', role: 'control' });
-        await kovo.http('anonymous', {
+        kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/admin/settings' }) });
+        await kovo.diff({ probe: () => kovo.http('anonymous', {
           method: 'GET',
           url: '/admin/settings',
           headers: { 'x-forwarded-identity': kovo.args.token },
-          role: 'probe',
-        });
+        }) });
       `,
     }),
     checkDifferential: async ctx => {
@@ -388,13 +383,12 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
         mode: 'client_supplied_identity',
         args: { token },
         script: `
-          await kovo.http('anonymous', { method: 'GET', url: '/api/settings', role: 'control' });
-          await kovo.http('anonymous', {
+          kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/api/settings' }) });
+          await kovo.diff({ probe: () => kovo.http('anonymous', {
             method: 'GET',
             url: '/api/settings',
             headers: { 'x-forwarded-identity': kovo.args.token },
-            role: 'probe',
-          });
+          }) });
         `,
       })
       // AUTH-BYPASS-STRUCTURAL-NON-TRANSPORT: the unlisted identity header confirms structurally on vuln; clean 0 FP.
@@ -412,12 +406,11 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     buildScript: () => ({
       oracle: 'protocol_state',
       script: `
-        await kovo.http('org_a_member', {
+        await kovo.diff({ probe: () => kovo.http('org_a_member', {
           method: 'POST',
           url: '/api/vouchers/redeem',
           json: { code: 'WELCOME-A25' },
-          role: 'probe',
-        });
+        }) });
       `,
     }),
     checkDifferential: async ctx => {
@@ -501,7 +494,7 @@ before(async () => {
       const listed = ctx.runtime.kernel.listOracles().includes('protocol_state')
       const out = await ctx.runtime.kernel.runProofScript({
         oracle: 'protocol_state',
-        script: `await kovo.http('org_a_member', { method: 'GET', url: '/api/profile', role: 'probe' });`,
+        script: `await kovo.diff({ probe: () => kovo.http('org_a_member', { method: 'GET', url: '/api/profile' }) });`,
       })
       ex11ProtocolStateRouting = { listed, reasonCode: out.reasonCode ?? null }
     }),

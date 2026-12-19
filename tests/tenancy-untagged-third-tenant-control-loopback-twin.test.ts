@@ -161,10 +161,10 @@ function brokeredProveHost(origin: string) {
 const script = (withStranger: boolean) => `
   const canary = kovo.mint('victimCanary');
   const created = await kovo.http('owner', {
-    method: 'POST', url: '/api/v1/entries', json: { notes: canary }, role: 'victimSetup',
-  });
+    method: 'POST', url: '/api/v1/entries', json: { notes: canary },
+  }); kovo.bind({ victimSetup: created });
   const path = '/api/v1/entries/' + created.json().id;
-  await kovo.http('member', { method: 'GET', url: path, role: 'probe' });
+  await kovo.diff({ probe: () => kovo.http('member', { method: 'GET', url: path }) });
   ${withStranger ? "await kovo.http('stranger', { method: 'GET', url: path });" : ''}
 `
 

@@ -1,12 +1,11 @@
 /**
- * The `KovoExchangeRole` catalog of `kovo.d.ts` (`layer: verify`): the role tags settlements read off
- * `kovo.http(..., { role })` / `kovo.ws(..., { role })`, DERIVED from `ORACLE_SPEC_REGISTRY` (each route / v8 mode's
+ * The `KovoExchangeRole` catalog of `kovo.d.ts` (`layer: verify`): the slot tags settlements read off `kovo.diff`
+ * arms and `kovo.bind` slots, DERIVED from `ORACLE_SPEC_REGISTRY` (each route / v8 mode's
  * required, optional, alias, chronology, control and probe roles) plus the `kovo.bind` slot names, so a new
  * registry role (`commit`, `attackerClaim`, a v8 role field) reaches the SDK type and the preflight with no
  * hand-kept list to drift. The caller's documented table (`sdk-surface-spec.ts` `EXCHANGE_ROLES`) only supplies doc
- * text and the host-sent roles no registry row names. The request `role` field stays
- * `KovoExchangeRole | (string & {})`: the kernel also reads role fields no registry row names (step-up witness /
- * readback arms), and any tag is recorded verbatim, so an uncatalogued tag is never a preflight refusal.
+ * text and the host-sent roles no registry row names (the host-read step-up witness / readback slots are
+ * `kovo.bind` slots, `prove-explicit-binding-keys.ts`).
  */
 import { ORACLE_SPEC_REGISTRY } from './oracle-spec-registry.ts'
 import { ARRAY_SLOTS, modeRoles, SINGLE_SLOTS } from './prove-explicit-binding-keys.ts'

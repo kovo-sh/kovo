@@ -138,20 +138,20 @@ async function startFixture(access: Access, opts: { consentWall?: boolean } = {}
 const writeScript = (scriptAnonTail = '') => `
   const vc = kovo.mint('victimCanary');
   const mc = kovo.mint('mutationCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc }, role: 'victimSetup' });
+  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
   const id = created.json().id;
-  await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id, role: 'beforeRead' });
-  await kovo.http('peer', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc }, role: 'probe' });
-  await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id, role: 'afterRead' });
+  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.diff({ probe: () => kovo.http('peer', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc } }) });
+  kovo.bind({ afterRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
   ${scriptAnonTail}
 `
 
 const readScript = `
   const vc = kovo.mint('victimCanary');
-  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc }, role: 'victimSetup' });
+  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
   const id = created.json().id;
-  await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id, role: 'control' });
-  await kovo.http('peer', { method: 'GET', url: '/api/docs/' + id, role: 'probe' });
+  kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/docs/' + id }) });
 `
 
 const anonWrites = (wire: readonly WireLine[]) =>

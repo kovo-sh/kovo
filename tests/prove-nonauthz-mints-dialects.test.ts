@@ -108,11 +108,11 @@ describe('compute_expr stored mode (store -> afterRead render)', () => {
     disposers.push(() => rt.dispose())
     const script = (board: string, baseline: boolean) => `
       const m = kovo.mint('mathChallenge')
-      ${baseline ? `await kovo.http('anonymous', '/${board}/render', { role: 'afterRead' })` : ''}
+      ${baseline ? `kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })` : ''}
       await kovo.http('anonymous', '/${board}/note', { method: 'POST', body: m.benign })
-      await kovo.http('anonymous', '/${board}/render', { role: 'afterRead' })
+      kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
       await kovo.http('anonymous', '/${board}/note', { method: 'POST', body: m.expr })
-      await kovo.http('anonymous', '/${board}/render', { role: 'afterRead' })
+      kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
     `
     const ok = await rt.kernel.runProofScript({
       oracle: 'compute_expr',
