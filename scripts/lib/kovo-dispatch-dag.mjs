@@ -106,6 +106,7 @@ import {
 } from './kovo-dispatch-dag-lease.mjs'
 import { branchKernelScope } from './kovo-dispatch-kernel-guard.mjs'
 import {
+  MAX_UNRELATED_FLAKE_REMERGES,
   UNRELATED_GATE_FLAKE,
   branchFilesFrom,
   remergeUnrelatedFlake,
@@ -548,7 +549,7 @@ export async function runAutoRepair(
   const agentDocsOnly = escalate.agentDocsOnlyLease(lease) // Neon-authored: never escalates off Gemini
   let current = row
   let repaired = 0
-  let flakeRemerged = false
+  let flakeRemerges = 0 // $0 unrelated-flake re-merges (<= MAX_UNRELATED_FLAKE_REMERGES)
   let kernelFlakeRetried = false // kernel-branch-flake-retry.mts: one same-head re-enqueue per row
   let opusRepairs = 0
   let boundedRounds = 0 // kovo-dispatch-gate-repair.mts rounds spent on unclassified (`unknown`) bounces
@@ -577,11 +578,12 @@ export async function runAutoRepair(
     const text = current.merge?.summary || current.merge?.line || ''
     const verdict = classifyMergeResult(current.merge, kernelScope, branchFiles)
     if (verdict.reason === UNRELATED_GATE_FLAKE) {
-      const next = await remergeUnrelatedFlake(row, verdict, { again: flakeRemerged, remerge, say })
-      flakeRemerged = true
+      const again = flakeRemerges >= MAX_UNRELATED_FLAKE_REMERGES
+      const next = await remergeUnrelatedFlake(row, verdict, { again, remerge, say })
+      flakeRemerges += 1
       current = { ...current, ...next, opusFindings: opusFindingsOf(next) }
       if (!next || current.exit === 0 || current.detail !== 'merge-failed') break
-      k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerged bounds it to once
+      k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerges bounds it
       continue
     }
     const p0 = verdict.reason === OPUS_REVIEW_REASON ? p0Findings(opusFindingsOf(current)) : []
