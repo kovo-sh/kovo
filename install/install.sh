@@ -286,7 +286,7 @@ MARK_END='# <<< kovo <<<'
 add_path_block() { # <rc file> <path line>: append a block (profiles and fish have no interactive guard)
   rc="$1"
   if [ -f "$rc" ] && grep -qF "$MARK_BEGIN" "$rc"; then
-    say "PATH already configured in ${rc}"
+    say "reusing the Kovo PATH entry an earlier install added to ${rc} (left unchanged)"
     return 0
   fi
   mkdir -p "$(dirname "$rc")"
@@ -302,7 +302,7 @@ add_path_block() { # <rc file> <path line>: append a block (profiles and fish ha
 prepend_path_block() { # <rc file> <path line>
   rc="$1"
   if [ -f "$rc" ] && [ "$(head -n 1 "$rc")" = "$MARK_BEGIN" ]; then
-    say "PATH already configured in ${rc}"
+    say "reusing the Kovo PATH entry an earlier install added to ${rc} (left unchanged)"
     return 0
   fi
   if [ -f "$rc" ] && grep -qxF "$MARK_BEGIN" "$rc" && ! grep -qxF "$MARK_END" "$rc"; then

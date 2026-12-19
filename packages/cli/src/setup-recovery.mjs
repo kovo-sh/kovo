@@ -125,7 +125,10 @@ export function emitRuntimeIssue(emit, state, result) {
 export function runtimeOutcome(result) {
   switch (result.kind) {
     case 'ready':
-      return completed({ engine: result.engine })
+      // A runtime that reused a sandbox from an earlier install says so (`details.notice`), never silently.
+      return completed(
+        result.reuse?.kind === 'reused' ? { engine: result.engine, notice: result.reuse.notice } : { engine: result.engine },
+      )
     case 'blocked':
       return failed(redactText(result.reason), normalizeRemediation(result.remediation))
     case 'needs_human':

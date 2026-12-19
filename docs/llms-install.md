@@ -102,6 +102,9 @@ Setup is a resumable step machine. It runs these steps in order, and skips the o
 Each run moves as far as it can, then stops with one status. Read the status, act, and run `kovo setup --json`
 again. Repeat until the status is `ok` and `data.complete` is `true`.
 
+Some `remediation[].command` values say `kovo setup --json --resume`. That is the same as `kovo setup --json`:
+setup always resumes from the first unfinished step, and `--resume` only says so explicitly. Run it as written.
+
 | Exit | `status`          | What to do                                                                                |
 | ---- | ----------------- | ----------------------------------------------------------------------------------------- |
 | `0`  | `ok`              | `data.complete` is `true`: setup is done, go to step 5. Otherwise: still working (below). |
@@ -172,7 +175,10 @@ prompt. Nothing else asks them for input.
 - `preflight`: checks the OS, disk space and virtualization support.
 - `runtime`: sets up the sandbox runtime. Linux starts a small Kovo-owned VM (QEMU and an Alpine guest with Docker,
   in `~/.kovo`); on a desktop session it needs no password. The first download and boot run in the background.
-  Windows creates a hidden Kovo-owned WSL2 distro named `kovo`. macOS installs Colima/Lima into `~/.kovo`.
+  Windows creates a hidden Kovo-owned WSL2 distro named `kovo`. macOS installs the Colima, Lima and docker binaries
+  into `~/.kovo/runtime/mac` and boots a Colima VM (profile `kovo`) whose files and data disk live in `~/.colima`,
+  not in `~/.kovo`. If an earlier install left that VM behind, setup reuses it and says so: the runtime step's
+  `details.notice` (in `data.steps`) explains that the old Kovo data is kept. Tell the user that sentence.
 - Linux without usable KVM (no `/dev/kvm`, or an ssh-only login): Kovo falls back to Docker on this machine (it
   reuses a working Docker, or installs rootless Docker, which may need one root step) and `message` says why.
   `kovo setup --runtime native --json` picks that path on purpose; `kovo setup --runtime vm --json` switches back.
@@ -528,5 +534,6 @@ kovo uninstall --json
 ```
 
 This removes the labs, stops the stack and removes the `kovo` command while keeping Kovo data. Use `kovo uninstall --purge --json` to
-also remove Kovo data and its managed sandbox (on Linux, the Kovo VM and its disk). An existing Docker installation
-is kept.
+also remove Kovo data and its managed sandbox (on Linux, the Kovo VM and its disk; on macOS, the `kovo` Colima VM and
+its data disk in `~/.colima`). An existing Docker installation is kept. Without `--purge`, the next install reuses
+the old sandbox and its data.

@@ -27,7 +27,7 @@ const SIGKILL_EXIT = 137
  * @typedef {{ kind: 'raw', name: string } | { kind: 'tar', stripComponents: number }} AssetLayout
  * @typedef {{ id: string, version: string, url: string, sha256: string, layout: AssetLayout, dest: (p: MacPaths) => string }} PinnedAsset
  * @typedef {{ root: string, bin: string, dockerConfig: string, plugins: string, downloads: string, colima: string,
- *   limactl: string, docker: string, compose: string, kovoSocket: string, logFile: string, colimaLogDir: string }} MacPaths
+ *   limactl: string, docker: string, compose: string, colimaProfileDir: string, kovoSocket: string, logFile: string, colimaLogDir: string }} MacPaths
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
  * @typedef {{ env: Record<string, string | undefined>, timeoutMs: number }} ExecOpts
@@ -41,7 +41,9 @@ const SIGKILL_EXIT = 137
  *   env: Record<string, string | undefined>,
  *   interactive: boolean,
  * }} RuntimeCtx
- * @typedef {{ kind: 'ready', engine: string, dockerHost: string,
+ * @typedef {{ kind: 'fresh' } | { kind: 'reused', notice: string }} Reuse
+ *   `reused`: setup kept a Kovo Colima VM (and its data disk) left by an earlier install; `notice` says so in plain words.
+ * @typedef {{ kind: 'ready', engine: string, dockerHost: string, reuse: Reuse,
  *   composeArgv: (args: string[]) => string[], dockerArgv: (args: string[]) => string[] }} Ready
  * @typedef {{ kind: 'blocked', reason: string, remediation: Remediation[] }} Blocked
  * @typedef {Ready | { kind: 'missing', plan: string } | Blocked} DetectResult
@@ -49,6 +51,8 @@ const SIGKILL_EXIT = 137
  *   | { kind: 'restart_required', resumeCommand: string } | Blocked} InstallResult
  * @typedef {{ kind: 'removed', removed: string[] } | Blocked} CleanupResult
  */
+
+const KOVO_ENGINE_SOURCE = 'Kovo Colima profile'
 
 const COLIMA_VERSION = 'v0.10.3'
 const LIMA_VERSION = '2.3.1'
@@ -108,6 +112,7 @@ export function macPaths(ctx) {
     limactl: join(bin, 'limactl'),
     docker: join(bin, 'docker'),
     compose: join(plugins, 'docker-compose'),
+    colimaProfileDir: join(home, '.colima', COLIMA_PROFILE),
     kovoSocket: join(home, '.colima', COLIMA_PROFILE, 'docker.sock'),
     logFile: join(home, '.kovo', 'logs', 'runtime.log'),
     colimaLogDir: join(home, '.colima', '_lima', `colima-${COLIMA_PROFILE}`),
@@ -181,7 +186,7 @@ async function candidateEndpoints(ctx, paths) {
   const contextHost = context.stdout.trim()
   if (context.code === 0 && contextHost) out.push({ host: contextHost, source: 'docker context' })
   for (const [sock, source] of [
-    [paths.kovoSocket, 'Kovo Colima profile'],
+    [paths.kovoSocket, KOVO_ENGINE_SOURCE],
     [join(home, '.docker', 'run', 'docker.sock'), 'Docker Desktop'],
     [join(home, '.orbstack', 'run', 'docker.sock'), 'OrbStack'],
     [join(home, '.colima', 'default', 'docker.sock'), 'Colima (default profile)'],
@@ -208,19 +213,39 @@ async function findWorkingEngine(ctx, paths, clis) {
         continue
       }
       log(ctx, `using ${endpoint.source} (${endpoint.host}), engine ${info.stdout.trim()}, compose ${composeVersion.stdout.trim()}`)
-      return readyFor(endpoint, cli)
+      const reuse = endpoint.source === KOVO_ENGINE_SOURCE ? reusedVm(paths, 'is already running') : FRESH
+      return readyFor(endpoint, cli, reuse)
     }
   }
   return null
 }
 
-/** @returns {Ready} */
-function readyFor(endpoint, cli) {
+/** @type {Reuse} */
+const FRESH = Object.freeze({ kind: 'fresh' })
+
+/**
+ * Plain-words notice for a Kovo VM an earlier install left behind: its data disk (and the old Kovo server database
+ * on it) comes back with it, so the user learns how to start clean instead of being surprised later.
+ * @param {MacPaths} paths @param {string} state @returns {Reuse}
+ */
+function reusedVm(paths, state) {
+  return {
+    kind: 'reused',
+    notice:
+      `Reusing the Kovo sandbox VM from an earlier install (Colima profile "${COLIMA_PROFILE}" ${state}, VM files in ` +
+      `${paths.colimaProfileDir}). Its Docker data, including any earlier Kovo projects and settings, is kept. For a ` +
+      'clean start, run `kovo uninstall --purge`, then install again.',
+  }
+}
+
+/** @param {Reuse} reuse @returns {Ready} */
+function readyFor(endpoint, cli, reuse) {
   const prefix = cliArgv(cli, endpoint.host)
   return {
     kind: 'ready',
     engine: endpoint.source,
     dockerHost: endpoint.host,
+    reuse,
     dockerArgv: args => [...prefix, ...args],
     composeArgv: args => [...prefix, 'compose', ...args],
   }
@@ -411,6 +436,9 @@ async function installWith(ctx, assets) {
   const binaryFailure = await verifyBinaries(ctx, paths, env)
   if (binaryFailure) return blocked(paths, binaryFailure)
 
+  // `colima start` on an existing profile boots the old VM and reattaches its data disk instead of creating one.
+  const reuse = (await exists(ctx, paths.colimaProfileDir)) ? reusedVm(paths, 'was stopped and is started again') : FRESH
+  if (reuse.kind === 'reused') log(ctx, reuse.notice)
   log(ctx, `starting Colima (this downloads a VM image the first time; can take several minutes)`)
   const start = await run(ctx, paths.colima, [...COLIMA_START_ARGS], { env, timeoutMs: COLIMA_START_TIMEOUT_MS })
   if (start.stdout.trim()) log(ctx, `colima stdout:\n${start.stdout.trim()}`)
@@ -425,7 +453,7 @@ async function installWith(ctx, assets) {
   }
 
   const kovoCli = { kind: 'kovo', docker: paths.docker, config: paths.dockerConfig }
-  const endpoint = { host: `unix://${paths.kovoSocket}`, source: 'Kovo Colima profile' }
+  const endpoint = { host: `unix://${paths.kovoSocket}`, source: KOVO_ENGINE_SOURCE }
   const [cmd, ...base] = cliArgv(kovoCli, endpoint.host)
   const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], { env })
   if (info.code !== 0) {
@@ -436,29 +464,33 @@ async function installWith(ctx, assets) {
     )
   }
   log(ctx, `ready: Docker ${info.stdout.trim()} at ${paths.kovoSocket}`)
-  return readyFor(endpoint, kovoCli)
+  return readyFor(endpoint, kovoCli, reuse)
 }
 
 /**
  * Remove only what Kovo installed: the `kovo` Colima profile VM, then `~/.kovo/runtime/mac`. Binaries are kept
- * when the VM delete fails, so the delete can be retried.
+ * when the VM delete fails, so the delete can be retried. `purge` also deletes the VM's data disk (`--data`); without
+ * it Colima keeps the disk and a reinstall reattaches the old Kovo server database.
  * @param {RuntimeCtx} ctx
+ * @param {{ purge: boolean }} opts
  * @returns {Promise<CleanupResult>}
  */
-export async function cleanup(ctx) {
+export async function cleanup(ctx, { purge }) {
   const paths = macPaths(ctx)
   log(ctx, 'cleanup: start')
   const removed = []
   if (await exists(ctx, paths.colima)) {
-    const del = await run(ctx, paths.colima, ['delete', '--profile', COLIMA_PROFILE, '-f'], {
+    const args = ['delete', '--profile', COLIMA_PROFILE, '-f', ...(purge ? ['--data'] : [])]
+    const del = await run(ctx, paths.colima, args, {
       env: kovoEnv(ctx, paths),
       timeoutMs: COLIMA_DELETE_TIMEOUT_MS,
     })
     if (del.code !== 0) {
       const reason = `Deleting the Kovo Colima VM failed (exit ${del.code}): ${firstLine(del.stderr) || 'no output'}`
-      return blocked(paths, reason, { title: 'Retry removing Kovo (the VM and its binaries were kept)', command: 'kovo uninstall' })
+      const command = purge ? 'kovo uninstall --purge' : 'kovo uninstall'
+      return blocked(paths, reason, { title: 'Retry removing Kovo (the VM and its binaries were kept)', command })
     }
-    removed.push(`colima profile ${COLIMA_PROFILE}`)
+    removed.push(purge ? `colima profile ${COLIMA_PROFILE} and its data disk` : `colima profile ${COLIMA_PROFILE}`)
   }
   await ctx.fs.rm(paths.root, { recursive: true, force: true })
   removed.push(paths.root)
