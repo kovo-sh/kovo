@@ -12,13 +12,21 @@
  *
  * `sealAuthJarTransition` proves from the host fact log's broker-projected `wireAuthCustody` (run-scoped HMAC atoms,
  * never script claims) that `before -> probe -> after` rode ONE `kovo.jar()` instance in strict order with zero
- * intervening jar exchanges, started strictly credential-free on `before` and `probe`, minted >= 1 fresh credential on
- * `probe` (never seen before `probe` in the round), and carried only probe-minted credential(s) on `after` with no
+ * intervening jar exchanges, carried on `before` / `probe` only vault-free bootstrap cookies minted earlier on this jar
+ * that rode `before` (`prove-auth-jar-atom-algebra.ts`), minted >= 1 strictly new fresh credential on `probe` (never
+ * seen before `probe` in the round), and carried on `after` only those bootstrap atoms plus probe-minted ones with no
  * vault persona binding and no host-substituted vault value. Any gap fails closed (`kind: 'unattested'`).
  */
 import { createHash } from 'node:crypto'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import type { SetCookieTransition, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
+import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
+import {
+  finalMintedCookiesOf,
+  firstNonBootstrapAtom,
+  sealJarAtomAlgebra,
+  type JarAtomAlgebraGap,
+  type JarWireHop,
+} from './prove-auth-jar-atom-algebra.ts'
 import type { ProofCleanupWarning } from '../../core/ports/kovo-scan-runtime.ts'
 import { postVerdictSubRound } from './auto-armer/engine.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -82,10 +90,7 @@ export type AuthJarTransitionGapReason =
   | 'jar_order_invalid'
   | 'intervening_jar_exchange'
   | 'wire_auth_custody_unprojected'
-  | 'pre_probe_jar_not_credential_free'
-  | 'probe_minted_no_credential'
-  | 'after_missing_probe_credential'
-  | 'after_carries_non_probe_credential'
+  | JarAtomAlgebraGap
   | 'minted_credential_not_fresh'
   | 'after_bound_to_vault_persona'
 
@@ -242,16 +247,23 @@ const unattested = (
   detail,
 })
 
-/** Final minted cookies of a response: a cookie minted then cleared in the same response is not minted. */
-function finalMintedCookiesOf(
-  transitions: readonly SetCookieTransition[],
-): Map<string, WireBindingHmac> {
-  const byName = new Map<string, WireBindingHmac>()
-  for (const t of transitions) {
-    if (t.kind === 'cleared') byName.delete(t.name)
-    else if (t.valueHmac.length > 0) byName.set(t.name, t.valueHmac)
+/** Wire hops of `jar` strictly before index `end` in jar order (`null` = a hop lacks projected wire custody). */
+function jarHopsBefore(
+  factLog: ReturnType<typeof evidenceFactLog>,
+  jar: JarRecord,
+  end: number,
+): JarWireHop[] | null {
+  const hops: JarWireHop[] = []
+  for (const id of jar.exchangeIds.slice(0, end)) {
+    const wire = factLog?.getExchange(id)?.wireAuthCustody
+    if (!wire) return null
+    hops.push({
+      presented: wire.wireCredentialAtoms,
+      transitions: wire.setCookieTransitions,
+      vaultReplay: jar.vaultSecretExchangeIds.has(id) || wire.hostPersonaBinding.kind !== 'unbound',
+    })
   }
-  return byName
+  return hops
 }
 
 /** True iff host order stamps (when present on both) strictly place `a` before `b`. */
@@ -360,39 +372,27 @@ export function sealAuthJarTransition(
       `jar ${probeJar.jarId} carried a vault persona binding instead of an isolated anonymous transition`,
     )
   }
-  if (beforeWire.wireCredentialAtoms.length > 0 || probeWire.wireCredentialAtoms.length > 0) {
+  const priorHops = jarHopsBefore(factLog, probeJar, bi)
+  if (!priorHops) {
     return unattested(
-      'pre_probe_jar_not_credential_free',
-      `jar ${probeJar.jarId} already carried a credential on beforeRead or probe`,
+      'wire_auth_custody_unprojected',
+      `a jar ${probeJar.jarId} exchange before beforeRead lacks projected wireAuthCustody`,
     )
   }
-  const mintedByName = finalMintedCookiesOf(probeWire.setCookieTransitions)
-  if (mintedByName.size === 0) {
-    return unattested(
-      'probe_minted_no_credential',
-      `probe ${arms.probe.exchangeId} minted no Set-Cookie session credential on jar ${probeJar.jarId}`,
-    )
+  // Pre-probe atoms are tolerated only as vault-free bootstrap mints of this jar riding beforeRead (pure wire algebra).
+  const algebra = sealJarAtomAlgebra({
+    priorHops,
+    before: beforeWire.wireCredentialAtoms,
+    probe: {
+      presented: probeWire.wireCredentialAtoms,
+      transitions: probeWire.setCookieTransitions,
+    },
+    after: afterWire.wireCredentialAtoms,
+  })
+  if (algebra.kind === 'unattested') {
+    return unattested(algebra.reason, `jar ${probeJar.jarId}: ${algebra.detail}`)
   }
-  const afterAtoms = afterWire.wireCredentialAtoms
-  if (afterAtoms.some(a => a.carrier !== 'cookie')) {
-    return unattested(
-      'after_carries_non_probe_credential',
-      `afterRead ${arms.after.exchangeId} carried a non-cookie credential on jar ${probeJar.jarId}`,
-    )
-  }
-  const carriedMinted = afterAtoms.filter(a => mintedByName.get(a.name) === a.valueHmac)
-  if (carriedMinted.length === 0) {
-    return unattested(
-      'after_missing_probe_credential',
-      `afterRead ${arms.after.exchangeId} did not carry any credential minted by probe ${arms.probe.exchangeId}`,
-    )
-  }
-  if (carriedMinted.length !== afterAtoms.length) {
-    return unattested(
-      'after_carries_non_probe_credential',
-      `afterRead ${arms.after.exchangeId} carried a cookie not minted by probe ${arms.probe.exchangeId}`,
-    )
-  }
+  const carriedMinted = algebra.carriedMinted
   // Freshness: none of the carried minted HMACs may appear in any earlier exchange of this round.
   const priorHmacs = new Set<string>()
   for (const ex of state.exchanges) {
@@ -444,8 +444,9 @@ export type JarPrecursorSeal =
 
 /**
  * Seal `precursor` as the `kovo.jar()` exchange immediately before `next` on the same jar (strict host order, zero
- * intervening jar exchange), sent with no wire credential and no vault persona binding, and report the digest of the
- * Set-Cookie credential(s) its response finally minted (`null` = none). Any missing custody fact fails closed.
+ * intervening jar exchange), sent with no vault persona binding and only vault-free bootstrap cookies of this jar that
+ * also ride `next`, and report the digest of the strictly new Set-Cookie credential(s) its response finally minted
+ * (`null` = none). Any missing custody fact fails closed.
  */
 export function sealJarPrecursor(
   core: ProveHostCore,
@@ -473,22 +474,34 @@ export function sealJarPrecursor(
       `jar ${jar.jarId} recorded an intervening exchange between loginCheckBefore and blockedReadBefore`,
     )
   }
-  const wire = evidenceFactLog(core.evidence)?.getExchange(
-    arms.precursor.exchangeId,
-  )?.wireAuthCustody
-  if (!wire) {
+  const factLog = evidenceFactLog(core.evidence)
+  const wire = factLog?.getExchange(arms.precursor.exchangeId)?.wireAuthCustody
+  const nextWire = factLog?.getExchange(arms.next.exchangeId)?.wireAuthCustody
+  const priorHops = jarHopsBefore(factLog, jar, at)
+  if (!wire || !nextWire || !priorHops) {
     return unattested(
       'wire_auth_custody_unprojected',
-      'broker wireAuthCustody is absent on loginCheckBefore',
+      'broker wireAuthCustody is absent on loginCheckBefore, blockedReadBefore, or an earlier jar exchange',
     )
   }
-  if (wire.hostPersonaBinding.kind !== 'unbound' || wire.wireCredentialAtoms.length > 0) {
+  // Only vault-free bootstrap mints of this jar that also ride blockedReadBefore may precede the login check.
+  const rides = new Set(nextWire.wireCredentialAtoms.map(a => `${a.carrier}\0${a.name}\0${a.valueHmac}`))
+  const carried = wire.wireCredentialAtoms
+  if (
+    wire.hostPersonaBinding.kind !== 'unbound' ||
+    firstNonBootstrapAtom(priorHops, carried) !== null ||
+    carried.some(a => !rides.has(`${a.carrier}\0${a.name}\0${a.valueHmac}`))
+  ) {
     return unattested(
       'pre_probe_jar_not_credential_free',
-      `loginCheckBefore ${arms.precursor.exchangeId} carried a credential on jar ${jar.jarId}`,
+      `loginCheckBefore ${arms.precursor.exchangeId} carried a non-bootstrap credential on jar ${jar.jarId}`,
     )
   }
-  const minted = [...finalMintedCookiesOf(wire.setCookieTransitions).values()].sort()
+  const held = new Map(carried.map(a => [a.name, a.valueHmac]))
+  const minted = [...finalMintedCookiesOf(wire.setCookieTransitions)]
+    .filter(([name, hmac]) => held.get(name) !== hmac)
+    .map(([, hmac]) => hmac)
+    .sort()
   const digest = createHash('sha256').update(minted.join('\0')).digest('hex').slice(0, 32)
   return {
     kind: 'attested',
