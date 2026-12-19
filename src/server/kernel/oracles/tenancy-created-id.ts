@@ -402,8 +402,10 @@ function nonEchoingCreatedBinding(
     )
     // A JSON probe stays on the record-owned binding; only a non-JSON (HTML / text) probe may bind via the PRG readback.
     if (id !== null && !(viaLocation && !holds(pf, id, w.victimCanary))) return bound(id)
-    const prg = prgBinding(graph, mintKey, w) // OB-B2: the k2 PRG leg decides alone
-    if (prg || peer) return prg
+    // OB-B2: the k2 PRG leg decides alone; a refused PRG never falls through to the legacy HTML readback (sign-off gap 2).
+    const prg = prgBinding(graph, mintKey, w, viaLocation)
+    if (prg.kind === 'bound') return prg.binding
+    if (prg.kind === 'refused' || peer) return null
     const raw = [...(w.victimSetupExchange ? [w.victimSetupExchange] : []), ...(w.transcript ?? [])]
     const before = hostOrder(graph)
     const reads = lineageAfter(graph, mf, raw)
@@ -415,8 +417,10 @@ function nonEchoingCreatedBinding(
       anchored === null ? null : { id: anchored, holds: () => false, collection: false }
     return ownerReadbackBinding(graph, mf, pf, w) ?? viaAnchor
   }
-  const prgWrite = !peer && w.mode === 'write' && viaLocation ? prgBinding(graph, mintKey, w) : null
-  if (prgWrite) return prgWrite
+  const prgWrite =
+    !peer && w.mode === 'write' && viaLocation ? prgBinding(graph, mintKey, w, true) : null
+  if (prgWrite?.kind === 'bound') return prgWrite.binding
+  if (prgWrite?.kind === 'refused') return null
   const prgDelete =
     !peer && w.mode === 'delete' && viaLocation
       ? prgHtmlDeleteBinding(graph, mf, pf, w, prgCreatedObject(graph, mf, w))
@@ -452,28 +456,52 @@ type CreatedBindingInput = PrgBindingInput & PrgRunInput
 /** The k2 PRG run's sealed-transcript port over this oracle's own primitives (`tenancy-location-id.ts`). */
 const PRG_SEAL = { sealFactTranscript, factPrincipalKey, sealedAddressRequest }
 
+/** {@link prgBinding}'s verdict: not a PRG flow (other legs decide), the ONE PRG binding, or a refused PRG (binds nothing). */
+type PrgBindingVerdict =
+  | { readonly kind: 'not_prg' }
+  | { readonly kind: 'bound'; readonly binding: CreatedObjectBinding }
+  | { readonly kind: 'refused' }
+
 /**
  * OB-B2: the server-rendered PRG binding of the probe, decided ONLY by the k2 PRG leg ({@link prgNodeBinding} over ONE
  * sealed view: path, alias routes / actions, scope / compound swaps, query pk, third-tenant control, baseline query
  * delta, the peer owner-exclusive denial witness). `collection`: a listing arm (the B10a collection audience). A landed
  * write's `holds` admits exactly the after-read and mutation canary the leg proved; an unlanded write (as the legacy
- * binding) keeps its id with `holds` never true, and a read's `holds` never is.
+ * binding) keeps its id with `holds` never true, and a read's `holds` never is. An unsealable transcript is `refused` on a
+ * non-JSON create (`nonJson`: the only kind with a PRG start id, so the leg could not judge) and `not_prg` otherwise.
  */
 function prgBinding(
   graph: EvidenceFactGraph,
   mintKey: string,
   w: CreatedBindingInput,
-): CreatedObjectBinding | null {
+  nonJson: boolean,
+): PrgBindingVerdict {
   const b = prgNodeBinding(graph, w, mintKey, PRG_SEAL)
-  if (b === null) return null
-  if (b.kind === 'write_unlanded') return { id: b.id, holds: () => false, collection: false }
-  const after = w.afterReadExchange && graph.exchangesById.get(oracleFactId(w.afterReadExchange))
-  const mut = w.mode === 'write' ? (w.mutationCanary ?? null) : null
-  return {
-    id: b.id,
-    holds: (f, fid, canary) =>
-      mut !== null && after !== undefined && f === after && fid === b.id && canary === mut,
-    collection: PRG_ARM_LISTS[b.arm],
+  switch (b.kind) {
+    case 'not_prg':
+      return { kind: 'not_prg' }
+    case 'unsealed':
+      return nonJson ? { kind: 'refused' } : { kind: 'not_prg' }
+    case 'refused':
+      return { kind: 'refused' }
+    case 'write_unlanded':
+      return { kind: 'bound', binding: { id: b.id, holds: () => false, collection: false } }
+    case 'bound': {
+      const after =
+        w.afterReadExchange && graph.exchangesById.get(oracleFactId(w.afterReadExchange))
+      const mut = w.mode === 'write' ? (w.mutationCanary ?? null) : null
+      const binding: CreatedObjectBinding = {
+        id: b.id,
+        holds: (f, fid, canary) =>
+          mut !== null && after !== undefined && f === after && fid === b.id && canary === mut,
+        collection: PRG_ARM_LISTS[b.arm],
+      }
+      return { kind: 'bound', binding }
+    }
+    default: {
+      const unreachable: never = b
+      return unreachable
+    }
   }
 }
 

@@ -118,7 +118,7 @@ export const createdObjectBinding: typeof realBinding = (graph, mintKey, w, peer
   const made = realBinding(graph, mintKey, w, peer)
   if (eligible(graph, mintKey, input, peer)) {
     const k2 = prgNodeBinding(graph, input, mintKey, locationId)
-    const id = k2?.id ?? null
+    const id = k2.kind === 'bound' || k2.kind === 'write_unlanded' ? k2.id : null
     const key = id === null ? null : objectBindingKey(victimPrivateObjectHandle(id))
     const shadow = standalone(graph, mintKey, input)
     recorded.push({

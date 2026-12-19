@@ -11,7 +11,8 @@
  * unpromoted claim. A `listed_fk` promotion also needs the oracle's B10a listing audience witness.
  *
  * OB-B2 PRG cutover: a server-rendered Post-Redirect-Get node binds ONLY through the k2 PRG leg (`prgNodeBinding`, over
- * the same sealed view): the oracle's W10 created-object binding reads its verdict, and no legacy PRG binding remains.
+ * the same sealed view): the oracle's W10 created-object binding reads its verdict, and no legacy PRG binding remains. A
+ * refused PRG is final: it never falls through to a legacy HTML readback binding.
  *
  * The graph then replays the bound node on the sealed transcript at its selected mint, consumed in REFUTATION polarity
  * only: a graph proof that the prober is the owner or minted the object id itself (`owner_is_probe_principal`) rejects
@@ -514,24 +515,34 @@ export type PrgRunInput = Pick<
 >
 
 /**
- * The PRG-created node the k2 PRG leg binds (`id`: exactly as the create's `Location` / show page spells it), or a write
- * that addresses it while its owner after-read never rendered the mutation canary (the id stands, the effect is unproven).
+ * The k2 PRG leg's verdict on the probe (OB-B2 sign-off gap 2: "not PRG" and "PRG refused" are distinct, so a refused PRG
+ * never falls through to a legacy HTML binding):
+ *   - `not_prg`: the mint has no PRG start id (a JSON create, a delete, no PRG source): other legs decide;
+ *   - `bound`: exactly ONE PRG-created node binds (`id`: exactly as the create's `Location` / show page spells it);
+ *   - `write_unlanded`: a write addresses the ONE node while its owner after-read never rendered the mutation canary (the
+ *     id stands, the effect is unproven);
+ *   - `refused`: the mint IS a PRG create and the leg refused the probe (or two nodes bind): nothing binds (fail closed);
+ *   - `unsealed`: the seal refused the transcript, so the leg could not judge (the caller fails closed on a non-JSON
+ *     create, the only kind with a PRG start id).
  */
 export type PrgNodeBinding =
+  | { readonly kind: 'not_prg' }
   | { readonly kind: 'bound'; readonly id: string; readonly arm: PrgArm }
   | { readonly kind: 'write_unlanded'; readonly id: string }
+  | { readonly kind: 'refused'; readonly detail: string }
+  | { readonly kind: 'unsealed' }
 
 /**
  * OB-B2: the sole PRG binding of the probe over ONE sealed view of the graph's facts. The mint's PRG start id
  * (`prgStartIds`) is judged in full by the k2 PRG leg; exactly ONE bound (or write-unlanded) node binds, and anything
- * else (none, two, an unsealable transcript) binds nothing (fail closed).
+ * else on a PRG create (a refusal, two nodes) is `refused` (fail closed).
  */
 export function prgNodeBinding(
   graph: EvidenceFactGraph,
   input: PrgRunInput,
   mintKey: string,
   seal: TranscriptSealPort,
-): PrgNodeBinding | null {
+): PrgNodeBinding {
   const opt = (x: TenancyCanaryExchange | undefined) => (x === undefined ? [] : [x])
   const pending = [
     ...opt(input.victimSetupExchange),
@@ -543,7 +554,7 @@ export function prgNodeBinding(
     ...(input.anonExchanges ?? []),
   ]
   const run = sealedRun(graph, input, mintKey, pending, seal)
-  if (run === null) return null
+  if (run === null) return { kind: 'unsealed' }
   const sealed = {
     view: run.view,
     ledger: run.ledger,
@@ -554,15 +565,23 @@ export function prgNodeBinding(
     responseHeaderValues: (x: BindingExchange) => x.responseHeaderValues,
     prg: prgClaimOf(input, run.row),
   }
-  const hits = prgStartIds(sealed).flatMap((id): PrgNodeBinding[] => {
+  type Refused = Extract<PrgNodeBinding, { kind: 'refused' }>
+  const legs = prgStartIds(sealed).map((id): PrgNodeBinding => {
     const node = objectBindingKey(victimPrivateObjectHandle(id))
     const leg = node === null ? null : prgObjectLeg({ ...sealed, node })
-    if (leg?.kind === 'bound') return [{ kind: 'bound', id, arm: leg.arm }]
-    return leg?.kind === 'refused' && leg.refusal === 'write_unlanded'
-      ? [{ kind: 'write_unlanded', id }]
-      : []
+    if (leg === null) return { kind: 'refused', detail: 'unkeyable_start_id' }
+    if (leg.kind === 'bound') return { kind: 'bound', id, arm: leg.arm }
+    if (leg.kind === 'not_prg') return { kind: 'not_prg' }
+    if (leg.refusal === 'write_unlanded') return { kind: 'write_unlanded', id }
+    return { kind: 'refused', detail: `${leg.refusal}` }
   })
-  return hits.length === 1 ? hits[0]! : null
+  const hits = legs.filter(l => l.kind === 'bound' || l.kind === 'write_unlanded')
+  if (hits.length === 1) return hits[0]!
+  if (hits.length > 1) return { kind: 'refused', detail: `${hits.length} PRG nodes bind` }
+  const refusals = legs.filter((l): l is Refused => l.kind === 'refused')
+  return refusals.length > 0
+    ? { kind: 'refused', detail: refusals.map(r => r.detail).join(', ') }
+    : { kind: 'not_prg' }
 }
 
 /** The graph's refutation of the bound node replayed at `replay`, or `null` (never a credit). */
