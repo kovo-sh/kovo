@@ -601,7 +601,11 @@ function runWarmFile(
 }
 
 const warmFailureWhy = (v: WarmVerdict): string =>
-  v.kind === 'attributed' ? `case failures: ${v.warm.failures.join('; ')}` : v.kind === 'warm_failed' ? v.why : v.kind
+  v.kind === 'attributed'
+    ? `case failures: ${v.warm.failures.join('; ')}`
+    : v.kind === 'warm_failed'
+      ? v.why
+      : v.kind
 
 async function settleFile(
   opts: FastTestWorkerPoolOptions,

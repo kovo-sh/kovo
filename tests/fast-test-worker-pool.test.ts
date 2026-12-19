@@ -13,12 +13,19 @@
  *     WARM_FALLBACK_RED isolated re-run, never a silent green.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { planFastTestUnits } from '../scripts/lib/fast-test-batches.mjs'
 import {
   createWarmRunnerPool,
   FAST_TEST_WORKER_HEAP_RECYCLE_BYTES,
@@ -30,6 +37,16 @@ import { parseTapOutput } from '../scripts/runtime-profile.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+type UnitClass = { kind: 'warm' } | { kind: 'isolated'; reason: string }
+interface SchedulingModule {
+  planFastTestUnits(input: {
+    files: string[]
+    classOf: (file: string) => UnitClass
+    expectedMs: (file: string) => number
+    affected: string[]
+  }): Array<UnitClass & { files: string[]; expectedMs: number; affected: boolean }>
+}
+const S = (await import(pathToFileURL(join(REPO_ROOT, 'scripts/lib/fast-test-batches.mjs')).href)) as SchedulingModule
 // Built by concatenation so this file's own source stays free of the static mutation patterns it exercises.
 const PENV = ['process', 'env'].join('.')
 const PCHDIR = ['process', 'chdir'].join('.')
@@ -69,7 +86,10 @@ describe('fast-test warm executor', { concurrency: true }, () => {
         `lab: ${PENV}.KOVO_ALLOW_LOCAL_LAB ?? null, leaky: ${PENV}.KOVO_LEAKY ?? null, ` +
         `guard: ${GUARD_FLAG} === true }) + '\\n')\n})\n`,
     )
-    const leak = fixture('leak.test.mjs', `${HEAD}test('leaks', () => { ${PENV}.KOVO_LEAKY = '1' })\n`)
+    const leak = fixture(
+      'leak.test.mjs',
+      `${HEAD}test('leaks', () => { ${PENV}.KOVO_LEAKY = '1' })\n`,
+    )
     const chdir = fixture('chdir.test.mjs', `${HEAD}test('moves', () => { ${PCHDIR}('/') })\n`)
     const failing = fixture(
       'fail.test.mjs',
@@ -98,7 +118,17 @@ describe('fast-test warm executor', { concurrency: true }, () => {
       readFileSync(log, 'utf8')
         .trim()
         .split('\n')
-        .map(l => JSON.parse(l) as { pid: number; data: string; tmp: string; lab: string | null; leaky: string | null; guard: boolean })
+        .map(
+          l =>
+            JSON.parse(l) as {
+              pid: number
+              data: string
+              tmp: string
+              lab: string | null
+              leaky: string | null
+              guard: boolean
+            },
+        )
 
     const first = await run(probe)
     const firstWarm = completed(first.warm)
@@ -126,7 +156,10 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     const guard = await run(probe, { kind: 'repo-guard' })
     assert.notEqual(guard.workerId, lab.workerId)
     const [, , labProbe, guardProbe] = probes()
-    assert.deepEqual([labProbe.lab, labProbe.guard, guardProbe.lab, guardProbe.guard], ['1', false, null, true])
+    assert.deepEqual(
+      [labProbe.lab, labProbe.guard, guardProbe.lab, guardProbe.guard],
+      ['1', false, null, true],
+    )
     assert.equal(b.guard, false, 'plain processes load no guard preload')
 
     const red = await run(failing)
@@ -142,14 +175,20 @@ describe('fast-test warm executor', { concurrency: true }, () => {
         ['red case', 'fail'],
       ],
     )
-    assert.equal(typeof redWarm.cpuMs === 'number' && redWarm.cpuMs >= 0, true, `cpuMs ${redWarm.cpuMs}`)
+    assert.equal(
+      typeof redWarm.cpuMs === 'number' && redWarm.cpuMs >= 0,
+      true,
+      `cpuMs ${redWarm.cpuMs}`,
+    )
 
     const moved = await run(chdir)
     assert.equal(moved.workerId, red.workerId)
     const movedVerdict = warmVerdict(moved.warm)
     assert.equal(movedVerdict.kind, 'isolation_required')
     assert.deepEqual(
-      movedVerdict.kind === 'isolation_required' ? movedVerdict.violations.map(v => v.operation) : [],
+      movedVerdict.kind === 'isolation_required'
+        ? movedVerdict.violations.map(v => v.operation)
+        : [],
       ['process.chdir'],
     )
 
@@ -157,13 +196,21 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     const lateWarm = completed((await run(late)).warm)
     assert.match(lateWarm.fileErrors.join('\n'), /late boom/)
     assert.equal(lateWarm.ok, false)
-    assert.notEqual(warmVerdict(lateWarm).kind, 'attributed', 'never judged by its (green) TAP alone')
+    assert.notEqual(
+      warmVerdict(lateWarm).kind,
+      'attributed',
+      'never judged by its (green) TAP alone',
+    )
 
     const hung = await run(hang, plain, 1_500)
     assert.equal(hung.warm.kind, 'worker_lost')
     assert.equal(hung.warm.kind === 'worker_lost' ? hung.warm.reason : null, 'timeout')
     const after = await run(probe)
-    assert.notEqual(after.workerId, hung.workerId, 'the timed-out process was retired; the next file starts fresh')
+    assert.notEqual(
+      after.workerId,
+      hung.workerId,
+      'the timed-out process was retired; the next file starts fresh',
+    )
     assert.equal(completed(after.warm).ok, true)
 
     assert.deepEqual(pool.telemetry, {
@@ -176,10 +223,15 @@ describe('fast-test warm executor', { concurrency: true }, () => {
   })
 
   test('unit queue: one unit per file, affected first, then longest expected first', () => {
-    const ms: Record<string, number> = { 'tests/a.test.ts': 10, 'tests/b.test.ts': 30, 'tests/c.test.ts': 20 }
-    const units = planFastTestUnits({
+    const ms: Record<string, number> = {
+      'tests/a.test.ts': 10,
+      'tests/b.test.ts': 30,
+      'tests/c.test.ts': 20,
+    }
+    const units = S.planFastTestUnits({
       files: Object.keys(ms),
-      classOf: f => (f === 'tests/c.test.ts' ? { kind: 'isolated', reason: 'x' } : { kind: 'warm' }),
+      classOf: f =>
+        f === 'tests/c.test.ts' ? { kind: 'isolated', reason: 'x' } : { kind: 'warm' },
       expectedMs: f => ms[f] ?? 0,
       affected: ['tests/a.test.ts'],
     })
@@ -202,24 +254,43 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     mkdirSync(testsDir)
     symlinkSync(join(REPO_ROOT, 'scripts'), join(root, 'scripts'), 'dir')
     symlinkSync(join(REPO_ROOT, 'node_modules'), join(root, 'node_modules'), 'dir')
-    writeFileSync(join(testsDir, 'pure.test.ts'), `${HEAD}test('pure', () => { assert.equal(1, 1) })\n`)
+    writeFileSync(
+      join(testsDir, 'pure.test.ts'),
+      `${HEAD}test('pure', () => { assert.equal(1, 1) })\n`,
+    )
     writeFileSync(
       join(testsDir, 'lab.test.ts'),
       `${PENV}.KOVO_ALLOW_LOCAL_LAB = '1'\n${HEAD}test('lab', () => { assert.equal(${PENV}.KOVO_ALLOW_LOCAL_LAB, '1') })\n`,
     )
-    writeFileSync(join(testsDir, 'chdir.test.ts'), `${HEAD}test('moves', () => { ${PCHDIR}('/') })\n`)
+    writeFileSync(
+      join(testsDir, 'chdir.test.ts'),
+      `${HEAD}test('moves', () => { ${PCHDIR}('/') })\n`,
+    )
     // Fails only inside a warm driver (an IPC channel exists there, never in an isolated `node --test` child).
     writeFileSync(
       join(testsDir, 'warm-only-red.test.ts'),
       `${HEAD}test('no ipc', () => { assert.equal(typeof process.send, 'undefined') })\n`,
     )
-    writeFileSync(join(testsDir, 'pinned.test.ts'), `// ${HDR}: pinned to its own process\n${HEAD}test('p', () => {})\n`)
+    writeFileSync(
+      join(testsDir, 'pinned.test.ts'),
+      `// ${HDR}: pinned to its own process\n${HEAD}test('p', () => {})\n`,
+    )
     const q = join(dir, 'QUARANTINE.json')
     writeFileSync(q, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
     const res = await spawnAsync(
       t,
       'bash',
-      [join(root, 'scripts/run-fast-tests.sh'), '--suites-only', '--json', '--jobs', '2', '--tests-dir', testsDir, '--quarantine', q],
+      [
+        join(root, 'scripts/run-fast-tests.sh'),
+        '--suites-only',
+        '--json',
+        '--jobs',
+        '2',
+        '--tests-dir',
+        testsDir,
+        '--quarantine',
+        q,
+      ],
       {
         cwd: root,
         env: {
@@ -236,7 +307,11 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     const p = JSON.parse(res.stdout) as {
       ok: boolean
       files: Array<{ file: string; mode: string; ok: boolean }>
-      scheduling: { plannedWarmFiles: number; warmPool: Record<string, number>; interference: Array<{ file: string }> }
+      scheduling: {
+        plannedWarmFiles: number
+        warmPool: Record<string, number>
+        interference: Array<{ file: string }>
+      }
     }
     assert.equal(p.ok, true)
     assert.deepEqual(Object.fromEntries(p.files.map(f => [f.file, [f.mode, f.ok]])), {
@@ -249,8 +324,14 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     assert.equal(p.scheduling.plannedWarmFiles, 4)
     assert.equal(p.scheduling.warmPool['fast_tests.isolation_required'], 1)
     assert.equal(p.scheduling.warmPool['fast_tests.warm_fallbacks'], 1)
-    assert.deepEqual(p.scheduling.interference.map(i => i.file).sort(), ['tests/chdir.test.ts', 'tests/warm-only-red.test.ts'])
-    assert.match(res.stderr, /ISOLATION_REQUIRED tests\/chdir\.test\.ts: process\.chdir; routed to isolated execution/)
+    assert.deepEqual(p.scheduling.interference.map(i => i.file).sort(), [
+      'tests/chdir.test.ts',
+      'tests/warm-only-red.test.ts',
+    ])
+    assert.match(
+      res.stderr,
+      /ISOLATION_REQUIRED tests\/chdir\.test\.ts: process\.chdir; routed to isolated execution/,
+    )
     assert.match(res.stderr, /WARM_FALLBACK_RED tests\/warm-only-red\.test\.ts: warm failed/)
   })
 })

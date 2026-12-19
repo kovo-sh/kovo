@@ -205,7 +205,10 @@ describe(
       mkdirSync(testsDir)
       mkdirSync(shimDir)
       // `@isolated`: the hang rides the isolated path's OS wall clock (a warm process is SIGKILLed by the pool).
-      writeFileSync(join(testsDir, 'hang.test.ts'), `// ${['@', 'isolated'].join('')}: sync hang\n${HANG_TEST}`)
+      writeFileSync(
+        join(testsDir, 'hang.test.ts'),
+        `// ${['@', 'isolated'].join('')}: sync hang\n${HANG_TEST}`,
+      )
       writeFileSync(join(testsDir, 'ok.test.ts'), PASS_TEST)
       const q = join(dir, 'QUARANTINE.json')
       writeFileSync(q, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
