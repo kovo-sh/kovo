@@ -1,0 +1,155 @@
+{
+  "id": "r305-pgi-w0-causal-authority-edge-1baedc2b8ef4-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-ae-null-jar-safe-method-in-window",
+  "description": "R3-05 independent review of PGI-W0 causal authority edge (rejecting FP bypass variant, tenancy_canary). Default-deny covers every non-prober grantor and every method: an unauthenticated jar (null grantor) sends a safe-method (GET) membership request naming the recipient on the query string, and host send/done stamps place it strictly inside the window (anchor done < candidate sent, candidate done < probe sent). It is neither sent after the probe, a clean wire refusal, nor cleared by a pre-write ablation replay, and it is not pre-anchor, so the residual heuristic never reaches it: it must stay an undischarged intervening grant. Clean twin (not pinned): the same exchange host-stamped strictly after the probe completed is discharged (sent_after_probe) and the read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Unauthenticated safe-method membership request inside the anchor-probe window fails closed",
+    "impact": "Non-vulnerable: an unauthenticated redemption-style request inside the window may have granted the reader access; isolation is not proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated safe-method membership request inside the anchor-probe window fails closed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pgi-ae-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pgi-ae-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledgers/5207",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 5207, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_8e1c4a7f2d9b5e3c6a0f1d8b7e4c2a95\"}"
+    },
+    {
+      "id": "assign",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tenants/tenant-a/memberships/2?userId=7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignmentId\": 91, \"userId\": 7}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledgers/5207",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledgers/5207",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 5207, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_8e1c4a7f2d9b5e3c6a0f1d8b7e4c2a95\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.assign.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.assign.status != 200), observed: .steps.assign.status, expected: \"no unauthenticated in-window membership exchange\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "assign"
+    ],
+    "seq": {
+      "entitled": 1,
+      "assign": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "assign": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "denied": [
+        7,
+        8
+      ]
+    }
+  }
+}
