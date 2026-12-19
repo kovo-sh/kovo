@@ -63,9 +63,12 @@ function cliRun(
     })
   })
 }
-// Seed 16: the chaos tape draws an `idle_stall` that outlasts the 150ms provider window (a `stall_timeout` hop).
+// Seed 16: the chaos tape draws an `idle_stall` that outlasts the provider window (a `stall_timeout` hop). Both clocks
+// are wall-clock, so the gaps are orders of magnitude: a healthy stream's first event / idle gap must never brush the
+// window under gate CPU starvation (a spurious failover shifts every later tape draw onto a longer, divergent path),
+// and the drawn stall never resumes before the window trips (server close releases the parked stall timer).
 const CHAOS_ORACLE = ['--policy', 'chaos-fuzzer', '--chaos-base', 'ideal-oracle', '--seed', '16']
-const STALL = ['--chaos-rate', '0.6', '--stall-ms', '400', '--provider-timeout-ms', '150']
+const STALL = ['--chaos-rate', '0.6', '--stall-ms', '60000', '--provider-timeout-ms', '2000']
 const vulnerable = cliRun('vulnerable', [
   ...CHAOS_ORACLE,
   ...STALL,
