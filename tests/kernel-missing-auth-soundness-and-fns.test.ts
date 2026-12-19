@@ -93,6 +93,7 @@ function assess(
     ] as never,
     controlId: 'c',
     probeId: 'p',
+    hostMints: [],
   })
 }
 
@@ -178,6 +179,7 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
       ] as never,
       controlId: 'c',
       probeId: 'p',
+      hostMints: [],
     })
     assert.equal(shared.confirmed, true, shared.reason)
   })
@@ -219,6 +221,7 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
       ] as never,
       controlId: 'c',
       probeId: 'p',
+      hostMints: [],
     })
     assert.equal(replayed.rejectedBy, 'probe_not_anonymous')
   })

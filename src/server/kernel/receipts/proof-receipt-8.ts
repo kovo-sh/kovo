@@ -596,6 +596,8 @@ function verifyMissingAuthenticationReceipt(
     controlId: citedArm('control'),
     probeId: citedArm('probe'),
     target: receipt.target,
+    // A receipt transcript carries no host canary ledger: only seed / reserved-domain mints are credited.
+    hostMints: [],
   })
   return {
     confirmed: res.confirmed,

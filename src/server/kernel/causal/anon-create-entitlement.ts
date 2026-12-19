@@ -136,6 +136,12 @@ export interface MissingAuthenticationInput {
   readonly controlId?: string
   readonly probeId?: string
   readonly target?: { readonly method?: string; readonly pathAndQuery?: string }
+  /**
+   * The plaintexts of the round's host canary ledger (`kovo.mint`): the only attestation for a bare `slug` / `uuid`
+   * formatted mint in the canary readback (`anon-read-entitlement.ts` `ledgerMints`). A receipt replay holds no ledger
+   * and passes `[]` (fail closed: only seed and reserved-domain mints are credited).
+   */
+  readonly hostMints: readonly string[]
 }
 const originKey = (origin: string | undefined): string =>
   (origin ?? '').trim().replace(/\/+$/, '').toLowerCase()
@@ -562,7 +568,13 @@ export function assessMissingAuthenticationDifferential(
 
   let persisted: { readonly label: string; readonly evidence: Record<string, unknown> }
   if (prg) {
-    const w = prgPersistenceWitness(input.entries, probe, prg.target, authed2xx(anon))
+    const w = prgPersistenceWitness(
+      input.entries,
+      probe,
+      prg.target,
+      authed2xx(anon),
+      input.hostMints,
+    )
     if (w.kind !== 'persisted')
       return reject('mutation_not_persisted', w.reason, { ...base, prgLocation: prg.location })
     persisted = {
@@ -580,7 +592,7 @@ export function assessMissingAuthenticationDifferential(
     if (!probeShape || !controlShape || !structureContained(controlShape, probeShape))
       return probeDenied('skeleton')
     const minted = mintedResourceKey(input.entries, control, probe)
-    const readback = minted ? null : anonCanaryReadback(input.entries, probe, authed2xx(anon))
+    const readback = minted ? null : anonCanaryReadback(input.entries, probe, authed2xx(anon), input.hostMints)
     if (minted) persisted = { label: `distinct "${minted}"`, evidence: { mintedIdKey: minted } }
     else if (readback)
       persisted = {

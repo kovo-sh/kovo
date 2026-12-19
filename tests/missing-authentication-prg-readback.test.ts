@@ -286,7 +286,7 @@ describe('missing_authentication PRG readback (CWE-306)', () => {
         ...(e.requestBody ? { requestBody: e.requestBody } : {}),
       },
     }))
-    const res = assessMissingAuthenticationDifferential({ entries })
+    const res = assessMissingAuthenticationDifferential({ entries, hostMints: [] })
     assert.equal(res.rejectedBy, 'probe_denied')
   })
 })

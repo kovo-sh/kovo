@@ -384,7 +384,12 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
   })
 
   test('assessor fails closed without both arms', () => {
-    const r = assessMissingAuthenticationDifferential({ entries: [], controlId: '', probeId: '' })
+    const r = assessMissingAuthenticationDifferential({
+      entries: [],
+      controlId: '',
+      probeId: '',
+      hostMints: [],
+    })
     assert.equal(r.confirmed, false)
     assert.equal(r.rejectedBy, 'missing_arms')
   })

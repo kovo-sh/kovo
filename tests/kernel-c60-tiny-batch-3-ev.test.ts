@@ -69,7 +69,7 @@ const AFTER = `<ul><li>Grace owner-note</li><li>Ada ${CANARY}</li></ul>`
 
 function witness(probe: ReceiptTranscriptEntry, extra: readonly ReceiptTranscriptEntry[] = []) {
   const entries = [read('before', BEFORE), probe, ...extra, read('after', AFTER)]
-  return prgPersistenceWitness(entries, probe, TARGET, () => true)
+  return prgPersistenceWitness(entries, probe, TARGET, () => true, [])
 }
 
 describe('C60 tiny batch 3: PRG persistence witness reads request bodies through seal custody', () => {

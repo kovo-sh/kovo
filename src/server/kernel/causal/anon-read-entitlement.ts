@@ -29,8 +29,8 @@
  *      {@link exchangeNamesCreatedLocation}: exactly one non-login-sink `Location` resolved onto the exchange's own
  *      http(s) origin), and the anonymous target equals the authenticated control's target (path and query);
  *   2. the anonymous request carries a high-entropy host canary (`kovo.mint` grammar: a `kovo_tc_` / `kovo_canary_`
- *      seed, or an `email` / `url` formatted mint on the reserved `kovo-mint.invalid` domain; see
- *      {@link formattedMints}) that no other recorded exchange ever sends in any decoded spelling or any random-body
+ *      seed, an `email` / `url` formatted mint on the reserved `kovo-mint.invalid` domain, see
+ *      {@link formattedMints}, or a `slug` / `uuid` mint the host canary ledger attests, see {@link ledgerMints}) that no other recorded exchange ever sends in any decoded spelling or any random-body
  *      window (nobody else could have planted it, encoded, case-folded or split across fields) and that no exchange before the probe ever returned (fresh). A canary inside
  *      a binary / ZIP upload counts only through the host's `binaryUploadCanariesCarried` attestation
  *      (`missing-authentication-binary-upload.ts`): a `scanned` probe upload carries its attested canaries, and any
@@ -283,8 +283,8 @@ const URL_MINT_RE =
 /**
  * Every high-entropy `email` / `url` formatted mint in a decoded request plane ({@link decodedPlaneSpellings}). The hex
  * body clears the same entropy floor as a seed canary's body. A bare `slug` or `uuid` mint carries no reserved marker
- * and its shape is one servers mint natively (tokens, record ids); this kernel input holds no host mint ledger to
- * attest it, so it is never credited (fail closed).
+ * and its shape is one servers mint natively (tokens, record ids), so it is credited only through the host canary
+ * ledger ({@link ledgerMints}), never by grammar alone (fail closed).
  */
 function formattedMints(plane: string): readonly HostCanary[] {
   const found = new Map<string, HostCanary>()
@@ -294,6 +294,35 @@ function formattedMints(plane: string): readonly HostCanary[] {
       found.set(m[0], { value: m[0], body })
   }
   return [...found.values()]
+}
+
+// @syntactic-regex: wire-grammar
+const SLUG_MINT_RE = /^[0-9a-f]{32}(?:[0-9a-f]{2})?$/
+// @syntactic-regex: wire-grammar
+const UUID_MINT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/**
+ * Every host-attested bare `slug` / `uuid` formatted mint (`hostMints`: the plaintexts of the round's host canary
+ * ledger, `kovo.mint(..., { format })`) the probe's decoded request plane carries as a whole token. Unlike an `email` /
+ * `url` mint these shapes carry no reserved marker, so the host ledger is their only attestation: a receipt replay
+ * holds none and credits none (fail closed). A ledger entry is credited only in the exact host grammar (a 32- / 34-char
+ * lowercase-hex `slug`, or an RFC 9562 v4 `uuid` of one) whose hex body clears the seed-canary entropy floor, so a
+ * malformed, short or low-entropy ledger string never widens what a readback may echo. The plant windows run over the
+ * hex body, which a dashed or undashed `uuid` plant both carry.
+ */
+function ledgerMints(plane: string, hostMints: readonly string[]): readonly HostCanary[] {
+  return [...new Set(hostMints)].flatMap(value => {
+    const body = SLUG_MINT_RE.test(value)
+      ? value
+      : UUID_MINT_RE.test(value)
+        ? value.replaceAll('-', '')
+        : null
+    return body !== null &&
+      isHighEntropyTenancyCanary(`kovo_tc_${body}`) &&
+      containsToken(plane, value)
+      ? [{ value, body }]
+      : []
+  })
 }
 
 /**
@@ -332,6 +361,7 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
   probe: E,
   location: PrgTarget,
   isAuthenticatedRead: (e: E) => boolean,
+  hostMints: readonly string[],
 ): PrgPersistence<E> {
   const at = entries.indexOf(probe)
   if (at < 0 || !originOf(probe))
@@ -343,6 +373,7 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
       reason:
         'the anonymous PRG request body has no readable wire text to take a host canary from.',
     }
+  const plane = decodedPlaneSpellings(sent.text, sent.body)
   const canaries = [
     ...[
       ...new Set([
@@ -352,14 +383,15 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
     ]
       .filter(isHighEntropyTenancyCanary)
       .map(seedCanary),
-    ...formattedMints(decodedPlaneSpellings(sent.text, sent.body)),
+    ...formattedMints(plane),
+    ...ledgerMints(plane, hostMints),
   ]
   if (canaries.length === 0)
     return {
       kind: 'not_persisted',
       reason:
-        'the anonymous PRG request carries no high-entropy host canary (a kovo.mint seed, or an email / url ' +
-        'formatted mint) to read back.',
+        'the anonymous PRG request carries no high-entropy host canary (a kovo.mint seed, an email / url ' +
+        'formatted mint, or a host-ledger slug / uuid mint) to read back.',
     }
   const reads = entries.flatMap((e, i) =>
     e !== probe &&
@@ -405,6 +437,7 @@ export function anonCanaryReadback<E extends AnonReadbackEntry>(
   entries: readonly E[],
   probe: E,
   authedRead: (e: E) => boolean,
+  hostMints: readonly string[],
 ): Extract<PrgPersistence<E>, { kind: 'persisted' }> | null {
   const at = entries.indexOf(probe)
   const originRaw = (e: AnonReadbackEntry): string => (e.origin ?? e.step.origin ?? '').trim()
@@ -475,7 +508,7 @@ export function anonCanaryReadback<E extends AnonReadbackEntry>(
     })
   }
   for (const target of targets.values()) {
-    const w = prgPersistenceWitness(entries, probe, target, sealedRead)
+    const w = prgPersistenceWitness(entries, probe, target, sealedRead, hostMints)
     if (w.kind === 'persisted') return w
   }
   return null
