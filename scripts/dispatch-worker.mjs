@@ -121,6 +121,7 @@ import { preExitMechanicalLines } from './lib/pre-exit-mechanical-fixer.mts'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
 import { WORKER_GUARD_ENV } from './lib/claude-hooks.mts'
 import { HEADLESS_CLAUDE_ARGS, HEADLESS_CLAUDE_ENV } from './lib/dispatch-headless-claude.mts'
+import { claudeInboxHookArgs } from './lib/worker-inbox-hook.mts'
 import { ensureNodeCompileCacheEnv, nodeCompileCacheNotice } from './lib/node-compile-cache.mts'
 import {
   HANDOFF_POSTCOMMIT_STATUS,
@@ -470,6 +471,11 @@ export function resolveGateBaseEnv(worktree, git = gitOut) {
 /** Explicit Claude reasoning effort per mode (`--effort` overrides); never inherit a host default. */
 export const CLAUDE_EFFORT_BY_MODE = Object.freeze({ implement: 'high', review: 'high', research: 'high', [OPS_MODE]: 'high' })
 
+/** True when the mode's Claude worker loads hooks (research / read-only modes run `--safe-mode`, which loads none). */
+export function claudeWorkerLoadsHooks(mode) {
+  return mode === OPS_MODE || !(mode === 'research' || READ_ONLY_MODES.includes(mode))
+}
+
 /**
  * Build the `claude -p` invocation. The prompt is written to stdin. `--strict-mcp-config` (no `--mcp-config`)
  * keeps unversioned host MCP servers out of every worker; `--model opus` stays the alias kovo-dispatch rewrites.
@@ -490,6 +496,8 @@ export function buildClaudeInvocation({
           : ['--permission-mode', 'bypassPermissions']
   const args = ['-p', ...modeArgs, '--strict-mcp-config', '--no-session-persistence', '--model', claudeModel, '--effort', effort]
   args.push(...HEADLESS_CLAUDE_ARGS)
+  // WORKER-STEER-3: per-session operator-inbox hooks (worker-inbox-hook.mts); `--safe-mode` loads no hooks at all.
+  if (claudeWorkerLoadsHooks(mode)) args.push(...claudeInboxHookArgs(worktree))
   args.push('--output-format', 'stream-json', '--verbose')
   assertChoice('--prompt-cache-ttl', promptCacheTtl, Object.keys(PROMPT_CACHE_TTL_ENV))
   const envOverrides = { ...CLAUDE_KILL_SWITCH_ENV, ...PROMPT_CACHE_TTL_ENV[promptCacheTtl] }
