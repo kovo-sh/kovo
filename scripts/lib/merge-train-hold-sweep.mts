@@ -3,7 +3,7 @@
  *
  * Every consumer tick (merge-train-queue.mjs `dequeueReadyBatch`, under the queue flock) settles each hold:
  *   - release (`HOLD_AUTO_RELEASED branch=… reason=…`): its `untilLanded` target has a landed ticket or, with no live
- *     ticket, its branch tip is already on main (`until_landed`); the held branch's own ticket landed (`held_landed`),
+ *     ticket and no live `kovo-dispatch` declaring it, its branch tip is already on main (`until_landed`); the held branch's own ticket landed (`held_landed`),
  *     was dropped / superseded (`held_dropped`), or does not exist (`no_ticket`).
  *   - stale (`HOLD_STALE branch=… age_h=…`, merge-queue-daemon `--status`): older than HOLD_STALE_MS while its target
  *     has no live (queued / in-flight) ticket and no live `kovo-dispatch` declares it.
@@ -55,7 +55,9 @@ export function holdVerdict(
   const target = entries.find(e => e.branch === h.untilLanded)
   if (target?.state === 'landed') return { kind: 'release', reason: 'until_landed' }
   const targetLive = target !== undefined && LIVE_STATES.has(target.state)
-  if (!targetLive && facts.tipOnMain(h.untilLanded))
+  // A tip on main is a landing only while no live dispatcher still works the target: a branch cut from main with no
+  // commits yet is a strict ancestor of main as soon as anything else lands (pmr-1f50bf9159ad), never a landing.
+  if (!targetLive && facts.tipOnMain(h.untilLanded) && !facts.liveDispatcher(h.untilLanded))
     return { kind: 'release', reason: 'until_landed' }
   const held = entries.find(e => e.branch === h.branch)
   if (!held) return { kind: 'release', reason: 'no_ticket' }
@@ -119,7 +121,8 @@ const revParse = (repo: string, ref: string): string | null => {
 
 /**
  * Is local `branch`'s tip strictly behind local `main` (contained, not equal)? A tip equal to main's is a branch cut
- * from main with no commits yet (a dispatcher that has not started), never a landing; unknown refs are false.
+ * from main with no commits yet (a dispatcher that has not started), never a landing; unknown refs are false. Once
+ * main moves, such a cut is strictly behind it too: `holdVerdict` reads this only with no live dispatcher on it.
  */
 export function gitTipOnMain(repo: string): (branch: string) => boolean {
   let main: string | null | undefined
