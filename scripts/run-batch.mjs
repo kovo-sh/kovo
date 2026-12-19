@@ -42,18 +42,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseProgressHeartbeats, timeoutKillGraceMs } from './lib/kovo-dispatch-timeout-rescue.mjs'
 import { ProcessGroupSet, signalGroup } from './lib/process-group-reaper.mts'
 import { installHangupAsTerm, sweepGroupOnExit } from './lib/dispatch-teardown.mts'
-import {
-  DEFAULT_JOB_KIND,
-  CAPACITY_WAIT_REASONS,
-  DEFAULT_REMOTE_REPO_DIR,
-  JOB_PROFILES,
-  PoolConfigError,
-  REMOTE_UNREACHABLE_EXIT_CODE,
-  loadPoolConfig,
-  normalizeExtraRefs,
-  validateBranchName,
-  validateRemoteRepoDir,
-} from './pool-scheduler.mjs'
+import { DEFAULT_JOB_KIND, CAPACITY_WAIT_REASONS, DEFAULT_REMOTE_REPO_DIR, JOB_PROFILES, PoolConfigError } from './pool-scheduler.mjs'
+import { REMOTE_UNREACHABLE_EXIT_CODE, loadPoolConfig, normalizeExtraRefs, validateBranchName } from './pool-scheduler.mjs'
+import { validateRemoteRepoDir } from './pool-scheduler.mjs'
+import { offlineEligibleNodes } from './lib/pool-headroom.mjs'
+import { nodesOfflineRefusal, poolNodesOfflineDeadlineMs } from './lib/pool-offline-deadline.mts'
 import { createInflightLedger, LEDGER_ERROR_REASON } from './lib/run-batch-leases.mjs'
 import { armJobDeadline } from './lib/lease-hang-policy.mts'
 import { isLocalDisabledRefusal, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
@@ -475,9 +468,9 @@ export function runBatch(opts, deps = {}) {
       job.exit = POOL_UNAVAILABLE_EXIT_CODE
       job.startedAt = job.endedAt = Date.now()
       const why = decision.rejected?.map((r) => `${r.node}=${r.reason}`).join(',') || decision.reason
-      job.last = `[run-batch] POOL no eligible node for kind=${job.kind} (${why})`
+      job.tail = job.last = decision.line ?? `[run-batch] POOL no eligible node for kind=${job.kind} (${why})`
+      if (decision.line) stderr.write(`${decision.line}\n`) // POOL_NODES_OFFLINE (pool-offline-deadline)
       job.poolRefusal = { reason: decision.reason, rejected: decision.rejected ?? [] }
-      job.tail = job.last
       job.closed = Promise.resolve()
       onJobDone(job)
     }
@@ -523,13 +516,14 @@ export function runBatch(opts, deps = {}) {
       const now = Date.now()
       if (res.decision.action === 'place' || !spillDue(job, CAPACITY_WAIT_REASONS.includes(res.decision.reason), now)) return res
       const { spill, saturatedSince } = job
+      const offline = offlineEligibleNodes(res.decision) // CODEX_HEADROOM_SPILL reason: codex_nodes_offline vs _saturated
       const undo = enterSpill(job)
       const spilled = admitPending(ledger, job, pool.view(state, job).filter((n) => !reserved.has(n.name)), board)
       if (spilled.decision.action !== 'place') {
         undo()
         return res
       }
-      stderr.write(`[run-batch] ${spillLine(job, spill, now - saturatedSince, spilled.decision.node)}\n`)
+      stderr.write(`[run-batch] ${spillLine(job, spill, now - saturatedSince, spilled.decision.node, offline)}\n`)
       return spilled
     }
     const placePending = async () => {
@@ -562,6 +556,12 @@ export function runBatch(opts, deps = {}) {
         const full = view.length === eligible.length
         if (!node && full && live.length === 0 && !ADMISSION_WAIT_REASONS.includes(decision.reason)) {
           failUnplaceable(job, decision)
+          continue
+        }
+        const wait = !node && { offline: offlineEligibleNodes(decision), rejected: decision.rejected }
+        const offline = wait && nodesOfflineRefusal(job, wait, Date.now(), poolNodesOfflineDeadlineMs(env))
+        if (offline) {
+          failUnplaceable(job, offline)
           continue
         }
         if (!node) {

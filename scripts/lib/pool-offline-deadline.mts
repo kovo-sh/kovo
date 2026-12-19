@@ -1,0 +1,53 @@
+/**
+ * pool-offline-deadline: run-batch's deadline for a job whose every eligible node is OFFLINE (power-cut G2).
+ *
+ * pool-headroom files a probe miss (`offline`) as a transient refusal, so a job whose only eligible node is down
+ * waits in `nodes_unavailable` and re-probes. Busy nodes clear on their own; a node that stays unreachable does not,
+ * and lanes only one node can take (an agy pin, a mirror-only lane, a codex-attested node) would otherwise wait
+ * forever. Once every eligible node has stayed offline for the deadline, the job fails as unplaceable with
+ * POOL_NODES_OFFLINE and exit 69 (run-batch POOL_UNAVAILABLE_EXIT_CODE).
+ *
+ *  - "Every eligible node offline": pool-headroom `offlineEligibleNodes` (the transient-refusal classifier's owner).
+ *    Nodes refused permanently (missing capability, `headless_only`) are not eligible; a node that is up but busy
+ *    (`disk_low`, `containers_saturated`, ...) or a capacity wait ends the streak.
+ *  - Deadline: `KOVO_POOL_NODES_OFFLINE_DEADLINE_MS` (operator / tests), default 10 minutes.
+ */
+export const POOL_NODES_OFFLINE = 'POOL_NODES_OFFLINE'
+export const POOL_NODES_OFFLINE_DEADLINE_ENV = 'KOVO_POOL_NODES_OFFLINE_DEADLINE_MS'
+/** Default wait before a job whose every eligible node is offline fails (operator-approved, power-cut drill G2). */
+export const POOL_NODES_OFFLINE_DEADLINE_MS = 10 * 60_000
+
+type Env = Record<string, string | undefined>
+type Rejection = { readonly node: string; readonly reason: string }
+type DeadlineJob = { name: string; kind?: string; offlineSince?: number }
+
+/** The deadline from POOL_NODES_OFFLINE_DEADLINE_ENV (a non-negative number of ms), else the default. */
+export function poolNodesOfflineDeadlineMs(env: Env): number {
+  const raw = env[POOL_NODES_OFFLINE_DEADLINE_ENV]?.trim()
+  const ms = raw ? Number(raw) : NaN
+  return Number.isFinite(ms) && ms >= 0 ? ms : POOL_NODES_OFFLINE_DEADLINE_MS
+}
+
+/**
+ * Record one wait of `job` (`wait.offline`: pool-headroom `offlineEligibleNodes` of its decision): an all-offline
+ * wait opens (or extends) its offline streak, any other wait ends it. Returns the POOL_NODES_OFFLINE refusal once the
+ * streak has reached `deadlineMs`, else null.
+ */
+export function nodesOfflineRefusal(
+  job: DeadlineJob,
+  wait: { readonly offline: readonly string[] | null; readonly rejected?: readonly Rejection[] },
+  nowMs: number,
+  deadlineMs: number,
+): { reason: typeof POOL_NODES_OFFLINE; rejected: readonly Rejection[]; line: string } | null {
+  const nodes = wait.offline
+  if (!nodes) {
+    delete job.offlineSince
+    return null
+  }
+  job.offlineSince ??= nowMs
+  const waitedMs = nowMs - job.offlineSince
+  if (waitedMs < deadlineMs) return null
+  const waited = `waited_sec=${Math.round(waitedMs / 1000)} deadline_sec=${Math.round(deadlineMs / 1000)}`
+  const line = `[run-batch] ${POOL_NODES_OFFLINE} nodes=${nodes.join(',')} job=${job.name} kind=${job.kind} ${waited}`
+  return { reason: POOL_NODES_OFFLINE, rejected: wait.rejected ?? [], line }
+}

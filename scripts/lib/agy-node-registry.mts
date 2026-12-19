@@ -16,8 +16,9 @@
  *    dispatch passes `--agy-move-session`.
  *  - Unpinned placement: remote pool nodes with agy installed + signed in, ranked by GEMINI-SPEND (agy-gemini-spend:
  *    projected spare quota before its reset, keeping a buffer; dry accounts last), ties broken by live headroom at job
- *    start (pool-scheduler probePool + computeHeadroom). No qualified node -> local (AGY_REMOTE_FALLBACK_LOCAL when
- *    the registry knows remote agy nodes, AGY_LOCAL_ONLY when it knows none or the job must stay local).
+ *    start (agy-session-start: live probe before the pin is written; an offline node refreshes the registry at once).
+ *    No qualified node -> local (AGY_REMOTE_FALLBACK_LOCAL when the registry knows remote agy nodes, AGY_LOCAL_ONLY
+ *    when it knows none or the job must stay local). A lost node is re-placed once (agy-node-lost-retry).
  *
  * CLI: `refresh|status [--json]`, `spillover [--min-sum 100] [--json]`, `unpin <stream>`, `account <node> <label>`.
  */
@@ -491,121 +492,6 @@ export function agyPlacementLine(
   if (p.kind === 'local') return `${head} node=local${moved} reason=${JSON.stringify(p.reason)}`
   const nodes = p.candidates.map(c => `${c.node}(${c.account})`).join(',')
   return `${head} nodes=${nodes} quota_pct=${p.quotaPct ?? '-'}${moved}`
-}
-
-/** Live headroom per node name (higher = more free); offline / unprobed nodes read -1. */
-export type HeadroomProbe = (nodes: readonly string[]) => Promise<ReadonlyMap<string, number>>
-
-/** HeadroomProbe over pool-scheduler's probePool + computeHeadroom (injected: this module stays typed). */
-export function poolHeadroomProbe<N extends { name: string }>(o: {
-  poolNodes: () => readonly N[]
-  probePool: (nodes: N[]) => Promise<{ nodes: Array<Record<string, unknown> & { name: string }> }>
-  computeHeadroom: (node: Record<string, unknown>) => { freeCpuRatio: number; freeRamRatio: number }
-}): HeadroomProbe {
-  return async names => {
-    const state = await o.probePool(o.poolNodes().filter(n => names.includes(n.name)))
-    const ratio = (n: Record<string, unknown>) => {
-      const h = o.computeHeadroom(n)
-      return Math.min(h.freeCpuRatio, h.freeRamRatio)
-    }
-    return new Map(state.nodes.map(n => [n.name, n.online === false ? -1 : ratio(n)]))
-  }
-}
-
-type StartOpts = {
-  store: AgyNodeStore
-  headroom: HeadroomProbe
-  say: (line: string) => void
-  now?: () => Date
-}
-
-/** Job start: pick the node (pin, else best live headroom among quota-tied candidates) and record the pin. */
-export async function startAgySession(
-  job: { stream: string; placement?: unknown },
-  o: StartOpts,
-): Promise<string> {
-  const p = agyPlacementOf(job)
-  if (!p) throw new Error(`agy-node-registry: ${job.stream} has no agy placement`)
-  const pinnedAt = (o.now?.() ?? new Date()).toISOString()
-  if (p.kind === 'local') {
-    if (!p.pinned) {
-      const account =
-        o.store.nodes().find(n => n.node === LOCAL_NODE)?.account ?? defaultAgyAccount(LOCAL_NODE)
-      o.store.writePin(
-        { key: p.key, node: LOCAL_NODE, account, pinnedAt },
-        { replace: Boolean(p.movedFrom) },
-      )
-    }
-    return LOCAL_NODE
-  }
-  let pick = p.candidates[0]
-  if (!p.pinned && p.candidates.length > 1) {
-    const room = await o.headroom(p.candidates.map(c => c.node))
-    const score = (c: AgyCandidate) => room.get(c.node) ?? -1
-    pick = [...p.candidates].sort((a, b) => score(b) - score(a) || a.node.localeCompare(b.node))[0]
-    o.say(
-      `[kovo-dispatch] AGY_HEADROOM_TIEBREAK job=${job.stream} ${p.candidates.map(c => `${c.node}=${score(c)}`).join(' ')}`,
-    )
-  }
-  if (p.pinned) return pick.node
-  const want = { key: p.key, node: pick.node, account: pick.account, pinnedAt }
-  const got = o.store.writePin(want, { replace: Boolean(p.movedFrom) })
-  if (got.node !== want.node) {
-    throw new Error(
-      `${AGY_PINNED_NODE_UNAVAILABLE}: ${p.key}: pinned concurrently to node=${got.node}, not ${want.node}`,
-    )
-  }
-  o.say(`[kovo-dispatch] AGY_SESSION_PIN job=${job.stream} node=${got.node} account=${got.account}`)
-  return got.node
-}
-
-/**
- * executePlan hook: start every agy job's session (pins), and for a remote agy job (always its own batch, see
- * dispatch-agy splitLocalCliPlan) restrict run-batch to exactly its node. Returns the batch's poolNodes.
- */
-export async function prepareAgyBatch<N extends { name: string }>(
-  jobs: readonly { stream: string; placement?: unknown }[],
-  o: StartOpts & { poolNodes: N[] | undefined; registry: () => N[] },
-): Promise<N[] | undefined> {
-  let remote: string | null = null
-  for (const j of jobs.filter(j => agyPlacementOf(j))) {
-    const node = await startAgySession(j, o)
-    if (agyPlacementOf(j)?.kind === 'remote') remote = node
-  }
-  if (remote === null) return o.poolNodes
-  if (jobs.length !== 1)
-    throw new Error('agy-node-registry: a remote agy job must run as its own batch')
-  return (o.poolNodes ?? o.registry()).filter(n => n.name === remote) // [] -> run-batch POOL_UNAVAILABLE (fail closed)
-}
-
-/**
- * kovo-dispatch executePlan job start: prepareAgyBatch over the file store with a pool-scheduler headroom probe.
- * A pin conflict / unreadable store is reported (AGY_SESSION_START_FAILED) and returned, never thrown into the batch.
- */
-export async function startAgyBatch<N extends { name: string }>(
-  jobs: readonly { stream: string; placement?: unknown }[],
-  o: {
-    env: Env
-    say: (line: string) => void
-    poolNodes: N[] | undefined
-    registry: () => N[]
-    probePool: Parameters<typeof poolHeadroomProbe<N>>[0]['probePool']
-    computeHeadroom: Parameters<typeof poolHeadroomProbe<N>>[0]['computeHeadroom']
-  },
-): Promise<{ ok: true; poolNodes: N[] | undefined } | { ok: false; error: string }> {
-  try {
-    const headroom = poolHeadroomProbe({
-      poolNodes: o.registry,
-      probePool: o.probePool,
-      computeHeadroom: o.computeHeadroom,
-    })
-    const store = openAgyNodeStore({ env: o.env })
-    return { ok: true, poolNodes: await prepareAgyBatch(jobs, { ...o, store, headroom }) }
-  } catch (err) {
-    const error = (err as Error)?.message ?? String(err)
-    o.say(`[kovo-dispatch] AGY_SESSION_START_FAILED ${error}`)
-    return { ok: false, error }
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
