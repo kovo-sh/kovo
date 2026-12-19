@@ -2,7 +2,7 @@
 // runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-jobs.mjs`).
 import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
-import { isRemoteSession } from './openrouter-auth.mjs'
+import { isRemoteSession, OPENROUTER_KEYS_URL } from './openrouter-auth.mjs'
 import { isPidAlive, pendingKeyFile, readSignInState } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { SKIPPABLE_STEPS, statusData } from './setup-state.mjs'
@@ -69,7 +69,13 @@ export function modelOutcome(result, liveUrl) {
     return {
       ...needsHuman(result.reason, result.action),
       fixes: [
-        remediation('Check again after setting OPENROUTER_API_KEY in your profile and restarting the agent', 'kovo setup --json'),
+        // The USER types this line in their own terminal: it reads the key from the keyboard, never from the agent.
+        remediation(
+          'The user (not the agent) runs this in their own terminal after creating a key at '
+            + `${OPENROUTER_KEYS_URL}; it asks for the key without showing it. Relay it in full, then wait for the user`,
+          result.command,
+        ),
+        remediation('Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)', 'kovo setup --json'),
         remediation('Use the browser sign-in anyway (port forwarded)', 'kovo setup --json --browser-signin'),
         SKIP_MODEL_KEY,
       ],
@@ -91,7 +97,7 @@ export function modelOutcome(result, liveUrl) {
 /**
  * Staged Windows key > piped key or OPENROUTER_API_KEY (synchronous) > background browser sign-in (never blocks).
  * @returns {Promise<{kind:'ready'} | {kind:'needs_human', reason:string, action:string, url:string|null}
- *   | {kind:'remote', reason:string, action:string}
+ *   | {kind:'remote', reason:string, action:string, command:string}
  *   | {kind:'blocked', reason:string, remediation:object[]}>}
  */
 export async function connectModel(ctx, home, flags, deps) {
