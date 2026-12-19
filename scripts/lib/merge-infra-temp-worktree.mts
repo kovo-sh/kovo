@@ -21,6 +21,10 @@ type Opened =
   | { readonly ok: true; readonly wt: string }
   | { readonly ok: false; readonly err: string }
 type Registered = { readonly path: string; readonly lock: string | null }
+/** `git worktree list` either exited 0 (the listing) or failed: a setup fault, never a throw. */
+type Listing =
+  | { readonly ok: true; readonly list: readonly Registered[] }
+  | { readonly ok: false; readonly err: string }
 
 const OWNER_TAG = 'kovo-temp-worktree owner pid='
 
@@ -38,9 +42,9 @@ function git(cwd: string, args: readonly string[], env: Env) {
   }
 }
 
-function registered(repo: string, env: Env): readonly Registered[] {
+function registered(repo: string, env: Env): Listing {
   const r = git(repo, ['worktree', 'list', '--porcelain'], env)
-  if (!r.ok) throw new Error(`git worktree list failed: ${r.err}`)
+  if (!r.ok) return { ok: false, err: `git worktree list failed: ${r.err}` }
   const out: Registered[] = []
   for (const block of r.out.split('\n\n')) {
     const lines = block.split('\n')
@@ -49,7 +53,7 @@ function registered(repo: string, env: Env): readonly Registered[] {
     const lock = lines.find(l => l === 'locked' || l.startsWith('locked '))
     out.push({ path, lock: lock === undefined ? null : lock.slice('locked '.length) })
   }
-  return out
+  return { ok: true, list: out }
 }
 
 const real = (p: string): string => (existsSync(p) ? realpathSync(p) : p)
@@ -99,28 +103,39 @@ export function closeTempWorktree(repo: string, wt: string, env: Env): void {
   const rm = git(repo, ['worktree', 'remove', '-f', '-f', wt], env)
   rmSync(wt, { recursive: true, force: true })
   const prune = git(repo, ['worktree', 'prune'], env)
+  const listing = registered(repo, env)
+  // An unreadable listing is no proof of removal: reported as left behind.
   const left =
-    registered(repo, env).some(w => w.path === wt || real(w.path) === wt) || existsSync(wt)
+    !listing.ok || listing.list.some(w => w.path === wt || real(w.path) === wt) || existsSync(wt)
   if (left || !prune.ok)
     process.stderr.write(
-      `merge-infra-temp-worktree: failed to remove ${wt}: remove: ${rm.err || 'ok'}; prune: ${prune.err || 'ok'}\n`,
+      `merge-infra-temp-worktree: failed to remove ${wt}: remove: ${rm.err || 'ok'}; prune: ${prune.err || 'ok'}` +
+        `${listing.ok ? '' : `; ${listing.err}`}\n`,
     )
 }
 
-function sweep(repo: string, tmp: string, prefix: string, env: Env): void {
+/** Close dead same-prefix worktrees; a failed listing skips the sweep and is returned as the setup fault. */
+function sweep(repo: string, tmp: string, prefix: string, env: Env): string | null {
+  const listing = registered(repo, env)
+  if (!listing.ok) return listing.err
   const dirs = new Set([tmp, real(tmp)])
   let cwds: readonly string[] | null | undefined
   const lazyCwds = () => (cwds === undefined ? (cwds = liveCwds()) : cwds)
-  for (const w of registered(repo, env)) {
+  for (const w of listing.list) {
     if (!dirs.has(dirname(w.path)) || !basename(w.path).startsWith(prefix)) continue
     if (ownerGone(w, lazyCwds)) closeTempWorktree(repo, w.path, env)
   }
+  return null
 }
 
-/** Sweep dead same-prefix worktrees, then add a detached worktree of `rev` locked to this pid. */
+/**
+ * Sweep dead same-prefix worktrees, then add a detached worktree of `rev` locked to this pid. Never throws on a git
+ * fault: a failed `worktree list` (sweep skipped) or `worktree add` is the `ok: false` setup fault.
+ */
 export function openTempWorktree(repo: string, rev: string, prefix: string, env: Env): Opened {
   const tmp = resolveKovoTmpDir(env)
-  sweep(repo, tmp, prefix, env)
+  const listFault = sweep(repo, tmp, prefix, env)
+  if (listFault !== null) return { ok: false, err: listFault }
   const wt = mkdtempSync(join(tmp, prefix))
   rmSync(wt, { recursive: true, force: true })
   const lock = `${OWNER_TAG}${process.pid}`
