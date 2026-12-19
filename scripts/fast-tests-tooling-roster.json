@@ -83,6 +83,9 @@
     "tests/static-invariants-runner.test.ts": [
       "spawns"
     ],
+    "tests/test-impact-graph-cache.test.ts": [
+      "spawns"
+    ],
     "tests/test-impact-precision-routing.test.ts": [
       "spawns"
     ],
