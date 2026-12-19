@@ -16,8 +16,8 @@ description: >-
 
 ## The 5-Seat Council (one seat per model, never duplicated; all 5 mandatory)
 
-- **1. `c<N>-opus`** (`opus-cyber` → `opus`, `claude-opus-5-5`; [cyber fallback](reference.md#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson)): deep codebase forensics, exact `file:line` failure chains, LOC-neutral deletions.
-- **2. `c<N>-fable`** (`fable-cyber` → `fable`, `claude-fable-5-2`; [cyber fallback](reference.md#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson)): systems architecture, unwired primitives, formal invariants, stripping complexity.
+- **1. `c<N>-opus`** (`opus`, `claude-opus-5-5`; `opus-cyber` only as the [exit-42 fallback](reference.md#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson)): deep codebase forensics, exact `file:line` failure chains, LOC-neutral deletions.
+- **2. `c<N>-fable`** (`fable`, `claude-fable-5-2`; `fable-cyber` only as the [exit-42 fallback](reference.md#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson)): systems architecture, unwired primitives, formal invariants, stripping complexity.
 - **3. `c<N>-carbon`** (`gemini-4-carbon-high`): cross-family forensics, blind spots, hidden coupling, cheapest falsifying experiment.
 - **4. `c<N>-neon`** (`gemini-4-neon-xhigh`, fallback `gemini-4-neon-high`): cross-family end-to-end plumbing, concurrency/ops risk, legacy-path deletion order.
 - **5. `c<N>-astra`** (`astra` → `gpt-6.3-astra`, `local`, `--mode research`): 4th family (OpenAI): cross-family dissent, invariant stress-testing, and falsifiers.
@@ -55,7 +55,7 @@ Before Step 1, lock the BEFORE/AFTER usage (what the user types and sees today v
 ## Execution Steps (details & templates in [`reference.md`](reference.md#step-15-execution-templates))
 
 1. **Step 1 — Scoped Bitter-Lesson Check + Brief + 5 Prompt Files:** write `scratch/council-brief-<slug>.md` and 5 `scratch/council-<slug>-<seat>.prompt.md` files per [`reference.md` Step 1](reference.md#step-1--brief--per-seat-prompt-structure).
-2. **Step 2a — Dispatch Claude + Mandatory Astra Seats (1 background `--dag`):** (Manifest with `c<N>-opus`, `c<N>-fable`, `c<N>-astra`; Astra runs on its `codexAttested` node (`local` by default); cyber opt-in, retries and model pinning: [`reference.md` Step 2a](reference.md#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson).)
+2. **Step 2a — Dispatch Claude + Mandatory Astra Seats (1 background `--dag`):** (Manifest with `c<N>-opus`, `c<N>-fable`, `c<N>-astra`; Astra runs on its `codexAttested` node (`local` by default); exit-42 cyber fallback, retries and model pinning: [`reference.md` Step 2a](reference.md#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson).)
 3. **Step 2b — Spawn Gemini Seats in Parallel (same turn, unconditional):** read-only `c<N>-carbon` / `c<N>-neon` swarm spawns per [`reference.md` Step 2b](reference.md#step-2b--gemini-parallel-spawns-always-seated-regardless-of-quota).
 4. **Step 3 — Collect & Clean Up:** wait reactively (`swarm_wait` + batch wakeup, never poll), `swarm(action="kill", ...)` each Gemini seat as soon as its file lands (never kill `monitor`), read all 5 proposals in parallel.
 5. **Step 4 — Triangulate Draft Blueprint:** write `<artifactDir>/<slug>-architecture.md` opening with `## 1. Motivating Examples` ([AGENTS.md](../../../AGENTS.md#communication--design-docs)) per [`reference.md` Step 4](reference.md#step-4--draft-blueprint-artifact-contract-artifactdirslug-architecturemd).

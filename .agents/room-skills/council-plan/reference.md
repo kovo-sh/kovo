@@ -138,14 +138,14 @@ Write 5 files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each: `opus`
 [
   {
     "stream": "c7-opus",
-    "model": "opus-cyber",
+    "model": "opus",
     "mode": "research",
     "promptFile": "council-<slug>-opus.prompt.md",
     "out": "council-<slug>-opus.md"
   },
   {
     "stream": "c7-fable",
-    "model": "fable-cyber",
+    "model": "fable",
     "mode": "research",
     "promptFile": "council-<slug>-fable.prompt.md",
     "out": "council-<slug>-fable.md"
@@ -163,11 +163,11 @@ Write 5 files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each: `opus`
 Launch as one background task (`WaitMsBeforeAsync: 500`):
 
 ```bash
-node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.json" --pool remote --allow-proactive-cyber --timeout-sec 3600
+node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.json" --pool remote --timeout-sec 3600
 ```
 
 - **`c<N>-astra` placement:** Codex runs on its `codexAttested` node (`local` by default, `CODEX_LOCAL_ONLY_REASON`), so `kovo-dispatch.mjs` splits it off while Opus + Fable stay on `--pool remote` (standalone: `--stream c<N>-astra --model astra --mode research --prompt-file … --out …`).
-- **Cyber tiers:** use `opus-cyber` / `fable-cyber` when `~/.config/kovo/anthropic-cyber.env` is provisioned; if it is absent or hits `429`/quota, use plain `opus` / `fable` with anonymized fixtures.
+- **Regular models first:** seats run regular `opus` / `fable`. Rerun only a seat that stops with `exit=42` as `opus-cyber` / `fable-cyber` (when `~/.config/kovo/anthropic-cyber.env` is provisioned); never request cyber tiers up front, because cyber capacity is small.
 - **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-5` / `claude-fable-5-2` / `gpt-6.3-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. On `exit 42`, retry once with strictly neutral architecture framing + anonymized fixtures per §3; if it stops again, proceed with remaining seats and note honestly in provenance. `--mode research` never merges.
 
 ### Step 2b — Gemini Parallel Spawns (ALWAYS seated, regardless of quota)
@@ -202,9 +202,9 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
 
 - **Strict input isolation:** pass **ONLY** the Draft Blueprint (`<artifactDir>/<slug>-architecture.md`) + the verbatim smoking-gun code snippets from `main` (omit the 5 raw seat drafts and coordinator commentary so the red-team reviewer cannot anchor on group consensus).
 - **Dispatch (~2m, read-only):** run `opus --effort high` AND/OR `gemini-4-neon-xhigh`:
-  - **Opus (`--model opus-cyber --effort high`; cyber fallback per [Step 2a](#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson)):**
+  - **Opus (`--model opus --effort high`; cyber fallback per [Step 2a](#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson)):**
     ```bash
-    node scripts/kovo-dispatch.mjs --stream c<N>-bl-redteam --model opus-cyber --effort high \
+    node scripts/kovo-dispatch.mjs --stream c<N>-bl-redteam --model opus --effort high \
       --mode research --pool remote \
       --prompt-file "<artifactDir>/scratch/council-<slug>-bl-redteam.prompt.md" \
       --out "<artifactDir>/scratch/council-<slug>-bl-redteam.md" --timeout-sec 900

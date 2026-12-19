@@ -15,9 +15,7 @@ Every non-trivial task — implementation, tests, refactors, user docs, codebase
 
 - **Mechanical non-kernel PRs → Codex `sol`:** scripts, test fakes, CLI wiring, and static guards default to local Codex `--model sol` with no pre-merge LLM review (CI plus the async post-merge Opus review only). Kernel diffs keep R3-05.
 - **Kernel-review model:** `--review-model auto|opus|neon` → [`review-models.md`](review-models.md)
-- **Regular `opus` default for routine audits vs. proactive `opus-cyber` / `fable-cyber` opt-in:**
-  - Routine multi-lens codebase, engine-resilience, shift-left, and Bitter-Lesson/dead-code audits **MUST** use regular `--model opus` (`10×` quota; `--mode research` never auto-escalates, so re-run a lens that stops on `exit=42` with `--model opus-cyber`).
-  - Proactive `--model opus-cyber` / `fable-cyber` is reserved strictly for low-volume cyber-sensitive work (`council-plan`, `trajectory-audit`, live vuln/`FP_P0` trace forensics). Multi-job `--dag` batches requesting `opus-cyber`/`fable-cyber` proactively require `--allow-proactive-cyber` (or DAG job `"allowProactiveCyber": true`), otherwise refused with `PROACTIVE_CYBER_OPT_IN_REQUIRED`.
+- **Regular `opus` before `opus-cyber`, always:** rooms, reviews, councils, trajectory audits and every audit lens use regular `--model opus` / `fable` (`10×` quota). `opus-cyber` / `fable-cyber` are only the reactive fallback after a `genuine-safety-stop` `exit=42`: implement and review jobs take the Tier-1.5 hop automatically, and a `research` job that stops is re-run by hand with `--model opus-cyber`. Never request cyber tiers up front; multi-job `--dag` batches that do are refused with `PROACTIVE_CYBER_OPT_IN_REQUIRED` unless `--allow-proactive-cyber` is passed, and rooms do not pass it.
 
 ## Direct Gemini dispatch (`scripts/lib/dispatch-agy.mts`)
 
