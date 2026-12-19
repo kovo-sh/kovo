@@ -477,6 +477,7 @@ const TRANSCRIPT_PASSTHROUGH_KEYS = [
 ] as const
 
 const STORE_HOST_ENTRY_KEYS = [
+  ...HOST_WIRE_BINDING_KEYS, // ABN R7: a stored replay hydrates the broker wire custody its host entry sealed
   'binaryUploadCanariesCarried',
   'armProvenance',
   'observedResponseDigests',
@@ -493,7 +494,7 @@ const BROKER_META_KEYS = [
   'actorTenant',
   'startedAt',
   'armProvenance',
-  'wireAuthCustody',
+  ...HOST_WIRE_BINDING_KEYS,
 ] as const
 
 function freezeWireCredentialProvenance(
@@ -1977,6 +1978,7 @@ export class HostFactLog {
       evidenceRole?: string
       startedAt?: number
       wireAuthCustody?: Ports.HostWireAuthCustody
+      csrfWireBinding?: Ports.WireCsrfBinding
     },
   ): Readonly<HostExchangeFact> {
     return this.recordExchange(
