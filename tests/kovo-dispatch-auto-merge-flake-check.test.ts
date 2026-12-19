@@ -17,7 +17,8 @@ import {
   recheckPreEnqueueFlake,
   rerunIsolatedOnMergedTree,
 } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
-import { branchHead } from '../scripts/lib/kovo-dispatch-kernel-overlap.mts'
+import type { FlakeRecheckVerdict } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
+import { branchHead, runKernelReviewOverlap } from '../scripts/lib/kovo-dispatch-kernel-overlap.mts'
 
 // Untyped .mjs: loaded by URL like the sibling job-done suites.
 const rsUrl = new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href
@@ -211,7 +212,12 @@ describe('real merged-tree isolated retry', () => {
 })
 
 /** Real job-done hook (kernel-lane auto-merge job) whose pre-enqueue check reports `pre`. */
-async function jobDone(t: TestContext, s: { repo: string; base: string }, pre: Pre) {
+async function jobDone(
+  t: TestContext,
+  s: { repo: string; base: string },
+  pre: Pre,
+  recheck?: (job: unknown, pre: Pre) => FlakeRecheckVerdict,
+) {
   const dir = tmp(t, 'kovo-flake-ctx-')
   const resultsDir = join(dir, 'results')
   mkdirSync(resultsDir)
@@ -240,6 +246,7 @@ async function jobDone(t: TestContext, s: { repo: string; base: string }, pre: P
     preGateOxfmt: () => {},
     runKernelReview: async () => ({ ok: true }),
     git: defaultGit,
+    ...(recheck ? { recheckPreEnqueueFlake: recheck } : {}),
     startPreEnqueue: async () => {
       const at = Date.now()
       return { pre, headStart: head(), headEnd: head(), startedAt: at, finishedAt: at }
@@ -270,5 +277,70 @@ describe('job-done wiring', () => {
       [h.result.exit, h.result.detail, h.result.merge.preEnqueueReason],
       [1, 'merge-failed', 'fast-test'],
     )
+  })
+})
+
+/**
+ * pmr-12df20b2aa06 / pmr-b8fb6f1d1ba4: a `capacity-timeout` recheck (the isolated retry never ran) never ledgers a
+ * pass, so the head's first-try fast-test FAIL row stands and the train refuses a same-head enqueue
+ * (preEnqueueStanding -> DROPPED, never repaired). Even a pure timeout tail must fail closed to a repairable
+ * merge-failed row, in job-done's failPre and in the R3-05 overlap's pre-review outcome.
+ */
+describe('capacity-timeout recheck fails closed to a repairable merge-failed row', () => {
+  const SLOW = 'tests/main.test.mjs'
+  const timeoutTail = [
+    `GATE_FILE_VERDICT {"file":"${SLOW}","verdict":"timeout"}`,
+    'Failing test files (unlisted failures):',
+    `  FAIL ${SLOW} (1 unlisted / 1 cases, 55000ms) — TIMEOUT (>55s)`,
+    `    - [unlisted] <timeout> (${SLOW})`,
+    '      TIMEOUT (>55s)',
+  ].join('\n')
+  const timeoutPre: Pre = { ...fastFail([SLOW]), detail: timeoutTail }
+  // `touched: []` (untouched by the branch) is the shape the reverted defer read: pre-fix it deferred this verdict.
+  const capacity = (failed: Pre) =>
+    ({
+      kind: 'capacity-timeout',
+      files: failed.ok ? [] : failed.failedFiles,
+      detail: 'pick: pool_saturated',
+      touched: [],
+    }) as FlakeRecheckVerdict
+
+  test('job-done: a pure timeout flake with no recheck capacity is merge-failed, never mergePending', async t => {
+    const s = setup(t, PASSING)
+    const h = await jobDone(t, s, timeoutPre, (_job, pre) => capacity(pre))
+    assert.doesNotMatch(h.log, /PRE_ENQUEUE_FLAKE_DEFERRED/)
+    assert.notEqual(h.result.mergePending, true, h.log)
+    assert.deepEqual(
+      [h.result.exit, h.result.detail, h.result.merge.preEnqueueReason],
+      [1, 'merge-failed', 'fast-test'],
+      h.log,
+    )
+  })
+
+  test('R3-05 overlap: an agreed pure timeout failure with no recheck capacity aborts before the review', async () => {
+    const HEAD = 'a'.repeat(40)
+    let reviews = 0
+    const lines: string[] = []
+    const out = await runKernelReviewOverlap({ stream: 'kern', branch: 'agents/kern' }, {
+      runReview: () => {
+        reviews += 1
+        return { ok: true }
+      },
+      startPreEnqueue: async () => ({
+        pre: timeoutPre,
+        headStart: HEAD,
+        headEnd: HEAD,
+        startedAt: 0,
+        finishedAt: 1,
+      }),
+      preReviewGuard: () => timeoutPre,
+      recheckFlake: failure => capacity(failure),
+      reviewFailureDetail: 'kernel-review-failed',
+      git: () => ({ code: 0, stdout: HEAD, stderr: '' }),
+      repoRoot: '/unused',
+      say: l => lines.push(l),
+    } as never)
+    assert.equal(reviews, 0, lines.join('\n'))
+    assert.deepEqual(out.preReview, { kind: 'failed', failure: timeoutPre })
   })
 })

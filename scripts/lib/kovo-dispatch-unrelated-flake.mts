@@ -3,9 +3,8 @@
  * touched (`unrelated_gate_flake`). Those flakes belong to the Merge Ops de-flake streams. A repair worker
  * must not edit them on an unrelated branch, so auto-repair re-merges the branch unchanged once instead.
  *
- * A pre-enqueue `fast-test` failure gets the same verdict from its raw runner tail + structured `failedFiles`
- * (`preEnqueueFlakeVerdict`), and one whose isolated recheck found no capacity defers to the merge gate unchanged
- * (`deferCapacityTimeoutFlake`).
+ * A structured pre-enqueue bounce never gets this verdict: job-done already ran its isolated recheck, and a
+ * same-head re-merge is refused on the ledgered FAIL (pre-enqueue-deferral.mts `preEnqueueStanding`).
  *
  * The verdict applies only when ALL of these hold (otherwise the caller keeps today's classification, so
  * the fallback is always the normal repair path and never a silent success):
@@ -21,7 +20,6 @@
  *   - the branch's own changed files are known, and none of them is a failing file or appears anywhere in
  *     the log excerpt.
  */
-import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { parseFailedPhases, withoutInventoryLines, type GatePhase } from './merge-gate-phases.mts'
@@ -169,11 +167,9 @@ export function rootCauseFastOnly(phases: readonly GatePhase[]): boolean {
   return (root.length ? root : phases).every(p => FAST_TEST_PHASE_RE.test(p.label))
 }
 
-/** The failing files (the log's FAIL lines + `named`) when each has flake evidence and none a hard fail, else null. */
-function flakyFailingFiles(text: string, named: readonly string[]): readonly string[] | null {
-  const failing = [
-    ...new Set([...failingTestFilesFromGateLog(logLines(text).join('\n')), ...named]),
-  ].sort()
+/** The log's failing files when each has flake evidence and none a hard fail, else null. */
+function flakyFailingFiles(text: string): readonly string[] | null {
+  const failing = [...new Set(failingTestFilesFromGateLog(logLines(text).join('\n')))].sort()
   const { flaky, hardFail } = fileEvidence(text)
   return failing.length > 0 && failing.every(f => flaky.has(f) && !hardFail.has(f)) ? failing : null
 }
@@ -208,74 +204,8 @@ export function unrelatedGateFlakeVerdict(
   branchFiles: () => BranchFiles,
 ): UnrelatedGateFlakeVerdict | null {
   if (!base.repairable || base.reason !== 'fast-test' || !onlyFastTestPhases(text)) return null
-  const failing = flakyFailingFiles(text, [])
+  const failing = flakyFailingFiles(text)
   return failing && untouchedBy(failing, text, branchFiles)
-}
-
-/** A failed pre-enqueue check's structured fields (kovo-dispatch-results.mjs `preEnqueueMerge`). */
-interface PreEnqueueFailureView {
-  readonly reason: unknown
-  /** The check's raw runner tail (`PreEnqueueFailure.detail`), never the lossy merge summary. */
-  readonly detail: unknown
-  readonly failedFiles: readonly string[] | undefined
-}
-
-/**
- * `unrelated_gate_flake` verdict of a failed pre-enqueue check, or null: a `fast-test` failure naming >= 1 file
- * (`failedFiles`; a tail naming any other file is ambiguous) where every file is a flake under the module-doc rules.
- */
-function preEnqueueFlake(
-  pre: PreEnqueueFailureView,
-  branchFiles: () => BranchFiles,
-): UnrelatedGateFlakeVerdict | null {
-  const named = pre.failedFiles ?? []
-  if (pre.reason !== 'fast-test' || typeof pre.detail !== 'string' || named.length === 0)
-    return null
-  const failing = flakyFailingFiles(pre.detail, named)
-  if (!failing || failing.length !== new Set(named).size) return null
-  return untouchedBy(failing, pre.detail, branchFiles)
-}
-
-/** A pre-enqueue bounce's merge record fields (`preEnqueueMerge`). */
-interface PreEnqueueMergeView {
-  readonly preEnqueueReason?: unknown
-  readonly preEnqueueDetail?: unknown
-  readonly preEnqueueFailedFiles?: readonly string[]
-}
-/** classifyMergeResult: the structured pre-enqueue `fast-test` verdict narrowed to `unrelated_gate_flake`, or null. */
-export function preEnqueueFlakeVerdict(
-  merge: PreEnqueueMergeView | null | undefined,
-  base: BaseVerdict,
-  branchFiles: () => BranchFiles,
-): UnrelatedGateFlakeVerdict | null {
-  if (!merge || !base.repairable || base.reason !== 'fast-test') return null
-  const view = {
-    reason: merge.preEnqueueReason,
-    detail: merge.preEnqueueDetail,
-    failedFiles: merge.preEnqueueFailedFiles,
-  }
-  return preEnqueueFlake(view, branchFiles)
-}
-
-/**
- * A pre-enqueue `fast-test` failure whose isolated flake recheck never ran (`capacity-timeout`: the pool stayed
- * saturated) defers to the merge gate unchanged (true; logs PRE_ENQUEUE_FLAKE_DEFERRED) when it is an unrelated flake
- * against the branch files the recheck already read. Every other verdict / failure returns false (normal repair).
- */
-export function deferCapacityTimeoutFlake(
-  stream: string,
-  pre: PreEnqueueFailureView,
-  verdict: FlakeRecheckVerdict,
-  say: (line: string) => void,
-): boolean {
-  if (verdict.kind !== 'capacity-timeout') return false
-  const flake = preEnqueueFlake(pre, () => ({ kind: 'known', files: verdict.touched }))
-  if (!flake) return false
-  say(
-    `[kovo-dispatch] PRE_ENQUEUE_FLAKE_DEFERRED job=${stream} files=${flake.files.join(',')} ` +
-      '(timeout/load flake, isolated recheck had no capacity; the merge gate re-runs it, no AUTO_REPAIR)',
-  )
-  return true
 }
 
 interface FlakeRow {
