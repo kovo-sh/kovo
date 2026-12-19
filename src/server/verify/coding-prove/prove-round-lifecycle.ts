@@ -84,10 +84,22 @@ export function isProveTimeoutError(err: unknown): boolean {
   return scriptFreeDataOf(err, 'code') === 'ERR_SCRIPT_EXECUTION_TIMEOUT'
 }
 
-/** The run's upstream cancellation (run abort / horizon signal) ended the round's script phase before it finished. */
+/** The cancel signal's `reason` as diagnostic text (an `Error`'s message, a string verbatim, else the generic abort). */
+function cancelReasonText(reason: unknown): string {
+  if (reason instanceof Error && reason.message) return reason.message
+  if (typeof reason === 'string' && reason) return reason
+  return 'the run was aborted'
+}
+
+/**
+ * The run's upstream cancellation (run abort / horizon signal) ended the round's script phase before it finished. The
+ * cancel signal's `reason` is kept verbatim as the standard `cause` and named in the message.
+ */
 export class ProveRoundCancelledError extends Error {
-  constructor(round: 1 | 2) {
-    super(`Verification script round ${round} cancelled: the run was aborted`)
+  constructor(round: 1 | 2, reason: unknown) {
+    super(`Verification script round ${round} cancelled: ${cancelReasonText(reason)}`, {
+      cause: reason,
+    })
     this.name = 'ProveRoundCancelledError'
     hostRoundErrorKinds.set(this, 'cancelled')
   }
@@ -153,13 +165,13 @@ export async function runRoundScriptWithTimeout(opts: {
         ),
       )
     })
-    onCancel = () => reject(new ProveRoundCancelledError(opts.round))
+    onCancel = () => reject(new ProveRoundCancelledError(opts.round, opts.cancel?.reason))
     opts.cancel?.addEventListener('abort', onCancel, { once: true })
   })
   // Observed by the race below; a synchronous `start` throw ends the clock before it can ever reject.
   timeout.catch(noop)
   try {
-    if (opts.cancel?.aborted) throw new ProveRoundCancelledError(opts.round)
+    if (opts.cancel?.aborted) throw new ProveRoundCancelledError(opts.round, opts.cancel.reason)
     const run = settleFromRealm(realm, opts.start()).then(() => opts.scope.drain())
     await Promise.race([run, timeout])
   } catch (err) {

@@ -15,4 +15,5 @@ export const settle: RouteSettle = async ({ core, state, input }) =>
     input,
     (src, swaps) => replayExchange(core, state, src, swaps),
     settlementPhaseRemainingMs(effectiveRoundSignal(state.signal)),
+    core.onCounter,
   )
