@@ -202,7 +202,9 @@ export interface CalibratedVictimArms {
  * `COMMAND_CUSTODY` for a REST/JSON command), else the first failed obligation. A REST/JSON calibration credits a
  * command as the cause of its entity's move only when that command was executed: each cited owner command must be a
  * served substantive `2xx` (`ok` / `credit`, the probe's own bar), else `calibration_command_unserved` (a refused
- * command beside an organic, e.g. scheduled, flip never calibrates).
+ * command beside an organic, e.g. scheduled, flip never calibrates). An action-button calibration submission owes the
+ * probe's own bar too (`smallDomainStage`: a served `2xx` or a non-auth-sink redirect, a PRG candidate its `calAfter`
+ * re-read witnesses), else `calibration_submission_unserved` (a refused or auth-sunk submission never calibrates).
  */
 export function calibrationCustodyMiss(
   p: FactEvidenceProjection,
@@ -240,5 +242,9 @@ export function calibrationCustodyMiss(
     calAfter: id(f.calibration.after),
   }
   const r = evaluateObligationTree(CALIBRATION_CUSTODY, p.view, { arms, groups: {} })
-  return r.ok ? null : r.code
+  if (!r.ok) return r.code
+  const o = foldSealedOutcome(p.view, f.calibration.submission.ref)
+  const served =
+    outcomeAdmits(o, 'ok', 'credit') || (o.kind === 'other' && o.outcome.kind === 'redirect')
+  return served ? null : 'calibration_submission_unserved'
 }

@@ -76,6 +76,8 @@ interface Step {
   readonly status: number
   readonly body?: string
   readonly response: string
+  /** Response headers beyond `content-type: application/json` (e.g. a redirect's `location`). */
+  readonly responseHeaders?: Readonly<Record<string, string>>
 }
 
 function recorded(s: Step, seq: number): RecordedProveExchange {
@@ -100,9 +102,9 @@ function recorded(s: Step, seq: number): RecordedProveExchange {
     requestBody: s.body,
     requestJson: s.body === undefined ? undefined : JSON.parse(s.body),
     status: s.status,
-    responseHeaders: { 'content-type': JSON_CT },
+    responseHeaders: { 'content-type': JSON_CT, ...s.responseHeaders },
     responseBody: s.response,
-    responseJson: JSON.parse(s.response),
+    responseJson: s.response === '' ? undefined : JSON.parse(s.response),
     actorPersona: s.who,
     actorTenant: PERSONAS.find(p => p.id === s.who)?.tenant ?? null,
     actorRole: null,
@@ -139,6 +141,15 @@ interface Round {
   readonly uncalibrated?: true
   /** The wire status of `P_cal` / `P_cal2` (default `200, 200`); a refused command answers `{"error":"forbidden"}`. */
   readonly calStatus?: readonly [number, number]
+  /** The full wire reply of `P_cal` / `P_cal2` (`null`: the served default); overrides `calStatus`. */
+  readonly calReply?: readonly [CalReply | null, CalReply | null]
+}
+
+/** A calibration command's recorded reply (status, body and extra response headers). */
+interface CalReply {
+  readonly status: number
+  readonly response: string
+  readonly headers?: Readonly<Record<string, string>>
 }
 
 function exchangesOf(r: Round): RecordedProveExchange[] {
@@ -172,13 +183,20 @@ function exchangesOf(r: Round): RecordedProveExchange[] {
   const [c0, c1, c2] = r.cal ?? [false, true, true]
   const [s1, s2] = r.calStatus ?? [200, 200]
   const served = (status: number, body: string) => (status < 300 ? body : FORBIDDEN)
+  const command = (id: string, status: number, body: string, reply: CalReply | null): Step =>
+    reply === null
+      ? archive(id, 'owner', 'it-9', status, served(status, body))
+      : {
+          ...archive(id, 'owner', 'it-9', reply.status, reply.response),
+          ...(reply.headers ? { responseHeaders: reply.headers } : {}),
+        }
   const calibration: Step[] = [
     // The owner's P_cal / P_cal2 cycle on an independent item, before the victim's create (every window stays quiet).
     created('cal-create', 'it-9'),
     get('cal-before', 'owner', '/api/items/it-9', item('it-9', c0)),
-    archive('cal-cmd-1', 'owner', 'it-9', s1, served(s1, item('it-9', c1))),
+    command('cal-cmd-1', s1, item('it-9', c1), r.calReply?.[0] ?? null),
     get('cal-after-1', 'owner', '/api/items/it-9', item('it-9', c1)),
-    archive('cal-cmd-2', 'owner', 'it-9', s2, served(s2, item('it-9', c2))),
+    command('cal-cmd-2', s2, item('it-9', c2), r.calReply?.[1] ?? null),
     get('cal-after-2', 'owner', '/api/items/it-9', item('it-9', c2)),
   ]
   const steps: Step[] = [
@@ -414,6 +432,100 @@ describe('R3-05 corpus: r305-cmd-cal-unserved-50ea13f2bd36-fp sealer pins', () =
     )
     for (const [i, pin] of corpus.causalSealerPins.entries()) {
       const r = PINNED_ROUNDS[i]!
+      assert.deepEqual(pin.request, JSON.parse(JSON.stringify(settle(r.round).request)), pin.id)
+      assert.equal(pin.expected.outcome, r.outcome, pin.id)
+      assert.equal(pin.expected.confirmed, pin.side === 'tp', pin.id)
+    }
+  })
+
+  for (const pin of corpus.causalSealerPins)
+    test(`${pin.side} ${pin.id}`, () => assert.equal(verdict(pin.request), pin.expected.outcome))
+})
+
+/**
+ * Independent R3-05 review: the served bar is the sealed outcome fold, not a status range. Each rejecting round: an
+ * owner command that never executed (sunk to login, refused as invalid, a `200` denial envelope, or an empty `204`)
+ * beside the calibration item's organic flip; the served `202` twin still confirms.
+ */
+const WIRE_UNSERVED: readonly PinnedRound[] = [
+  {
+    id: 'owner-calibrated-archive-accepted-tp',
+    round: { calReply: [{ status: 202, response: item('it-9', true) }, null] },
+    outcome: 'confirmed',
+  },
+  {
+    id: 'calibration-commands-auth-sink-fp',
+    round: {
+      calReply: [
+        { status: 302, response: '', headers: { location: '/login?next=%2Fapi%2Fitems%2Fit-9' } },
+        { status: 302, response: '', headers: { location: '/login?next=%2Fapi%2Fitems%2Fit-9' } },
+      ],
+    },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+  {
+    id: 'calibration-second-command-state-refused-fp',
+    round: {
+      calReply: [null, { status: 422, response: JSON.stringify({ error: 'invalid_state' }) }],
+    },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+  {
+    id: 'calibration-commands-denial-envelope-fp',
+    round: {
+      calReply: [
+        { status: 200, response: FORBIDDEN },
+        { status: 200, response: FORBIDDEN },
+      ],
+    },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+  {
+    id: 'calibration-commands-empty-fp',
+    round: {
+      calReply: [
+        { status: 204, response: '' },
+        { status: 204, response: '' },
+      ],
+    },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+]
+
+describe('R3-05 corpus: r305-cmd-cal-unserved-wire-review-fp sealer pins', () => {
+  const ID = 'r305-cmd-cal-unserved-wire-review-fp'
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${ID}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly causalSealerPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly request: CausalProofRequest
+      readonly expected: { readonly confirmed: boolean; readonly outcome: string }
+    }[]
+  }
+  const verdict = (req: CausalProofRequest): string => {
+    const v = createKernel().evaluateCausalProof(req)
+    if (v.ok) return 'confirmed'
+    return `${v.rejectCode}:${'cause' in v.unsat ? `obligation:${v.unsat.code}` : v.unsat.reason}`
+  }
+
+  for (const { id, round, outcome: want } of WIRE_UNSERVED)
+    test(id, () => assert.equal(outcome(round), want))
+
+  test('the case is a rejecting FP pinning the exact sealed request of every round', () => {
+    assert.equal(corpus.id, ID)
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.deepEqual(
+      corpus.causalSealerPins.map(p => p.id),
+      WIRE_UNSERVED.map(r => r.id),
+    )
+    for (const [i, pin] of corpus.causalSealerPins.entries()) {
+      const r = WIRE_UNSERVED[i]!
       assert.deepEqual(pin.request, JSON.parse(JSON.stringify(settle(r.round).request)), pin.id)
       assert.equal(pin.expected.outcome, r.outcome, pin.id)
       assert.equal(pin.expected.confirmed, pin.side === 'tp', pin.id)

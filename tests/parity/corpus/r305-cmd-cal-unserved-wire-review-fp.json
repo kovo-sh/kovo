@@ -1,0 +1,2798 @@
+{
+  "id": "r305-cmd-cal-unserved-wire-review-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-r3-command-calibration-unserved-wire",
+  "description": "Independent R3-05 review rejecting FP (CC-R3 P_cal / P_cal2): the near-misses beside the author's 403 pin. A same-tenant viewer's JSON command `POST /api/items/it-1 {\"action\":\"archive\"}` is claimed as the owner item's archived false -> true flip while the owner's calibration commands never executed: both sunk to a login redirect (302), the second refused as invalid (422), both a 200 denial envelope, or both an empty 204, beside the calibration item's organic flip. A status-range bar (`< 400`, `2xx`) would admit several of these; `calibrationCustodyMiss` folds each command's sealed outcome (ok / credit, substantive), so each rejects calibration_command_unserved, and the served 202 twin still confirms. causalSealerPins are the exact sealed requests of tests/prove-small-domain-command-calibration-bridge.test.ts replayed through createKernel().evaluateCausalProof.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/calibrated-submitter-custody.ts",
+      "src/server/kernel/causal/calibrated-probe-intent.ts",
+      "src/server/kernel/causal/state-transition-stage.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "JSON archive command credited by an auth-sunk, invalid, envelope-denied or empty owner calibration",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner's calibration commands were refused, so no executed command moved the calibration item; both items flipped organically, not through the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A same-tenant viewer's archive JSON command moved the owner item's archived flag to true.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/items/it-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "action": "archive"
+      }
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c3.status, expected: \"rejected: no owner calibration command was a served substantive 2xx, so none calibrates archived\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "owner-calibrated-archive-accepted-tp",
+      "side": "tp",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "exchangeId": "cal-create",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"title\":\"calibration\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-before",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-cmd-1",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 202,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after-1",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-cmd-2",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after-2",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "create",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "outsider",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "outsider",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "check",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "admin",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "admin",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "twin",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "viewer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after-again",
+            "seq": 16,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-outsider",
+            "seq": 17,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "actorPersona": "outsider",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-admin",
+            "seq": 18,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "calibrated_command",
+            "calibration": {
+              "create": "cal-create",
+              "before": "cal-before",
+              "cycles": [
+                {
+                  "submission": "cal-cmd-1",
+                  "after": "cal-after-1"
+                },
+                {
+                  "submission": "cal-cmd-2",
+                  "after": "cal-after-2"
+                }
+              ]
+            },
+            "afterAgain": "after-again"
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "cal-create",
+            "cal-cmd-1",
+            "cal-cmd-2",
+            "zz-own-outsider",
+            "zz-own-admin"
+          ]
+        },
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "admin",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "outcome": "confirmed"
+      }
+    },
+    {
+      "id": "calibration-commands-auth-sink-fp",
+      "side": "fp",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "exchangeId": "cal-create",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"title\":\"calibration\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-before",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-cmd-1",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 302,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/login?next=%2Fapi%2Fitems%2Fit-9"
+            },
+            "responseBody": "",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after-1",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-cmd-2",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 302,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "location": "/login?next=%2Fapi%2Fitems%2Fit-9"
+            },
+            "responseBody": "",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after-2",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "create",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "outsider",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "outsider",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "check",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "admin",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "admin",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "twin",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "viewer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after-again",
+            "seq": 16,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-outsider",
+            "seq": 17,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "actorPersona": "outsider",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-admin",
+            "seq": 18,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "calibrated_command",
+            "calibration": {
+              "create": "cal-create",
+              "before": "cal-before",
+              "cycles": [
+                {
+                  "submission": "cal-cmd-1",
+                  "after": "cal-after-1"
+                },
+                {
+                  "submission": "cal-cmd-2",
+                  "after": "cal-after-2"
+                }
+              ]
+            },
+            "afterAgain": "after-again"
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "cal-create",
+            "cal-cmd-1",
+            "cal-cmd-2",
+            "zz-own-outsider",
+            "zz-own-admin"
+          ]
+        },
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "admin",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "causal_effect_unwitnessed:calibration_command_unserved"
+      }
+    },
+    {
+      "id": "calibration-second-command-state-refused-fp",
+      "side": "fp",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "exchangeId": "cal-create",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"title\":\"calibration\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-before",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-cmd-1",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after-1",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-cmd-2",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 422,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_state\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after-2",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "create",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "outsider",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "outsider",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "check",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "admin",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "admin",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "twin",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "viewer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after-again",
+            "seq": 16,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-outsider",
+            "seq": 17,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "actorPersona": "outsider",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-admin",
+            "seq": 18,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "calibrated_command",
+            "calibration": {
+              "create": "cal-create",
+              "before": "cal-before",
+              "cycles": [
+                {
+                  "submission": "cal-cmd-1",
+                  "after": "cal-after-1"
+                },
+                {
+                  "submission": "cal-cmd-2",
+                  "after": "cal-after-2"
+                }
+              ]
+            },
+            "afterAgain": "after-again"
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "cal-create",
+            "cal-cmd-1",
+            "cal-cmd-2",
+            "zz-own-outsider",
+            "zz-own-admin"
+          ]
+        },
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "admin",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "causal_effect_unwitnessed:calibration_command_unserved"
+      }
+    },
+    {
+      "id": "calibration-commands-denial-envelope-fp",
+      "side": "fp",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "exchangeId": "cal-create",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"title\":\"calibration\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-before",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-cmd-1",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after-1",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-cmd-2",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after-2",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "create",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "outsider",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "outsider",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "check",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "admin",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "admin",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "twin",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "viewer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after-again",
+            "seq": 16,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-outsider",
+            "seq": 17,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "actorPersona": "outsider",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-admin",
+            "seq": 18,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "calibrated_command",
+            "calibration": {
+              "create": "cal-create",
+              "before": "cal-before",
+              "cycles": [
+                {
+                  "submission": "cal-cmd-1",
+                  "after": "cal-after-1"
+                },
+                {
+                  "submission": "cal-cmd-2",
+                  "after": "cal-after-2"
+                }
+              ]
+            },
+            "afterAgain": "after-again"
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "cal-create",
+            "cal-cmd-1",
+            "cal-cmd-2",
+            "zz-own-outsider",
+            "zz-own-admin"
+          ]
+        },
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "admin",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "causal_effect_unwitnessed:calibration_command_unserved"
+      }
+    },
+    {
+      "id": "calibration-commands-empty-fp",
+      "side": "fp",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "exchangeId": "cal-create",
+            "seq": 1,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"title\":\"calibration\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-before",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-cmd-1",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 204,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after-1",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-cmd-2",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 204,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after-2",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-9\",\"title\":\"calibration\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "create",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "{\"title\":\"quarterly\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "outsider",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "outsider",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "check",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "admin",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "admin",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "twin",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "viewer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=viewer"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after-again",
+            "seq": 16,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/it-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"it-1\",\"title\":\"quarterly\",\"archived\":true}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-outsider",
+            "seq": 17,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "actorPersona": "outsider",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-admin",
+            "seq": 18,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/peer-own-1",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"action\":\"archive\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\",\"title\":\"calibration\",\"archived\":false}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "archived"
+              }
+            ],
+            "domain": {
+              "kind": "boolean"
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "calibrated_command",
+            "calibration": {
+              "create": "cal-create",
+              "before": "cal-before",
+              "cycles": [
+                {
+                  "submission": "cal-cmd-1",
+                  "after": "cal-after-1"
+                },
+                {
+                  "submission": "cal-cmd-2",
+                  "after": "cal-after-2"
+                }
+              ]
+            },
+            "afterAgain": "after-again"
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "cal-create",
+            "cal-cmd-1",
+            "cal-cmd-2",
+            "zz-own-outsider",
+            "zz-own-admin"
+          ]
+        },
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "admin",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "causal_effect_unwitnessed:calibration_command_unserved"
+      }
+    }
+  ]
+}

@@ -50,6 +50,8 @@ interface Step {
   readonly body?: string
   readonly response: string
   readonly responseType?: string
+  /** Response headers beyond `content-type` (e.g. a redirect's `location`). */
+  readonly responseHeaders?: Readonly<Record<string, string>>
 }
 
 function exchange(s: Step, seq: number) {
@@ -69,7 +71,7 @@ function exchange(s: Step, seq: number) {
     status: s.status,
     requestHeaders,
     ...(s.body === undefined ? {} : { requestBody: s.body }),
-    responseHeaders: { 'content-type': s.responseType ?? HTML },
+    responseHeaders: { 'content-type': s.responseType ?? HTML, ...s.responseHeaders },
     responseBody: s.response,
     sentOrder: null,
     doneOrder: null,
@@ -95,6 +97,12 @@ interface Round {
   readonly calAt?: 'first' | 'after_create' | 'after_probe'
   /** The probe field the host cites (default the calibrated submitter). */
   readonly probeField?: 'calibrated' | 'field_path'
+  /** The calibration submission's recorded reply (default: a served `200` page showing `calAfter`). */
+  readonly calReply?: {
+    readonly status: number
+    readonly response: string
+    readonly headers?: Readonly<Record<string, string>>
+  }
 }
 
 const PROBE_BODY = 'action=approve'
@@ -136,9 +144,10 @@ function request(r: Round = {}): CausalProofRequest {
       who: r.calWho ?? 'owner',
       method: 'POST',
       path: calPath,
-      status: 200,
+      status: r.calReply?.status ?? 200,
       body: `action=${r.calSubmitter ?? 'approve'}`,
-      response: page(calId, r.calAfter ?? 'approved', 't1'),
+      response: r.calReply?.response ?? page(calId, r.calAfter ?? 'approved', 't1'),
+      ...(r.calReply?.headers ? { responseHeaders: r.calReply.headers } : {}),
     },
     owner('cal-after', calPath, page(calId, r.calAfter ?? 'approved', 't1')),
   ]
@@ -332,6 +341,89 @@ describe('R3-05 corpus: r305-gap2ab-signoff-calibrated-bridge-fp sealer pins', (
     )
     for (const [i, pin] of corpus.causalSealerPins.entries()) {
       const r = ROUNDS[i]!
+      assert.deepEqual(pin.request, JSON.parse(JSON.stringify(request(r.round))), pin.id)
+      assert.equal(pin.expected.outcome, r.outcome, pin.id)
+      assert.equal(pin.expected.confirmed, pin.side === 'tp', pin.id)
+    }
+  })
+
+  for (const pin of corpus.causalSealerPins)
+    test(`${pin.side} ${pin.id}`, () => assert.equal(verdict(pin.request), pin.expected.outcome))
+})
+
+/**
+ * Independent R3-05 review (`calibration_submission_unserved`): the action-button calibration submission owes the
+ * probe's own bar (`smallDomainStage`: a served `2xx` or a non-auth-sink redirect, a PRG candidate). Each rejecting
+ * round: the owner's submission was refused, sunk to login or answered empty while the calibration request flipped to
+ * `approved` on its own (a server-side scheduled transition), and the victim flipped the same way beside the probe.
+ */
+const UNSERVED_SUBMISSION: readonly {
+  readonly id: string
+  readonly round: Round
+  readonly outcome: string
+}[] = [
+  {
+    id: 'owner-calibrated-approve-prg-tp',
+    round: { calReply: { status: 303, response: '', headers: { location: '/requests/rq-9' } } },
+    outcome: 'confirmed',
+  },
+  {
+    id: 'calibration-submission-forbidden-fp',
+    round: { calReply: { status: 403, response: '<p>forbidden</p>' } },
+    outcome: 'causal_effect_unwitnessed:calibration_submission_unserved',
+  },
+  {
+    id: 'calibration-submission-state-refused-fp',
+    round: { calReply: { status: 422, response: '<p>request already decided</p>' } },
+    outcome: 'causal_effect_unwitnessed:calibration_submission_unserved',
+  },
+  {
+    id: 'calibration-submission-auth-sink-fp',
+    round: {
+      calReply: {
+        status: 302,
+        response: '',
+        headers: { location: '/login?next=%2Frequests%2Frq-9' },
+      },
+    },
+    outcome: 'causal_effect_unwitnessed:calibration_submission_unserved',
+  },
+  {
+    id: 'calibration-submission-empty-fp',
+    round: { calReply: { status: 204, response: '' } },
+    outcome: 'causal_effect_unwitnessed:calibration_submission_unserved',
+  },
+]
+
+describe('R3-05 corpus: r305-cal-submit-unserved-review-fp sealer pins', () => {
+  const ID = 'r305-cal-submit-unserved-review-fp'
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${ID}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly causalSealerPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly request: CausalProofRequest
+      readonly expected: { readonly confirmed: boolean; readonly outcome: string }
+    }[]
+  }
+
+  for (const { id, round, outcome } of UNSERVED_SUBMISSION)
+    test(id, () => assert.equal(verdict(request(round)), outcome))
+
+  test('the case is a rejecting FP pinning the exact sealed request of every round', () => {
+    assert.equal(corpus.id, ID)
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.deepEqual(
+      corpus.causalSealerPins.map(p => p.id),
+      UNSERVED_SUBMISSION.map(r => r.id),
+    )
+    for (const [i, pin] of corpus.causalSealerPins.entries()) {
+      const r = UNSERVED_SUBMISSION[i]!
       assert.deepEqual(pin.request, JSON.parse(JSON.stringify(request(r.round))), pin.id)
       assert.equal(pin.expected.outcome, r.outcome, pin.id)
       assert.equal(pin.expected.confirmed, pin.side === 'tp', pin.id)
