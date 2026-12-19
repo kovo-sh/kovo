@@ -545,6 +545,13 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/temporal-revocation.ts",
+      "to": "src/server/kernel/support/temporal-revocation-binding.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "split"
     }
   ]
 }

@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/temporal-revocation.ts",
-      "src/server/kernel/support/fresh-login-mint.ts"
+      "src/server/kernel/support/fresh-login-mint.ts",
+      "src/server/kernel/support/temporal-revocation-binding.ts"
     ],
     "classes": [
       "temporal_revocation",
@@ -147,6 +148,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -165,6 +187,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -182,6 +225,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -218,6 +282,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -238,7 +323,24 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -256,44 +358,15 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
-                  "setCookieTransitions": [
-                    {
-                      "kind": "minted",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
-                  "livenessAblatedAtomHmac": null,
-                  "hostPersonaBinding": {
-                    "kind": "unbound"
-                  }
-                }
-              },
-              "baseline": {
-                "kind": "projected",
-                "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -346,6 +419,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -364,6 +458,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -381,6 +496,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -417,6 +553,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -437,7 +594,24 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -455,44 +629,15 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
-                  "setCookieTransitions": [
-                    {
-                      "kind": "minted",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
-                  "livenessAblatedAtomHmac": null,
-                  "hostPersonaBinding": {
-                    "kind": "unbound"
-                  }
-                }
-              },
-              "baseline": {
-                "kind": "projected",
-                "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -545,6 +690,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -563,6 +729,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -580,6 +767,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -616,6 +824,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -636,7 +865,24 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -654,44 +900,15 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
-                  "setCookieTransitions": [
-                    {
-                      "kind": "minted",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
-                  "livenessAblatedAtomHmac": null,
-                  "hostPersonaBinding": {
-                    "kind": "unbound"
-                  }
-                }
-              },
-              "baseline": {
-                "kind": "projected",
-                "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -744,6 +961,10 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
             }
           },
           "revocationEffect": {
@@ -762,6 +983,10 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "unprojected",
+                "reason": "broker_unprojected"
               }
             },
             "after": {
@@ -779,6 +1004,10 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "unprojected",
+                "reason": "broker_unprojected"
               }
             }
           },
@@ -815,6 +1044,10 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "broker_unprojected"
             }
           },
           "freshLoginDenied": {
@@ -835,7 +1068,11 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "unprojected",
+                "reason": "broker_unprojected"
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -853,14 +1090,8 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
-                "kind": "unprojected",
-                "reason": "broker_unprojected"
-              },
-              "baseline": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "unprojected",
                 "reason": "broker_unprojected"
               }
@@ -870,10 +1101,10 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_credential_binding_mismatch"
       },
       "oracle": "temporal_revocation",
-      "description": "Scrubbed planes and no broker custody: the redacted text never binds the login to the baseline."
+      "description": "Scrubbed planes and no broker custody: the redacted text never binds (neither the replay to the baseline nor the login to the baseline), so the variant rejects at the replay credential binding."
     },
     {
       "id": "scrubbed-plane-login-minted-other-session",
@@ -913,6 +1144,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -931,6 +1183,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -948,6 +1221,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -984,6 +1278,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -1004,7 +1319,24 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -1022,44 +1354,15 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
-                  "setCookieTransitions": [
-                    {
-                      "kind": "minted",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
-                  "livenessAblatedAtomHmac": null,
-                  "hostPersonaBinding": {
-                    "kind": "unbound"
-                  }
-                }
-              },
-              "baseline": {
-                "kind": "projected",
-                "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
-                    }
-                  ],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -1112,6 +1415,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=gen10-member-session-a1"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -1130,6 +1454,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=gen10-member-session-a1"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -1147,6 +1492,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=gen10-member-session-a1"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -1183,6 +1549,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=gen10-member-session-a1"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -1203,7 +1590,24 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -1221,44 +1625,15 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
-                  "setCookieTransitions": [
-                    {
-                      "kind": "minted",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
-                  "livenessAblatedAtomHmac": null,
-                  "hostPersonaBinding": {
-                    "kind": "unbound"
-                  }
-                }
-              },
-              "baseline": {
-                "kind": "projected",
-                "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
-                    }
-                  ],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -1311,6 +1686,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -1329,6 +1725,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -1346,6 +1763,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -1382,6 +1820,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -1402,28 +1861,8 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "denied": {
-              "witness": "w-g10w2-login-denied",
-              "seq": 55,
-              "origin": "https://app.target.test",
-              "method": "POST",
-              "path": "/api/session",
-              "status": 401,
-              "principal": "anonymous",
-              "credentialFingerprint": "",
-              "responseHeaders": {
-                "content-type": "application/json"
-              },
-              "responseBody": "{\"error\":\"denied\"}",
-              "requestHeaders": {
-                "content-type": "application/json"
-              },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
@@ -1443,25 +1882,33 @@
                     "kind": "unbound"
                   }
                 }
+              }
+            },
+            "denied": {
+              "witness": "w-g10w2-login-denied",
+              "seq": 55,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/session",
+              "status": 401,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "responseHeaders": {
+                "content-type": "application/json"
               },
-              "baseline": {
+              "responseBody": "{\"error\":\"denied\"}",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
+                  "wireCredentialAtoms": [],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -1514,6 +1961,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -1532,6 +2000,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -1549,6 +2038,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -1585,6 +2095,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -1605,28 +2136,8 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "denied": {
-              "witness": "w-g10w2-login-denied",
-              "seq": 55,
-              "origin": "https://app.target.test",
-              "method": "POST",
-              "path": "/api/session",
-              "status": 401,
-              "principal": "anonymous",
-              "credentialFingerprint": "",
-              "responseHeaders": {
-                "content-type": "application/json"
-              },
-              "responseBody": "{\"error\":\"denied\"}",
-              "requestHeaders": {
-                "content-type": "application/json"
-              },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
@@ -1647,25 +2158,33 @@
                     "kind": "unbound"
                   }
                 }
+              }
+            },
+            "denied": {
+              "witness": "w-g10w2-login-denied",
+              "seq": 55,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/session",
+              "status": 401,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "responseHeaders": {
+                "content-type": "application/json"
               },
-              "baseline": {
+              "responseBody": "{\"error\":\"denied\"}",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
+                  "wireCredentialAtoms": [],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -1718,6 +2237,33 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                    "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -1736,6 +2282,33 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    },
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                      "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -1753,6 +2326,33 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    },
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                      "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -1789,6 +2389,33 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  },
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                    "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -1809,7 +2436,24 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -1827,50 +2471,15 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
-                  "setCookieTransitions": [
-                    {
-                      "kind": "minted",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
-                  "livenessAblatedAtomHmac": null,
-                  "hostPersonaBinding": {
-                    "kind": "unbound"
-                  }
-                }
-              },
-              "baseline": {
-                "kind": "projected",
-                "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    },
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
-                    }
-                  ],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-                      "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -1923,6 +2532,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "session",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -1941,6 +2571,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "session",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -1958,6 +2609,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "session",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -1994,6 +2666,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "session",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -2014,7 +2707,24 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -2032,44 +2742,15 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
-                  "setCookieTransitions": [
-                    {
-                      "kind": "minted",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
-                  "livenessAblatedAtomHmac": null,
-                  "hostPersonaBinding": {
-                    "kind": "unbound"
-                  }
-                }
-              },
-              "baseline": {
-                "kind": "projected",
-                "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "session",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -2122,6 +2803,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -2140,6 +2842,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "header",
+                      "name": "authorization",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -2157,6 +2880,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "header",
+                      "name": "authorization",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -2193,6 +2937,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -2213,7 +2978,24 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -2231,44 +3013,15 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
-                  "setCookieTransitions": [
-                    {
-                      "kind": "minted",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
-                  "livenessAblatedAtomHmac": null,
-                  "hostPersonaBinding": {
-                    "kind": "unbound"
-                  }
-                }
-              },
-              "baseline": {
-                "kind": "projected",
-                "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "header",
-                      "name": "authorization",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -2321,6 +3074,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -2339,6 +3113,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -2356,6 +3151,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -2392,6 +3208,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -2412,7 +3249,11 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "unprojected",
+                "reason": "broker_unprojected"
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -2430,33 +3271,10 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "unprojected",
                 "reason": "broker_unprojected"
-              },
-              "baseline": {
-                "kind": "projected",
-                "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
-                  "setCookieTransitions": [],
-                  "livenessAblatedAtomHmac": null,
-                  "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    ]
-                  }
-                }
               }
             }
           }
@@ -2507,6 +3325,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "revocationEffect": {
@@ -2525,6 +3364,27 @@
               "responseBody": "{\"theme\":\"dark\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             },
             "after": {
@@ -2542,6 +3402,27 @@
               "responseBody": "{\"error\":\"denied\"}",
               "requestHeaders": {
                 "cookie": "sid=[redacted:vault]"
+              },
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "persona",
+                    "personaHandle": "member",
+                    "atomHmacs": [
+                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -2578,6 +3459,27 @@
             "responseBody": "{\"email\":\"member.private@fixture-a.test\",\"displayName\":\"Member Private Q3\"}",
             "requestHeaders": {
               "cookie": "sid=[redacted:vault]"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "member",
+                  "atomHmacs": [
+                    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+                  ]
+                }
+              }
             }
           },
           "freshLoginDenied": {
@@ -2598,7 +3500,24 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": ""
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
             },
             "denied": {
               "witness": "w-g10w2-login-denied",
@@ -2616,44 +3535,15 @@
               "requestHeaders": {
                 "content-type": "application/json"
               },
-              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}"
-            },
-            "custody": {
-              "granted": {
+              "requestBody": "{\"login\":\"member\",\"secret\":\"fixture-pre-reset-secret\"}",
+              "wireAuthCustody": {
                 "kind": "projected",
                 "custody": {
                   "wireCredentialAtoms": [],
-                  "setCookieTransitions": [
-                    {
-                      "kind": "minted",
-                      "name": "sid",
-                      "valueHmac": ""
-                    }
-                  ],
-                  "livenessAblatedAtomHmac": null,
-                  "hostPersonaBinding": {
-                    "kind": "unbound"
-                  }
-                }
-              },
-              "baseline": {
-                "kind": "projected",
-                "custody": {
-                  "wireCredentialAtoms": [
-                    {
-                      "carrier": "cookie",
-                      "name": "sid",
-                      "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    }
-                  ],
                   "setCookieTransitions": [],
                   "livenessAblatedAtomHmac": null,
                   "hostPersonaBinding": {
-                    "kind": "persona",
-                    "personaHandle": "member",
-                    "atomHmacs": [
-                      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-                    ]
+                    "kind": "unbound"
                   }
                 }
               }
@@ -2663,10 +3553,10 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "fresh_login_control_not_bound"
       },
       "oracle": "temporal_revocation",
-      "description": "A minted transition with a blank HMAC seals nothing (malformed custody fails closed)."
+      "description": "A minted transition with a blank HMAC seals nothing (malformed custody fails closed): the login pair's credential binding is unobservable."
     }
   ]
 }

@@ -134,6 +134,16 @@ export interface KisExchangeBlob { readonly sha256: string; readonly body: strin
 export type KernelInputSnapshotInsert = Omit<KernelInputSnapshotRow, 'id' | 'createdAt' | 'attemptIndex'> & {
   id?: string; createdAt?: string; readonly exchanges: readonly KisExchangeBlob[]
 }
+/**
+ * Pass-scoped reader of one run's `kis_exchanges` bodies: ONE compiled statement, and each body fetched at most once
+ * per digest. Rows are content-addressed and immutable, and JS strings are immutable, so every capsule citing a digest
+ * shares the one body string (every resolution is still re-digested by `readKernelInputSnapshot`). The owning pass
+ * calls `dispose()` when it completes: the cache is released and any later `read` throws (no cross-run leak).
+ */
+export interface KisExchangeReader {
+  readonly read: (sha256: string) => string | null
+  readonly dispose: () => void
+}
 
 /**
  * Install fail-closed confirmation-evidence triggers on `findings`.
@@ -560,6 +570,27 @@ export class Store {
     const row = this.client.prepare('SELECT body FROM kis_exchanges WHERE run_id = ? AND sha256 = ?').get(runId, sha256) as
       { body: string } | undefined
     return row?.body ?? null
+  }
+  /** The pass-scoped memoized form of `readKisExchange` (see `KisExchangeReader`); the caller disposes it. */
+  createKisExchangeReader(runId: string): KisExchangeReader {
+    const select = this.client.prepare('SELECT body FROM kis_exchanges WHERE run_id = ? AND sha256 = ?')
+    const bodies = new Map<string, string>()
+    let disposed = false
+    return {
+      read: sha256 => {
+        if (disposed) throw new Error('KisExchangeReader used after dispose')
+        const cached = bodies.get(sha256)
+        if (cached !== undefined) return cached
+        const row = select.get(runId, sha256) as { body: string } | undefined
+        if (row === undefined) return null
+        bodies.set(sha256, row.body)
+        return row.body
+      },
+      dispose: () => {
+        disposed = true
+        bodies.clear()
+      },
+    }
   }
   listKernelInputSnapshots(runId?: string): KernelInputSnapshotRow[] {
     const cols = 'id, run_id AS runId, attempt_index AS attemptIndex, oracle, op_id AS opId, outcome, reason_code AS reasonCode, '

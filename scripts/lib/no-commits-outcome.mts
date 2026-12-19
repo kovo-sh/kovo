@@ -18,15 +18,12 @@
  * An unreadable brief, an invalid manifest, a failed check, or a git error is `empty_unexpected`
  * (exit 1, fail closed). The other stop markers only name WHY the worker stopped; they stay failures.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import {
-  evaluateDeliverableCheck,
-  formatDeliverableFailure,
-  parseDeliverableCheck,
-} from './cutover-manifest-check.mts'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { manifestToWire, parseDeliverableCheck } from './cutover-manifest-check.mts'
 import { integrationBranch, type ImplementBranchJob } from './empty-implement-branch.mts'
-import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { LEASE_WIDEN_PREFIX, parseLeaseWidenRequest } from './post-merge-review-p0.mts'
 
@@ -334,23 +331,40 @@ async function deliverableHolds(
     default:
       return assertNever(parsed)
   }
+  // A scratch checkout with the installed dependencies linked (exit_commands may run node / tsx), checked by the
+  // dispatcher's own checker CLI (withScratchWorktree is synchronous: the check runs as one child process).
   const { repoRoot, git, env } = deps
-  const scratch = mkdtempSync(join(resolveKovoTmpDir(env), 'no-commits-deliverable-'))
-  const wt = join(scratch, 'wt')
-  try {
-    const add = git(repoRoot, ['worktree', 'add', '--quiet', '--detach', wt, sha])
-    if (add.code !== 0) return { kind: 'fails', why: `deliverable checkout of ${sha} failed` }
-    const failures = await evaluateDeliverableCheck(parsed.manifest, wt)
-    if (failures.length === 0) return { kind: 'holds' }
+  const b64 = Buffer.from(JSON.stringify(manifestToWire(parsed.manifest)), 'utf8').toString(
+    'base64',
+  )
+  const scratch = { repoRoot, sha, env, git, prefix: 'no-commits-deliverable-' }
+  const run = withScratchWorktree(scratch, (wt, runEnv) => {
+    const { NODE_TEST_CONTEXT: _parent, ...childEnv } = runEnv
+    return spawnSync(process.execPath, [DELIVERABLE_CHECKER, '--manifest-b64', b64, '--repo', wt], {
+      cwd: wt,
+      env: childEnv,
+      encoding: 'utf8',
+      maxBuffer: CHECKER_MAX_BUFFER_BYTES,
+    })
+  })
+  if ('failed' in run)
     return {
       kind: 'fails',
-      why: `deliverable check failed: ${failures.map(formatDeliverableFailure).join('; ')}`,
+      why: `deliverable checkout of ${sha} failed: ${formatWorktreeAddFailure(run)}`,
     }
-  } finally {
-    git(repoRoot, ['worktree', 'remove', '--force', wt])
-    rmSync(scratch, { recursive: true, force: true })
-  }
+  if (run.status === 0 && !run.error) return { kind: 'holds' }
+  const failed = lines(String(run.stderr ?? ''))
+    .filter(l => /\bDELIVERABLE_[A-Z_]+\b/.test(l))
+    .map(l => l.replace(/^\[check-cutover-manifest\]\s*/, ''))
+  const why = failed.length
+    ? failed.join('; ')
+    : `exit=${run.status ?? run.signal} ${run.error?.message ?? ''}`.trim()
+  return { kind: 'fails', why: `deliverable check failed: ${why}` }
 }
+
+const DELIVERABLE_CHECKER = fileURLToPath(new URL('../check-cutover-manifest.mts', import.meta.url))
+/** spawnSync capture ceiling of the checker child (overflow = spawn error = fails closed). */
+const CHECKER_MAX_BUFFER_BYTES = 64 << 20
 
 /** The worker-facing stop-marker contract (appended to every implement worker's pre-exit checklist). */
 export function formatStopMarkerChecklist(): string {

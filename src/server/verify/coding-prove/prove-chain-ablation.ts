@@ -107,7 +107,7 @@ const within = (text: string, alphabet: string): boolean =>
  * alphabet (lowercase / uppercase hex when the value is hex with a letter, else per-position digit / lower / upper),
  * every other character (separators) kept verbatim. `null` = no alphanumeric position to ablate.
  */
-function synthesizeChainDecoy(value: string): string | null {
+export function synthesizeChainDecoy(value: string): string | null {
   const alnum = [...value].filter(ch => within(ch, DIGITS + LOWER + UPPER)).join('')
   if (alnum.length === 0) return null
   const hex = within(alnum, DIGITS)

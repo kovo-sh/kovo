@@ -1,9 +1,9 @@
 /**
  * Pre-enqueue Proof-GT recall guard (pre-enqueue-proof-gt-replay.mts): a kernel-lane diff replays the local cassette
  * bundle through the merged tree's own `scripts/proof-gt-replay.mts --fail-on-fp` (a real child process: a stub
- * replay script in a temp tree), passes on exit 0, fails `proof-gt-replay` on a non-zero exit, stays inconclusive
- * (no verdict) on a spawn error or signal kill, and only logs `skipped_no_cassettes` when the bundle is absent. A
- * non-kernel diff runs nothing.
+ * replay script in a temp tree), passes on exit 0, fails closed `proof-gt-replay` on an exit the replay names, is
+ * `inconclusive` (never a blame) on a kill signal, spawn error, timeout or infra exit (75 / 76 / 126 / 127), and only
+ * logs `skipped_no_cassettes` when the bundle is absent. A non-kernel diff runs nothing.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -14,8 +14,9 @@ import { after, test } from 'node:test'
 
 import { formatPreEnqueueLine, type PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import {
+  PROOF_GT_REPLAY_TIMEOUT_MS,
   proofGtCassetteBundle,
-  proofGtReplayVerdict,
+  proofGtReplayFailure,
 } from '../scripts/lib/pre-enqueue-proof-gt-replay.mts'
 import { parseTreeResult } from '../scripts/lib/pre-enqueue-tree-result.mts'
 import { proofGtReplay } from '../scripts/lib/pre-enqueue-tree-check.mts'
@@ -36,7 +37,9 @@ function tree(name: string): { wt: string; argvFile: string } {
       "import { writeFileSync } from 'node:fs'",
       `writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)))`,
       "process.stdout.write('decoy app-a/case-1 CONFIRMED (fpP0=1)\\n')",
-      'process.exit(Number(process.env.STUB_EXIT))',
+      'if (process.env.STUB_SIGNAL) process.kill(process.pid, process.env.STUB_SIGNAL)',
+      'if (process.env.STUB_HANG) setInterval(() => {}, 1000)',
+      'else process.exit(Number(process.env.STUB_EXIT))',
     ].join('\n'),
   )
   return { wt, argvFile }
@@ -47,18 +50,32 @@ function cassettes(name: string, present: boolean): string {
   if (present) writeFileSync(join(dir, 'latest.jsonl.gz'), '')
   return dir
 }
-function run(name: string, changed: string[], opts: { bundle: boolean; exit: number }) {
+type Spawn = NonNullable<Parameters<typeof proofGtReplayFailure>[2]['spawn']>
+const textSpawn = spawnSync as Spawn
+function run(
+  name: string,
+  changed: string[],
+  opts: { bundle: boolean; exit: number; extraEnv?: Record<string, string>; spawn?: Spawn },
+) {
   const { wt, argvFile } = tree(name)
   const dir = cassettes(name, opts.bundle)
-  const env = { ...process.env, KOVO_PROOF_GT_CASSETTES_DIR: dir, STUB_EXIT: String(opts.exit) }
+  const env = {
+    ...process.env,
+    KOVO_PROOF_GT_CASSETTES_DIR: dir,
+    STUB_EXIT: String(opts.exit),
+    ...opts.extraEnv,
+  }
   const lines: string[] = []
-  const v = proofGtReplayVerdict(wt, changed, { env, log: l => lines.push(l) })
-  assert.equal(v.kind, 'conclusive', JSON.stringify(v))
-  const fail = v.kind === 'conclusive' ? v.value : null
+  const verdict = proofGtReplayFailure(wt, changed, {
+    env,
+    log: l => lines.push(l),
+    ...(opts.spawn ? { spawn: opts.spawn } : {}),
+  })
+  const fail = verdict.kind === 'conclusive' ? verdict.value : undefined
   const argv = existsSync(argvFile)
     ? (JSON.parse(readFileSync(argvFile, 'utf8')) as string[])
     : null
-  return { fail, lines, argv, bundle: join(dir, 'latest.jsonl.gz'), wt, env }
+  return { verdict, fail, lines, argv, bundle: join(dir, 'latest.jsonl.gz'), wt, env }
 }
 
 test('a non-kernel diff skips the replay cleanly (no spawn, no line)', () => {
@@ -105,35 +122,57 @@ test('a kernel diff fails closed with reason proof-gt-replay on a non-zero exit'
   }
 })
 
-test('a replay that named no verdict (signal kill, spawn error) is inconclusive, never a tree failure', () => {
-  const { wt } = tree('kernel-crash')
-  const dir = cassettes('kernel-crash', true)
-  const killed = { ...process.env, KOVO_PROOF_GT_CASSETTES_DIR: dir, STUB_EXIT: 'x' }
-  writeFileSync(join(wt, 'scripts/proof-gt-replay.mts'), "process.kill(process.pid, 'SIGKILL')\n")
-  const lines: string[] = []
-  const crash = proofGtReplayVerdict(wt, [KERNEL_FILE], { env: killed, log: l => lines.push(l) })
-  assert.ok(crash.kind === 'inconclusive' && crash.fault === 'crash', JSON.stringify(crash))
-  assert.match(lines[0]!, /status=fault signal_SIGKILL$/)
-  const enobufs = Object.assign(new Error('spawnSync node ENOBUFS'), { code: 'ENOBUFS' })
-  const overflow = (() => ({
-    error: enobufs,
-    status: null,
-    signal: 'SIGTERM',
-    stdout: '',
-    stderr: '',
-  })) as never
-  const spawnFault = proofGtReplayVerdict(wt, [KERNEL_FILE], {
-    env: killed,
-    spawn: overflow,
-    log: () => {},
-  })
-  assert.ok(
-    spawnFault.kind === 'inconclusive' && spawnFault.fault === 'spawn',
-    JSON.stringify(spawnFault),
-  )
-  // The branch-side gate keeps it inconclusive too (no PRE_ENQUEUE_FAIL blamed on the branch).
-  const gate = proofGtReplay(wt, { changedFiles: [KERNEL_FILE] }, killed, spawn, stats)
-  assert.equal(gate?.kind, 'inconclusive')
+test('a replay that names no verdict is inconclusive, never a proof-gt-replay blame', () => {
+  const cases: { name: string; fault: string; opts: Parameters<typeof run>[2] }[] = [
+    ...[75, 76, 126, 127].map(exit => ({
+      name: `infra-exit-${exit}`,
+      fault: exit === 76 ? 'stranded' : exit === 75 ? 'setup' : 'spawn',
+      opts: { bundle: true, exit },
+    })),
+    {
+      name: 'signal',
+      fault: 'crash',
+      opts: { bundle: true, exit: 0, extraEnv: { STUB_SIGNAL: 'SIGKILL' } },
+    },
+    {
+      name: 'spawn-error',
+      fault: 'spawn',
+      opts: {
+        bundle: true,
+        exit: 0,
+        spawn: (_cmd, args, o) => textSpawn('/nonexistent/node', args, o),
+      },
+    },
+    {
+      // The real timeout path: the replay's own spawn options carry the liveness bound; a 300ms stand-in fires it.
+      name: 'timeout',
+      fault: 'timeout',
+      opts: {
+        bundle: true,
+        exit: 0,
+        extraEnv: { STUB_HANG: '1' },
+        spawn: (cmd, args, o) => {
+          assert.equal(o.timeout, PROOF_GT_REPLAY_TIMEOUT_MS)
+          return textSpawn(cmd, args, { ...o, timeout: 300 })
+        },
+      },
+    },
+  ]
+  for (const c of cases) {
+    const r = run(`kernel-inconclusive-${c.name}`, [KERNEL_FILE], c.opts)
+    assert.ok(r.verdict.kind === 'inconclusive', `${c.name}: ${JSON.stringify(r.verdict)}`)
+    assert.equal(r.verdict.fault, c.fault, c.name)
+    assert.match(r.lines[0]!, new RegExp(`status=inconclusive fault=${c.fault}$`))
+    // The tree check surfaces it as inconclusive (re-gate), never as a PRE_ENQUEUE_FAIL verdict.
+    const tree = proofGtReplay(
+      r.wt,
+      { changedFiles: [KERNEL_FILE] },
+      r.env,
+      c.opts.spawn ?? spawn,
+      stats,
+    )
+    assert.equal(tree?.kind, 'inconclusive', c.name)
+  }
 })
 
 test('a kernel diff without the cassette bundle logs skipped_no_cassettes and passes', () => {

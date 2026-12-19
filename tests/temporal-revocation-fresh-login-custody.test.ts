@@ -73,6 +73,20 @@ function brand<V>(v: V): V {
 const inputOf = (p: Pin): TemporalRevocationInput =>
   brand(p.request).input as unknown as TemporalRevocationInput
 const pin = (id: string): Pin => pinCase.c23Pins.find(p => p.id === id)!
+/** `p` with every arm's `wireAuthCustody` under a JSON path `drop` selects removed (before branding and sealing). */
+function withoutCustody(p: Pin, drop: (at: string) => boolean): Pin {
+  const strip = (v: unknown, at: string): unknown =>
+    Array.isArray(v)
+      ? v.map((x, i) => strip(x, `${at}/${i}`))
+      : v && typeof v === 'object'
+        ? Object.fromEntries(
+            Object.entries(v)
+              .filter(([k]) => !(k === 'wireAuthCustody' && drop(at)))
+              .map(([k, x]) => [k, strip(x, `${at}/${k}`)]),
+          )
+        : v
+  return { ...p, request: strip(p.request, '') as UniversalImpactInput }
+}
 
 describe('temporal_revocation fresh-login mint custody corpus pins (@kernel)', () => {
   it('corpus case is a rejecting FP case covering the oracle and its mint-binding module', () => {
@@ -107,17 +121,16 @@ describe('temporal_revocation fresh-login mint custody corpus pins (@kernel)', (
 
   it('each scrubbed TP rejects once its custody is dropped (custody is the only binding witness)', () => {
     for (const p of pinCase.c23Pins.filter(x => x.side === 'tp')) {
-      const input = inputOf(p)
-      const unprojected = { kind: 'unprojected', reason: 'broker_unprojected' } as const
-      const v = evaluateTemporalRevocation({
-        ...input,
-        freshLoginDenied: {
-          ...input.freshLoginDenied!,
-          custody: { granted: unprojected, baseline: unprojected },
-        },
-      })
-      assert.equal(v.confirmed, false, p.id)
-      assert.equal(v.rejectedBy, 'fresh_login_granted_not_minting', p.id)
+      // Every arm unprojected: the redacted replay plane never binds the baseline.
+      const all = evaluateTemporalRevocation(inputOf(withoutCustody(p, () => true)))
+      assert.equal(all.confirmed, false, p.id)
+      assert.equal(all.rejectedBy, 'replay_credential_binding_mismatch', p.id)
+      // Only the login pair unprojected: the redacted baseline cookie never binds the login's mint.
+      const login = evaluateTemporalRevocation(
+        inputOf(withoutCustody(p, at => at.startsWith('/input/freshLoginDenied/'))),
+      )
+      assert.equal(login.confirmed, false, p.id)
+      assert.equal(login.rejectedBy, 'fresh_login_granted_not_minting', p.id)
     }
   })
 
@@ -130,14 +143,19 @@ describe('temporal_revocation fresh-login mint custody corpus pins (@kernel)', (
 })
 
 /**
- * R3-05 bypass pins of the GEN10 sign-off review (`r305-gen10-signoff-kernel-p0s-nr2-c3bbe64dac94-fp`). The case's
- * exchange replay stays `proof_receipt/none:receipt_unbuildable` in `kernel-parity-pin.test.ts` (`temporal_revocation`
- * is a v8 family with no single-hop receipt rule; it settles through prove-host's `evaluateUniversalImpact`), so its 8
- * variants are replayed here against the oracle. Each one is pinned non-vacuous: it is its confirming twin above with
- * one edit confined to `freshLoginDenied.custody` (read only by the fresh-login mint binding), so it reaches
- * `temporal-revocation.ts` and is rejected at exactly that stage.
+ * R3-05 bypass pins of the GEN10 sign-off review (`r305-gen10-signoff-kernel-p0s-nr2-c3bbe64dac94-fp`). The case is
+ * pinned in `kernel-parity-pin.test.ts` through `paths.universalImpact` (every variant replayed through
+ * `evaluateUniversalImpact`; `temporal_revocation` is a v8 family with no single-hop receipt rule). Each variant is also
+ * pinned non-vacuous here: it is its confirming twin above with edits confined to the arms' sealed `wireAuthCustody`
+ * (read only by the credential-binding stages), so it reaches `temporal-revocation.ts` and is rejected at one of them.
  */
 const R305_ID = 'r305-gen10-signoff-kernel-p0s-nr2-c3bbe64dac94-fp'
+/** The custody-reading stages: replay-vs-baseline binding, login-pair binding, fresh-login mint binding. */
+const CUSTODY_STAGE_CODES: ReadonlySet<string> = new Set([
+  'replay_credential_binding_mismatch',
+  'fresh_login_control_not_bound',
+  'fresh_login_granted_not_minting',
+])
 const r305 = JSON.parse(
   readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${R305_ID}.json`), 'utf8'),
 ) as typeof pinCase
@@ -165,7 +183,7 @@ const twinOf = (p: Pin): Pin => {
     t =>
       t.side === 'tp' &&
       (t.request.input as TemporalRevocationInput).revocationKind === kind &&
-      diffPaths(t.request, p.request).every(d => d.startsWith('/input/freshLoginDenied/custody/')),
+      diffPaths(t.request, p.request).every(d => d.includes('/wireAuthCustody/')),
   )
   assert.ok(
     twins.length > 0,
@@ -198,7 +216,8 @@ describe('R3-05 GEN10 sign-off custody bypass variants reach the mint binding (@
       assert.equal(v.confirmed, false, `${p.id}: ${v.reason}`)
       assert.equal(v.oracleId, 'temporal_revocation', p.id)
       assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-      assert.equal(v.rejectedBy, 'fresh_login_granted_not_minting', p.id)
+      // P0-7: an unsealable custody record already leaves the replay / login-pair binding unobservable.
+      assert.ok(CUSTODY_STAGE_CODES.has(v.rejectedBy ?? ''), `${p.id}: ${v.rejectedBy}`)
       const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
       assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
       assert.match(

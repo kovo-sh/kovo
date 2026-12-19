@@ -5,9 +5,16 @@
  *     custody-anchored alive probe target (`roleWitnessPort.aliveProbeTarget`), sent with the probe credential under
  *     the caller's registered wall-clock budget, no auto re-auth (a refreshed session never bridges generations), no
  *     redirect following (a login bounce is never liveness) and inside the caller's `EXCLUSIVE_PROVE` hold.
- *     C88 read-only witness completion rides the same request (`completion`): the ledger's prior 403 denials of the
- *     probe principal on that origin (GET / HEAD only, never a 2xx exchange), planned here from host custody and
- *     replayed by the round-aware send seam after a 2xx self read, under the same budget and signal.
+ *     C88 read-only witness completion rides the same request (`completion`): the ledger's prior denials of the
+ *     probe principal on that origin (a wire 403, or a 2xx whose protocol envelope decodes as a structured forbidden
+ *     denial, e.g. a GraphQL `200 { errors }`), on a replayable read only (a body-less GET / HEAD, or a protocol read
+ *     operation the codec decodes from its body, e.g. a GraphQL `query` POST; never a write, a mutation or a batch),
+ *     planned here from host custody and replayed by the round-aware send seam after a 2xx self read, under the same
+ *     budget and signal.
+ *   - {@link planRoleOrderMirrors}: the host `RoleOrderWitness` arms. A replayed denial's ledger holder that was served
+ *     the exact denied request is the separating pair's superior; the host mints its send of each replayable actor arm
+ *     (the alive read, the round's read probe), so the kernel's capability-dominance coverage is wire arms, never a
+ *     role-name rank.
  *   - {@link ensureMarkupAliveTriad}: C93 M4's two extra same-page reads (an outranking peer, then the alive principal
  *     again) that let an id-free markup `memberAlive` anchor as the custody-anchored 3-read stable differential.
  *   - {@link mergeTranscriptByFactLogSeq}: one kernel transcript from injected ledger witnesses and the round's own
@@ -16,13 +23,18 @@
  *
  * Diagnostics and plumbing only: the untouched kernel re-derives every invariant from the merged transcript.
  */
-import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
   exchangeAuthHeaderPredicate,
   isVolatileTransportHeader,
   repeatsHeaderName,
 } from '../../kernel/support/request-credentials.ts'
+import {
+  decodeProtocolRequest,
+  decodeProtocolResponse,
+  isUnauthenticatedDenialReason,
+} from '../../protocol/operation-ir.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 
 /** The caller's registered per-probe wall-clock budget (operator / `run-safety-budgets.ts`; never invented here). */
@@ -30,16 +42,130 @@ export interface AliveProbeBudget {
   readonly timeoutMs: number
 }
 
-/**
- * One read-only witness-completion hop: a replay of the probe principal's own prior ledger denial (wire 403 to a GET /
- * HEAD, never a 2xx exchange). Credentials come from the broker's custody, never from the recorded request.
- */
-export interface DenialReplay {
-  readonly deniedExchangeId: string
-  readonly method: 'GET' | 'HEAD'
+/** One replayable read hop: the exact request the broker re-sends under a custody credential. */
+export interface ReplayHop {
+  readonly method: string
   readonly pathAndQuery: string
-  /** The denial's request framing: its non-credential, non-volatile request header pairs (names unique case-folded). */
+  /** The request framing: its non-credential, non-volatile request header pairs (names unique case-folded). */
   readonly framingHeaders: readonly (readonly [string, string])[]
+  /** The verbatim recorded request body (`null`: body-less). */
+  readonly body: string | null
+}
+
+/**
+ * One read-only witness-completion hop: a replay of the probe principal's own prior ledger denial (a wire 403, or a 2xx
+ * structured protocol denial; never a served exchange) of a replayable read. Credentials come from the broker's
+ * custody, never from the recorded request.
+ */
+export interface DenialReplay extends ReplayHop {
+  readonly deniedExchangeId: string
+  readonly denial: 'wire_403' | 'structured_2xx'
+  /**
+   * The ledger holder served this exact request (method, target and body) in the same witness: the `RoleOrderWitness`
+   * separating pair's superior. `null`: the owner hop was no 2xx of the same request (no mirror is ever planned).
+   */
+  readonly separatingSuperior: string | null
+}
+
+/** A recorded request the replay planner reads (ledger hops and round exchanges alike). */
+export interface ReplayableRequest {
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly requestHeaders?: RecordedRequestExchange['requestHeaders'] | undefined
+  readonly requestBody?: RecordedRequestExchange['requestBody'] | undefined
+  readonly requestJson?: unknown
+}
+
+export type ReplayableRead =
+  | { readonly kind: 'replayable'; readonly body: string | null }
+  | { readonly kind: 'not_replayable'; readonly reason: 'body_unrecorded' | 'not_read' }
+
+/**
+ * Whether `m` may be re-sent without a side effect: a body-less GET / HEAD, or a request whose protocol codec decodes a
+ * non-batch READ operation from its verbatim body (a GraphQL `query`, never a `mutation`). A body recorded only as
+ * parsed JSON is unrecorded (re-serializing it is lossy): fail closed. A REST body-bearing request is never a read.
+ */
+export function replayableReadOf(m: ReplayableRequest): ReplayableRead {
+  // Wire bytes first; a body recorded only as its parsed (last-wins) fold is never replayed.
+  const raw = m.requestBody ?? m.requestJson
+  if (m.requestBody === undefined && raw !== undefined)
+    return { kind: 'not_replayable', reason: 'body_unrecorded' }
+  const body = m.requestBody === undefined || m.requestBody === '' ? null : m.requestBody
+  const method = canonicalMethod(m.method)
+  if (body === null && isBodilessReadMethod(method)) return { kind: 'replayable', body }
+  if (body === null) return { kind: 'not_replayable', reason: 'not_read' }
+  const decoded = decodeProtocolRequest({
+    origin: m.origin,
+    method,
+    path: m.pathAndQuery,
+    headers: m.requestHeaders,
+    body,
+  })
+  return decoded.transport !== 'rest' && decoded.isReadOperation && decoded.isBatch !== true
+    ? { kind: 'replayable', body }
+    : { kind: 'not_replayable', reason: 'not_read' }
+}
+
+/** A recorded response's denial kind: a wire 403, a 2xx whose protocol envelope is a forbidden denial, else none. */
+function denialOf(
+  m: ReplayableRequest &
+    Pick<RecordedRequestExchange, 'status' | 'responseHeaders' | 'responseBody' | 'responseJson'>,
+  body: string | null,
+): DenialReplay['denial'] | null {
+  if (m.status === 403) return 'wire_403'
+  if (!isOk2xx(m.status)) return null
+  const res = decodeProtocolResponse(
+    { origin: m.origin, method: m.method, path: m.pathAndQuery, headers: m.requestHeaders, body },
+    { status: m.status, headers: m.responseHeaders, body: m.responseBody, json: m.responseJson },
+  )
+  // A REST 2xx is a served page whatever its prose; an unauthenticated envelope is no capability verdict.
+  return res.transport !== 'rest' &&
+    res.outcome === 'denied' &&
+    !isUnauthenticatedDenialReason(res.denialReason)
+    ? 'structured_2xx'
+    : null
+}
+
+/** Header pairs minus credential (`isCredential`) and volatile transport names, sorted by name. */
+export function framingHeadersOf(
+  headers: ReplayableRequest['requestHeaders'],
+  isCredential: (lowerName: string) => boolean,
+): readonly (readonly [string, string])[] {
+  return Object.entries(headers ?? {})
+    .filter(([k]) => {
+      const lower = k.trim().toLowerCase()
+      return lower.length > 0 && !isCredential(lower) && !isVolatileTransportHeader(lower)
+    })
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
+/** One host-minted `RoleOrderWitness` arm: `superiorCredKey`'s send of the actor arm `mirrorOf`'s exact request. */
+export interface RoleOrderMirror {
+  readonly mirrorOf: string
+  readonly superiorCredKey: string
+  readonly hop: ReplayHop
+}
+
+/**
+ * The `RoleOrderWitness` arms the host mints after a completion: every distinct separating superior of `replays`
+ * (sorted, never the actor itself) sends every replayable actor arm's exact request. Planning only proposes arms; the
+ * kernel judges dominance (separating pair, coverage, window quiet) from the recorded wire alone.
+ */
+export function planRoleOrderMirrors(
+  actorCredKey: string,
+  replays: readonly DenialReplay[],
+  actorArms: readonly { readonly exchangeId: string; readonly hop: ReplayHop }[],
+): readonly RoleOrderMirror[] {
+  const actor = actorCredKey.trim().toLowerCase()
+  const superiors = [
+    ...new Set(replays.flatMap(r => (r.separatingSuperior === null ? [] : [r.separatingSuperior]))),
+  ]
+    .filter(s => s.trim().toLowerCase() !== actor)
+    .sort()
+  return superiors.flatMap(superiorCredKey =>
+    actorArms.map(arm => ({ mirrorOf: arm.exchangeId, superiorCredKey, hop: arm.hop })),
+  )
 }
 
 /** The exact request shape the broker sends for a host-brokered alive probe. */
@@ -79,8 +205,9 @@ class AliveProbeBudgetExhausted extends Error {}
 
 /**
  * The read-only completion plan of `credKey` on `origin`: every distinct ledger `operation_denial` whose member hop is
- * this principal's wire 403 to a body-less GET / HEAD with an unambiguous header plane. Ledger custody only (no path
- * shape or id heuristics); an exchange answered 2xx is never planned.
+ * this principal's denial (wire 403 or 2xx structured protocol denial) of a replayable read with an unambiguous header
+ * plane. Ledger custody plus the protocol codec only (no path shape, id or error-prose heuristics); a served exchange
+ * is never planned.
  */
 function planDenialReplays(
   port: Extract<ProveRoleWitnessPort, { kind: 'bound' }>,
@@ -88,31 +215,51 @@ function planDenialReplays(
   origin: string,
 ): readonly DenialReplay[] {
   const out = new Map<string, DenialReplay>()
+  const self = credKey.trim().toLowerCase()
   for (const w of port.witnesses({ origin, memberCredKey: credKey })) {
     const m = w.memberExchange
+    if (w.kind !== 'operation_denial') continue
+    if ((m.persona ?? '').trim().toLowerCase() !== self) continue
+    // A write, a lossy body or a repeated header name (case-folded) is never replayed: its framing is ambiguous.
+    const read = replayableReadOf(m)
+    if (read.kind !== 'replayable' || repeatsHeaderName(m)) continue
+    const denial = denialOf(m, read.body)
+    if (denial === null) continue
     const method = canonicalMethod(m.method)
-    if (w.kind !== 'operation_denial' || m.status !== 403) continue
-    if ((m.persona ?? '').trim().toLowerCase() !== credKey.trim().toLowerCase()) continue
-    if (method !== 'GET' && method !== 'HEAD') continue
-    // A body-bearing read or a repeated header name (case-folded) is never replayed: its framing is ambiguous.
-    if ((m.requestBody ?? m.requestJson ?? '') !== '' || repeatsHeaderName(m)) continue
     const isAuth = exchangeAuthHeaderPredicate({ attestedAuthHeaders: w.attestedAuthHeaders })
-    const framingHeaders = Object.entries(m.requestHeaders ?? {})
-      .filter(([k]) => {
-        const lower = k.trim().toLowerCase()
-        return lower.length > 0 && !isAuth(lower) && !isVolatileTransportHeader(lower)
-      })
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    const key = JSON.stringify([method, m.pathAndQuery, framingHeaders])
+    const framingHeaders = framingHeadersOf(m.requestHeaders, isAuth)
+    const key = JSON.stringify([method, m.pathAndQuery, framingHeaders, read.body])
     if (!out.has(key))
       out.set(key, {
         deniedExchangeId: m.exchangeId,
         method,
         pathAndQuery: m.pathAndQuery,
         framingHeaders,
+        body: read.body,
+        denial,
+        separatingSuperior: separatingSuperiorOf(w.ownerExchange, m, read.body, self),
       })
   }
   return [...out.values()]
+}
+
+/** The owner hop's persona when it was served (a 2xx, no structured denial) the member's exact request as another persona. */
+function separatingSuperiorOf(
+  owner: RecordedRequestExchange,
+  member: RecordedRequestExchange,
+  body: string | null,
+  self: string,
+): string | null {
+  const persona = owner.persona?.trim() ?? ''
+  const ownerRead = replayableReadOf(owner)
+  const same =
+    canonicalMethod(owner.method) === canonicalMethod(member.method) &&
+    owner.origin === member.origin &&
+    owner.pathAndQuery === member.pathAndQuery &&
+    ownerRead.kind === 'replayable' &&
+    ownerRead.body === body
+  const served = isOk2xx(owner.status) && denialOf(owner, body) === null
+  return same && served && persona !== '' && persona.toLowerCase() !== self ? persona : null
 }
 
 /**

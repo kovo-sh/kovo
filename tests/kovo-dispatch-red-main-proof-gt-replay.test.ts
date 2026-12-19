@@ -94,5 +94,5 @@ test('clean twin: main alone passing the replay probes green', () => {
 test('a signal-killed replay probes a never-cached fault, not red', () => {
   const v = probe('killed', 'kill')
   assert.equal(v.kind, 'fault', JSON.stringify(v))
-  assert.match(v.why ?? '', /^inconclusive crash: PRE_ENQUEUE_PROOF_GT_REPLAY.*killed by SIGKILL/s)
+  assert.match(v.why ?? '', /^inconclusive crash: proof-gt-replay: killed by SIGKILL/)
 })

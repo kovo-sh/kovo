@@ -13,7 +13,7 @@ import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
 import { phaseClock } from './pre-enqueue-phase-ms.mts'
 import { pinSignatureFailure } from './pre-enqueue-pin-signature-guard.mts'
-import { proofGtReplayVerdict } from './pre-enqueue-proof-gt-replay.mts'
+import { proofGtReplayFailure } from './pre-enqueue-proof-gt-replay.mts'
 import { assertNever, conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT } from './node-runtime-pin.mts'
 import type {
@@ -316,8 +316,8 @@ export function isDocsLane(main: string, run: Parameters<typeof gateLane>[1]): b
 }
 
 /**
- * The merged tree's Proof-GT replay verdict (pre-enqueue-proof-gt-replay.mts): null = passed / not applicable; a
- * replay that named no verdict (spawn error, signal) stays `inconclusive`.
+ * The merged tree's Proof-GT replay verdict (pre-enqueue-proof-gt-replay.mts): null = passed / not applicable; an
+ * inconclusive replay (spawn fault, kill, timeout, infra exit) stays inconclusive, never a blame.
  */
 export function proofGtReplay(
   wt: string,
@@ -326,7 +326,8 @@ export function proofGtReplay(
   spawn: NonNullable<PreEnqueueDeps['spawnSync']>,
   stats: TreeStats,
 ): InfraVerdict<PreEnqueueResult> | null {
-  const v = proofGtReplayVerdict(wt, prep.changedFiles, { env, spawn })
-  if (v.kind === 'inconclusive') return v
-  return v.value && conclusive({ ok: false, ...v.value, ...stats(0, 0, 'proof-gt-replay') })
+  const verdict = proofGtReplayFailure(wt, prep.changedFiles, { env, spawn })
+  if (verdict.kind === 'inconclusive') return verdict
+  const fail = verdict.value
+  return fail && conclusive({ ok: false, ...fail, ...stats(0, 0, 'proof-gt-replay') })
 }

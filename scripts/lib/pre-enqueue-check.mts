@@ -488,7 +488,9 @@ export function runPlacedPreEnqueueCheck(
       const why = remoteFallbackReason(r) ?? (exit.kind === 'inconclusive' ? exit.detail : null)
       if (why === null && exit.kind === 'conclusive') {
         const result = remoteTreeVerdict(exit.value, String(r.stderr ?? ''), p.host)
-        if (result.kind !== 'conclusive') throw new Error(result.detail)
+        // A receipt-less / disagreeing exit is no verdict: deferred like the sharded path, never a thrown run.
+        if (result.kind !== 'conclusive')
+          return deferToMergeGate(result.fault, result.detail, stats)
         // `checkout`: the remote checkout + sync (and transport) beyond the node's own tree check.
         setup.add('checkout', remoteMs - result.value.elapsedMs)
         return result.value

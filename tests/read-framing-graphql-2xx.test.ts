@@ -8,6 +8,11 @@
  *  - FP / clean twins: a GraphQL mutation probe, a 2xx `{ data: null, errors }` control, a 2xx errors-only probe, a
  *    denial on other variables, a probe identical to the denial, and a re-denial sent as GET / HEAD (another operation
  *    key: the re-denial must repeat the exact denied request) never confirm.
+ *  - Host re-deny replay (P0-6 host half): `ensureMemberAlive` plans the member's prior GraphQL `query` POST denial
+ *    (a wire 403 or a `200 { errors: FORBIDDEN }` structured denial) as a replay carrying its verbatim body and
+ *    non-credential framing, names the ledger holder served the exact request as the separating superior, and
+ *    `planRoleOrderMirrors` mints that superior's `RoleOrderWitness` arms; a mutation, a served 2xx, an
+ *    unauthenticated envelope, a lossy (JSON-only) body or a batch is never replayed.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -20,6 +25,13 @@ import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { resolveLiveReadFramingPremise } from '../src/server/verify/inline/live-dynamic-read-premises.ts'
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
+import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import {
+  ensureMemberAlive,
+  planRoleOrderMirrors,
+  type AliveProbeRequest,
+  type DenialReplay,
+} from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const ORIGIN = 'http://127.0.0.1'
@@ -288,3 +300,176 @@ describe('same_handler_read_framing over GraphQL POST (2xx data)', () => {
     }
   })
 })
+
+const GQL_FORBIDDEN_200 = {
+  data: { report: null },
+  errors: [{ message: 'not allowed', path: ['report'], extensions: { code: 'FORBIDDEN' } }],
+}
+const GQL_UNAUTHENTICATED_200 = {
+  data: { report: null },
+  errors: [{ message: 'login', path: ['report'], extensions: { code: 'UNAUTHENTICATED' } }],
+}
+
+/** A ledger hop with its verbatim wire body (as the live recorder keeps it). */
+const wireRec = (
+  id: string,
+  persona: string,
+  over: Partial<RecordedRequestExchange> = {},
+): RecordedRequestExchange => ({
+  exchangeId: id,
+  origin: ORIGIN,
+  method: 'POST',
+  pathAndQuery: GQL,
+  persona,
+  requestHeaders: { ...CT, cookie: `sid=${persona}` },
+  requestBody: JSON.stringify(gql('42')),
+  status: 200,
+  responseHeaders: { 'content-type': 'application/json' },
+  responseBody: JSON.stringify(REPORT_42),
+  timestampMs: 1,
+  ...over,
+})
+
+const ledgerWitness = (
+  id: string,
+  member: Partial<RecordedRequestExchange>,
+  owner: Partial<RecordedRequestExchange> = {},
+): LiveDynamicDenialWitness => ({
+  kind: 'operation_denial',
+  origin: ORIGIN,
+  method: 'POST',
+  pathAndQuery: GQL,
+  tenant: 'org-a',
+  ownerExchange: wireRec(`${id}-own`, 'org-a:owner', owner),
+  memberExchange: wireRec(`${id}-mem`, 'org-a:member', member),
+  memberAliveExchange: null,
+  memberCustody: [],
+  attestedAuthHeaders: ['cookie'],
+  aliveSameGeneration: true,
+})
+
+const ledger = (all: readonly LiveDynamicDenialWitness[]): ProveRoleWitnessPort => ({
+  kind: 'bound',
+  witnesses: () => all,
+  aliveProbeTarget: () => '/api/me',
+  dispatchOrderOf: () => null,
+})
+
+async function planned(all: readonly LiveDynamicDenialWitness[]): Promise<readonly DenialReplay[]> {
+  const seen: AliveProbeRequest[] = []
+  await ensureMemberAlive({
+    roleWitnessPort: ledger(all),
+    credKey: 'org-a:member',
+    origin: ORIGIN,
+    budget: { timeoutMs: 1000 },
+    send: async req => {
+      seen.push(req)
+      return wireRec('alive', 'org-a:member', { method: 'GET', pathAndQuery: req.pathAndQuery })
+    },
+  })
+  assert.equal(seen.length, 1)
+  return seen[0]!.completion
+}
+
+const forbidden200 = (body: unknown = gql('42')) => ({
+  requestBody: JSON.stringify(body),
+  responseJson: GQL_FORBIDDEN_200,
+  responseBody: JSON.stringify(GQL_FORBIDDEN_200),
+})
+
+describe('host re-deny replay of a GraphQL POST read: 200 structured denial + RoleOrderWitness arms', () => {
+  test('a 200 FORBIDDEN envelope on a query POST is planned with its verbatim body and the served superior', async () => {
+    const [replay, ...rest] = await planned([ledgerWitness('gql200', forbidden200())])
+    assert.equal(rest.length, 0)
+    assert.deepEqual(replay, {
+      deniedExchangeId: 'gql200-mem',
+      method: 'POST',
+      pathAndQuery: GQL,
+      framingHeaders: [
+        ['accept', 'application/json'],
+        ['content-type', 'application/json'],
+      ],
+      body: JSON.stringify(gql('42')),
+      denial: 'structured_2xx',
+      separatingSuperior: 'org-a:owner',
+    })
+  })
+
+  test('a wire 403 on a query POST is planned too (no GET/HEAD-only restriction)', async () => {
+    const replays = await planned([
+      ledgerWitness('gql403', {
+        status: 403,
+        responseJson: FORBIDDEN,
+        responseBody: JSON.stringify(FORBIDDEN),
+      }),
+    ])
+    assert.deepEqual(
+      replays.map(r => [r.method, r.denial, r.body]),
+      [['POST', 'wire_403', JSON.stringify(gql('42'))]],
+    )
+  })
+
+  test('fail closed: a mutation, a served 2xx, an unauthenticated envelope, a JSON-only body or a batch never replays', async () => {
+    const replays = await planned([
+      ledgerWitness('mut', forbidden200(gql('42', MUTATION))),
+      ledgerWitness('served', { requestBody: JSON.stringify(gql('43')) }),
+      ledgerWitness('unauth', {
+        requestBody: JSON.stringify(gql('44')),
+        responseJson: GQL_UNAUTHENTICATED_200,
+        responseBody: JSON.stringify(GQL_UNAUTHENTICATED_200),
+      }),
+      ledgerWitness('lossy', {
+        ...forbidden200(gql('45')),
+        requestBody: undefined,
+        requestJson: gql('45'),
+      }),
+      ledgerWitness('batch', forbidden200([gql('46'), gql('47')])),
+    ])
+    assert.deepEqual(replays, [])
+  })
+
+  test('an owner hop that was itself denied, or sent another body, names no separating superior', async () => {
+    const replays = await planned([
+      ledgerWitness('ownDenied', forbidden200(), forbidden200()),
+      ledgerWitness('ownOther', forbidden200(gql('48')), {
+        requestBody: JSON.stringify(gql('49')),
+      }),
+    ])
+    assert.deepEqual(
+      replays.map(r => r.separatingSuperior),
+      [null, null],
+    )
+    assert.deepEqual(planRoleOrderMirrors('org-a:member', replays, [aliveArm]), [])
+  })
+
+  test('RoleOrderWitness arms: each distinct separating superior mirrors every actor arm, never the actor itself', async () => {
+    const replays = await planned([
+      ledgerWitness('a', forbidden200()),
+      ledgerWitness('b', forbidden200(gql('50')), { requestBody: JSON.stringify(gql('50')) }),
+    ])
+    assert.equal(replays.length, 2)
+    const probeArm = {
+      exchangeId: 'probe',
+      hop: {
+        method: 'POST',
+        pathAndQuery: GQL,
+        framingHeaders: [['content-type', 'application/json']] as const,
+        body: JSON.stringify(gql('42')),
+      },
+    }
+    const self: DenialReplay = { ...replays[0]!, separatingSuperior: 'ORG-A:MEMBER' }
+    const mirrors = planRoleOrderMirrors('org-a:member', [...replays, self], [aliveArm, probeArm])
+    assert.deepEqual(
+      mirrors.map(m => [m.superiorCredKey, m.mirrorOf, m.hop.method, m.hop.body]),
+      [
+        ['org-a:owner', 'alive', 'GET', null],
+        ['org-a:owner', 'probe', 'POST', JSON.stringify(gql('42'))],
+      ],
+    )
+  })
+})
+
+const aliveArm = {
+  exchangeId: 'alive',
+  hop: { method: 'GET', pathAndQuery: '/api/me', framingHeaders: [], body: null },
+}

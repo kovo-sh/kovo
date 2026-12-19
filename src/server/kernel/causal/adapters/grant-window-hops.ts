@@ -24,6 +24,7 @@
  *    raw and decoded, recursing into a decoded component that is itself a link), exactly as a `Location` target and
  *    the request target do: a link-valued leaf relays its token however deeply it is nested.
  *  - `setCookie`: any (or an unobserved) `Set-Cookie` is `issued`.
+ *  - `addressed`: the request target's last non-empty decoded path segment (the object the hop addresses).
  * So for every hop the window holds, `poisons(h) && !isCleanClientRejection(h)` implies a grant-window veto (a write, a
  * redirected or unobserved read, or a new cookie on an unrefused hop): `veto(poisons) ⊆ veto(evaluateGrantWindow)`
  * over that shared refusal definition (`tests/grant-window-parity-and-poisons-subset.test.ts`).
@@ -422,6 +423,12 @@ function hopOutcome(p: FactEvidenceProjection, arm: CustodyArm): GrantHopOutcome
   return sealed.kind === 'ok' ? 'served' : 'unobserved'
 }
 
+/** The target's last non-empty path segment, percent-decoded (`null`: none, or an undecodable one). */
+function addressedLeaf(pathAndQuery: string): string | null {
+  const leaf = pathSegments(pathAndQuery).findLast(s => s !== '')
+  return leaf === undefined ? null : decoded(leaf, false)
+}
+
 /** The sealed grant-window hop of one arm, its principal read against the probe's and the anchor's attested actor. */
 function grantWindowHop(
   p: FactEvidenceProjection,
@@ -447,6 +454,7 @@ function grantWindowHop(
     effect: op.ok && op.value.isReadOperation ? 'safe_read' : 'write',
     outcome: hopOutcome(p, arm),
     sent: sentPlanes(p, arm, forms),
+    addressed: addressedLeaf(arm.fact.pathAndQuery),
     issued: issuedValues(p, arm),
     setCookie: 'kind' in cookies || cookies.length !== 0 ? 'issued' : 'none',
   })
@@ -458,8 +466,7 @@ function probedObjectIds(
   input: CrossTenantGrantWindowInput,
 ): ReadonlySet<string> {
   const out = new Set<string>()
-  const leaf = pathSegments(input.probe.fact.pathAndQuery).findLast(s => s !== '')
-  const v = leaf === undefined ? null : decoded(leaf, false)
+  const v = addressedLeaf(input.probe.fact.pathAndQuery)
   if (v !== null) out.add(v)
   const handle = input.entityPath === null ? null : sealedLeafAt(p, input.anchor, input.entityPath)
   if (handle !== null && handle.kind !== 'null') out.add(String(handle.value))

@@ -6,6 +6,7 @@
  * `wire-leaves.ts -> seal.ts` stay acyclic. It never reads a raw custody field (`seq` / bodies): the host seal digest and
  * the sequence check of a witnessed exchange live in the seal, the one raw-custody reader.
  */
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { HostVerifiedExchangeWitness } from '../support/host-exchange-witness.ts'
 
 export type WireHeaderValue = string | readonly string[] | null | undefined
@@ -25,6 +26,11 @@ export interface WitnessedWireExchange {
   readonly principal: string
   /** Host fingerprint of the credential binding (empty for anonymous). */
   readonly credentialFingerprint?: string | null
+  /**
+   * Broker wire-auth custody of this hop, covered by the host seal: run-scoped HMAC credential atoms (every carrier) and
+   * `Set-Cookie` transitions, never a value. Absent = unprojected. Read only through `sealWireAuthCustody`.
+   */
+  readonly wireAuthCustody?: WireAuthCustodyPlane
   readonly requestHeaders?: WireHeadersLike | null | undefined
   readonly requestBody?: string | null
   readonly responseHeaders?: WireHeadersLike | null | undefined
@@ -78,6 +84,18 @@ export const frozenHeaders = (
           Object.keys(h).map(k => [k, Array.isArray(h[k]) ? Object.freeze([...h[k]]) : h[k]]),
         ),
       )
+
+/** Deep-frozen plain-data copy of a custody plane (the seal digests it; JSON-shaped, so the copy is lossless). */
+export const frozenWireAuthCustody = <P extends WireAuthCustodyPlane | undefined>(plane: P): P =>
+  (plane === undefined ? undefined : deepFrozen(plane)) as P
+const deepFrozen = <T>(v: T): T =>
+  v === null || typeof v !== 'object'
+    ? v
+    : (Object.freeze(
+        Array.isArray(v)
+          ? v.map(deepFrozen)
+          : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deepFrozen(x)])),
+      ) as T)
 
 /** Frozen plain data (no accessors / functions / exotic prototypes) down to `depth`: every later read is stable. */
 export const frozenData = (v: unknown, depth: number): boolean =>

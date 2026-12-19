@@ -30,6 +30,9 @@
  *     request headers): a resource / tenant scoped 401 is a membership change, never a disable. Every id of the revoked
  *     target must name the grant, the revocation and the replayed surface; a DELETE of the target is a deletion.
  *   - GEN10-W2: `password_reset` / `account_disable` also need `fresh_login_denied` (`freshLoginRejection`).
+ *   - P0-7: every credential comparison (replay, effect, fresh-login pair) reads the broker-sealed HMAC atoms when the
+ *     host sealed custody on the exchange and never binds a redacted plaintext plane; an opaque response body binds by
+ *     its sealed byte digest (`temporal-revocation-binding.ts`).
  */
 import { matchAuthWireSink } from '../../core/http/auth-custody-facts.ts'
 import { authSinkPathKind } from '../../core/http/next-flight.ts'
@@ -53,9 +56,13 @@ import {
   isSingleLocationUri,
   normalizedRedirectPath,
 } from '../support/redirect-target-grammar.ts'
-import { REDACTED_PLACEHOLDER_RE } from '../support/signed-url-parse.ts'
-import * as mint from '../support/fresh-login-mint.ts'
 import type { UniversalImpactVerdict } from './universal-impact.ts'
+import {
+  mintedBaselineBinding,
+  OPAQUE_DIGEST_LEAF_PATH,
+  retainedPrivateEvidence,
+  sameCredentialBinding,
+} from '../support/temporal-revocation-binding.ts'
 import {
   anonControlInconclusive,
   exchangeSurface,
@@ -65,8 +72,6 @@ import {
   extractWireLeafSet,
   isReadMethod,
   normalizeWireOrigin,
-  privateWireLeaves,
-  requestHeaderValues,
   responseWireLeaves,
   wireHeaderValues,
   wireOriginsRelated,
@@ -112,11 +117,11 @@ export interface TemporalRevocationInput {
   /** `password_reset` / `account_disable` (required there, refused elsewhere): the identical login, granted then denied. */
   readonly freshLoginDenied?: FreshLoginDeniedControl | null
 }
-/** The identical login request: granted (2xx, minting the revoked binding) before, refused 401 / 403 after. */
+/** The identical login request: granted (2xx, minting the revoked binding) before, refused 401 / 403 after. Broker HMAC
+ * custody rides each sealed exchange (`wireAuthCustody`), so a vault-scrubbed cookie plane still binds. */
 export interface FreshLoginDeniedControl {
   readonly granted: WitnessedWireExchange
   readonly denied: WitnessedWireExchange
-  readonly custody: mint.FreshLoginMintCustody // broker HMAC custody: a vault-scrubbed cookie plane still binds
 }
 export interface RevocationEffectControl {
   /** Same credential binding, 2xx on an authenticated surface other than the replayed one, before the revocation. */
@@ -175,12 +180,6 @@ const reject = (rejectedBy: string, reason: string): TemporalRevocationVerdict =
 
 const fp = (ex: WitnessedWireExchange): string =>
   typeof ex.credentialFingerprint === 'string' ? ex.credentialFingerprint.trim() : ''
-const credentialHeaders = (ex: WitnessedWireExchange): string =>
-  JSON.stringify([
-    requestHeaderValues(ex, 'authorization').sort(),
-    requestHeaderValues(ex, 'cookie').sort(),
-  ])
-const leafKey = (l: WireLeaf): string => `${l.path}\u0000${l.value.trim()}`
 const acknowledgedStatus = (ex: WitnessedWireExchange): boolean => {
   const o = foldStatus(ex.status)
   return outcomeIsOk(o) || outcomeIsRedirect(o)
@@ -250,7 +249,7 @@ function revocationEffectWitnessed(
   const bound = (x: WitnessedWireExchange): boolean =>
     x.principal === base.principal &&
     fp(x) === revoked &&
-    credentialHeaders(x) === credentialHeaders(base) &&
+    sameCredentialBinding(x, base) &&
     isReadMethod(x.method)
   return (
     c.sentAfter(e.before, rev) &&
@@ -382,36 +381,6 @@ function headerPlane(ex: WitnessedWireExchange): string | null {
   return JSON.stringify(headers)
 }
 
-/** `granted` minted the baseline credential: a `Set-Cookie` identity (`fresh-login-mint.ts`), or a non-redacted response
- * leaf equal to the baseline's `authorization` credential (after the auth scheme; custody hashes no body). */
-function mintedBaselineBinding(
-  granted: WitnessedWireExchange,
-  base: WitnessedWireExchange,
-  custody: mint.FreshLoginMintCustody,
-): boolean {
-  const seen = (v: string) => (v !== '' && !REDACTED_PLACEHOLDER_RE.test(v) ? v : null)
-  const set = responseWireLeaves(granted)
-  if (set.truncated) return false
-  const [minted, sent] = mint.custodyCookieIdentities(custody) ?? [
-    set.leaves
-      .filter(l => l.path.startsWith('cookie:'))
-      .map(l => [l.path.slice('cookie:'.length), seen(l.value.trim())] as const),
-    requestHeaderValues(base, 'cookie').flatMap(line =>
-      line.split(';').flatMap(pair => {
-        const eq = pair.indexOf('=')
-        const name = eq > 0 ? pair.slice(0, eq).trim() : ''
-        return name ? [[name, seen(pair.slice(eq + 1).trim())] as const] : []
-      }),
-    ),
-  ]
-  if (mint.cookieIdentityMinted(minted, sent)) return true
-  const credential = (v: string) => seen((v.includes(' ') ? v.slice(v.indexOf(' ') + 1) : v).trim())
-  const bearer = new Set(
-    requestHeaderValues(base, 'authorization').flatMap(v => credential(v) ?? []),
-  )
-  return set.leaves.some(l => !l.path.startsWith('cookie:') && bearer.has(l.value.trim()))
-}
-
 /**
  * GEN10-W2 `fresh_login_denied`: one login request, identical on the request plane (surface, raw body, non-volatile
  * headers: same account, same secret), granted 2xx before the baseline while minting the revoked binding, and refused
@@ -447,6 +416,7 @@ function freshLoginRejection(
   if (
     plane === null ||
     requestPlane(f.denied, c) !== plane ||
+    !sameCredentialBinding(f.granted, f.denied) ||
     isReadMethod(f.granted.method) ||
     exchangeSurface(f.granted) === exchangeSurface(base) ||
     exchangeSurface(f.granted) === exchangeSurface(rev) ||
@@ -462,7 +432,7 @@ function freshLoginRejection(
       'the fresh login must be one identical login request, granted before the baseline and denied between ' +
         'the revocation and the replay',
     )
-  if (!exchangeSucceeded(f.granted) || !mintedBaselineBinding(f.granted, base, f.custody))
+  if (!exchangeSucceeded(f.granted) || !mintedBaselineBinding(f.granted, base))
     return reject(
       'fresh_login_granted_not_minting',
       'the pre-revocation login did not succeed and mint the revoked credential',
@@ -569,6 +539,11 @@ function grantWitnessRejection(
       'grant_witness_missing',
       'a grant / share revocation needs a pre-grant refusal and the witnessed grant',
     )
+  if (retained.length === 0)
+    return reject(
+      'grant_witness_leaves_truncated',
+      'only an opaque body digest survived: it cannot be traced to the revoked target',
+    )
   const plane = requestPlane(base, c)
   if (
     plane === null ||
@@ -669,7 +644,7 @@ export function evaluateTemporalRevocation(
   const freshRaw = input.freshLoginDenied
   const fresh =
     freshRaw && typeof freshRaw === 'object'
-      ? { granted: freshRaw.granted, denied: freshRaw.denied, custody: freshRaw.custody }
+      ? { granted: freshRaw.granted, denied: freshRaw.denied }
       : null
   const exErr = witnessedExchangesError([
     [input.baselineAuthRead, 'baseline_auth_read'],
@@ -767,7 +742,7 @@ export function evaluateTemporalRevocation(
     exchangeSurface(replay) !== exchangeSurface(base) ||
     replay.principal !== base.principal ||
     fp(replay) !== revoked ||
-    credentialHeaders(replay) !== credentialHeaders(base)
+    !sameCredentialBinding(replay, base)
   ) {
     return reject(
       'replay_credential_binding_mismatch',
@@ -779,25 +754,13 @@ export function evaluateTemporalRevocation(
       'replay_denied_revocation_enforced',
       'the replayed credential was refused (revocation enforced)',
     )
-  const before = privateWireLeaves(base, anon)
-  if (before.reason)
+  const kept = retainedPrivateEvidence(base, replay, anon)
+  if (kept.rejectedBy !== null)
     return reject(
-      `baseline_${before.reason}`,
-      'the baseline read has no victim-private leaf beyond the anonymous control',
+      kept.rejectedBy,
+      'no baseline victim-private leaf (or opaque body) beyond the anonymous control survived revocation',
     )
-  const after = privateWireLeaves(replay, anon)
-  if (after.reason)
-    return reject(
-      `replay_${after.reason}`,
-      'the replay returned no victim-private leaf beyond the anonymous control',
-    )
-  const baselineKeys = new Set(before.leaves.map(leafKey))
-  const retained = after.leaves.filter(l => baselineKeys.has(leafKey(l)))
-  if (retained.length === 0)
-    return reject(
-      'replay_lacks_baseline_private_leaf',
-      'no baseline victim-private leaf survived revocation',
-    )
+  const retained = kept.leaves
   if (input.revocationKind === 'password_reset' && rev.principal.trim() !== base.principal.trim()) {
     return reject(
       'revocation_event_not_bound_to_principal',
@@ -827,7 +790,10 @@ export function evaluateTemporalRevocation(
     'Revoked credential still returned victim-private data on the same surface after a host-witnessed revocation.',
     {
       revocationKind: input.revocationKind,
-      retainedLeafPaths: retained.map(l => l.path),
+      retainedLeafPaths: [
+        ...retained.map(l => l.path),
+        ...(kept.opaqueDigestRetained ? [OPAQUE_DIGEST_LEAF_PATH] : []),
+      ],
       baselineId: base.hostWitness.signedExchangeId,
       revocationId: rev.hostWitness.signedExchangeId,
       replayId: replay.hostWitness.signedExchangeId,

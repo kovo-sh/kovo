@@ -5,9 +5,9 @@
  * accounting is refused before enqueue instead of in the post-merge sweep.
  *
  * - non-kernel diff: nothing runs, no line.
- * - bundle present: exit 0 passes; a non-zero exit is the conclusive `proof-gt-replay` failure (a verdict on the tree);
- *   a spawn error (ENOBUFS, EAGAIN), timeout or signal kill (OOM killer) named no verdict: `inconclusive`
- *   (merge-infra-verdict.mts), never admitted, never blamed on the tree and never cached as a red main.
+ * - bundle present: exit 0 passes; any other exit the replay itself names (1, 2, ...) fails closed `proof-gt-replay`.
+ *   A run that named no verdict (spawn error, ENOBUFS, kill signal, timeout, exit 75 / 76 / 126 / 127) says nothing
+ *   about the tree: it is `inconclusive` via the shared syncGateVerdict (merge-infra-verdict.mts), never a blame.
  * - bundle absent (fresh devbox / node without private cassettes): `status=skipped_no_cassettes`, non-fatal.
  * Every kernel-lane run emits one `PRE_ENQUEUE_PROOF_GT_REPLAY elapsed_ms=<ms> status=<status>` telemetry line.
  */
@@ -16,14 +16,9 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { PROOF_GT_CASSETTES_ENV, PROOF_GT_CASSETTES_REL } from './kovo-paths.mts'
+import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
+import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
-import {
-  childVerdict,
-  conclusive,
-  spawnSyncExit,
-  type ChildExit,
-  type InfraVerdict,
-} from './merge-infra-verdict.mts'
 import { kernelLaneOf } from './pre-enqueue-static-ratchets.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -37,8 +32,15 @@ export const PROOF_GT_REPLAY_TAG = 'PRE_ENQUEUE_PROOF_GT_REPLAY'
 const REPLAY_SCRIPT = join('scripts', 'proof-gt-replay.mts')
 const BUNDLE_NAME = 'latest.jsonl.gz'
 const TAIL_LINES = 20
+/**
+ * Liveness bound of one replay (~3s offline): a hung replay ends as `inconclusive('timeout')` (re-gate, never a
+ * blame) instead of stalling pre-enqueue with no verdict. Same bound as the pre-enqueue typecheck child.
+ */
+export const PROOF_GT_REPLAY_TIMEOUT_MS = 120_000
 
-export type ProofGtReplayStatus = 'pass' | 'fail' | 'fault' | 'skipped_no_cassettes'
+export type ProofGtReplayStatus = 'pass' | 'fail' | 'inconclusive' | 'skipped_no_cassettes'
+/** null = passed / skipped / not applicable; a failure = the replay's own verdict on the tree. */
+export type ProofGtReplayVerdict = InfraVerdict<PreEnqueueFailure | null>
 
 /** The host's local cassette bundle: `$KOVO_PROOF_GT_CASSETTES_DIR` (else `~/<rel>`) + `latest.jsonl.gz`. */
 export function proofGtCassetteBundle(env: Env): string {
@@ -54,33 +56,18 @@ const outputTail = (text: string): string =>
     .slice(-TAIL_LINES)
     .join('\n')
 
-function exitText(exit: ChildExit): string {
-  switch (exit.kind) {
-    case 'spawn_error':
-      return `spawn error: ${exit.message}`
-    case 'timed_out':
-      return `timeout ${exit.detail}`
-    case 'signaled':
-      return `signal ${exit.signal}`
-    case 'exited':
-      return `exit ${exit.code}`
-  }
-}
-
-/** Conclusive null = passed / skipped; conclusive failure = the tree failed; inconclusive = the replay named no verdict. */
-export type ProofGtReplayVerdict = InfraVerdict<PreEnqueueFailure | null>
-
 /**
- * The merged tree `wt`'s Proof-GT replay verdict for `changedFiles` (a non-kernel-lane diff is conclusive null).
+ * The merged tree `wt`'s Proof-GT replay verdict for `changedFiles`: conclusive null = passed / skipped / not a
+ * kernel-lane diff, conclusive failure = the typed `proof-gt-replay` failure, inconclusive = the run named no verdict.
  */
-export function proofGtReplayVerdict(
+export function proofGtReplayFailure(
   wt: string,
   changedFiles: readonly string[],
   deps: { env: Env; spawn?: SpawnText; log?: (line: string) => void; now?: () => number },
 ): ProofGtReplayVerdict {
   return kernelLaneOf(wt, changedFiles).length === 0
     ? conclusive(null)
-    : proofGtTreeReplay(wt, deps)
+    : proofGtTreeReplayFailure(wt, deps)
 }
 
 /**
@@ -88,7 +75,7 @@ export function proofGtReplayVerdict(
  * the main-alone probe (kovo-dispatch-main-alone-probe.mts), which must run every `whole-tree` reason it decides
  * (kovo-dispatch-red-main.mts LOCK_SCOPE): main alone can fail the replay (a main regression, a refreshed bundle).
  */
-export function proofGtTreeReplay(
+export function proofGtTreeReplayFailure(
   wt: string,
   deps: { env: Env; spawn?: SpawnText; log?: (line: string) => void; now?: () => number },
 ): ProofGtReplayVerdict {
@@ -109,22 +96,25 @@ export function proofGtTreeReplay(
     env: deps.env,
     encoding: 'utf8',
     maxBuffer: 64 << 20,
+    timeout: PROOF_GT_REPLAY_TIMEOUT_MS,
   })
-  const exit = spawnSyncExit(r)
-  if (exit.kind === 'exited' && exit.code === 0) {
+  const verdict = syncGateVerdict(r, 'proof-gt-replay', code => code)
+  if (verdict.kind === 'inconclusive') {
+    emit('inconclusive', ` fault=${verdict.fault}`)
+    return verdict
+  }
+  if (verdict.value === 0) {
     emit('pass')
     return conclusive(null)
   }
-  const how = exitText(exit)
-  emit(exit.kind === 'exited' ? 'fail' : 'fault', ` ${how.replace(/\s+/g, '_')}`)
+  const how = `exit ${verdict.value}`
+  emit('fail', ` ${how.replace(/\s+/g, '_')}`)
   const tail = outputTail(`${r.stdout ?? ''}\n${r.stderr ?? ''}`)
   const first = `${PROOF_GT_REPLAY_TAG} FAIL: node ${args.join(' ')} -> ${how}`
-  const label = [`${PROOF_GT_REPLAY_TAG}: node ${args.join(' ')}`, tail].filter(Boolean).join('\n')
-  // Only an exit is a verdict on the tree; childVerdict maps spawn / timeout / signal to inconclusive.
-  return childVerdict<PreEnqueueFailure | null>(exit, label, () => ({
+  return conclusive({
     reason: 'proof-gt-replay',
     detail: [first, tail].filter(Boolean).join('\n'),
     failedFiles: [],
     firstError: first,
-  }))
+  })
 }

@@ -8,9 +8,10 @@
  *
  * The train state is read through the queue API (merge-train-queue.mjs `readQueue`); no new state file.
  */
-import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
+import { MergeInfraFault } from './merge-train-thrown-fail.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import type { FoldedOwner } from './post-merge-review-ledger.mts'
 import { isKernelLaneInfraStall } from './post-merge-p0-retry-schedule.mts'
@@ -72,12 +73,11 @@ export async function p0TrainPresence(
   env: NodeJS.ProcessEnv,
 ): Promise<P0TrainPresence> {
   const branch = `${STREAM_BRANCH_PREFIX}${stream}`
-  const rev = spawnSync('git', ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`], {
-    cwd: repo,
-    encoding: 'utf8',
-  })
-  if (rev.status !== 0) throw new Error(`git rev-parse ${branch} failed: ${rev.stderr.trim()}`)
-  const tip = rev.stdout.trim()
+  const tip = gitOut(
+    repo,
+    ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`],
+    process.env,
+  ).trim()
   const mine = await streamTickets(stream, env)
   const live = mine.find(e => e.state === 'queued' || e.state === 'in_flight')
   if (live?.state === 'queued' || live?.state === 'in_flight')
@@ -108,15 +108,22 @@ export async function p0BranchProgress(
   env: NodeJS.ProcessEnv,
 ): Promise<P0BranchProgress> {
   const branch = `refs/heads/${STREAM_BRANCH_PREFIX}${stream}`
-  const git = (args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
-  const rev = git(['rev-parse', '--verify', '--quiet', `${branch}^{commit}`])
-  if (rev.status !== 0) return { kind: 'none' }
-  const tip = rev.stdout.trim()
-  const fork = git(['merge-base', branch, 'refs/heads/main'])
-  if (fork.status !== 0) return { kind: 'none' }
-  const count = git(['rev-list', '--count', `${fork.stdout.trim()}..${branch}`])
-  if (count.status !== 0) throw new Error(`git rev-list ${branch} failed: ${count.stderr.trim()}`)
-  const commits = Number(count.stdout.trim())
+  // Only git's documented answers are verdicts (`--verify --quiet` / `merge-base` exit 1: no such ref / no merge base);
+  // any other end throws, so both callers take their fail-closed "progress unreadable" path.
+  const answer = (args: string[], what: string) => {
+    const v = gitVerdict(trainGit(repo, args, process.env), what, [0, 1])
+    if (v.kind === 'infra_fault') throw new MergeInfraFault(v.fault, v.detail)
+    return v.code === 0 ? v.stdout.trim() : null
+  }
+  const tip = answer(
+    ['rev-parse', '--verify', '--quiet', `${branch}^{commit}`],
+    `git rev-parse ${branch}`,
+  )
+  if (tip === null) return { kind: 'none' }
+  const fork = answer(['merge-base', branch, 'refs/heads/main'], `git merge-base ${branch} main`)
+  if (fork === null) return { kind: 'none' }
+  const count = gitOut(repo, ['rev-list', '--count', `${fork}..${branch}`], process.env)
+  const commits = Number(count.trim())
   if (commits > 0) return { kind: 'unlanded', commits }
   const tickets = await streamTickets(stream, env)
   return tickets.some(e => e.state === 'landed' && e.sha === tip)

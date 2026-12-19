@@ -670,6 +670,7 @@ const ghop = (id: string, s: GSpec): GrantWindowHop =>
     effect: s.write ? 'write' : 'safe_read',
     outcome: 'served',
     sent: { kind: 'read' as const, held: new Set(s.sent), readings: new Set<string>() },
+    addressed: null,
     issued: new Set(s.issued),
     setCookie: 'none',
   })
