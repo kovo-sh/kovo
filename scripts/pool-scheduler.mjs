@@ -21,9 +21,9 @@
  *  - remote: ONE `ssh -o ConnectTimeout=3 -o BatchMode=yes -- <host> <probe>` call. It prints `load1 load5 nproc
  *    memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [diskKb containers rssKb [standing [psiCpu psiMem [0 [bench]]]]]]`
  *    (`heavy` = a bare total from legacy probes, or the per-kind `total:counts:cores` breakdown).
- *  - capabilities (CAPS: claude, codex, docker, kvm): scripts/lib/pool-capabilities.mts. `codex` is local-only policy
- *    (CODEX-LOCAL-ONLY): only `local` advertises it, when the codex CLI resolves where dispatch-codex spawns it; remote
- *    probes never set `hasCodex` (field 15 is a reserved `0`). `kvm` = /dev/kvm R/W + qemu-system-x86_64 on PATH.
+ *  - capabilities (CAPS: claude, codex, docker, kvm): scripts/lib/pool-capabilities.mts. `codex` runs on attested
+ *    nodes (CODEX-REMOTE-NODES): `local` or an attested remote node (`codexAttested`) advertises it when the codex CLI
+ *    resolves where dispatch-codex spawns it. `kvm` = /dev/kvm R/W + qemu-system-x86_64 on PATH.
  *  - both: `diskAvailGb`, `activeContainers`, `containerRssGb`, `standingWarmContainers`, `activeEphemeralContainers`
  *    (scripts/lib/pool-disk-quota.mjs). A timeout or error marks the node `offline` and never throws.
  *  - fixed probe source (tests only): `KOVO_POOL_PROBE_FIXTURE` = JSON `{ "<node name>": "<remote probe line>" }`

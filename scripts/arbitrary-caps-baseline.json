@@ -38,7 +38,6 @@
     "scripts/lib/pool-leases.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/post-job-placement.mts": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/post-merge-p0-dispatch.mts": { "COUNT-CAP-CONST": 1 },
-    "scripts/lib/recall-aimd-controller.mts": { "ALIASED-CAP-CONST": 1 },
     "scripts/lib/serve-http-guards.ts": { "ALIASED-CAP-CONST": 1 },
     "scripts/lib/synth-llm/schema-synth.ts": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/synth-llm/wire.ts": { "COUNT-CAP-CONST": 2, "ALIASED-CAP-CONST": 1 },
