@@ -27,6 +27,7 @@ import {
   openCrossSiteOriginServer,
   type CrossSiteCapturedRequest,
   type CrossSiteOriginPageSession,
+  type CrossSiteOriginServer,
   type CrossSiteServedRoute,
   type CrossSiteSessionCookie,
 } from './cross-site-origin-server.ts'
@@ -34,6 +35,7 @@ import {
   crossSiteVirtualScheme,
   mintCrossSiteVirtualHost,
   openCrossSiteOrigin,
+  type CrossSiteOrigin,
   type CrossSiteOriginOptions,
 } from './cross-site-proxy.ts'
 import {
@@ -46,6 +48,7 @@ import type { BrowserSeedCookie } from './scoped-browser.ts'
 import { scopedContextOptions } from './scoped-browser-isolated-visit.ts'
 import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
 import { filterCookiesForOrigin, toPlaywrightSeedCookie } from './session-seed.ts'
+import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 
 export type { CrossSiteOriginPageSession, CrossSiteSessionCookie }
 
@@ -172,45 +175,92 @@ function forbidRouting(target: object): void {
   }
 }
 
+/** A Mode 2 Chromium launch: the adopted browser, or the launch failure (never an abort: that rejects). */
+type CrossSiteChromiumLaunch =
+  | { readonly kind: 'launched'; readonly browser: PlaywrightBrowser }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/**
+ * Launch one isolated Mode 2 Chromium under `signal`, adopted into the owner's teardown the instant it arrives. A launch
+ * failure is `unavailable`; an abort rejects with its reason (a browser that arrives after it is disposed).
+ */
+async function adoptCrossSiteChromium(
+  signal: AbortSignal,
+  pin: Parameters<typeof buildCrossSitePlaywrightChromiumLaunchOptions>[0],
+  launcher: CrossSiteLauncher | undefined,
+  adopt: (browser: PlaywrightBrowser) => void,
+): Promise<CrossSiteChromiumLaunch> {
+  try {
+    const browser = await acquireUnderSignal(signal, {
+      acquire: () =>
+        launchPlaywrightChromium(buildCrossSitePlaywrightChromiumLaunchOptions(pin), launcher),
+      adopt,
+      dispose: opened => opened.close(),
+    })
+    return { kind: 'launched', browser }
+  } catch (err) {
+    signal.throwIfAborted()
+    return {
+      kind: 'unavailable',
+      reason: `browser_launch_unavailable: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+}
+
 /** Open one Mode 2 session; `launcher` defaults to the shared Playwright loader (`launchPlaywrightChromium`). */
 export async function openCrossSiteBrowserSession(
   req: CrossSiteSessionRequest,
   launcher?: CrossSiteLauncher,
 ): Promise<CrossSiteSessionOutcome> {
   req.signal.throwIfAborted()
-  const origin = await openCrossSiteOrigin(req.target, req.virtualHost, req.origin)
-  let browser: PlaywrightBrowser
-  try {
-    const pin = origin.tls.scheme === 'https:' ? origin.tls.pin : null
-    browser = await launchPlaywrightChromium(
-      buildCrossSitePlaywrightChromiumLaunchOptions(pin),
-      launcher,
-    )
-  } catch (err) {
-    await origin.close()
-    return {
-      kind: 'unavailable',
-      reason: `browser_launch_unavailable: ${err instanceof Error ? err.message : String(err)}`,
-    }
-  }
+  // Register-close-before-await (`browser-resource-custody.ts`): the teardown keys on the resources that exist.
+  let ownedOrigin: CrossSiteOrigin | null = null
+  let ownedBrowser: PlaywrightBrowser | null = null
   let closing: Promise<void> | null = null
   const close = (): Promise<void> => {
     req.signal.removeEventListener('abort', onAbort)
-    return (closing ??= browser.close().finally(() => origin.close()))
+    return (closing ??= (async () => {
+      const [browser, origin] = [ownedBrowser, ownedOrigin]
+      if (browser) await disposeBounded('cross-site session browser', () => browser.close())
+      if (origin) await disposeBounded('cross-site session origin', () => origin.close())
+    })())
   }
-  const onAbort = (): void => {
-    close().catch(err => process.emitWarning(`cross-site session teardown failed: ${String(err)}`))
-  }
+  const onAbort = (): void => void close()
   req.signal.addEventListener('abort', onAbort, { once: true })
   try {
-    const context = await newHardenedBrowserContext(
-      browser,
-      scopedContextOptions(origin.proxy.proxyConfig, 'Kovo/3 cross-site session'),
-    )
+    const origin = await acquireUnderSignal(req.signal, {
+      acquire: () => openCrossSiteOrigin(req.target, req.virtualHost, req.origin, req.signal),
+      adopt: opened => {
+        ownedOrigin = opened
+      },
+      dispose: opened => opened.close(),
+    })
+    const pin = origin.tls.scheme === 'https:' ? origin.tls.pin : null
+    const browser = await adoptCrossSiteChromium(req.signal, pin, launcher, launched => {
+      ownedBrowser = launched
+    })
+    if (browser.kind === 'unavailable') {
+      await close()
+      return browser
+    }
+    const context = await acquireUnderSignal(req.signal, {
+      acquire: () =>
+        newHardenedBrowserContext(
+          browser.browser,
+          scopedContextOptions(origin.proxy.proxyConfig, 'Kovo/3 cross-site session'),
+        ),
+      // The context (and its page below) close with the session's browser.
+      adopt: () => undefined,
+      dispose: opened => opened.close(),
+    })
     if (req.seeds.length > 0) await context.addCookies([...req.seeds])
     await context.grantPermissions([LOCAL_NETWORK_ACCESS], { origin: origin.origin })
     forbidRouting(context)
-    const page = await context.newPage()
+    const page = await acquireUnderSignal(req.signal, {
+      acquire: () => context.newPage(),
+      adopt: () => undefined,
+      dispose: opened => opened.close(),
+    })
     forbidRouting(page)
     const witness = await attachCrossSiteCdpWitness(context, page)
     req.signal.throwIfAborted()
@@ -599,24 +649,10 @@ export async function openCrossSiteLiveOrigin(
   }
   req.signal.throwIfAborted()
   const scheme = target.protocol === 'https:' ? 'https:' : 'http:'
-  const server = await openCrossSiteOriginServer(target, mintCrossSiteVirtualHost(), {
-    scheme,
-    extraUpstreams: req.upstreams,
-  })
-  let browser: PlaywrightBrowser
-  try {
-    const pin = server.tls.scheme === 'https:' ? server.tls.pin : null
-    browser = await launchPlaywrightChromium(
-      buildCrossSitePlaywrightChromiumLaunchOptions(pin),
-      launcher,
-    )
-  } catch (err) {
-    await server.close()
-    return {
-      kind: 'unavailable',
-      reason: `browser_launch_unavailable: ${err instanceof Error ? err.message : String(err)}`,
-    }
-  }
+  // Register-close-before-await (`browser-resource-custody.ts`): the teardown is attached before the first acquisition
+  // and keys on the resources that exist; an abort mid-open never returns a live server or browser.
+  let ownedServer: CrossSiteOriginServer | null = null
+  let ownedBrowser: PlaywrightBrowser | null = null
   const sessionKey = randomBytes(32)
   const openPages = new Set<CrossSiteOriginPageSession>()
   let closed = false
@@ -628,15 +664,42 @@ export async function openCrossSiteLiveOrigin(
       const sessions = [...openPages]
       openPages.clear()
       await Promise.allSettled(sessions.map(s => s.close()))
-      await browser.close().finally(() => server.close())
+      const [openBrowser, openServer] = [ownedBrowser, ownedServer]
+      if (openBrowser) await disposeBounded('cross-site origin browser', () => openBrowser.close())
+      if (openServer) await disposeBounded('cross-site origin server', () => openServer.close())
     })())
   }
-  const onAbort = (): void => {
-    close().catch(err =>
-      process.emitWarning(`cross-site live origin teardown failed: ${String(err)}`),
-    )
-  }
+  const onAbort = (): void => void close()
   req.signal.addEventListener('abort', onAbort, { once: true })
+  let server: CrossSiteOriginServer
+  let browser: PlaywrightBrowser
+  try {
+    server = await acquireUnderSignal(req.signal, {
+      acquire: () =>
+        openCrossSiteOriginServer(
+          target,
+          mintCrossSiteVirtualHost(),
+          { scheme, extraUpstreams: req.upstreams },
+          req.signal,
+        ),
+      adopt: opened => {
+        ownedServer = opened
+      },
+      dispose: opened => opened.close(),
+    })
+    const pin = server.tls.scheme === 'https:' ? server.tls.pin : null
+    const launch = await adoptCrossSiteChromium(req.signal, pin, launcher, launched => {
+      ownedBrowser = launched
+    })
+    if (launch.kind === 'unavailable') {
+      await close()
+      return launch
+    }
+    browser = launch.browser
+  } catch (err) {
+    await close()
+    throw err
+  }
 
   const newPage = async (
     persona: string | null,

@@ -321,34 +321,47 @@ export class ScopedBrowser {
   ): Promise<CrossSiteLiveOriginOutcome> {
     if (this.closed) throw new Error('ScopedBrowser was closed; no new cross-site origin can open.')
     const owner = new AbortController()
-    const outcome = await openCrossSiteLiveOrigin(
-      { ...req, signal: AbortSignal.any([req.signal, owner.signal]) },
-      grant,
-    )
-    if (outcome.kind !== 'open') return outcome
-    let closedResolve: (() => void) | null = null
-    const closedPromise = new Promise<void>(r => {
-      closedResolve = r
+    let markClosed!: () => void
+    const closedPromise = new Promise<void>(resolve => {
+      markClosed = resolve
     })
+    const untrack = (): void => {
+      this.inFlight.delete(owner)
+      markClosed()
+    }
+    // Register-close-before-await: the owner joins the in-flight set BEFORE the open `await`, so a `close()` mid-open
+    // aborts the open (`openCrossSiteLiveOrigin` disposes whatever it had opened) and waits for it to settle.
+    this.inFlight.set(owner, closedPromise)
+    let outcome: CrossSiteLiveOriginOutcome
+    try {
+      outcome = await openCrossSiteLiveOrigin(
+        { ...req, signal: AbortSignal.any([req.signal, owner.signal]) },
+        grant,
+      )
+    } catch (err) {
+      untrack()
+      throw err
+    }
+    if (outcome.kind !== 'open') {
+      untrack()
+      return outcome
+    }
     const rawClose = outcome.close.bind(outcome)
     const trackedClose = async (): Promise<void> => {
       try {
         await rawClose()
       } finally {
-        this.inFlight.delete(owner)
-        closedResolve?.()
+        untrack()
       }
     }
-    this.inFlight.set(owner, closedPromise)
-    owner.signal.addEventListener(
-      'abort',
-      () => {
-        trackedClose().catch(err =>
-          process.emitWarning(`cross-site origin close on browser teardown failed: ${String(err)}`),
-        )
-      },
-      { once: true },
-    )
+    const onOwnerAbort = (): void => {
+      trackedClose().catch(err =>
+        process.emitWarning(`cross-site origin close on browser teardown failed: ${String(err)}`),
+      )
+    }
+    owner.signal.addEventListener('abort', onOwnerAbort, { once: true })
+    // An owner abort between the open settling and the listener above still closes and untracks the origin.
+    if (owner.signal.aborted) onOwnerAbort()
     return { ...outcome, close: trackedClose }
   }
 

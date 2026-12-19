@@ -59,6 +59,7 @@ import {
 } from './scoped-browser-live-locator.ts'
 import type { ScopedLivePage } from './scoped-browser-live-page-types.ts'
 import { validateSafeSelector } from './scoped-browser-request-policy.ts'
+import { acquireUnderSignal } from './browser-resource-custody.ts'
 
 // kovo-cap: physical:CROSS_SITE_ORIGIN_REQUEST_BODY — per-request body retained on the virtual origin server (clipped + flagged).
 export const CROSS_SITE_ORIGIN_REQUEST_MAX_BYTES = 256 * 1024
@@ -215,6 +216,7 @@ export async function openCrossSiteOriginServer(
   target: URL,
   virtualHost: string,
   opts: CrossSiteOriginServerOptions,
+  signal: AbortSignal,
 ): Promise<CrossSiteOriginServer> {
   const host = virtualHost.toLowerCase()
   if (!host.endsWith('.invalid') || host.includes(':') || host === target.hostname.toLowerCase())
@@ -304,7 +306,12 @@ export async function openCrossSiteOriginServer(
   ])
   let proxy: EgressLoopbackProxy
   try {
-    proxy = await createCrossSiteLoopbackProxy(target, upstreams)
+    // Handed to the returned origin's `close()`; an abort mid-open disposes the late proxy (the server closes below).
+    proxy = await acquireUnderSignal(signal, {
+      acquire: () => createCrossSiteLoopbackProxy(target, upstreams),
+      adopt: () => undefined,
+      dispose: opened => opened.close(),
+    })
   } catch (err) {
     await closeServer(server)
     throw err
@@ -542,10 +549,16 @@ export async function openCrossSiteOriginPage(deps: {
 }): Promise<CrossSiteOriginPageSession> {
   const combined = AbortSignal.any([deps.originSignal, deps.pageSignal])
   combined.throwIfAborted()
-  const context = await newHardenedBrowserContext(
-    deps.browser,
-    scopedContextOptions(deps.server.proxy.proxyConfig, 'Kovo/3 cross-site session'),
-  )
+  // Owned by this opener's `catch` until the session returns (then by `closePage`); a late context is disposed.
+  const context = await acquireUnderSignal(combined, {
+    acquire: () =>
+      newHardenedBrowserContext(
+        deps.browser,
+        scopedContextOptions(deps.server.proxy.proxyConfig, 'Kovo/3 cross-site session'),
+      ),
+    adopt: () => undefined,
+    dispose: opened => opened.close(),
+  })
   const browserContextId = randomUUID()
   const recorders: CrossSiteWireRecorder[] = []
   const recorderAttaches: Promise<void>[] = []
@@ -573,7 +586,12 @@ export async function openCrossSiteOriginPage(deps: {
     context.on('page', popup => {
       void attachPage(popup)
     })
-    const rootPage = await context.newPage()
+    // The root page closes with its context.
+    const rootPage = await acquireUnderSignal(combined, {
+      acquire: () => context.newPage(),
+      adopt: () => undefined,
+      dispose: opened => opened.close(),
+    })
     await attachPage(rootPage)
     const witness = await attachCrossSiteCdpWitness(context, rootPage)
     combined.throwIfAborted()

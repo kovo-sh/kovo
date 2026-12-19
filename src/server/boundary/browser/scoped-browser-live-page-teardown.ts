@@ -3,8 +3,10 @@
  * page is still open, then abort the lease's in-flight hops, drop its per-lease host state, close Chromium's context
  * and the loopback proxy, release the arm's jar and resolve `closed`. Every step after the seal runs even when the
  * seal or the state flush throws (the error still propagates to the closer); the seal itself is bounded by its own
- * deadline (`LIVE_PAGE_SEAL_DEADLINE_MS`), so a wedged page never strands the context, proxy or jar.
+ * deadline (`LIVE_PAGE_SEAL_DEADLINE_MS`) and each close step by `BROWSER_TEARDOWN_STEP_DEADLINE_MS`
+ * ({@link disposeBounded}), so a wedged page never strands the context, proxy or jar.
  */
+import { disposeBounded } from './browser-resource-custody.ts'
 
 /** The lease's teardown steps, in order (each required: a lease with nothing to release passes a no-op). */
 export interface LivePageTeardownSteps {
@@ -14,9 +16,9 @@ export interface LivePageTeardownSteps {
   readonly abortLifetime: () => void
   /** Drop the lease's per-lease host state (wire placeholder vault, WebSocket frame ledger flush). */
   readonly flushState: () => void
-  /** Close the hardened context (absent before it opened); a close failure never blocks the remaining steps. */
+  /** Close the hardened context (absent before it opened); a failed or wedged close never blocks the remaining steps. */
   readonly closeContext: () => Promise<void>
-  /** Close the per-lease loopback proxy; a close failure never blocks the remaining steps. */
+  /** Close the per-lease loopback proxy (absent before it opened); a failed or wedged close never blocks the rest. */
   readonly closeProxy: () => Promise<void>
   /** Release the arm's own broker jar, after the context is gone (a round jar is the round's: a no-op). */
   readonly releaseJar: () => void
@@ -33,8 +35,8 @@ export async function tearDownLivePage(steps: LivePageTeardownSteps): Promise<vo
     try {
       steps.flushState()
     } finally {
-      await steps.closeContext().catch(() => undefined)
-      await steps.closeProxy().catch(() => undefined)
+      await disposeBounded('live page context', steps.closeContext)
+      await disposeBounded('live page loopback proxy', steps.closeProxy)
       try {
         steps.releaseJar()
       } finally {
