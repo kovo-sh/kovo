@@ -607,25 +607,43 @@ export type JsonCommandCalibrationReject =
   | 'readback_unstable'
   | 'actor_principal_value'
 
+/** The single path segment index that is exactly `handle` (`null`: none, several, or only in the query). */
+function handleSegment(path: readonly string[], handle: string): number | null {
+  const hits = path.flatMap((seg, i) => (seg === handle ? [i] : []))
+  return hits.length === 1 ? hits[0]! : null
+}
+
 /**
- * The two request lines are one command on two entities: same origin, method, body, and path segments, except the ONE
- * segment that is exactly each line's own handle (at the same index; a handle in a query or absent fails closed).
+ * The two request lines are one command on two entities: same body, and `b`'s line rebased onto `a`'s handle (its ONE
+ * handle segment replaced, at the index of `a`'s ONE handle segment; a handle in a query or absent fails closed) is
+ * exactly `a`'s line and decodes (`requestOperation`) as `a`'s own observed operation (`operationsAgree`).
  */
 function sameCommand(a: JsonCommandLine, b: JsonCommandLine): boolean {
-  const [sa, sb] = [a.submission.pathAndQuery.split('/'), b.submission.pathAndQuery.split('/')]
-  const at = (segs: readonly string[], handle: string): number[] =>
-    segs.flatMap((seg, i) => (seg === handle ? [i] : []))
-  const [ia, ib] = [at(sa, a.handle), at(sb, b.handle)]
+  const [la, lb] = [a.submission, b.submission]
+  const [sa, sb] = [
+    la.pathAndQuery.split('?')[0]!.split('/'),
+    lb.pathAndQuery.split('?')[0]!.split('/'),
+  ]
+  const [ia, ib] = [handleSegment(sa, a.handle), handleSegment(sb, b.handle)]
+  const query = (l: FormSubmissionLine): string =>
+    l.pathAndQuery.slice(l.pathAndQuery.split('?')[0]!.length)
+  const rebased = sb.map((seg, i) => (i === ib ? a.handle : seg)).join('/') + query(lb)
+  const body = (c: JsonCommandLine): string | undefined =>
+    c.body.kind === 'json' ? c.body.text : undefined
+  const [opA, opB] = [
+    requestOperation({ ...la, requestBody: body(a) }),
+    requestOperation({ ...lb, pathAndQuery: rebased, requestBody: body(b) }),
+  ]
   return (
-    a.submission.origin === b.submission.origin &&
-    a.submission.method === b.submission.method &&
-    a.body.kind === b.body.kind &&
-    (a.body.kind === 'bodyless' || (b.body.kind === 'json' && a.body.text === b.body.text)) &&
-    sa.length === sb.length &&
-    ia.length === 1 &&
-    ib.length === 1 &&
-    ia[0] === ib[0] &&
-    sa.every((seg, i) => i === ia[0] || seg === sb[i])
+    ia !== null &&
+    ia === ib &&
+    body(a) === body(b) &&
+    isObservedOperation(opA) &&
+    isObservedOperation(opB) &&
+    operationsAgree(opA, opB) &&
+    lb.origin === la.origin &&
+    lb.method === la.method &&
+    rebased === la.pathAndQuery
   )
 }
 
