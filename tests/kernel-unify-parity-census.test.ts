@@ -195,6 +195,8 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'wave2c-location-sibling-create-tp/read1/prb',
     'wave2c-location-sibling-create-tp/read2/prb',
     'wave5-l2-prg-query-small-int-third-tenant-denied-tp/owner_target/prb',
+    'wru-k2b-rbac-global-dominance-opaque-roles-tp/priv/prb',
+    'wru-k2b-rbac-scoped-dominance-opaque-roles-tp/priv/prb',
   ])
 
   const collection = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', true)
