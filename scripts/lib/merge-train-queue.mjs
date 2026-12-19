@@ -662,6 +662,10 @@ export function markLanded(branch, sha, { file = queuePath(), landedSha = '', fr
   return withQueue(file, (q, landed) => settle(q, landed, branch, sha, patch, from))
 }
 
+/** Per-attempt facts a terminal real verdict clears: `infraFaults` > 0 on a failed ticket means its LAST attempt was an
+ *  infra fault (force-land's `no_verdict`), and `logPath` / `mainRed` are always the last attempt's. */
+const VERDICT_CLEARS_ATTEMPT = Object.freeze({ infraFaults: 0, logPath: null, mainRed: null })
+
 export function markFailed(
   branch,
   sha,
@@ -674,7 +678,16 @@ export function markFailed(
     mainSha,
     [],
   )
-  const patch = { state: 'failed', status, reason, failedMainSha: mainSha, failure }
+  // A real verdict: it replaces every per-attempt fact of an earlier attempt (an infra retry's `infraFaults` and gate
+  // log, a stale `mainRed`), so force-land never reads an earlier attempt's no-verdict as this verdict's.
+  const patch = {
+    state: 'failed',
+    status,
+    reason,
+    failedMainSha: mainSha,
+    failure,
+    ...VERDICT_CLEARS_ATTEMPT,
+  }
   // queuedOnly (merge-train-queued-recheck.mts): a ticket a consumer claimed meanwhile is never failed under it.
   return withQueue(file, (q, landed) =>
     settle(q, landed, branch, sha, patch, queuedOnly ? ['queued'] : LIVE),
@@ -729,12 +742,15 @@ function verdictPatch(r, attempts, infraFaults) {
     default:
       return assertNever(infra)
   }
-  if (!RETRY_STATUSES.includes(r.status)) return [{ ...base, state: 'failed' }, 'failed']
+  // A terminal real verdict clears an earlier attempt's infra faults (a re-queued one keeps the head's budget).
+  if (!RETRY_STATUSES.includes(r.status))
+    return [{ ...base, state: 'failed', infraFaults: 0 }, 'failed']
   if (attempts < MAX_ATTEMPTS) return [{ ...base, state: 'queued' }, 'requeued']
   return [
     {
       ...base,
       state: 'failed',
+      infraFaults: 0,
       reason: `re-queue budget exhausted after ${attempts} attempt(s): ${base.reason}`,
     },
     'failed',
