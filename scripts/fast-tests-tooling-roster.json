@@ -37,22 +37,40 @@
     "tests/kernel-evidence-view-firewall.test.ts": [
       "slow"
     ],
+    "tests/kovo-steer-cli.test.ts": [
+      "spawns"
+    ],
     "tests/lossless-binding-firewall-ts7-parity.test.ts": [
       "slow"
     ],
     "tests/lossless-binding-json-parse-rule.test.ts": [],
     "tests/merge-batch-split-owner-set.test.ts": [],
     "tests/merge-train-normal-fills-spare.test.ts": [],
+    "tests/merge-train-orphan-lease-source.test.ts": [
+      "spawns"
+    ],
     "tests/merge-train-p0-lane-trailers.test.ts": [
       "spawns"
     ],
     "tests/merge-train-priority-spare-slots.test.ts": [],
+    "tests/node-compile-cache-unified.test.ts": [
+      "spawns"
+    ],
+    "tests/pre-enqueue-trailer-guards.test.ts": [
+      "slow"
+    ],
+    "tests/pre-gate-oxfmt-sha.test.ts": [
+      "spawns"
+    ],
     "tests/r3-01-main-guard.test.ts": [
       "spawns",
       "slow"
     ],
     "tests/r3-06-quarantine.test.ts": [
       "slow"
+    ],
+    "tests/remote-gate-transport-plumbing.test.ts": [
+      "spawns"
     ],
     "tests/run-oracle-gate.test.ts": [
       "spawns",
