@@ -35,7 +35,10 @@ test('smoke matrix draw records its seed under domain smoke; --certify --seeds r
       highestIndex: number
       records: { domain: string; seeds: number[] }[]
     }
-    assert.deepEqual(stored.records.map(r => [r.domain, r.seeds]), [['smoke', smoke.seeds]])
+    assert.deepEqual(
+      stored.records.map(r => [r.domain, r.seeds]),
+      [['smoke', smoke.seeds]],
+    )
     assert.equal(stored.highestIndex, -1, 'smoke never advances the certify cursor')
     assert.ok(loadExposedSeedState(registry).exposedSeeds.has(smoke.seeds[0]!))
 
@@ -68,7 +71,11 @@ test('realistic child re-recording a verified smoke claim is a no-op after the p
       env,
     )
     recordMatrixSeedExposure(
-      { seeds: child.seeds, heldoutDraw: { domain: 'smoke', ...child.heldoutSmokeDraw! }, exposedSeedsPath: registry },
+      {
+        seeds: child.seeds,
+        heldoutDraw: { domain: 'smoke', ...child.heldoutSmokeDraw! },
+        exposedSeedsPath: registry,
+      },
       'child-run',
       'deadbeef',
     )
