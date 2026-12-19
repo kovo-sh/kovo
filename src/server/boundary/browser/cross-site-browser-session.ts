@@ -32,6 +32,7 @@ import {
   type CrossSiteSessionCookie,
 } from './cross-site-origin-server.ts'
 import {
+  crossSiteCanaryHandler,
   crossSiteVirtualScheme,
   mintCrossSiteVirtualHost,
   openCrossSiteOrigin,
@@ -229,7 +230,14 @@ export async function openCrossSiteBrowserSession(
   req.signal.addEventListener('abort', onAbort, { once: true })
   try {
     const origin = await acquireUnderSignal(req.signal, {
-      acquire: () => openCrossSiteOrigin(req.target, req.virtualHost, req.origin, req.signal),
+      acquire: () =>
+        openCrossSiteOrigin(
+          req.target,
+          req.virtualHost,
+          req.origin,
+          crossSiteCanaryHandler,
+          req.signal,
+        ),
       adopt: opened => {
         ownedOrigin = opened
       },

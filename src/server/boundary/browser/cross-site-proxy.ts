@@ -14,7 +14,7 @@
 import { createHash, generateKeyPairSync, randomBytes, sign, X509Certificate } from 'node:crypto'
 import type { KeyObject } from 'node:crypto'
 import { createServer as createHttpServer } from 'node:http'
-import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import type { IncomingMessage, RequestListener, Server, ServerResponse } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
@@ -206,7 +206,14 @@ function spkiPinOf(spki: Buffer): CrossSiteSpkiPin {
 // Virtual origin document server + proxy
 // ---------------------------------------------------------------------------------------------
 
-function serveCanary(host: string) {
+/**
+ * Builds the virtual origin's request listener for the canonical lower-cased virtual `host` (the listener must answer a
+ * misdirected `Host` header `421` itself). The only seam between the canary page and the route-serving origin server.
+ */
+export type CrossSiteOriginRequestHandler = (host: string) => RequestListener
+
+/** The fixed canary document handler (GET/HEAD only) used for CORS reads and WebSocket probes. */
+export const crossSiteCanaryHandler: CrossSiteOriginRequestHandler = host => {
   return (req: IncomingMessage, res: ServerResponse): void => {
     if (req.headers.host?.toLowerCase() !== host) return void res.writeHead(421).end()
     if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405).end()
@@ -254,14 +261,16 @@ export interface CrossSiteOriginOptions {
 }
 
 /**
- * Open one virtual cross-site origin for `target`: the host's own canary document server on an ephemeral loopback port
- * (TLS with a fresh CA when the scheme is HTTPS) and the exact-origin proxy that reaches it as a virtual upstream, plus
- * every extra upstream (an extra key colliding with the canary host or the target host fails closed).
+ * Open one virtual cross-site origin for `target`: the host's own document server (`serve`, e.g.
+ * {@link crossSiteCanaryHandler}) on an ephemeral loopback port (TLS with a fresh CA when the scheme is HTTPS) and the
+ * exact-origin proxy that reaches it as a virtual upstream, plus every extra upstream (an extra key colliding with the
+ * virtual host or the target host fails closed).
  */
 export async function openCrossSiteOrigin(
   target: URL,
   virtualHost: string,
   opts: CrossSiteOriginOptions,
+  serve: CrossSiteOriginRequestHandler,
   signal: AbortSignal,
 ): Promise<CrossSiteOrigin> {
   const host = virtualHost.toLowerCase()
@@ -273,6 +282,7 @@ export async function openCrossSiteOrigin(
       throw new Error(`cross_site_extra_upstream_collides: ${key}`)
   }
   const { scheme } = opts
+  const handler = serve(host)
   let server: Server
   let tls: CrossSiteTls
   if (scheme === 'https:') {
@@ -282,11 +292,11 @@ export async function openCrossSiteOrigin(
         key: leaf.key.export({ type: 'pkcs8', format: 'pem' }),
         cert: certificatePem(leaf.der) + certificatePem(ca.der),
       },
-      serveCanary(host),
+      handler,
     )
     tls = { scheme, pin: spkiPinOf(ca.spki) }
   } else {
-    server = createHttpServer(serveCanary(host))
+    server = createHttpServer(handler)
     tls = { scheme }
   }
   const port = await listenLoopback(server)
