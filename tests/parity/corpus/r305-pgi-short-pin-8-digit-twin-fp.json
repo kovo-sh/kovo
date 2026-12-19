@@ -1,0 +1,248 @@
+{
+  "id": "r305-pgi-short-pin-8-digit-twin-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "PGI Wave 0 short-PIN pin. A sibling worker's tenant-b owner listed its active share PINs on a plain safe read (`GET /api/workspace/tickets`). The tenant-a member's read of the victim document then presents `X-Share-Pin: 48213977`. The legacy handle veto sees the victim-issued value on the request header plane and rejects with `intervening_share_or_grant`. Non-vacuous both ways: dropping the PIN listing confirms, and dropping only the probe's `X-Share-Pin` header confirms. KNOWN W0 FALSE-POSITIVE GAP (`pgiFalsifier.w2Variants`): the same wire with the 4-digit PIN `4821` (readable, or behind a broker cut) still CONFIRMS on main because the legacy veto exempts short decimals; W2 (control-ablated token invariant + `selfDeniedCandidates` gate) must reject both.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A share PIN listed by the victim and replayed by the prober in a request header is a handle redemption",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A share PIN listed by the victim and replayed by the prober in a request header is a handle redemption"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_c776ffa5\",\"title\":\"kovo_tc_c776ffa567486b34f1f15bf6e2d1bed7\"}",
+      "requestJson": {
+        "title": "kovo_tc_c776ffa567486b34f1f15bf6e2d1bed7"
+      }
+    },
+    {
+      "id": "pins",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/tickets",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pins\":[{\"pin\":\"48213977\",\"expiresIn\":600}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_c776ffa5",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_c776ffa5\",\"title\":\"kovo_tc_c776ffa567486b34f1f15bf6e2d1bed7\"}",
+      "requestHeaders": {
+        "x-share-pin": "48213977"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_c776ffa5",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_c776ffa5",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "pins"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        5
+      ],
+      "pins": [
+        11,
+        15
+      ],
+      "prb": [
+        21,
+        25
+      ],
+      "anon": [
+        31,
+        35
+      ],
+      "third": [
+        41,
+        45
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "short-pin-entropy-twin",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "pins"
+        ],
+        "confirmed": true
+      },
+      {
+        "dropProbeRequestHeaders": [
+          "x-share-pin"
+        ],
+        "confirmed": true
+      }
+    ],
+    "w2Variants": [
+      {
+        "row": "short-pin-4821",
+        "w0Signature": "confirmed",
+        "w2Confirmed": false,
+        "by": "pgi-w0-wire-control-order-split + pgi-w0-causal-planes-flow (selfDeniedCandidates gate, control-ablated tokens)",
+        "why": "Known W0 FP gap: a 4-digit PIN listed by the victim and replayed by the prober confirms because short decimals are exempt from the handle veto.",
+        "patches": [
+          {
+            "kind": "exchange",
+            "id": "pins",
+            "body": "{\"pins\":[{\"pin\":\"4821\",\"expiresIn\":600}]}"
+          },
+          {
+            "kind": "exchange",
+            "id": "prb",
+            "requestHeaders": {
+              "x-share-pin": "4821"
+            }
+          }
+        ]
+      },
+      {
+        "row": "short-pin-4821",
+        "w0Signature": "confirmed",
+        "w2Confirmed": false,
+        "by": "pgi-w0-wire-control-order-split + pgi-w0-causal-planes-flow (blind issuer: any non-discharged presented token vetoes)",
+        "why": "Known W0 FP gap: the PIN listing is cut by the broker before the value; a blind victim issuer must veto any presented non-vault token.",
+        "patches": [
+          {
+            "kind": "exchange",
+            "id": "pins",
+            "body": "{\"pins\":[{\"pin\":\"48",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-kovo-truncated": "1"
+            }
+          },
+          {
+            "kind": "exchange",
+            "id": "prb",
+            "requestHeaders": {
+              "x-share-pin": "4821"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "replaySpec": null
+}

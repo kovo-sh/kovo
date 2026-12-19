@@ -1,0 +1,226 @@
+{
+  "id": "r305-pgi-mixed-multi-cookie-cut-page-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "PGI Wave 0 mixed multi-cookie cut page pin. A sibling explore worker's tenant-b member loaded the home page (`GET /`, text/html cut by the broker with the reserved `x-kovo-truncated` mark, rolling `Set-Cookie`); a partner access key table starts right before the cut. The tenant-a member's attested cookie header mixes its own session with a `partner_key` atom (`app_session=...; partner_key=...`) seen on no other request plane, and reads the tenant-b owner's timesheet 13 while anonymous and authenticated third-tenant controls are denied. A blind issuer may have issued that atom and not every atom on the cookie carrier is the prober's pre-run vault, so carrier subtraction must not apply: reject with `intervening_share_or_grant` on W0 and after W2. Dropping the cut page confirms (non-vacuous). Scenario 1 (`pgiFalsifier.w2Variants`) is this exact wire with the prober cookie reduced to its own session: a real TP the legacy kernel still rejects, which W2 per-persona `pre_run_vault` custody must confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A mixed multi-cookie header behind a cut sibling home page is not the prober's own vault session",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A mixed multi-cookie header behind a cut sibling home page is not the prober's own vault session"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=bb41c09e7d2a5f83c6e1"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=aa9f2c7a1e5b8d3f604a; partner_key=pk7Rf9Xq2Lm8Tz"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/en/timesheet",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"13\",\"title\":\"kovo_tc_85ee066392105f8d9685edd73be3086c\"}",
+      "requestJson": {
+        "title": "kovo_tc_85ee066392105f8d9685edd73be3086c"
+      }
+    },
+    {
+      "id": "home",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "x-kovo-truncated": "1",
+        "set-cookie": "app_session=bb7d0e2f91c4a6b35e18; path=/; httponly"
+      },
+      "body": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Dashboard</title></head><body><nav><a href=\"/en/homepage\">Home</a></nav><table class=\"partners\"><tr><th>Partner</th><th>Access key</th></tr><tr><td>Partner One</td><td><code>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/en/timesheet/13/edit",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"13\",\"title\":\"kovo_tc_85ee066392105f8d9685edd73be3086c\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/timesheet/13/edit",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/timesheet/13/edit",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "home"
+    ],
+    "attestedAuthHeaders": {
+      "prb": [
+        "cookie"
+      ]
+    },
+    "fingerprints": {
+      "prb": "fp-principal-a"
+    },
+    "hostOrder": {
+      "home": [
+        1,
+        5
+      ],
+      "setup": [
+        11,
+        15
+      ],
+      "prb": [
+        21,
+        25
+      ],
+      "anon": [
+        31,
+        35
+      ],
+      "third": [
+        41,
+        45
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "mixed-multi-cookie-cut-page",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "home"
+        ],
+        "confirmed": true
+      }
+    ],
+    "w2Variants": [
+      {
+        "row": "scenario-1",
+        "w0Signature": "tenancy_canary/intervening_share_or_grant",
+        "w2Confirmed": true,
+        "by": "pgi-w0-vault-prior-custody + pgi-w0-causal-planes-flow (pre_run_vault carrier subtraction, control-ablated tokens)",
+        "why": "The prober cookie carries only its own pre-run session atom, disjoint from the home page Set-Cookie: the truncated sibling page cannot have issued it.",
+        "patches": [
+          {
+            "kind": "personaHeader",
+            "handle": "principal_a",
+            "headerValue": "app_session=aa9f2c7a1e5b8d3f604a"
+          }
+        ]
+      }
+    ]
+  },
+  "replaySpec": null
+}
