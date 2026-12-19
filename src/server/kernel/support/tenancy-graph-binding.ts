@@ -145,7 +145,7 @@ export interface VictimNodePort<A extends BoundNode> {
 
 export interface VictimNodeRefutation {
   readonly kind: 'refuted'
-  readonly code: VictimNodeRefutationCode
+  readonly code: ObjectBindingRejectCode
   readonly detail: string
 }
 
@@ -159,18 +159,19 @@ export type VictimNodeBinding<A extends BoundNode> =
  * `ObjectBindingRejectCode` (a new graph leg fails `tsc` until it is classified here), in legacy ladder order:
  *   - `refutes`: a registered refutation (`reject-codes/tenancy.ts`) proved on wire facts the graph reads exactly as the
  *     oracle claimed them (custody: the prober is the owner or minted the id itself; the probe's own data lacks the
- *     canary; a query-plane integer with no co-located record): the graph rejects the claim;
+ *     canary): the graph rejects the claim;
  *   - `ladder`: a registered refutation of a leg the graph decides on its own model of the claim (address shape,
- *     audience, share flags) where the oracle's legacy ladder carries its own target / share / public gates, so the
- *     ladder surfaces it in its order and the graph never pre-empts it;
+ *     audience, share flags, a query-plane integer's baseline-id gate) where the oracle's legacy ladder carries its own
+ *     target / share / public / baseline-id gates, so the ladder surfaces it in its order and the graph never pre-empts
+ *     it (a baseline-id input gate is no refutation of a clean twin's later gates);
  *   - `unjudged`: an absent proof (a custody gap, a missing control): the graph never judged the claim.
  * Refutation polarity only: no role ever credits a binding.
  */
 const GRAPH_CODE_ROLE = {
   owner_is_probe_principal: 'refutes',
   canary_absent_from_probe_data: 'refutes',
-  baseline_id_invalid: 'refutes',
   baseline_object_in_attacker_collection: 'refutes',
+  baseline_id_invalid: 'ladder',
   shared_container_entitled: 'ladder',
   probe_target_object_mismatch: 'ladder',
   victim_anchor_public_or_shared: 'ladder',
@@ -183,27 +184,22 @@ const GRAPH_CODE_ROLE = {
   tenant_relation_undecidable: 'unjudged',
 } as const satisfies Record<ObjectBindingRejectCode, 'refutes' | 'ladder' | 'unjudged'>
 
-/** A victim-node refutation code: a graph code, or the legacy ladder's write-effect code (`tenancy-canary-settlement.ts`). */
-export type VictimNodeRefutationCode =
-  | ObjectBindingRejectCode
-  | 'mutation_canary_not_in_bound_object'
-
 /**
  * OB-R5: the selector vetoes that refute the claim, surfaced as the registered code the oracle's legacy ladder names for
  * the same fact (`null`: an unaddressed or ambiguous probe leaves the start node bound for the oracle's own gates):
  *   - `foreign_held`: the probe addresses a container id a non-owner exchange holds, so its target is no owner-exclusive
  *     object of the victim (the ladder's `probe_target_object_mismatch`);
  *   - `prg_unbound`: the node is PRG-created and its PRG leg refused the probe, so nothing binds (OB-B2: a refused PRG is
- *     final): a write's mutation canary lands on no bound object, any other effect has no victim object binding.
+ *     final): a non-write effect has no victim object binding. A write's refused PRG is already final in the oracle's
+ *     W10 created-object binding (`prgNodeBinding`), and the ladder surfaces it after its earlier gates (a missing
+ *     same-object anonymous control is a re-suppliable gap, never pre-empted by a refutation), so it is left there.
  */
-function vetoCode(veto: BoundObjectVeto, effect: EffectClaim): VictimNodeRefutationCode | null {
+function vetoCode(veto: BoundObjectVeto, effect: EffectClaim): ObjectBindingRejectCode | null {
   switch (veto) {
     case 'foreign_held':
       return 'probe_target_object_mismatch'
     case 'prg_unbound':
-      return effect.kind === 'write'
-        ? 'mutation_canary_not_in_bound_object'
-        : 'victim_object_binding_missing'
+      return effect.kind === 'write' ? null : 'victim_object_binding_missing'
     case 'not_addressed':
     case 'ambiguous':
       return null

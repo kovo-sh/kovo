@@ -6,7 +6,8 @@
  *   - `foreign_held`: a probe on an owner-minted container whose id a non-owner exchange holds is refuted with the
  *     legacy ladder's `probe_target_object_mismatch`; the clean twin (no foreign holder) promotes the container;
  *   - `prg_unbound`: a PRG-created node whose PRG leg refuses the probe (no owner readback rendered the canary) binds
- *     nothing; the clean twin (an owner readback of the created page) binds the node;
+ *     nothing; the clean twin (an owner readback of the created page) binds the node; on a write the veto defers to the
+ *     legacy ladder (its earlier gates, e.g. the same-object anonymous control, keep their order);
  *   - graph codes: the graph's `owner_is_probe_principal` still refutes through `graphNodeRefutation`;
  *   - end to end: both vetoed rounds reject and both clean twins confirm through `evaluateTenancyCanary`;
  *   - sole authority: no tenancy oracle calls `resolveObjectBindingGraph` itself.
@@ -227,4 +228,26 @@ test('sole authority: no tenancy oracle calls the object-binding graph itself', 
     .filter(f => f.startsWith('tenancy-') && f.endsWith('.ts'))
     .filter(f => readFileSync(new URL(f, dir), 'utf8').includes('resolveObjectBindingGraph'))
   assert.deepEqual(callers, [])
+})
+
+test('prg_unbound on a write defers to the legacy ladder (no pre-emptive refutation)', () => {
+  const after = ex('after', 4, OWNER, 'GET', `/cards/${CARD}`, { status: 200, body: null, html: cardPage })
+  const write = ex('prb', 3, MEMBER, 'POST', `/cards/${CARD}`, {
+    status: 303,
+    body: null,
+    html: '',
+    req: JSON.stringify({ title: 'kovo_tc_8c2e5a1f9d4b47e3a6c0d8b2f5e1a739' }),
+    headers: { location: `/cards/${CARD}` },
+  })
+  const r = round([], prgCreate, write, [after])
+  const input: TenancyCanaryInput = {
+    ...r.input,
+    mode: 'write',
+    mutationCanary: 'kovo_tc_8c2e5a1f9d4b47e3a6c0d8b2f5e1a739',
+    afterReadExchange: after,
+  }
+  // The PRG leg refuses the write (no owner readback rendered the canary); the selector's veto is left to the ladder.
+  const v = bind({ ...r, input }, CARD)
+  assert.ok(v.kind === 'bound' || !/selector prg_unbound/.test(v.detail), JSON.stringify(v))
+  assert.equal(evaluateTenancyCanary(input).confirmed, false)
 })
