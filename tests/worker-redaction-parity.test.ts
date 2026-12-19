@@ -137,6 +137,11 @@ test('secretMask masks PEM private keys linearly: closed blocks whole, unclosed 
   const unclosed = '-----BEGIN EC PRIVATE KEY-----\n'.repeat(100_000)
   const { value: masked, cpuMs } = cpuTimed(() => secretMask(unclosed))
   // Unclosed BEGIN markers must not rescan the input (linear CPU).
-  checkPerfBudget({ file: import.meta.filename, name: 'secretMask-unclosed-pem', ms: cpuMs, budgetMs: 1_000 })
+  checkPerfBudget({
+    file: import.meta.filename,
+    name: 'secretMask-unclosed-pem',
+    ms: cpuMs,
+    budgetMs: 1_000,
+  })
   assert.equal(masked, '[masked:private-key]\n'.repeat(100_000))
 })

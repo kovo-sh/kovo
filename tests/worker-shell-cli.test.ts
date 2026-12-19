@@ -178,7 +178,12 @@ describe('worker shell_exec session op', () => {
     const pid = Number(res.stdout.trim())
     assert.ok(pid > 0)
     // bash return must not wait for the background child (`sleep 99`).
-    checkPerfBudget({ file: import.meta.filename, name: 'background-child-return', ms: res.durationMs, budgetMs: 5_000 })
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'background-child-return',
+      ms: res.durationMs,
+      budgetMs: 5_000,
+    })
     await new Promise(resolve => setTimeout(resolve, 50))
     assert.equal(pidAlive(pid), false, 'backgrounded child survived turn return')
 

@@ -315,7 +315,12 @@ test('R3-05 review 3: a query-addressed probe, a multi-segment tail and hostile 
     assert.doesNotThrow(() => run([attest(), headerLong]))
   })
   // Hostile tokens stay linear.
-  checkPerfBudget({ file: import.meta.filename, name: 'hostile-grant-tokens', ms: cpuMs, budgetMs: 3_000 })
+  checkPerfBudget({
+    file: import.meta.filename,
+    name: 'hostile-grant-tokens',
+    ms: cpuMs,
+    budgetMs: 3_000,
+  })
 })
 
 test('R3-05 review 4: a sibling or grant carrying the prober identity seats the prober and still vetoes', () => {

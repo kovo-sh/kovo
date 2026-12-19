@@ -194,7 +194,12 @@ describe('read-only DOM: HTML form-control fidelity', { skip: LINKEDOM_MISSING }
       return [n, Date.now() - t0]`)
     const [n, ms] = out as [number, number]
     assert.equal(n, 6000)
-    checkPerfBudget({ file: import.meta.filename, name: 'form-owner-index-6000', ms, budgetMs: 2000 })
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'form-owner-index-6000',
+      ms,
+      budgetMs: 2000,
+    })
   })
 })
 
