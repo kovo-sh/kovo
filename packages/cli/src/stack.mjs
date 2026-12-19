@@ -11,12 +11,15 @@
 //   session.json                  owner-only (0600) session for `kovo scan` / `kovo runs`
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import * as fsp from 'node:fs/promises'
 import { isIP } from 'node:net'
+import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
 import { runtimeFor, systemDocker } from './runtime/index.mjs'
+import { kvmGroupRoute } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { selectedLinuxEngine, setupStatePath } from './setup-state.mjs'
 import { httpRequest } from './http.mjs'
@@ -369,6 +372,30 @@ function dockerFailure(what, res) {
   return new CliError(`${what} failed (exit ${res.code})${detail ? `: ${detail}` : ''}.`, { hint: 'Run `kovo doctor` to diagnose Docker.' })
 }
 
+/** `compose up` failures; the no-user-session one gets a plain message ({@link noUserSessionError}). */
+async function composeUpFailure(res) {
+  const text = `${res.stderr ?? ''}\n${res.stdout ?? ''}`
+  if (!/\/sys\/fs\/cgroup\/user\.slice\/user-\d+\.slice/.test(text)) return dockerFailure('`docker compose up -d`', res)
+  const user = userInfo().username
+  return noUserSessionError(user, await kvmGroupRoute({ fs: fsp }, user))
+}
+
+/**
+ * A `su` / `sudo -u` / cron login has no systemd user session: rootless dockerd's systemd cgroup driver finds no user
+ * slice, so no container starts. The kvm-group route to the Kovo VM comes first when /dev/kvm exists but is denied.
+ * @param {string} user
+ * @param {Awaited<ReturnType<typeof kvmGroupRoute>>} kvm
+ */
+export function noUserSessionError(user, kvm) {
+  const native = `log in as ${user} directly (SSH or the desktop session), then run \`kovo setup --json\``
+  const hint = kvm.kind === 'kvm_group' ? `${kvm.title}: \`${kvm.command}\`. Or ${native}.` : `${native[0].toUpperCase()}${native.slice(1)}.`
+  return new CliError(
+    'Docker could not start Kovo\'s containers: this login has no systemd user session (it was opened with `su`, '
+      + '`sudo -u` or cron), so the engine cannot create container cgroups.',
+    { hint },
+  )
+}
+
 // Worker scratch mounts use `volume-subpath` (Docker Engine 26.0 / API 1.45). Older engines reject the
 // mount option at worker create time or silently ignore the subpath.
 export const MIN_DOCKER_API_VERSION = '1.45'
@@ -532,7 +559,7 @@ export async function startStack(ctx, flags) {
   const dockerSock = await stackDockerSocket(ctx, config)
   log(`[kovo] Starting stack in ${home} (${config.kovoImage}; docker-proxy socket ${dockerSock.path} via ${dockerSock.source}) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
-  if (up.code !== 0) throw dockerFailure('`docker compose up -d`', up)
+  if (up.code !== 0) throw await composeUpFailure(up)
 
   const summary = { dir: home, url: config.origin, tag: config.tag, kovoImage: config.kovoImage, workerImage: config.workerImage, pulled, files }
   if (flags.wait === false) return { config, summary: { ...summary, healthy: null } }
@@ -884,7 +911,7 @@ async function upgradeStack(ctx, flags) {
   const pulled = await pullStackImages(ctx, config, { ...flags, pull: true })
   log(`[kovo] Recreating containers in ${home} (data volumes kept) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
-  if (up.code !== 0) throw dockerFailure('`docker compose up -d`', up)
+  if (up.code !== 0) throw await composeUpFailure(up)
 
   let healthy = null
   if (flags.wait !== false) {
