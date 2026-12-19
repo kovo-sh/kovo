@@ -463,6 +463,11 @@ export function wrapCrossSiteLivePage(deps: {
 const CROSS_SITE_PAGE_DRAIN_MS = 10_000
 const LOCAL_NETWORK_ACCESS = 'local-network-access'
 
+/** Playwright tags closed-page/context/browser rejections with the `TargetClosedError` class name. */
+function isPlaywrightTargetClosed(err: unknown): boolean {
+  return err instanceof Error && err.name === 'TargetClosedError'
+}
+
 /** A persona cookie whose `SameSite` custody saw on its own `Set-Cookie` (value as the origin's HMAC). */
 export interface CrossSiteSessionCookie {
   readonly name: string
@@ -563,13 +568,15 @@ export async function openCrossSiteOriginPage(deps: {
           : AbortSignal.any([deps.originSignal, deadline])
       if (!rootPage.isClosed()) {
         // Flush one renderer task turn so any synchronous form.submit() / location.assign() enters CDP.
-        // Expected to reject if a navigation already destroyed the page's execution context.
+        // Expected to reject when the page closes or a committed navigation destroys its execution
+        // context; classified structurally (page state + Playwright error class), never by message text.
+        const urlBeforeFlush = rootPage.url()
         await rootPage
           .evaluate(() => new Promise<void>(r => setTimeout(r, 0)))
-          .catch(err => {
-            if (!/context was destroyed|target closed|closed/i.test(String(err))) {
-              process.emitWarning(`cross-site drain flush warning: ${String(err)}`)
-            }
+          .catch((err: unknown) => {
+            const expected =
+              rootPage.isClosed() || isPlaywrightTargetClosed(err) || rootPage.url() !== urlBeforeFlush
+            if (!expected) process.emitWarning(`cross-site drain flush warning: ${String(err)}`)
           })
       }
       await Promise.allSettled(recorderAttaches)
@@ -581,8 +588,9 @@ export async function openCrossSiteOriginPage(deps: {
       (pageClosing ??= (async () => {
         deps.onClose(session)
         await drain()
-        await context.close().catch(err => {
-          if (!/closed/i.test(String(err)))
+        // BrowserContext.close() is idempotent; only a browser torn down underneath it is expected.
+        await context.close().catch((err: unknown) => {
+          if (!isPlaywrightTargetClosed(err))
             process.emitWarning(`cross-site context close warning: ${String(err)}`)
         })
       })())
