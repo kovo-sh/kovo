@@ -11,6 +11,7 @@
  *   - adopted (clean twins): a board only alice belongs to that nobody pins, and one alice belongs to and pins herself.
  */
 import assert from 'node:assert/strict'
+import { ADOPTION_PARTIAL_EXIT_CODE } from '../scripts/lib/db-plant-adopt.mts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -61,7 +62,7 @@ describe('kovo-db-plant --adopt-markers inbound foreign persona row (real proces
       SEED_SQL,
       Object.values(M).map(plaintext => ({ persona: 'alice', plaintext })),
     )
-    assert.equal(res.status, 1, res.stdout)
+    assert.equal(res.status, ADOPTION_PARTIAL_EXIT_CODE, res.stdout)
     assert.equal(report.adoption['rowsAdopted'], 2, res.stdout)
     assert.deepEqual(report.adoption['refusalsByReason'], { owner_fk_foreign: 2 })
     const alice = entries.find(e => e.handle === 'alice')!
