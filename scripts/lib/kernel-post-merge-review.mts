@@ -120,7 +120,10 @@ import {
   recordOpusOutage,
 } from './kernel-review-route.mts'
 import { openAgyNodeStore } from './agy-node-registry.mts'
-import { KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL } from './kernel-review-spillover-fallback.mts'
+import {
+  KERNEL_REVIEW_MODEL,
+  KERNEL_REVIEW_NEON_MODEL,
+} from './kernel-review-spillover-fallback.mts'
 import {
   type ReviewSpawnFailure,
   type ScopeProbe,
