@@ -7,6 +7,10 @@
  * Also the sibling Deliverable Check gates (DESIGN-JAM-META-V2 option b): a `production_caller` rule fails closed when
  * the export is referenced only from tests, and a brief whose heading cites a `DESIGN-JAM-<ID>: <option>` authority
  * must carry (and pass) its manifest even on a non-cutover slug (`check-cutover-manifest.mts` real process).
+ *
+ * Also the dispatch-worker velocity preamble's validation contract (PERF-50 A2): the honest ~60-90s self-check runtime
+ * + 600000ms tool timeout, `node --test` only (never vitest), the INCONCLUSIVE hand-off, the coordinator-owned checks
+ * a worker must not re-run, and a sim-gate step conditional on sim / kernel-prop / chaos / kernel paths.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -22,6 +26,7 @@ import {
   parseDeliverableCheck,
   validateMustExistRules,
 } from '../scripts/lib/cutover-manifest-check.mts'
+import { buildVelocityPreamble } from '../scripts/lib/dispatch-velocity-preamble.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const greening = pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-greening.mjs')).href
@@ -329,5 +334,48 @@ describe('Design-Jam Deliverable Check enforcement', () => {
     )
     assert.equal(r.status, 1, r.stderr)
     assert.match(`${r.stdout}${r.stderr}`, /\[deliverable-check-required\]/)
+  })
+})
+
+describe('dispatch-worker velocity preamble validation contract', () => {
+  const preamble = (hasSelfCheck: boolean) =>
+    buildVelocityPreamble({
+      worktree: '/wt',
+      readFile: p => {
+        if (hasSelfCheck && p.endsWith('scripts/worker-self-check.sh'))
+          return '#!/usr/bin/env bash\n'
+        throw new Error(`ENOENT ${p}`)
+      },
+    }).text
+
+  it('self-check checkout: honest runtime, node --test only, INCONCLUSIVE hand-off, coordinator-owned checks', () => {
+    const text = preamble(true)
+    assert.doesNotMatch(text, /~15s/)
+    assert.match(
+      text,
+      /worker-self-check\.sh --fix` takes ~60-90s: run it with Bash `timeout: 600000`/,
+    )
+    assert.match(text, /This repo uses `node --test <file>` \(NEVER `npx vitest run`\)/)
+    assert.deepEqual(text.match(/vitest/g), ['vitest'], 'vitest appears only in the NEVER rule')
+    assert.match(
+      text,
+      /final `INCONCLUSIVE` line \(static ratchets exit 75 = no verdict, deferred to the merge gate\)/,
+    )
+    for (const check of ['check-contract-change', 'check-kis-flips', 'check-kernel-review'])
+      assert.match(text, new RegExp(`coordinator-owned \`--base main\` checks \\(.*\`${check}\``))
+  })
+
+  it('sim-gate is conditional on sim / kernel-prop / chaos / kernel paths in both checkout shapes', () => {
+    for (const text of [preamble(true), preamble(false)]) {
+      assert.match(
+        text,
+        /\+ `bash scripts\/sim-gate\.sh` ONLY when the diff touches `tests\/sim\/`, `tests\/kernel-prop\/`, `tests\/chaos\/`/,
+      )
+      assert.doesNotMatch(
+        text,
+        /\+ `bash scripts\/sim-gate\.sh`\./,
+        'never an unconditional sim-gate step',
+      )
+    }
   })
 })

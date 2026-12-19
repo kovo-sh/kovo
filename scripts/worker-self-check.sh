@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Coding-worker self-check (~15s): the ONLY validation a coding session runs before committing.
+# Coding-worker self-check (~60-90s measured; run it with a 600000ms tool timeout or in the background): the ONLY
+# validation a coding session runs before committing.
 #
 #   bash scripts/worker-self-check.sh [--fix] [--base <ref>]
 #
@@ -10,15 +11,19 @@
 #      KOVO_SELF_CHECK_TEST_BUDGET_MS, default 15000; deferred suites are printed, never silently dropped);
 #   4. kernel purity + manifest freshness, only when the diff touches a scripts/kernel-manifest.json file;
 #   5. per-commit `Parity-case:` trailers (scripts/self-check-kernel-parity.sh -> the merge gate's own
-#      scripts/check-contract-change.ts), only when the diff touches src/server/kernel/** or a manifest file;
+#      scripts/check-contract-change.ts against the same resolved base), only when the diff touches
+#      src/server/kernel/** or a manifest file;
 #   6. the brief's `## Deliverable Check` manifest (scripts/check-cutover-manifest.mts) when $KOVO_WORKER_BRIEF names
 #      the dispatched brief (kovo-dispatch worker-exec exports it; a cutover-shaped $KOVO_WORKER_STREAM requires one);
 #   7. the pre-enqueue static ratchets (scripts/lib/pre-enqueue-static-ratchets.mts: worker-gate.sh's own registry,
 #      diff-scoped by --base, minus its pre-enqueue skips), launched after oxfmt beside steps 2-5, reported last.
 #
 # It deliberately does NOT run the unsharded `worker-gate.sh --preflight`: the sharded pre-enqueue check runs the
-# full repo guards + impacted suites right after the worker exits. Exit 0 = all steps green, 1 = a step failed,
-# 2 = usage error. Fails closed when the diff or the test selection cannot be computed.
+# full repo guards + impacted suites right after the worker exits. Exit 0 = no step failed (final line `OK`, or
+# `INCONCLUSIVE` when the static ratchets exited 75 = no verdict: never a pass, deferred to the pre-enqueue check and
+# merge gate, which stay authoritative), 1 = a step failed, 2 = usage error. Base: --base, else $KOVO_GATE_BASE_REF
+# (the dispatcher pins it to the worktree's fork point), else main. Fails closed when the diff or the test selection
+# cannot be computed.
 #
 # Failure summary: every step's output streams live and is also captured; on failure the last lines are
 # `worker-self-check: FAILED_STEPS=<step>; ...` plus the last 15 non-blank log lines of each failed command, so a
@@ -35,7 +40,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -67,6 +72,7 @@ STEP=""
 RUN_N=0
 FAILED_STEPS=()
 FAILED_LOGS=()
+INCONCLUSIVE_STEPS=()
 step() { STEP="$1"; printf '\n== self-check: %s\n' "$1"; }
 # failed_step [log]: mark the current step failed; its log (if any) is tailed in the final summary.
 failed_step() { fail=1; FAILED_STEPS+=("$STEP"); FAILED_LOGS+=("${1:-}"); }
@@ -166,8 +172,20 @@ step "static ratchets (pre-enqueue registry)"
 wait "$RATCHET_PID"; ratchet_rc=$?
 RATCHET_PID=""
 cat "$RATCHET_LOG"
-((ratchet_rc == 0)) || { echo "worker-self-check: FAILED: static ratchets (exit $ratchet_rc)"; failed_step "$RATCHET_LOG"; }
+# 75 = INFRA_FAULT_EXIT (scripts/lib/merge-infra-verdict.mts): the ratchets produced no verdict on the branch.
+if ((ratchet_rc == 75)); then
+  echo "worker-self-check: static ratchets INCONCLUSIVE (deferred to merge gate): not a pass, not a branch failure"
+  INCONCLUSIVE_STEPS+=("$STEP")
+elif ((ratchet_rc != 0)); then
+  echo "worker-self-check: FAILED: static ratchets (exit $ratchet_rc)"; failed_step "$RATCHET_LOG"
+fi
 
 ((fail == 0)) || failure_summary
-printf '\nworker-self-check: %s in %ss\n' "$( ((fail)) && echo FAILED || echo OK)" "$(( $(date +%s) - t0 ))"
+if ((fail)); then status=FAILED
+elif ((${#INCONCLUSIVE_STEPS[@]})); then status=INCONCLUSIVE
+  printf '\nworker-self-check: INCONCLUSIVE_STEPS=%s (deferred to merge gate; commit and hand off)\n' \
+    "$(IFS=';'; echo "${INCONCLUSIVE_STEPS[*]}")"
+else status=OK
+fi
+printf '\nworker-self-check: %s in %ss\n' "$status" "$(( $(date +%s) - t0 ))"
 exit "$fail"
