@@ -5,16 +5,22 @@
  * back-channel sees over the AF_UNIX relay is byte-identical to what host clients see over `mock-idp:8080`.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { AuthAdapter, AuthAdapterRegistry } from '../src/server/boundary/auth/spi.ts'
 import { createCustodyVault } from '../src/server/boundary/custody/spi.ts'
 import type { CustodyVault } from '../src/server/boundary/custody/spi.ts'
 import type { BoundaryStore } from '../src/server/core/ports/boundary-storage.ts'
+import { bindLiveSeamCrossSiteOrigin } from '../src/server/engine/live-seam-browser.ts'
+import { LabRunner } from '../src/server/lab-runner.ts'
+import { runLabExtResolverMap } from '../src/server/orchestration/run-session.ts'
 import { LabExtResolverMap } from '../src/server/runtime/lab/lab-ext-resolver.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import type { LabExternalEndpoints } from '../src/server/runtime/lab/lab-external-host.ts'
@@ -301,4 +307,129 @@ test('PersonaAuthManager completes an OIDC code exchange through mock-idp withou
     ],
   )
   assert.equal(readFileSync('/etc/hosts', 'utf8'), etcHostsBefore)
+})
+
+describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wiring', () => {
+  const serverHandles = (): number =>
+    process.getActiveResourcesInfo().filter(kind => kind === 'TCPServerWrap' || kind === 'PipeWrap')
+      .length
+
+  async function startRunHost(): Promise<{
+    runDir: string
+    runHost: LabExternalServicesHost
+    runEndpoints: LabExternalEndpoints
+  }> {
+    const runDir = mkdtempSync(join(tmpdir(), 'kovo-split-run-'))
+    const runHost = await LabExternalServicesHost.create(
+      { issuer: ISSUER, tokenLifetimeSec: 300, captureBudgetBytes: 256 * 1024 },
+      {
+        statePath: join(runDir, 'ext.json'),
+        socketDir: runDir,
+        loopback: 'enabled',
+        nowMs: Date.now,
+      },
+    )
+    return { runDir, runHost, runEndpoints: await runHost.start() }
+  }
+
+  const refused = (port: number): Promise<string> =>
+    new Promise(resolve => {
+      const socket = connect({ host: '127.0.0.1', port })
+      socket.once('connect', () => {
+        socket.destroy()
+        resolve('connected')
+      })
+      socket.once('error', (err: NodeJS.ErrnoException) => resolve(err.code ?? 'error'))
+    })
+
+  test('a bound run map reaches the cross-site opener; stop closes the ext host with no leaked listener', async () => {
+    const handlesBefore = serverHandles()
+    const { runDir, runHost, runEndpoints } = await startRunHost()
+    const runner = new LabRunner({ docker: async () => '', stateDir: join(runDir, 'state') })
+    try {
+      let closes = 0
+      const bound = await runner.bindExternalServices('run-ext-a', {
+        endpoints: runEndpoints,
+        canonical: [
+          { service: 'oidc', origin: ISSUER },
+          { service: 'http', origin: EXT_ORIGIN },
+        ],
+        close: async () => {
+          closes += 1
+          await runHost.close()
+        },
+      })
+      const idpPort = runEndpoints.oidc.loopback?.port ?? 0
+      const extPort = runEndpoints.http.loopback?.port ?? 0
+      const expected = [
+        ['http://mock-idp:8080', { host: '127.0.0.1', port: idpPort, allowConnect: false }],
+        ['http://kovo-ext:8081', { host: '127.0.0.1', port: extPort, allowConnect: false }],
+      ]
+      // LabRunner -> LiveRunSession: the exact projection `openRunSession` stamps as `session.labExtResolverMap`.
+      const sessionMap = runLabExtResolverMap(runner, 'run-ext-a')
+      assert.equal(sessionMap, bound)
+      assert.deepEqual([...sessionMap.virtualUpstreams()], expected)
+      assert.deepEqual([...runLabExtResolverMap(runner, 'run-other').virtualUpstreams()], [])
+      assert.deepEqual([...runLabExtResolverMap(undefined, 'run-ext-a').virtualUpstreams()], [])
+
+      // LiveRunSession -> bindLiveSeamCrossSiteOrigin: the opener forwards the map as the virtual origin's upstreams.
+      const seen: unknown[] = []
+      const browser = {
+        openCrossSiteOrigin: async (req: { upstreams: unknown }) => {
+          seen.push(req.upstreams)
+          return { kind: 'unavailable' }
+        },
+      } as unknown as ScopedBrowser
+      const grant = { canRead: () => true } as unknown as Grant
+      const opener = bindLiveSeamCrossSiteOrigin(
+        browser,
+        grant,
+        ['http://app.lab.test'],
+        sessionMap.virtualUpstreams(),
+      )
+      assert.ok(opener)
+      await opener({ targetOrigin: 'http://app.lab.test' } as Parameters<typeof opener>[0])
+      assert.deepEqual([...(seen[0] as Map<string, unknown>)], expected)
+      assert.equal(
+        serverHandles(),
+        handlesBefore + 6,
+        'oidc + smtp + http: one AF_UNIX + one loopback listener each',
+      )
+
+      await runner.stopLabTarget('run-ext-a')
+      assert.equal(closes, 1)
+      assert.deepEqual([...runner.extResolverFor('run-ext-a').virtualUpstreams()], [])
+      for (const endpoint of [runEndpoints.oidc, runEndpoints.smtp, runEndpoints.http])
+        assert.equal(existsSync(endpoint.socketPath), false, `${endpoint.socketPath} removed`)
+      assert.equal(await refused(idpPort), 'ECONNREFUSED')
+      assert.equal(await refused(extPort), 'ECONNREFUSED')
+      assert.equal(serverHandles(), handlesBefore, 'no leaked server handles')
+      await runner.stopAll()
+      assert.equal(closes, 1, 'a released run is never closed twice')
+    } finally {
+      await runner.stopAll() // releases the run's host if an assertion fired before the stop
+      rmSync(runDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a refused canonical origin closes the handed-in host and binds nothing', async () => {
+    const handlesBefore = serverHandles()
+    const { runDir, runHost, runEndpoints } = await startRunHost()
+    const runner = new LabRunner({ docker: async () => '', stateDir: join(runDir, 'state') })
+    try {
+      await assert.rejects(
+        runner.bindExternalServices('run-ext-b', {
+          endpoints: runEndpoints,
+          canonical: [{ service: 'oidc', origin: 'http://idp.example.com:8080' }],
+          close: () => runHost.close(),
+        }),
+        /not an allowlisted lab external alias/,
+      )
+      assert.deepEqual([...runner.extResolverFor('run-ext-b').virtualUpstreams()], [])
+      assert.equal(existsSync(runEndpoints.oidc.socketPath), false)
+      assert.equal(serverHandles(), handlesBefore, 'no leaked server handles')
+    } finally {
+      rmSync(runDir, { recursive: true, force: true })
+    }
+  })
 })

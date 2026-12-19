@@ -73,6 +73,8 @@ import { buildSessionStaticSurface, type SessionStaticSurface } from './session-
 import { pinRepoIntake, type RepoIntakePin } from '../verify/policy-corroboration/span-attestor.ts'
 import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-handoff.ts'
 import { peekSharedLabRunner } from '../lab-runner.ts'
+import type { LabRunner } from '../lab-runner.ts'
+import { LabExtResolverMap } from '../runtime/lab/lab-ext-resolver.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
 import { hardStopCappedDeadlineMs } from '../engine/coding-swarm/seam-contracts.ts'
 import type { LabFsSentinelMount } from '../runtime/lab/lab-runner-types.ts'
@@ -152,6 +154,17 @@ export function runOobTargetScope(
     targetContainers: () => new Set(lab.targetContainerIds()),
     relay: lab.egressRelay,
   }
+}
+
+/**
+ * A live run's split-horizon lab resolver map: the external services the run's LabRunner bound (OIDC IdP / HTTP sink
+ * aliases -> loopback mocks); no runner or none bound -> the empty map (no extra cross-site upstreams).
+ */
+export function runLabExtResolverMap(
+  labRunner: Pick<LabRunner, 'extResolverFor'> | undefined,
+  runId: string,
+): LabExtResolverMap {
+  return labRunner?.extResolverFor(runId) ?? new LabExtResolverMap([])
 }
 
 interface SessionPersonas {
@@ -246,6 +259,7 @@ export function openRunSession(
   // The run's lab mount (booted / CLI-adopted / descriptor hand-off) is the ONE sentinel the prove host plants against.
   const fsSentinel = runFsSentinelBinding(labRunner?.fsSentinelMountFor(run.id))
   const oobTarget = runOobTargetScope(labRunner?.oobPeerTopologyFor(run.id))
+  const labExtResolverMap = runLabExtResolverMap(labRunner, run.id)
   const approvedCandidateOrigins = [
     ...new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)),
   ]
@@ -421,6 +435,7 @@ export function openRunSession(
     primaryOrigin,
     fsSentinel,
     oobTarget,
+    labExtResolverMap,
     routes,
     repoDir,
     runtimeServerActions,

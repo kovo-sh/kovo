@@ -42,6 +42,8 @@ import { LabExternalServicesHost } from '../../src/server/runtime/lab/lab-extern
 import { createLabSocketDir } from '../../src/server/runtime/lab/lab-socket-dir.ts'
 import type { SeededPersonaSummary } from '../../src/server/runtime/lab/lab-runner-types.ts'
 import { labBootTimeoutMs } from '../../src/server/lab-runner.ts'
+import type { LabRunner } from '../../src/server/lab-runner.ts'
+import type { LabRunExtServicesBinding } from '../../src/server/runtime/lab/lab-run-ext-services.ts'
 import type { LabConfig } from '../../src/server/runtime/lab/lab-proxy-spec.ts'
 import { resolveLabColdBootDiscoveryMs } from '../../src/server/run-safety-budgets.ts'
 import {
@@ -529,7 +531,11 @@ export async function rehydrateSeedExtHost(input: {
   workDir: string
   socketBaseDir: string
   signal: AbortSignal
-}): Promise<{ oidc: SeedExtOidcSurvival; close(): Promise<void> }> {
+}): Promise<{
+  oidc: SeedExtOidcSurvival
+  binding: LabRunExtServicesBinding
+  close(): Promise<void>
+}> {
   const statePath = join(input.workDir, 'ext-host-state.json')
   copyFileSync(
     join(input.generationDir, 'ext-host-state.json'),
@@ -542,13 +548,16 @@ export async function rehydrateSeedExtHost(input: {
     access: { kind: 'owner_only' },
   })
   let host: LabExternalServicesHost | null = null
-  const close = async (): Promise<void> => {
-    try {
-      await host?.close()
-    } finally {
-      sockets.remove()
-    }
-  }
+  let closing: Promise<void> | null = null
+  // Idempotent: the run's LabRunner (stop / stopAll) and the run-boundary seed close share this one teardown.
+  const close = (): Promise<void> =>
+    (closing ??= (async () => {
+      try {
+        await host?.close()
+      } finally {
+        sockets.remove()
+      }
+    })())
   try {
     host = await LabExternalServicesHost.load({
       statePath,
@@ -556,7 +565,8 @@ export async function rehydrateSeedExtHost(input: {
       loopback: 'enabled',
       nowMs: () => Date.now(),
     })
-    const loopback = (await host.start()).oidc.loopback
+    const endpoints = await host.start()
+    const loopback = endpoints.oidc.loopback
     if (loopback === null)
       throw new Error(
         'SEED_EXT_OIDC_UNREACHABLE: the rehydrated OIDC IdP bound no loopback listener.',
@@ -581,7 +591,12 @@ export async function rehydrateSeedExtHost(input: {
     const jwksKeys = Array.isArray(jwks.keys) ? jwks.keys.length : 0
     if (jwksKeys === 0)
       throw new Error('SEED_EXT_OIDC_DRIFT: the rehydrated JWKS carries no signing key.')
-    return { oidc: { issuer: host.oidc.issuer, jwksUri: jwksUri.href, jwksKeys }, close }
+    return {
+      oidc: { issuer: host.oidc.issuer, jwksUri: jwksUri.href, jwksKeys },
+      // The run's split-horizon binding: the persisted issuer alias -> the rehydrated IdP's loopback listener.
+      binding: { endpoints, canonical: [{ service: 'oidc', origin: host.oidc.issuer }], close },
+      close,
+    }
   } catch (err) {
     await close()
     throw err
@@ -597,6 +612,8 @@ export type CliLabSeedReport = FixtureSnapshotTelemetry & {
 
 export interface CliLabSeed {
   readonly generation: CliSeedGeneration
+  /** Hand the rehydrated ext host to the run's LabRunner: its resolver map reaches the run's cross-site browser. */
+  bindRun(runId: string, runner: Pick<LabRunner, 'bindExternalServices'>): Promise<void>
   /** Restore + verify the generation at the run boundary, close the ext host, and drop the snapshot. */
   close(): Promise<CliLabSeedReport>
 }
@@ -628,6 +645,9 @@ export async function openCliLabSeed(
     const opened = ext
     return {
       generation,
+      bindRun: async (runId, runner) => {
+        await runner.bindExternalServices(runId, opened.binding)
+      },
       close: async () => {
         try {
           await opened.close()
