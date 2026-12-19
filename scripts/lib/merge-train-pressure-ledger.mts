@@ -213,7 +213,11 @@ export function applyRow(state: LedgerState, r: LedgerRow): void {
     case 'release': {
       const prior = state.streams.get(r.stream)
       if (prior?.kind !== 'parked') return // a release only ever frees a parked run (never banked)
-      state.streams.set(r.stream, { kind: 'released', cause: r.cause, ownerPid: prior.row.ownerPid })
+      state.streams.set(r.stream, {
+        kind: 'released',
+        cause: r.cause,
+        ownerPid: prior.row.ownerPid,
+      })
       if (r.cause.kind === 'landing') {
         state.consumedLandings.add(landingKey(r.cause))
         state.drainCycle++
