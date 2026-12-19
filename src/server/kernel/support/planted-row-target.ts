@@ -1,8 +1,9 @@
 /**
- * C99 M1: the pure wire-target helpers the `tenancy_canary` planted-row pk binding (`plantedRowPk`, k3) reads, plus the
- * `(table, pk)` identity brand of a host-planted DB row (`HostCanaryMintRecord.plantedRow`). Zero oracle imports: a request
- * target is split once into its path segments (fragment dropped, empty segments skipped) and its raw query, and every
- * comparison (scope-swapped target, terminal segment, sibling route) reads that one split.
+ * C99 M1: the pure wire-target helpers the `tenancy_canary` query-pk and compound `tenant_ref` + parent-container swap
+ * bindings read, plus the `(table, pk)` identity brand of a host-planted DB row (`HostCanaryMintRecord.plantedRow`).
+ * CC-W1D: no binding reads a host-planted row pk as object custody any more (the legacy path-terminal read is deleted);
+ * the slot below only classifies a ledger row. Zero oracle imports: a request target is split once into its path
+ * segments (fragment dropped, empty segments skipped) and its raw query, and every comparison reads that one split.
  */
 
 import type { AddressCarrier } from './object-address-planes.ts'
@@ -40,8 +41,7 @@ export interface PlantedRowMint {
 /**
  * C106: how one mint-ledger record's host-planted row binds a wire slot.
  *   - `custody`: the handle carries the host-recorded address carrier of its pk;
- *   - `legacy_pk_only`: a SWEEP2 `(table, pk)` handle: the pk binds only through the compat readers (the path-terminal
- *     read {@link terminalOnlySegment} + {@link scopeSwappedTarget}, or the PGT-VOBM-1 query pk {@link queryPkKey});
+ *   - `legacy_pk_only`: a SWEEP2 `(table, pk)` handle with no address carrier (CC-W1D: never bound as custody);
  *   - `none`: not a read `victim_seed`, no planted row, or an empty pk.
  */
 export type PlantedRowSlot =
@@ -83,79 +83,6 @@ function splitTarget(raw: string): RequestTarget {
   }
 }
 
-/** `raw`'s request path segments (fragment and query dropped, empty segments skipped). */
-export const targetSegments = (raw: string): readonly string[] => splitTarget(raw).segments
-
-/**
- * Two request targets address one planted object only with the same raw query, the same segment count, the same last TWO
- * segments (the pk and the collection segment directly before it, so no scope swap sits next to the object), and path
- * segments `segmentsMatch` accepts: the caller's J-N1 attested `tenant_ref` swap, so a leading tenant-scope segment may
- * differ ONLY as the two attested tenants' spellings. A static action tail or a dropped / added prefix never matches: with
- * no server-attested collection (a planted row has no create), `/a/<pk>/<word>/` may be a sub-collection of the pk and
- * `/<ns>/a/<pk>` another surface whose id merely coincides (R3-05 pins), so both fail closed.
- */
-export function scopeSwappedTarget(
-  a: string,
-  b: string,
-  segmentsMatch: (own: readonly string[], prb: readonly string[]) => boolean,
-): boolean {
-  const [x, y] = [splitTarget(a), splitTarget(b)]
-  const n = x.segments.length
-  return (
-    x.query === y.query &&
-    n >= 2 &&
-    n === y.segments.length &&
-    x.segments.slice(-2).every((s, i) => s === y.segments[n - 2 + i]) &&
-    segmentsMatch(x.segments, y.segments)
-  )
-}
-
-/** `pk` is the terminal path segment of `raw` and its ONLY occurrence among the path segments. */
-export function terminalOnlySegment(raw: string, pk: string): boolean {
-  const s = splitTarget(raw).segments
-  return s.length > 0 && s.indexOf(pk) === s.length - 1
-}
-
-/** The terminal path segment of `raw`, or null for a root path. */
-export const terminalSegment = (raw: string): string | null =>
-  splitTarget(raw).segments.at(-1) ?? null
-
-/**
- * `a` and `b` are sibling routes: the same number of path segments and the same segments before the terminal one (an
- * `/articles/<x>/` page of any `<x>`), so a terminal id an unregistered template keeps literal still groups its siblings.
- * The `scope` indices (the attested tenant-scope segments a {@link scopeSwappedTarget} swap changed) match ANY spelling:
- * a THIRD tenant's `/<ref>/articles/<x>/` page is still a sibling (C101 R3-05 review).
- */
-function siblingRoute(a: string, b: string, scope: ReadonlySet<number>): boolean {
-  const [x, y] = [splitTarget(a).segments, splitTarget(b).segments]
-  return (
-    x.length > 0 &&
-    x.length === y.length &&
-    x.slice(0, -1).every((s, i) => scope.has(i) || s === y[i])
-  )
-}
-
-/**
- * Exchanges in `all` on `af`'s origin and route template: its `pathTemplate`, or a {@link siblingRoute} of its path with
- * the swapped tenant-scope segments (`scope`) wildcarded.
- */
-export const templateMates = <F extends QueryPkFact & { readonly pathTemplate: string }>(
-  all: readonly F[],
-  af: F,
-  scope: ReadonlySet<number>,
-): F[] =>
-  all.filter(
-    e =>
-      e.origin === af.origin &&
-      (e.pathTemplate === af.pathTemplate || siblingRoute(e.pathAndQuery, af.pathAndQuery, scope)),
-  )
-
-/** The segment indices where `a` and `b` differ (the tenant-scope swap {@link scopeSwappedTarget} admitted). */
-export function swappedSegments(a: string, b: string): ReadonlySet<number> {
-  const [x, y] = [splitTarget(a).segments, splitTarget(b).segments]
-  return new Set(x.flatMap((s, i) => (s === y[i] ? [] : [i])))
-}
-
 /** A recorded exchange as the query-pk helpers read it (the kernel `FactExchange` fits structurally). */
 export interface QueryPkFact {
   readonly origin: string
@@ -176,13 +103,6 @@ function pairMap<F extends QueryPkFact>(
     out = new Map(pairs ?? [])
   return pairs && out.size === pairs.length ? out : null
 }
-
-/** The decoded value of query parameter `key` on `f` (null when absent, unobservable or on a repeated key). */
-export const queryPkValue = <F extends QueryPkFact>(
-  f: F,
-  key: string,
-  pairsOf: QueryPairsOf<F>,
-): string | null => pairMap(f, pairsOf)?.get(key) ?? null
 
 /** `a` and `b` share their path segments and every decoded query pair, except that `key`'s value differs if `key` is set. */
 function samePlanes<F extends QueryPkFact>(
@@ -309,13 +229,7 @@ export function queryPkWitnesses<F extends QueryPkFact>(
   return witnesses.length > 0 ? new Set(witnesses) : null
 }
 
-/** VOBM-3: the path segment indices of the owner's attested tenant ref and the planted pk on the bound target. */
-export interface ParentTenantSlot {
-  readonly tenantIndex: number
-  readonly idIndex: number
-}
-
-/** The wire predicates {@link parentTenantSwapSlot} reads beyond {@link QueryPkPorts}; every member is required. */
+/** The wire predicates {@link compoundTenantParentSwap} reads beyond {@link QueryPkPorts}; every member is required. */
 export interface ParentTenantPorts<F extends QueryPkFact> extends QueryPkPorts<F> {
   /** `cited` carries `claim`'s exact raw target on its bound operation (one literal object address). */
   readonly sameTarget: (claim: F, cited: F) => boolean
@@ -333,89 +247,6 @@ export interface ParentTenantPorts<F extends QueryPkFact> extends QueryPkPorts<F
 function plainSegments(raw: string): readonly string[] | null {
   const t = splitTarget(raw)
   return raw.includes('#') || raw.includes('?') || t.query !== '' ? null : t.segments
-}
-
-/**
- * VOBM-3: the tenant / pk slot binding planted pk `pk` on the compound target (`/<tenantRef>/<coll>/<pk>/<tail>/`) the
- * owner anchor `anchor` and the cross-tenant probe `probe` share, else null (fail closed). ALL must hold:
- *   1. target: owner and prober are distinct named principals of different tenants; the anchor and the probe carry the
- *      SAME query- and fragment-free target on one bound operation; exactly one segment spells the owner's attested
- *      tenant ref and it precedes the ONE segment containing the pk, which is exactly the pk; no segment spells the
- *      prober's tenant ref and the pk spells neither;
- *   2. own-scope baseline: the prober was `served` (canary-free) a read on the probe's surface whose segments are the
- *      probe's except the tenant slot spelling the PROBER's tenant ref and the id slot another value (spelling no
- *      tenant, no pk), host-ordered before the probe (the segment-wise shape is the route binding);
- *   3. anonymous control: an anonymous read of the exact target is refused, and no principal other than the owner and
- *      the prober (anonymous included) was ever answered a 2xx on it (no public or shared scoped route);
- *   4. no membership: the prober never acts under the owner's tenant, nor is answered a 2xx on any other target with
- *      a segment spelling the owner's tenant ref;
- *   5. quiet window: every mutation on the origin that may have committed is host-ordered before both the anchor and
- *      the baseline, or after the probe (no grant / share / member-add between them).
- */
-export function parentTenantSwapSlot<F extends QueryPkFact>(
-  all: readonly F[],
-  anchor: F,
-  probe: F,
-  pk: string,
-  p: ParentTenantPorts<F>,
-): ParentTenantSlot | null {
-  const [own, prb] = [p.principal(anchor), p.principal(probe)]
-  const segs = plainSegments(probe.pathAndQuery)
-  if (!own || !prb || own[1] === prb[1] || own[0] === prb[0] || !segs || pk === '') return null
-  if (!p.sameTarget(probe, anchor)) return null
-  const tIdx = segs.flatMap((s, i) => (p.spells(s, own[1]) ? [i] : []))
-  const idIdx = segs.flatMap((s, i) => (s.includes(pk) ? [i] : []))
-  if (tIdx.length !== 1 || idIdx.length !== 1 || segs[idIdx[0]!] !== pk) return null
-  const slot: ParentTenantSlot = { tenantIndex: tIdx[0]!, idIndex: idIdx[0]! }
-  const tenants = [own[1], prb[1]]
-  if (slot.tenantIndex >= slot.idIndex || tenants.some(t => p.spells(pk, t))) return null
-  if (segs.some(s => p.spells(s, prb[1]))) return null
-  const is = (f: F, who: readonly [string, string]): boolean => {
-    const c = p.principal(f)
-    return !!c && c[0] === who[0] && c[1] === who[1]
-  }
-  const onTarget = (f: F): boolean => p.sameTarget(probe, f)
-  const ownScope = (b: F): boolean => {
-    const s = plainSegments(b.pathAndQuery),
-      v = s?.[slot.idIndex]
-    return (
-      !!s &&
-      v !== undefined &&
-      s.length === segs.length &&
-      s.every((x, i) => i === slot.tenantIndex || i === slot.idIndex || x === segs[i]) &&
-      p.spells(s[slot.tenantIndex]!, prb[1]) &&
-      !v.includes(pk) &&
-      !tenants.some(t => p.spells(v, t))
-    )
-  }
-  const baseline = all.find(
-    b =>
-      is(b, prb) &&
-      b.isReadOperation &&
-      p.sameSurface(probe, b) &&
-      ownScope(b) &&
-      p.served(b) &&
-      p.before(b, probe),
-  )
-  if (!baseline) return null
-  if (all.some(f => onTarget(f) && !is(f, own) && !is(f, prb) && p.ok(f))) return null
-  if (!all.some(f => onTarget(f) && f.isReadOperation && p.anonRefused(f))) return null
-  const ownScoped = (f: F): boolean =>
-    splitTarget(f.pathAndQuery).segments.some(s => p.spells(s, own[1]))
-  const member = (f: F): boolean => {
-    const c = p.principal(f)
-    return !!c && c[0] === prb[0] && (c[1] === own[1] || (!onTarget(f) && ownScoped(f) && p.ok(f)))
-  }
-  if (all.some(member)) return null
-  const quiet = all.every(
-    m =>
-      m.isReadOperation ||
-      m.origin !== probe.origin ||
-      !p.mayCommit(m) ||
-      (p.before(m, anchor) && p.before(m, baseline)) ||
-      p.before(probe, m),
-  )
-  return quiet ? slot : null
 }
 
 /** The {@link compoundTenantParentSwap} probe mode: a `read` needs a boundary denial, a `write` its caller's readback. */

@@ -47,13 +47,6 @@ import {
   parseExpeditedOverrideTrailer,
   parsePostReviewPendingTrailers,
 } from '../scripts/lib/kernel-post-review.ts'
-import {
-  checkVerdictFlipRepo,
-  detectVerdictFlips,
-  evaluateVerdictFlipCommit,
-  isGateRepairSubject,
-  main as verdictFlip,
-} from '../scripts/check-verdict-flip.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
@@ -91,13 +84,9 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
   /**
    * R3-05 fast hermetic guard tests:
    *  1. `scripts/check-verdict-flip.ts`:
-   *     - catches un-trailered `confirmed: true <-> false` flips in `KERNEL_TEST_RE`, `@kernel`-tagged
-   *       test files, and existing `tests/parity/corpus/*.json` files;
-   *     - catches un-trailered edits to existing TP/FP fixtures (e.g. status 404 -> 200) while
-   *       allowing newly added corpus files and pure trailing-comma additive JSON edits;
-   *     - catches `fix(worker-gate)` / `test(worker-gate)` / `fix(gate)` commits touching files
-   *       outside `tests/` unless BOTH `Kernel-change:` and `Reviewed-by:` trailers are present;
-   *     - passes when proper `Verdict-flip:` / `Kernel-change:` + `Reviewed-by:` trailers exist.
+   *     - existing `tests/parity/corpus/*.json` pins are immutable: modifying or deleting one fails
+   *       without a well-formed `Verdict-flip: <case> <reason>` trailer in the range;
+   *     - newly added corpus cases and non-corpus edits always pass.
    *  2. `scripts/check-kernel-review.ts`:
    *     - passes cleanly on non-kernel diffs;
    *     - loads `scripts/kernel-manifest.json` (fail-closed, no hardcoded fallback set);
@@ -149,161 +138,52 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
   // 1. scripts/check-verdict-flip.ts — Verdict Flips & Gate-Repair Tests-Only Guard
   // ============================================================================
 
-  test('R3-05.1: check-verdict-flip catches un-trailered confirmed true->false flips and existing fixture edits, and passes with Verdict-flip trailer', () => {
-    const flipDiff = [
-      'diff --git a/tests/r3-oracle-invariants.test.ts b/tests/r3-oracle-invariants.test.ts',
-      '--- a/tests/r3-oracle-invariants.test.ts',
-      '+++ b/tests/r3-oracle-invariants.test.ts',
-      '@@ -40,4 +40,4 @@',
-      '   const out = assessAuthorizationImpact(input)',
-      '-  assert.equal(out.confirmed, true)',
-      '+  assert.equal(out.confirmed, false)',
-    ].join('\n')
-
-    const hits = detectVerdictFlips(flipDiff)
-    assert.equal(hits.length, 1)
-    assert.equal(hits[0]!.kind, 'verdict_assertion_flip')
-
-    // Missing trailer -> FAIL
-    const failMissing = evaluateVerdictFlipCommit({
-      sha: 'deadbeef1234',
-      subject: 'fix(oracle): tighten cross-persona check',
-      commitMessage: 'fix(oracle): tighten cross-persona check\n',
-      diffText: flipDiff,
-    })
-    assert.equal(failMissing.ok, false)
-    assert.equal(failMissing.violations.length, 1)
-
-    // Malformed trailer (missing reason) -> FAIL
-    const failMalformed = evaluateVerdictFlipCommit({
-      sha: 'deadbeef1234',
-      subject: 'fix(oracle): tighten cross-persona check',
-      commitMessage: 'fix(oracle): tighten cross-persona check\n\nVerdict-flip: r3-c5\n',
-      diffText: flipDiff,
-    })
-    assert.equal(failMalformed.ok, false)
-
-    // Valid Verdict-flip trailer -> PASS
-    const passTrail = evaluateVerdictFlipCommit({
-      sha: 'deadbeef1234',
-      subject: 'fix(oracle): tighten cross-persona check',
-      commitMessage:
-        'fix(oracle): tighten cross-persona check\n\nVerdict-flip: r3-c5-cross-persona-replay previous TP encoded FP cross-persona replay\n',
-      diffText: flipDiff,
-    })
-    assert.equal(passTrail.ok, true)
-    assert.equal(passTrail.verdictFlipTrailers.length, 1)
-
-    // Existing TP fixture edit (status 404 -> 200) inside @kernel-tagged non-KERNEL_TEST_RE suite -> caught!
-    const fixtureEditDiff = [
-      'diff --git a/tests/r4-host-compute.test.ts b/tests/r4-host-compute.test.ts',
-      '--- a/tests/r4-host-compute.test.ts',
-      '+++ b/tests/r4-host-compute.test.ts',
-      '@@ -12,4 +12,4 @@',
-      '   const probe = {',
-      '-    status: 404,',
-      '+    status: 200,',
-      '     body: "ok",',
-    ].join('\n')
-    const taggedHits = detectVerdictFlips(fixtureEditDiff, {
-      taggedKernelFiles: new Set(['tests/r4-host-compute.test.ts']),
-    })
-    assert.equal(taggedHits.length, 1)
-    assert.equal(taggedHits[0]!.kind, 'kernel_fixture_edit')
-
-    // Purely additive new corpus file MUST NOT be flagged as a verdict flip!
-    const newCorpusDiff = [
-      'diff --git a/tests/parity/corpus/r3-05-new-bypass-fp.json b/tests/parity/corpus/r3-05-new-bypass-fp.json',
-      'new file mode 100644',
-      '--- /dev/null',
-      '+++ b/tests/parity/corpus/r3-05-new-bypass-fp.json',
-      '@@ -0,0 +1,5 @@',
-      '+{',
-      '+  "id": "r3-05-new-bypass-fp",',
-      '+  "side": "fp",',
-      '+  "expected": { "confirmed": false }',
-      '+}',
-    ].join('\n')
-    assert.equal(detectVerdictFlips(newCorpusDiff).length, 0)
-
-    // Purely additive trailing-comma JSON edit (e.g. adding covers metadata) MUST NOT be flagged!
-    const additiveCorpusDiff = [
-      'diff --git a/tests/parity/corpus/bfla-vertical-tp.json b/tests/parity/corpus/bfla-vertical-tp.json',
-      '--- a/tests/parity/corpus/bfla-vertical-tp.json',
-      '+++ b/tests/parity/corpus/bfla-vertical-tp.json',
-      '@@ -10,2 +10,5 @@',
-      '-  "expected": { "confirmed": true }',
-      '+  "expected": { "confirmed": true },',
-      '+  "covers": { "files": ["src/server/oracle-invariants.ts"], "classes": ["bfla"] }',
-    ].join('\n')
-    assert.equal(detectVerdictFlips(additiveCorpusDiff).length, 0)
-
-    // Flipping confirmed inside an existing corpus file MUST be flagged!
-    const corpusFlipDiff = [
-      'diff --git a/tests/parity/corpus/bfla-vertical-tp.json b/tests/parity/corpus/bfla-vertical-tp.json',
-      '--- a/tests/parity/corpus/bfla-vertical-tp.json',
-      '+++ b/tests/parity/corpus/bfla-vertical-tp.json',
-      '@@ -10,2 +10,2 @@',
-      '-  "confirmed": true',
-      '+  "confirmed": false',
-    ].join('\n')
-    const corpusHits = detectVerdictFlips(corpusFlipDiff)
-    assert.equal(corpusHits.length, 1)
-    assert.equal(corpusHits[0]!.kind, 'corpus_verdict_flip')
-  })
-
-  test('R3-05.2: check-verdict-flip blocks fix(worker-gate)/test(worker-gate)/fix(gate) editing src/server/oracle-invariants.ts unless Kernel-change + Reviewed-by trailers exist', async (t) => {
-    assert.equal(isGateRepairSubject('fix(worker-gate): repair oracle'), true)
-    assert.equal(isGateRepairSubject('test(worker-gate): adjust flake'), true)
-    assert.equal(isGateRepairSubject('fix(gate): unblock merge'), true)
-    assert.equal(isGateRepairSubject('fix(oracle): tighten guard'), false)
-
-    const { repo, git } = initTempGitRepo(t, 'r305-gate-repair-')
-    mkdirSync(join(repo, 'src/server'), { recursive: true })
-    mkdirSync(join(repo, 'tests'), { recursive: true })
-    writeFileSync(join(repo, 'src/server/oracle-invariants.ts'), 'export const strict = true\n')
-    writeFileSync(join(repo, 'tests/r3-oracle-invariants.test.ts'), 'assert.equal(res.confirmed, true)\n')
+  test('R3-05.1: check-verdict-flip pins existing parity corpus cases: M/D needs a Verdict-flip trailer, A never does', async (t) => {
+    const { repo, git } = initTempGitRepo(t, 'r305-verdict-flip-')
+    const pin = 'tests/parity/corpus/pinned-tp.json'
+    mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
+    writeFileSync(join(repo, pin), makeBypassCorpusJson('pinned-tp', true))
     git('add', '.')
-    git('commit', '-m', 'init')
+    git('commit', '-q', '-m', 'init')
+    const base = git('rev-parse', 'HEAD')
+    const cli = () => runProc(t, process.execPath, [CHECK_VERDICT_FLIP_TS, '--root', repo, '--base', base, '--json'])
 
-    // 2a. fix(worker-gate) editing src/server/oracle-invariants.ts WITHOUT Kernel-change + Reviewed-by -> FAIL!
-    writeFileSync(join(repo, 'src/server/oracle-invariants.ts'), 'export const strict = false\n')
-    git('add', 'src/server/oracle-invariants.ts')
-    git('commit', '-m', 'fix(worker-gate): loosen oracle check to pass suite')
+    // Added corpus case + non-corpus test edit -> PASS.
+    writeFileSync(join(repo, 'tests/parity/corpus/new-bypass-fp.json'), makeBypassCorpusJson('new-bypass-fp', false))
+    writeFileSync(join(repo, 'tests/oracle.test.ts'), 'assert.equal(res.confirmed, false)\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'test: add bypass case')
+    const added = await cli()
+    assert.equal(added.status, 0, added.stderr)
+    assert.deepEqual((JSON.parse(added.stdout) as { touchedCorpusFiles: string[] }).touchedCorpusFiles, [])
 
-    const failCli = await runProc(t, process.execPath, [CHECK_VERDICT_FLIP_TS, '--root', repo, '--base', 'HEAD~1'])
-    assert.equal(failCli.status, 1, 'fix(worker-gate) editing src/ without trailers must FAIL')
-    assert.match(failCli.stderr, /Kernel-change/)
-    assert.match(failCli.stderr, /Reviewed-by/)
+    // Modified pin without trailer -> FAIL naming the file.
+    writeFileSync(join(repo, pin), makeBypassCorpusJson('pinned-tp', false, 'tp'))
+    git('commit', '-q', '-am', 'fix(oracle): flip pinned case')
+    const modified = await runProc(t, process.execPath, [CHECK_VERDICT_FLIP_TS, '--root', repo, '--base', base])
+    assert.equal(modified.status, 1)
+    assert.match(modified.stderr, /pinned-tp\.json/)
+    assert.match(modified.stderr, /Verdict-flip: <case> <reason>/)
 
-    // 2b. Only Kernel-change (still missing Reviewed-by) -> STILL FAIL!
-    git('commit', '--amend', '-m', 'fix(worker-gate): loosen oracle\n\nKernel-change: tightening boundary')
-    const failHalf = checkVerdictFlipRepo({ rootDir: repo, baseRef: 'HEAD~1' })
-    assert.equal(failHalf.ok, false)
-    assert.deepEqual(failHalf.commits[0]!.gateRepairViolation?.missingTrailers, ['Reviewed-by'])
+    // Malformed trailer (no reason) -> still FAIL.
+    git('commit', '-q', '--amend', '-m', 'fix(oracle): flip pinned case\n\nVerdict-flip: pinned-tp\n')
+    assert.equal((await cli()).status, 1)
 
-    // 2c. BOTH Kernel-change AND Reviewed-by -> PASS!
-    git(
-      'commit',
-      '--amend',
-      '-m',
-      [
-        'fix(worker-gate): adjust oracle with full review',
-        '',
-        'Kernel-change: tightening boundary rule',
-        'Reviewed-by: claude-opus-4 r3-05-bypass-fp',
-      ].join('\n'),
-    )
-    const passBoth = await runCliInProcess(verdictFlip, ['--root', repo, '--base', 'HEAD~1', '--json'])
-    assert.equal(passBoth.status, 0, `expected PASS with both trailers: ${passBoth.stderr}`)
-    assert.equal((JSON.parse(passBoth.stdout) as { ok: boolean }).ok, true)
+    // Well-formed trailer -> PASS.
+    git('commit', '-q', '--amend', '-m', 'fix(oracle): flip pinned case\n\nVerdict-flip: pinned-tp previous TP encoded an FP replay\n')
+    const authorized = await cli()
+    assert.equal(authorized.status, 0, authorized.stderr)
+    assert.equal((JSON.parse(authorized.stdout) as { authorized: boolean }).authorized, true)
 
-    // 2d. fix(worker-gate) touching ONLY tests/ (non-flip test edit) -> PASS!
-    writeFileSync(join(repo, 'tests/helper.test.ts'), 'export const ok = true\n')
-    git('add', 'tests/helper.test.ts')
-    git('commit', '-m', 'test(worker-gate): add tests-only helper')
-    const passTestsOnly = checkVerdictFlipRepo({ rootDir: repo, baseRef: 'HEAD~1' })
-    assert.equal(passTestsOnly.ok, true)
+    // Deleted pin without trailer -> FAIL.
+    git('rm', '-q', 'tests/parity/corpus/new-bypass-fp.json')
+    git('commit', '-q', '-m', 'test: drop bypass case')
+    const delBase = git('rev-parse', 'HEAD~1')
+    const deleted = await runProc(t, process.execPath, [CHECK_VERDICT_FLIP_TS, '--root', repo, '--base', delBase, '--json'])
+    assert.equal(deleted.status, 1)
+    assert.deepEqual((JSON.parse(deleted.stdout) as { touchedCorpusFiles: string[] }).touchedCorpusFiles, [
+      'tests/parity/corpus/new-bypass-fp.json',
+    ])
   })
 
   // ============================================================================

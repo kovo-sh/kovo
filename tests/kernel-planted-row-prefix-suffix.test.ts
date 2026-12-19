@@ -1,8 +1,9 @@
 /**
- * C101 @kernel: `tenancy_canary` planted-row pk binding (`plantedRowPk`) across an attested tenant-scope prefix swap.
+ * C101 @kernel: `tenancy_canary` over a host-planted row pk across an attested tenant-scope prefix swap.
  *
- * TP: the owner reads `/<owner tenant_ref>/review/article/<pk>/` and another tenant's member reads the SAME path under its
- * own attested `tenant_ref` (`actorTenant`, J-N1 `tenantRefSegmentsMatch`); the anonymous control is denied: confirms.
+ * CC-W1D: the seed-planted pk binding (`plantedRowPk`) is deleted (a host-planted row is no wire custody): the owner
+ * reading `/<owner tenant_ref>/review/article/<pk>/` and another tenant's member reading the SAME path under its own
+ * attested `tenant_ref` with a denied anonymous control is unbound (`victim_object_binding_missing`).
  *
  * Rejecting FP pins (strict 0 FP): a static action tail on either side (a sub-collection of the pk is indistinguishable from
  * an action without a server-attested collection; R3-05 pins in kernel-plant-row-pk-custody-fp.test.ts), a dropped /
@@ -89,24 +90,19 @@ function swapRead(own: string, prb: string, shape: Shape = {}): string {
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
-describe('C101: planted-row pk binds across an attested tenant_ref prefix swap (TP)', () => {
-  it('/jnla/review/article/<pk>/ <-> /jnlb/review/article/<pk>/ confirms', () => {
-    assert.equal(
-      swapRead(`/jnla/review/article/${PK}/`, `/jnlb/review/article/${PK}/`),
-      'confirmed',
-    )
+// CC-W1D (Verdict-flip): a host-planted row pk is no wire custody; these former TP shapes never bind.
+describe('CC-W1D: a seed-planted pk never binds across an attested tenant_ref prefix swap', () => {
+  it('/jnla/review/article/<pk>/ <-> /jnlb/review/article/<pk>/ is unbound', () => {
+    assert.equal(swapRead(`/jnla/review/article/${PK}/`, `/jnlb/review/article/${PK}/`), UNBOUND)
   })
-  it('a numeric tenant scope /groups/5/people/<pk> <-> /groups/6/people/<pk> confirms', () => {
+  it('a numeric tenant scope /groups/5/people/<pk> <-> /groups/6/people/<pk> is unbound', () => {
     const owner = { ...OWNER, tenant: '5' },
       prober = { ...PROBER, tenant: '6' }
     const v = swapRead(`/groups/5/people/${PK}`, `/groups/6/people/${PK}`, { owner, prober })
-    assert.equal(v, 'confirmed')
+    assert.equal(v, UNBOUND)
   })
-  it('the unswapped identical target still confirms (one path)', () => {
-    assert.equal(
-      swapRead(`/jnla/review/article/${PK}/`, `/jnla/review/article/${PK}/`),
-      'confirmed',
-    )
+  it('the unswapped identical target is unbound too (one path)', () => {
+    assert.equal(swapRead(`/jnla/review/article/${PK}/`, `/jnla/review/article/${PK}/`), UNBOUND)
   })
 })
 
