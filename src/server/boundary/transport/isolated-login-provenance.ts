@@ -7,8 +7,9 @@
  *  (a) the hop's effective persona headers are EXACTLY one cached isolated login generation's own minted headers (never
  *      a shared vault persona session, a re-auth refresh or a failed mint: those stay `shared_immutable`);
  *  (b) the value was first observed in THAT generation's own login (`SessionGeneration.loginObserved`), or it is an
- *      unverified compact JWS (`alg: none`, or a signature the host never checks) whose string or safe-integer `sub`
- *      exactly equals a principal id that generation's own login, or
+ *      unverified, duplicate-key-free compact JWS (`alg: none`, or a signature the host never checks) whose string or
+ *      safe-integer `sub` exactly equals a principal id that generation's own login (a login JWT `sub`, or an id its
+ *      own isolated responses differentially attest: an opaque login's `/me`-style read), or
  *      another persona's isolated login generation cached under the SAME round session key and origin (a
  *      forced-session-invalidation subject), attests;
  *  (c) no carrier holds any other host-custody credential value (shared persona, sibling round generation, registered
@@ -35,7 +36,10 @@ export type RoundLoginProvenance =
       readonly kind: 'round_isolated_login'
       /** Values first observed in the generation's own login that no foreign custody holds. */
       readonly ownValues: ReadonlySet<string>
-      /** `sub` claims of the generation's and same-round isolated generations' login JWTs, minus foreign principal ids. */
+      /**
+       * `sub` claims of the generation's and same-round isolated generations' login JWTs plus the round's isolated
+       * attested own principal ids, minus foreign principal ids (empty when a foreign JWS's claims repeat a key).
+       */
       readonly principalIds: ReadonlySet<string>
       /** Foreign principal ids: foreign custody JWT `sub` claims and shared personas' attested own principal ids. */
       readonly foreignPrincipalIds: ReadonlySet<string>
@@ -62,11 +66,16 @@ function jsonObjectSegment(segment: string): Record<string, unknown> | null {
   }
 }
 
-/** Decoded header + claims of a structurally valid compact JWS (duplicate-key free), else `null`. */
+/**
+ * Decoded header + claims of a structurally valid compact JWS whose header AND claims bodies are duplicate-key free
+ * (`parseCompactJws` `claimKeys === null` on a duplicate claim key at any depth), else `null`: a duplicated key's
+ * last-wins `JSON.parse` would erase an earlier value (`{"sub":<shared>,"sub":<subject>}`) before the leaf scan.
+ */
 function decodeCompactJws(
   value: string,
 ): { readonly header: Record<string, unknown>; readonly claims: Record<string, unknown> } | null {
-  if (parseCompactJws(value) === null) return null
+  const parsed = parseCompactJws(value)
+  if (parsed === null || parsed.claimKeys === null) return null
   const [h = '', p = ''] = value.split('.')
   const header = jsonObjectSegment(h)
   const claims = jsonObjectSegment(p)
@@ -79,9 +88,14 @@ function subjectId(sub: unknown): string | null {
   return typeof sub === 'string' && sub.trim().length > 0 ? sub.trim() : null
 }
 
-/** The normalized `sub` claim ({@link subjectId}) of a compact JWS value, else `null`. */
+/** The normalized `sub` claim ({@link subjectId}) of a duplicate-key-free compact JWS value, else `null`. */
 function jwsSubject(value: string): string | null {
   return subjectId(decodeCompactJws(value)?.claims.sub)
+}
+
+/** A compact JWS whose claims body repeats a key: its attested `sub` set is ambiguous (fail closed). */
+function ambiguousJws(value: string): boolean {
+  return parseCompactJws(value)?.claimKeys === null
 }
 
 /** Every scalar leaf of a decoded JSON object (strings verbatim, numbers / booleans by JSON spelling). */
@@ -106,7 +120,9 @@ function scalarLeaves(doc: Record<string, unknown>): string[] {
  * recognised by identity); `sharedPrincipalIds` are the shared personas' attested own principal ids; `roundGenerations`
  * are the OTHER personas' isolated login generations cached under the same round session key and origin. Their
  * credential values stay foreign carriers; only the principal ids their login JWTs attest join `principalIds`, and only
- * when no shared persona, sibling round or other foreign custody attests the same id.
+ * when no shared persona, sibling round or other foreign custody attests the same id. `roundPrincipalIds` are the own
+ * principal ids the round's isolated generations' OWN responses differentially attest (`isolated-self-principal.ts`,
+ * a JWT-free opaque login's `/me`-style read); they join `principalIds` under the same subtraction.
  */
 export function personaHopAccountCustody(input: {
   readonly generation: SessionGeneration | null
@@ -114,6 +130,7 @@ export function personaHopAccountCustody(input: {
   readonly sessionHeaders: HeaderBag | undefined
   readonly hostCustody: readonly NamedSecret[]
   readonly sharedPrincipalIds: ReadonlySet<string>
+  readonly roundPrincipalIds: ReadonlySet<string>
   readonly roundGenerations: readonly SessionGeneration[]
 }): AccountCustody {
   const { generation } = input
@@ -141,20 +158,27 @@ export function personaHopAccountCustody(input: {
     if (foreign.has(value) && !roundEntries.has(secret)) nonRoundForeign.add(value)
   }
   const foreignPrincipalIds = new Set(input.sharedPrincipalIds)
+  let ambiguousForeign = false
   for (const value of nonRoundForeign) {
     const sub = jwsSubject(value)
     if (sub !== null) foreignPrincipalIds.add(sub)
+    ambiguousForeign ||= ambiguousJws(value)
   }
   const roundValues = [...roundEntries]
     .map(s => s.value.trim())
     .filter(v => !nonRoundForeign.has(v))
   const ownValues = new Set<string>()
   for (const { value } of generation.loginObserved) if (!foreign.has(value)) ownValues.add(value)
+  // A foreign JWS with a duplicate-key claims body hides which principal ids it attests: no JWT is admitted at all.
+  const candidates = ambiguousForeign
+    ? []
+    : [
+        ...[...minted, ...ownValues, ...roundValues].flatMap(value => jwsSubject(value) ?? []),
+        ...input.roundPrincipalIds,
+      ]
   const principalIds = new Set<string>()
-  for (const value of [...minted, ...ownValues, ...roundValues]) {
-    const sub = jwsSubject(value)
-    if (sub !== null && !foreignPrincipalIds.has(sub) && !foreign.has(sub)) principalIds.add(sub)
-  }
+  for (const id of candidates)
+    if (!foreignPrincipalIds.has(id) && !foreign.has(id)) principalIds.add(id)
   return Object.freeze({
     kind: 'isolated_generation',
     login: Object.freeze({
