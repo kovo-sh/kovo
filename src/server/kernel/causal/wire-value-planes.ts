@@ -173,7 +173,12 @@ function jsonDocumentValues(s: Side, plane: WirePlane, text: string, prefix: str
 }
 
 /** Every parameter of a decoded query / form plane (name as a `key`, value as a `value`, both at the name). */
-function paramValues(s: Side, plane: WirePlane, prefix: string, parsed: DecodedParamPlaneParse): void {
+function paramValues(
+  s: Side,
+  plane: WirePlane,
+  prefix: string,
+  parsed: DecodedParamPlaneParse,
+): void {
   if (parsed.kind === 'malformed_percent_encoding') {
     markBlind(s, 'percent_malformed')
     push(s, plane, prefix, 'raw', parsed.rawSegment)
@@ -279,7 +284,10 @@ function requestSide(view: FactCustodyView, f: FactExchange): WireSidePlanes {
     for (const reading of new Set([seg, decoded ?? seg])) push(s, 'path', `${i}`, 'value', reading)
   }
   if (q >= 0) paramValues(s, 'query', '', parseDecodedQueryPlane(f.pathAndQuery.slice(q + 1)))
+  // Ordered header entries only (no keyed read off the folded map): a folded repeat (`a, b`) names no codec.
+  let contentType = ''
   for (const [name, value] of Object.entries(f.requestHeaders)) {
+    if (name === 'content-type') contentType = value
     if (name !== 'cookie') {
       for (const reading of headerReadings(value)) push(s, 'request_header', name, 'value', reading)
       continue
@@ -290,7 +298,6 @@ function requestSide(view: FactCustodyView, f: FactExchange): WireSidePlanes {
       else push(s, 'cookie', pair.slice(0, eq).trim(), 'value', pair.slice(eq + 1).trim())
     }
   }
-  const contentType = f.requestHeaders['content-type'] ?? ''
   sealedBodyValues(s, 'request_body', view.requestPayload(f), contentType)
   jsonValues(s, 'request_body', f.args, 'args:', NO_EXACT_NUMERALS)
   return sealSide(s)
@@ -301,7 +308,8 @@ function responseSide(view: FactCustodyView, f: FactExchange): WireSidePlanes {
   for (const [name, value] of Object.entries(f.responseHeaders)) {
     push(s, 'response_header', name, 'raw', value)
     if (name !== 'set-cookie') {
-      for (const reading of headerReadings(value)) push(s, 'response_header', name, 'value', reading)
+      for (const reading of headerReadings(value))
+        push(s, 'response_header', name, 'value', reading)
       continue
     }
     for (const line of setCookieLines(value)) {

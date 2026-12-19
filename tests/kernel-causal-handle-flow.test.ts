@@ -190,7 +190,9 @@ describe('wire value planes: one codec per format, fail closed on ambiguity', ()
   it('decodes HTML text nodes (character references) and inline script JSON on the response', () => {
     const body =
       '<p>Code: &#105;nv_8k2p9q</p><script type="application/json">{"a":{"b":"inv_s"}}</script>'
-    const planes = planesOf(hop('x', 1, { responseHeaders: { 'content-type': 'text/html' }, responseBody: body }))
+    const planes = planesOf(
+      hop('x', 1, { responseHeaders: { 'content-type': 'text/html' }, responseBody: body }),
+    )
     assert.equal(planes.response.kind, 'complete')
     const values = planes.response.values.map(v => v.value)
     assert.ok(values.includes('Code: inv_8k2p9q'))
@@ -208,7 +210,12 @@ describe('wire value planes: one codec per format, fail closed on ambiguity', ()
     )
     assert.equal(form.request.kind, 'complete')
     const pairs = form.request.values.map(v => `${v.plane}:${v.key}=${v.value}`)
-    for (const p of ['path:2=i/nv', 'query:code=inv_q', 'query:flag=flag', 'request_body:form:token=inv_b'])
+    for (const p of [
+      'path:2=i/nv',
+      'query:code=inv_q',
+      'query:flag=flag',
+      'request_body:form:token=inv_b',
+    ])
       assert.ok(pairs.includes(p), p)
     assert.ok(pairs.includes('request_body:form:grants[7]=grants[7]'))
     const dup = planesOf(hop('d', 1, { responseBody: '{"a":"1","a":"inv_d"}' }))
@@ -218,14 +225,19 @@ describe('wire value planes: one codec per format, fail closed on ambiguity', ()
 
   it('walks deep JSON on an explicit stack (no native recursion)', () => {
     const depth = 20_000
-    const planes = planesOf(hop('deep', 1, { responseBody: `${'['.repeat(depth)}"inv_deep"${']'.repeat(depth)}` }))
+    const planes = planesOf(
+      hop('deep', 1, { responseBody: `${'['.repeat(depth)}"inv_deep"${']'.repeat(depth)}` }),
+    )
     assert.ok(planes.response.values.some(v => v.value === 'inv_deep'))
   })
 
   it('readbackUnsound reads the shared media codec with unchanged semantics', () => {
     const [jsonAnchor, htmlAfter, textJson] = facts([
       hop('a', 1),
-      hop('b', 2, { responseHeaders: { 'content-type': 'text/html; charset=utf-8' }, responseBody: '<p>x</p>' }),
+      hop('b', 2, {
+        responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+        responseBody: '<p>x</p>',
+      }),
       hop('c', 3, { responseHeaders: { 'content-type': 'text/json' } }),
     ])
     assert.equal(responseMediaCodec(htmlAfter!), 'html')
@@ -236,14 +248,21 @@ describe('wire value planes: one codec per format, fail closed on ambiguity', ()
 
 describe('handle-flow cone: B1 run-axis order', () => {
   const issuer = (seq: number, over: Partial<RawFactExchangeInput> = {}) =>
-    victimHop('issuer', seq, { pathAndQuery: '/api/loans', responseBody: '{"items":[{"id":13}]}', ...over })
+    victimHop('issuer', seq, {
+      pathAndQuery: '/api/loans',
+      responseBody: '{"items":[{"id":13}]}',
+      ...over,
+    })
 
   it('an owner read sent after the probe completed never vetoes it', () => {
     assert.equal(vetoKind(flow([proberHop('probe', 1), issuer(2)])), 'clear')
   })
 
   it('an unstamped (or straddling) issuer fails closed as pre-probe', () => {
-    assert.equal(vetoKind(flow([proberHop('probe', 1), issuer(2, { unstamped: true })])), 'issued_handle')
+    assert.equal(
+      vetoKind(flow([proberHop('probe', 1), issuer(2, { unstamped: true })])),
+      'issued_handle',
+    )
     const straddle = issuer(2, { sentOrder: 3, doneOrder: 9 })
     assert.equal(vetoKind(flow([proberHop('probe', 1), straddle])), 'issued_handle')
   })
@@ -311,7 +330,11 @@ describe('handle-flow cone: per-persona pre_run_vault carriers and blind issuers
     responseHeaders: { 'content-type': 'text/html', 'set-cookie': 'sid=bbb2; Path=/' },
     responseBody: prefix,
     responseBinary: { bodyBase64: Buffer.from(prefix).toString('base64'), truncated: true },
-    wireAuthCustody: custodyOf('principal_b', [cookieAtom('sid', 'h-bbb')], [{ name: 'sid', h: 'h-bbb2' }]),
+    wireAuthCustody: custodyOf(
+      'principal_b',
+      [cookieAtom('sid', 'h-bbb')],
+      [{ name: 'sid', h: 'h-bbb2' }],
+    ),
   })
   const path = '/en/timesheet/13/edit'
   const control = controlHop('control', 2, { pathAndQuery: path })
@@ -346,7 +369,10 @@ describe('handle-flow cone: per-persona pre_run_vault carriers and blind issuers
     const dup = proberHop('probe', 1, {
       pathAndQuery: path,
       requestHeaders: { ...ACCEPT, cookie: 'sid=aaa; sid=leak' },
-      wireAuthCustody: custodyOf('principal_a', [cookieAtom('sid', 'h-aaa'), cookieAtom('sid', 'h-leak')]),
+      wireAuthCustody: custodyOf('principal_a', [
+        cookieAtom('sid', 'h-aaa'),
+        cookieAtom('sid', 'h-leak'),
+      ]),
     })
     assert.equal(vetoKind(flow([home, dup, control])), 'blind_issuer')
   })
@@ -382,7 +408,10 @@ describe('handle-flow cone: per-persona pre_run_vault carriers and blind issuers
 })
 
 describe('handle-flow cone: control-ablated token invariant and clean denials', () => {
-  const issuer = victimHop('issuer', 0, { pathAndQuery: '/api/loans', responseBody: '{"items":[{"id":13}]}' })
+  const issuer = victimHop('issuer', 0, {
+    pathAndQuery: '/api/loans',
+    responseBody: '{"items":[{"id":13}]}',
+  })
   const probe = proberHop('probe', 2)
 
   it('a cleanly denied third-tenant control sent after the issuer discharges the matched value', () => {
@@ -391,7 +420,10 @@ describe('handle-flow cone: control-ablated token invariant and clean denials', 
 
   it('a control sent before the issuer completed, a victim-tenant control, or a served control never discharges', () => {
     const early = controlHop('control', 0, { sentOrder: 0, doneOrder: 1 })
-    const late = victimHop('issuer', 1, { pathAndQuery: '/api/loans', responseBody: '{"items":[{"id":13}]}' })
+    const late = victimHop('issuer', 1, {
+      pathAndQuery: '/api/loans',
+      responseBody: '{"items":[{"id":13}]}',
+    })
     assert.equal(vetoKind(flow([early, late, probe])), 'issued_handle')
     const victimControl = controlHop('control', 1, { tenant: 'tenant-b' })
     assert.equal(vetoKind(flow([issuer, victimControl, probe])), 'issued_handle')
@@ -404,7 +436,9 @@ describe('handle-flow cone: control-ablated token invariant and clean denials', 
       pathAndQuery: '/api/loans',
       responseBody: '{"items":[{"id":13,"pin":"4821"}]}',
     })
-    const pinned = proberHop('probe', 3, { requestHeaders: { ...ACCEPT, cookie: 'sid=aaa', 'x-share-pin': '4821' } })
+    const pinned = proberHop('probe', 3, {
+      requestHeaders: { ...ACCEPT, cookie: 'sid=aaa', 'x-share-pin': '4821' },
+    })
     const pathOnly = controlHop('c1', 1)
     const pinOnly = controlHop('c2', 2, {
       pathAndQuery: '/api/other/1',
@@ -412,12 +446,17 @@ describe('handle-flow cone: control-ablated token invariant and clean denials', 
     })
     const v = flow([both, pathOnly, pinOnly, pinned])
     assert.equal(v.kind === 'veto' && v.veto.kind === 'issued_handle' && v.veto.token.token, '13')
-    const whole = controlHop('c3', 2, { requestHeaders: { ...ACCEPT, cookie: 'sid=ccc', 'x-share-pin': '4821' } })
+    const whole = controlHop('c3', 2, {
+      requestHeaders: { ...ACCEPT, cookie: 'sid=ccc', 'x-share-pin': '4821' },
+    })
     assert.equal(vetoKind(flow([both, pathOnly, whole, pinned])), 'clear')
   })
 
   it('a clean denial issuer hands nothing over; a denial that sets a cookie still issues', () => {
-    const denied = victimHop('issuer', 0, { status: 403, responseBody: '{"error":"forbidden","id":13}' })
+    const denied = victimHop('issuer', 0, {
+      status: 403,
+      responseBody: '{"error":"forbidden","id":13}',
+    })
     assert.equal(vetoKind(flow([denied, probe])), 'clear')
     const cookieDenial = victimHop('issuer', 0, {
       status: 403,
@@ -429,7 +468,12 @@ describe('handle-flow cone: control-ablated token invariant and clean denials', 
 
   it('a repeated exchange id makes the custody seal refuse: unsealed', () => {
     const all = facts([issuer, probe])
-    const v = traceCausalHandleFlow({ probe: all[1]!, victimTenant: 'tenant-b', exchanges: all, vault: VAULT })
+    const v = traceCausalHandleFlow({
+      probe: all[1]!,
+      victimTenant: 'tenant-b',
+      exchanges: all,
+      vault: VAULT,
+    })
     assert.deepEqual(v, { kind: 'veto', veto: { kind: 'unsealed' } })
   })
 })

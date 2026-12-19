@@ -146,8 +146,9 @@ const atomHmacsOf = (f: FactExchange): readonly WireBindingHmac[] =>
   f.wireAuthCustody?.wireCredentialAtoms.map(a => a.valueHmac) ?? []
 
 const mintedHmacsOf = (f: FactExchange): readonly WireBindingHmac[] =>
-  f.wireAuthCustody?.setCookieTransitions.flatMap(t => (t.kind === 'minted' ? [t.valueHmac] : [])) ??
-  []
+  f.wireAuthCustody?.setCookieTransitions.flatMap(t =>
+    t.kind === 'minted' ? [t.valueHmac] : [],
+  ) ?? []
 
 function envelopeOf(view: FactCustodyView, f: FactExchange): ResponseEnvelope {
   const body = view.responsePayload(f)
@@ -277,12 +278,13 @@ const isThirdTenantControl = (run: FlowRun, victimTenant: string, c: FactExchang
   run.refusal(c, 'denied_or_not_found') &&
   run.planes(c).request.kind === 'complete'
 
-const bySeq = (a: FactExchange, b: FactExchange): number =>
-  a.seq !== b.seq ? a.seq - b.seq : a.exchangeId < b.exchangeId ? -1 : 1
+/** A total order independent of input order (order itself is read only through the custody seal). */
+const byExchangeId = (a: FactExchange, b: FactExchange): number =>
+  a.exchangeId < b.exchangeId ? -1 : a.exchangeId > b.exchangeId ? 1 : 0
 
 /**
  * The bearer handle-flow verdict of `input.probe`: `clear` (with the cone's exchange ids) when no issuer may have handed
- * the prober's principal state any value it presented, else the first veto in seq order. `exchanges` must not repeat
+ * the prober's principal state any value it presented, else the first veto in exchange-id order. `exchanges` must not repeat
  * the probe: a repeated exchange id makes the custody seal refuse (`unsealed`).
  */
 export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict {
@@ -290,7 +292,7 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
   const view = sealFactCustodyView([probe, ...input.exchanges])
   if (view === null) return { kind: 'veto', veto: { kind: 'unsealed' } }
   const run = sealRun(view, probe)
-  const others = [...input.exchanges].sort(bySeq)
+  const others = [...input.exchanges].sort(byExchangeId)
   const proberAtoms = new Set(atomHmacsOf(probe))
   const principal = (f: FactExchange): boolean =>
     (probe.actorPersona !== null && f.actorPersona === probe.actorPersona) ||
@@ -336,7 +338,11 @@ function hopVeto(
     // Cite the first matched value no eligible control presented (else the first matched value).
     const unablated = matched.find(t => !eligible.some(at => at.has(coordinate(t))))
     const { plane, key, token } = unablated ?? matched[0]!
-    return { kind: hay.blind ? 'blind_issuer' : 'issued_handle', ...ids, token: { plane, key, token } }
+    return {
+      kind: hay.blind ? 'blind_issuer' : 'issued_handle',
+      ...ids,
+      token: { plane, key, token },
+    }
   }
   return null
 }
