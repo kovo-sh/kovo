@@ -508,9 +508,12 @@ describe('2 tenants: a read-isolated partition with an item-internal owner slot 
 
   test('FP P_cal parity: a prober twin on the probe target, or a refused twin, witnesses no own object', () => {
     const onTarget = world({ cal: patch('b', THEIRS, 200) })
-    assert.deepEqual(rejectOf(discharge(onTarget, I.probe, baseRead(onTarget, complete(onTarget)))), {
-      reason: 'twin_target_unbound',
-    })
+    assert.deepEqual(
+      rejectOf(discharge(onTarget, I.probe, baseRead(onTarget, complete(onTarget)))),
+      {
+        reason: 'twin_target_unbound',
+      },
+    )
     const refused = world({ cal: patch('b', MINE, 403) })
     assert.deepEqual(rejectOf(discharge(refused, I.probe, baseRead(refused, complete(refused)))), {
       reason: 'control_not_served',
@@ -524,7 +527,12 @@ describe('2 tenants: a read-isolated partition with an item-internal owner slot 
     })
     const appended = world({
       after: ex('a', 'GET', THEIRS, 200, {
-        responseBody: JSON.stringify({ id: 101, workspaceId: 'ws-a', title: 'draft', tags: ['a', 'b'] }),
+        responseBody: JSON.stringify({
+          id: 101,
+          workspaceId: 'ws-a',
+          title: 'draft',
+          tags: ['a', 'b'],
+        }),
       }),
     })
     assert.deepEqual(rejectOf(discharge(appended, I.probe, swap(appended, complete(appended)))), {
@@ -567,9 +575,15 @@ describe('2 tenants: a read-isolated partition with an item-internal owner slot 
       },
     }
     assert.equal(rejectOf(discharge(late, 7, lateSwap))?.reason, 'obligation_unsat')
-    const indexed = swap(s, { isolation: ISOLATED(s), ownerSlot: SLOT(s, [{ kind: 'index', index: 0 }] as never) })
+    const indexed = swap(s, {
+      isolation: ISOLATED(s),
+      ownerSlot: SLOT(s, [{ kind: 'index', index: 0 }] as never),
+    })
     assert.deepEqual(rejectOf(discharge(s, I.probe, indexed)), { reason: 'owner_slot_unbound' })
-    const missing = swap(s, { isolation: ISOLATED(s), ownerSlot: SLOT(s, [{ kind: 'key', key: 'tenant' }] as never) })
+    const missing = swap(s, {
+      isolation: ISOLATED(s),
+      ownerSlot: SLOT(s, [{ kind: 'key', key: 'tenant' }] as never),
+    })
     assert.deepEqual(rejectOf(discharge(s, I.probe, missing)), { reason: 'owner_slot_unread' })
   })
 })

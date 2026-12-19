@@ -221,7 +221,10 @@ const READ_ISOLATION = all(
     { kind: 'neg_control', a: 'read', ctrl: 'reverse', dimension: 'principal' },
     'read_isolation_reverse_principal_not_contrasted',
   ),
-  need({ kind: 'same', a: 'owner', b: 'reverse', axis: ['principal'] }, 'read_isolation_reverse_not_owners'),
+  need(
+    { kind: 'same', a: 'owner', b: 'reverse', axis: ['principal'] },
+    'read_isolation_reverse_not_owners',
+  ),
 )
 /** The item-internal owner slot reads: the owner's before / after bracket the probe; the prober reads its own item. */
 const OWNER_SLOT = all(
@@ -422,7 +425,7 @@ function parityMiss(p: FactEvidenceProjection, probe: CustodyArm, cal: CustodyAr
     evaluateObligationTree(P_CAL, p.view, { arms: { probe: id(probe), cal: id(cal) }, groups: {} }),
   )
   if (bound !== null) return bound
-  if (cal.fact.pathAndQuery === probe.fact.pathAndQuery) return { reason: 'twin_target_unbound' }
+  if (sameReadTarget(cal.fact, probe.fact)) return { reason: 'twin_target_unbound' }
   return served(p, cal) ? null : { reason: 'control_not_served' }
 }
 
@@ -478,7 +481,9 @@ function sameShape(x: unknown, y: unknown): boolean {
 }
 
 const sameLeaf = (a: CodecLeaf, b: CodecLeaf): boolean =>
-  a.kind === 'null' || b.kind === 'null' ? a.kind === b.kind : a.kind === b.kind && a.value === b.value
+  a.kind === 'null' || b.kind === 'null'
+    ? a.kind === b.kind
+    : a.kind === b.kind && a.value === b.value
 
 type JsonItem = Extract<CodecDocument, { readonly kind: 'json' }>
 
@@ -654,12 +659,17 @@ export function crossTenantControlArms(control: CrossTenantControl): readonly Cu
 }
 
 function partitionArms(w: TwoTenantPartition): readonly CustodyArm[] {
-  const iso = w.isolation.kind === 'read_isolated' ? [w.isolation.proberRead, w.isolation.ownerReverseRead] : []
+  const iso =
+    w.isolation.kind === 'read_isolated'
+      ? [w.isolation.proberRead, w.isolation.ownerReverseRead]
+      : []
   const slot =
     w.ownerSlot.kind === 'item_internal'
       ? [w.ownerSlot.ownerBefore, w.ownerSlot.ownerAfter, w.ownerSlot.proberItem]
       : []
   const tier =
-    w.kind === 'scope_swap_denied' ? [w.swap, w.proberOwn] : [w.ownerBase, w.proberBase, w.proberCal]
+    w.kind === 'scope_swap_denied'
+      ? [w.swap, w.proberOwn]
+      : [w.ownerBase, w.proberBase, w.proberCal]
   return [...tier, ...iso, ...slot]
 }
