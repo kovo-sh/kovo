@@ -4,8 +4,8 @@
  *
  *   node scripts/check-cutover-manifest.mts --brief <path> [--repo <dir>] [--require] [--stream <slug>]
  *
- * Exit 0: every must_exist / must_not_exist rule holds, or the brief has no block (and neither `--require` nor a
- * cutover-shaped `--stream` slug demands one). Exit 1: one structured line per failed rule
+ * Exit 0: every must_exist / must_not_exist rule holds, or the brief has no block (and neither `--require`, a
+ * cutover-shaped `--stream` slug, nor a Design-Jam authority heading in the brief demands one). Exit 1: one structured line per failed rule
  * (DELIVERABLE_MISSING / DELIVERABLE_NOT_DELETED / DELIVERABLE_ANCHOR_MISSING / DELIVERABLE_SCHEMA_INVALID).
  * Exit 2: usage error or unreadable brief. Wired into scripts/worker-self-check.sh via $KOVO_WORKER_BRIEF.
  */
@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import {
   evaluateDeliverableCheck,
   formatDeliverableFailure,
-  isCutoverStream,
+  deliverableCheckRequirement,
   parseDeliverableCheck,
 } from './lib/cutover-manifest-check.mts'
 
@@ -27,12 +27,14 @@ interface CliOpts {
   readonly brief: string
   readonly repo: string
   readonly require: boolean
+  readonly stream: string
 }
 
 function parseArgs(argv: readonly string[]): CliOpts | null {
   let brief: string | null = null
   let repo = process.cwd()
   let require = false
+  let stream = ''
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     const next = argv[i + 1]
@@ -41,10 +43,10 @@ function parseArgs(argv: readonly string[]): CliOpts | null {
       i += 1
       if (arg === '--brief') brief = next
       else if (arg === '--repo') repo = resolve(next)
-      else require ||= isCutoverStream(next)
+      else stream = next
     } else return null
   }
-  return brief === null ? null : { brief, repo, require }
+  return brief === null ? null : { brief, repo, require, stream }
 }
 
 async function runCli(
@@ -66,15 +68,20 @@ async function runCli(
   }
   const parsed = parseDeliverableCheck(text)
   switch (parsed.kind) {
-    case 'absent':
-      if (!opts.require) {
+    case 'absent': {
+      const need = opts.require
+        ? ({ kind: 'required', why: '--require' } as const)
+        : deliverableCheckRequirement({ stream: opts.stream, brief: text })
+      if (need.kind === 'optional') {
         out(`${TAG} OK no "## Deliverable Check" block in ${opts.brief}`)
         return 0
       }
       err(
-        `${TAG} DELIVERABLE_SCHEMA_INVALID ${opts.brief}: cutover brief has no "## Deliverable Check" block`,
+        `${TAG} DELIVERABLE_SCHEMA_INVALID ${opts.brief}: ${need.why} requires a "## Deliverable Check" block ` +
+          '(one fenced ```json must_exist / must_not_exist manifest)',
       )
       return 1
+    }
     case 'invalid':
       for (const e of parsed.errors)
         err(`${TAG} DELIVERABLE_SCHEMA_INVALID ${opts.brief}:L${parsed.line} ${e}`)
