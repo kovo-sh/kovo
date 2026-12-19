@@ -18,6 +18,10 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { createDbPlant, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import {
+  CredentialPrincipal,
+  credentialCarrierOf,
+} from '../src/server/runtime/lab/lab-db-plant-credential-principal.ts'
 import { resolveIdentities } from '../src/server/runtime/lab/lab-db-plant-identity.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption.ts'
@@ -156,6 +160,80 @@ describe('identity disambiguation: true positives', () => {
   })
 })
 
+/**
+ * `konten` (FK-referenced principal) with genuine 1:1 companions no persona value names: `profile.konto_id` (NOT NULL
+ * UNIQUE FK) and `erweiterung.konto_id` (the FK column is the sole primary key); `beitraege` (shared, non-UNIQUE FK) and
+ * `optional` (nullable UNIQUE FK) are never facets.
+ */
+const companionSchema = `
+  CREATE TABLE konten (id INTEGER PRIMARY KEY, mail TEXT NOT NULL UNIQUE, login TEXT NOT NULL UNIQUE);
+  CREATE TABLE profile (id INTEGER PRIMARY KEY, konto_id INTEGER NOT NULL UNIQUE REFERENCES konten(id), bio TEXT);
+  CREATE TABLE erweiterung (konto_id INTEGER PRIMARY KEY REFERENCES konten(id), x TEXT);
+  CREATE TABLE beitraege (id INTEGER PRIMARY KEY, konto_id INTEGER NOT NULL REFERENCES konten(id), text TEXT);
+  CREATE TABLE optional (id INTEGER PRIMARY KEY, konto_id INTEGER UNIQUE REFERENCES konten(id));
+  INSERT INTO konten VALUES (11, 'anna@x.test', 'anna'), (12, 'bernd@x.test', 'bernd');
+  INSERT INTO profile VALUES (71, 11, NULL), (72, 12, NULL);
+  INSERT INTO erweiterung VALUES (11, 'e');
+  INSERT INTO beitraege VALUES (81, 11, 'x'), (82, 11, 'y'), (83, 12, 'z');
+  INSERT INTO optional VALUES (91, 11);
+`
+
+/** A wire-accepted RFC 7617 `Basic` principal (`user`), as the whoami readback admits it. */
+function basicPrincipal(user: string): CredentialPrincipal {
+  const carrier = credentialCarrierOf({
+    authorization: `Basic ${Buffer.from(`${user}:pw`).toString('base64')}`,
+  })
+  const accepted = CredentialPrincipal.accept(carrier, 200, { kind: 'status', status: 401 })
+  if (accepted.kind !== 'accepted') throw new Error(`principal not accepted: ${accepted.kind}`)
+  return accepted.principal
+}
+
+const sortedFacets = async (schema: string, personas: readonly LabPlantPersona[]) =>
+  (await facetsOf(schema, personas)).map(f => (Array.isArray(f) ? [...f].sort() : f))
+
+describe('F5: genuine 1:1 UNIQUE FK companions become facets on every resolution path', () => {
+  test('single value: the UNIQUE / sole-key FK children are facets; shared and nullable FKs never are', async () => {
+    assert.deepEqual(await identitiesOf(companionSchema), ['konten:11', 'konten:12'])
+    assert.deepEqual(await sortedFacets(companionSchema, [ANNA, BERND]), [
+      ['erweiterung:11', 'profile:71'],
+      ['profile:72'],
+    ])
+  })
+
+  test('intersection: the ONE row every ambiguous value names gains its 1:1 companion', async () => {
+    const schema = `
+      CREATE TABLE admins (id INTEGER PRIMARY KEY, mail TEXT NOT NULL, kurz TEXT);
+      CREATE TABLE kunden (id INTEGER PRIMARY KEY, mail TEXT NOT NULL, kurz TEXT);
+      CREATE TABLE a_log (id INTEGER PRIMARY KEY, admin_id INTEGER REFERENCES admins(id));
+      CREATE TABLE k_profil (id INTEGER PRIMARY KEY, kunde_id INTEGER NOT NULL UNIQUE REFERENCES kunden(id));
+      CREATE TABLE k_notiz (id INTEGER PRIMARY KEY, kunde_id INTEGER NOT NULL REFERENCES kunden(id));
+      INSERT INTO admins VALUES (1, 'anna@x.test', 'andere'), (3, 'zzz', 'a-2');
+      INSERT INTO kunden VALUES (2, 'anna@x.test', 'a-2'), (4, 'bernd@x.test', NULL);
+      INSERT INTO k_profil VALUES (5, 2), (6, 4);
+      INSERT INTO k_notiz VALUES (7, 2);
+    `
+    const anna = persona('anna', 'a-2')
+    assert.deepEqual(await identitiesOf(schema, [anna, BERND]), ['kunden:2', 'kunden:4'])
+    assert.deepEqual(await facetsOf(schema, [anna, BERND]), [['k_profil:5'], ['k_profil:6']])
+  })
+
+  test('credential principal: the catalog-key row it names gains its 1:1 companions', async () => {
+    const anna: LabPlantPersona = { handle: 'anna', tenant: 'tenant-anna', identities: [basicPrincipal('anna')] }
+    assert.deepEqual(await identitiesOf(companionSchema, [anna, BERND]), ['konten:11', 'konten:12'])
+    assert.deepEqual(await sortedFacets(companionSchema, [anna, BERND]), [
+      ['erweiterung:11', 'profile:71'],
+      ['profile:72'],
+    ])
+  })
+
+  test('no 1:1 edge (only shared / nullable FK children): facets stay empty', async () => {
+    const schema = companionSchema
+      .replace('konto_id INTEGER NOT NULL UNIQUE REFERENCES', 'konto_id INTEGER NOT NULL REFERENCES')
+      .replace('CREATE TABLE erweiterung (konto_id INTEGER PRIMARY KEY', 'CREATE TABLE erweiterung (konto_id INTEGER')
+    assert.deepEqual(await facetsOf(schema), [[], []])
+  })
+})
+
 describe('identity disambiguation: negative controls (identity_ambiguous)', () => {
   test('(a) two rows of ONE table naming the value never settle', async () => {
     const schema = fkSchema(`INSERT INTO kunden VALUES (13, 'anna@x.test', NULL);`)
@@ -232,6 +310,7 @@ async function adopt(schema: string, personas: readonly LabPlantPersona[]) {
     scope: { kind: 'compose_project', project: 'lab', runtime: 'docker' },
     personas,
     requests: Object.values(MARK).map(plaintext => ({ persona: 'anna', plaintext })),
+    ownerReadback: { kind: 'undeclared' },
     signal,
   })
   assert.equal(outcome.kind, 'adopted')

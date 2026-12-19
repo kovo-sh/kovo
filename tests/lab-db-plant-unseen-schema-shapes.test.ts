@@ -127,6 +127,7 @@ async function adopt(
     scope,
     personas,
     requests,
+    ownerReadback: { kind: 'undeclared' },
     signal,
   })
   if (outcome.kind !== 'adopted') throw new Error(`adoption skipped: ${outcome.detail}`)

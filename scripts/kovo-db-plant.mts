@@ -42,7 +42,9 @@
  * attests PRE-EXISTING seed rows holding operator-named markers (`runLabSeedAdoption`: the live lab DB must prove the
  * row, its marker column and its owner persona) into the owners' `plantedRows`; when no marker is adopted, any refused
  * or unchecked marker exits 1, and a PARTIAL adoption (some markers adopted and written, others refused / unchecked)
- * exits 3 (`ADOPTION_PARTIAL_EXIT_CODE`), never 0 (full success) or 2 (usage / crash).
+ * exits 3 (`ADOPTION_PARTIAL_EXIT_CODE`), never 0 (full success) or 2 (usage / crash). After rows are planted, every
+ * persona whose `--whoami-path` readback was `2xx` re-presents its credential (`scripts/lib/db-plant-rollback.mts`):
+ * a session the plant broke deletes every planted row again, keeps the bundle unchanged and exits 1.
  */
 import { createHash } from 'node:crypto'
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -89,6 +91,8 @@ import {
   mergeRowMaps,
   readAdoptMarkers,
 } from './lib/db-plant-adopt.mts'
+import { ownerReadbackPortOf } from './lib/db-plant-owner-readback.mts'
+import { postPlantLiveness, rollbackDiagnostic, rollbackPlant } from './lib/db-plant-rollback.mts'
 import {
   plantPersonaOf,
   readPersonaWhoami,
@@ -601,6 +605,19 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
             personas: entries.map(e => plantPersonaOf(e, whoamiOf.get(e.handle) ?? null)),
             signal,
           })
+  const liveness =
+    outcome.kind === 'planted' && outcome.telemetry.rowsPlanted > 0
+      ? await postPlantLiveness(entries, opts.whoami, whoami, signal)
+      : []
+  if (outcome.kind === 'planted' && scoped.kind === 'scope' && liveness.some(l => l.kind === 'lost')) {
+    // D4: the plant broke a persona's session: undo every planted row, keep the bundle unchanged, fail closed.
+    const rollback = await rollbackPlant(engineExec(env), scoped.scope, outcome, signal)
+    writeBundle(opts.out, raw)
+    const failed = { ...autoReport(outcome, opts.out, whoami, resolved), liveness, rollback }
+    if (opts.json) console.log(JSON.stringify(failed))
+    process.stderr.write(rollbackDiagnostic(liveness, rollback))
+    return 1
+  }
   const planted = outcome.kind === 'planted' ? outcome.plantedRowsByPersona : new Map()
   const adoption =
     opts.adopt.length === 0
@@ -611,6 +628,7 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
             scoped.kind === 'scope' ? scoped.scope : { kind: 'outside_lab', reason: scoped.detail },
           personas: entries.map(e => plantPersonaOf(e, whoamiOf.get(e.handle) ?? null)),
           requests: opts.adopt,
+          ownerReadback: ownerReadbackPortOf(entries, opts.adopt),
           signal,
         })
   const adopted = adoption?.kind === 'adopted' ? adoption.adoptedRowsByPersona : new Map()
@@ -619,6 +637,7 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
   loadPersonaBundleFile(opts.out)
   const report = {
     ...autoReport(outcome, opts.out, whoami, resolved),
+    ...(liveness.length === 0 ? {} : { liveness }),
     ...(adoption === null ? {} : { adoption: adoptionReport(adoption) }),
   }
   if (opts.json) console.log(JSON.stringify(report))
