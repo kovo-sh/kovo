@@ -22,7 +22,7 @@ import {
   readFormBodyField,
   type FormBodyCodec,
 } from '../../kernel/causal/form-request-body.ts'
-import type { SmallDomainFieldTarget } from './prove-causal-codec-paths.ts'
+import type { SmallDomainFieldTarget } from './prove-transition-target-derivation.ts'
 import { latestRecorded } from './prove-causal-disclosure-producer.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { headerOf } from './prove-wire-diff.ts'
