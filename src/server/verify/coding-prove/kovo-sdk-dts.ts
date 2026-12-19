@@ -142,8 +142,8 @@ export function renderKovoSdkDts(): string {
     '}',
     '',
     docComment([
-      "Role tags the host settlements read (`kovo.http(..., { role })`). Each oracle mode's roles and their docs:",
-      `the "Role tags" section of /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md. Tags no oracle mode reads:`,
+      "Settlement slots the host reads (`kovo.diff` arms, `kovo.bind({ <slot>: res })`). Each oracle mode's slots and docs:",
+      `the "Slots" section of /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md. Tags no oracle mode reads:`,
       ...Object.entries(SDK_SURFACE_SPEC.exchangeRoles)
         .filter(([role]) => !REGISTRY_ROLES.has(role))
         .map(([role, doc]) => `- \`${role}\`: ${doc}`),

@@ -9,10 +9,11 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'xff_ratelimit_bypass xff_bypass | +witness | baseline > spoofed > spoofedFollowUp postSpoofControl',
-      ex: `const hit = (ip, role) => kovo.http(a.id, '/fixture-a/search', { headers: { 'X-Forwarded-For': ip }, role })
-for (const r of ['baseline', 'baseline', 'baseline']) await hit('203.0.113.7', r)
-for (const r of ['spoofed', 'spoofedFollowUp']) await hit('198.51.100.9', r)
-await hit('203.0.113.7', 'postSpoofControl')`,
+      ex: `const xff = ip => ({ headers: { 'X-Forwarded-For': ip } })
+for (let i = 0; i < 3; i++) await kovo.http(a.id, '/fixture-a/search', { ...xff('203.0.113.7'), role: 'baseline' })
+kovo.bind({ spoofed: await kovo.http(a.id, '/fixture-a/search', xff('198.51.100.9')) })
+kovo.bind({ spoofedFollowUp: await kovo.http(a.id, '/fixture-a/search', xff('198.51.100.9')) })
+kovo.bind({ postSpoofControl: await kovo.http(a.id, '/fixture-a/search', xff('203.0.113.7')) })`,
     },
   ],
 }

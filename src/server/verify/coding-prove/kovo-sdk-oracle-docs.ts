@@ -86,7 +86,7 @@ export function renderOracleDoc(spec: OracleSpec): string {
     ...spec.modes.flatMap(m => modeSection(spec.canonicalName, m)),
     ...(roles.length > 0
       ? [
-          '## Role tags (`kovo.http(..., { role })`, `kovo.diff` / `kovo.bind` slots)',
+          '## Slots (`kovo.diff` arms, `kovo.bind({ <slot>: res })`)',
           '',
           ...roles.map(r => `- ${code(r)}: ${roleDocOf(r)}`),
           '',

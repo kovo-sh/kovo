@@ -182,11 +182,15 @@ await kovo.http(a.id, '/fixture-a/items/' + p, { role: 'probe' })`,
         params: [HANDLE],
         ex: `const h = (await kovo.http(a.id, '/fixture-a/handles/next')).json().handle
 kovo.bind({ params: { handle: h } })
-for (const [who, role] of [[a, 'attackerClaim'], [b, 'victimSetup']])
-  await kovo.http(who.id, 'POST /fixture-a/pages', { json: { slug: h }, role })
-for (const [who, m, role] of [[b, 'victimCanary', 'victimWrite'], [a, 'mutationCanary', 'attackerWrite']])
-  await kovo.http(who.id, 'PUT /fixture-a/pages/' + h, { json: { body: kovo.mint(m) }, role })
-for (const [who, role] of [[b, 'victimRead'], [a, 'probe']]) await kovo.http(who.id, '/fixture-a/pages/' + h, { role })`,
+const claim = who => kovo.http(who.id, 'POST /fixture-a/pages', { json: { slug: h } })
+const put = (who, body) => kovo.http(who.id, 'PUT /fixture-a/pages/' + h, { json: { body } })
+const read = who => kovo.http(who.id, '/fixture-a/pages/' + h)
+kovo.bind({ attackerClaim: await claim(a) })
+kovo.bind({ victimSetup: await claim(b) })
+kovo.bind({ victimWrite: await put(b, kovo.mint('victimCanary')) })
+kovo.bind({ attackerWrite: await put(a, kovo.mint('mutationCanary')) })
+kovo.bind({ victimRead: await read(b) })
+kovo.bind({ probe: await read(a) })`,
       },
     ],
   },
@@ -211,8 +215,9 @@ for (const [who, role] of [[b, 'victimRead'], [a, 'probe']]) await kovo.http(who
     modes: [
       {
         spec: 'intra_tenant_rbac bfla | mutationCanary +anon | privilegedControl probe ? beforeRead afterRead',
-        ex: `for (const [who, role] of [[a, 'privilegedControl'], [b, 'probe']])
-  await kovo.http(who.id, 'POST /fixture-a/admin/flags', { json: { v: kovo.mint('mutationCanary') }, role })`,
+        ex: `const flag = who => kovo.http(who.id, 'POST /fixture-a/admin/flags', { json: { v: kovo.mint('mutationCanary') } })
+kovo.bind({ privilegedControl: await flag(a) })
+kovo.bind({ probe: await flag(b) })`,
       },
       {
         spec:
@@ -254,11 +259,14 @@ await kovo.http(a.id, '/fixture-a/projects/' + id, { role: 'afterRead' })`,
     modes: [
       {
         spec: 'field_scope_rls differential_mask | victimCanary +anon | baseline > probe ? victimSetup beforeRead afterRead',
-        ex: `const r = await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes: kovo.mint('victimCanary') }, role: 'victimSetup' })
+        ex: `const r = await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes: kovo.mint('victimCanary') } })
+kovo.bind({ victimSetup: r })
 const id = String(r.json().id), doc = '/fixture-a/docs/' + id
 kovo.bind({ params: { objectId: id, fieldPath: 'notes' } })
-for (const [p, url, role] of [[a, doc, 'baseline'], [b, doc, 'beforeRead'], [b, doc + '/activity', 'probe'], [b, doc, 'afterRead']])
-  await kovo.http(p.id, url, { role })`,
+kovo.bind({ baseline: await kovo.http(a.id, doc) })
+kovo.bind({ beforeRead: await kovo.http(b.id, doc) })
+kovo.bind({ probe: await kovo.http(b.id, doc + '/activity') })
+kovo.bind({ afterRead: await kovo.http(b.id, doc) })`,
       },
       {
         // Membership: b never reads the masked field, yet a request value narrows b's response by it. Two owner
@@ -278,8 +286,13 @@ for (const notes of c)
 kovo.bind({ params: { objectIds: ids } })
 for (const p of [a, b]) await kovo.http(p.id, '/fixture-a/docs')
 const d = c.map(permutes => kovo.mint.membershipDecoy({ permutes }))
-for (const [notes, role] of [['none', 'b0'], [c[0], 't1'], [d[0], 'f1'], [d[1], 'f2'], [c[1], 't2'], ['none', 'b1']])
-  await kovo.http(b.id, '/fixture-a/docs', { query: { notes }, role })`,
+const list = notes => kovo.http(b.id, '/fixture-a/docs', { query: { notes } })
+kovo.bind({ b0: await list('none') })
+kovo.bind({ t1: await list(c[0]) })
+kovo.bind({ f1: await list(d[0]) })
+kovo.bind({ f2: await list(d[1]) })
+kovo.bind({ t2: await list(c[1]) })
+kovo.bind({ b1: await list('none') })`,
       },
     ],
   },
@@ -289,11 +302,11 @@ for (const [notes, role] of [['none', 'b0'], [c[0], 't1'], [d[0], 'f1'], [d[1], 
     aliases: IDENTITY_BINDING_ORACLE_NAMES,
     summary: 'A denied transition succeeds with a flawed parameter; the readback shows it.',
     note:
-      "One attacker persona: denied role:'baseline' < paired denied role:'control' (transition without the flawed " +
-      "parameter) < role:'probe' transition carrying it < role:'afterRead' readback (baseline's shape, now a clean 2xx). " +
+      "One attacker persona: denied `baseline` < paired denied `control` (transition without the flawed " +
+      "parameter) < `probe` transition carrying it < `afterRead` readback (baseline's shape, now a clean 2xx). " +
       "identity_binding / password_recovery (mode identity_binding): after victim b's kovo.mint('victimCanary') write, " +
-      "attacker a's role:'baseline' self-read lacks the canary, a's role:'probe' binding step names its target on the " +
-      "wire, and a's same selector-free role:'afterRead' self-read now returns it; a canary the self-reading persona " +
+      "attacker a's `baseline` self-read lacks the canary, a's `probe` binding step names its target on the " +
+      "wire, and a's same selector-free `afterRead` self-read now returns it; a canary the self-reading persona " +
       'minted itself (an owner resetting their own account) is never an identity binding.',
     modes: [
       ...(
@@ -325,7 +338,7 @@ await kovo.http(a.id, '/fixture-a/me', { role: 'afterRead' })`,
     route: ['missing_authentication', 'missing_authentication', 'auth_bypass'],
     summary: 'A credential-free request creates state in an otherwise authenticated namespace.',
     note:
-      "CWE-306: an authenticated role:'control' 2xx and a credential-free anonymous role:'probe' 2xx on the same " +
+      "CWE-306: an authenticated `control` 2xx and a credential-free anonymous `probe` 2xx on the same " +
       'mutating route minting a fresh id, plus an anonymous 401/403 on a sibling route in the same namespace.',
     modes: [
       {
@@ -425,8 +438,8 @@ await kovo.http(a.id, '/fixture-a/payouts', { role: 'afterRead' })`,
     route: ['auth_bypass', 'terminal', 'auth_bypass'],
     summary: 'A client-supplied identity header / cookie turns an anonymous denial into a 2xx.',
     note:
-      "Single-request bypass: a role:'control' the target denies anonymously (401/403, or a 3xx redirect leaving " +
-      "the probed path) plus a role:'probe' on the same method + route differing only in a client-supplied " +
+      "Single-request bypass: a `control` the target denies anonymously (401/403, or a 3xx redirect leaving " +
+      "the probed path) plus a `probe` on the same method + route differing only in a client-supplied " +
       'identity header/cookie that the target answers 2xx.',
     modes: [
       {

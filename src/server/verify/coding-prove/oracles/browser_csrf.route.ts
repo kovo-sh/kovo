@@ -12,8 +12,8 @@ export const spec: RouteRow = {
   summary:
     "A real cross-site page's forged request rides the victim's cookies and changes its state.",
   note:
-    'One kovo.crossSite() per round: the host sends the forgery cookie-less (twin) then as the victim, reading `read` ' +
-    'as the victim around each. Fields are what an attacker page knows (never a token read as the victim).',
+    'One kovo.crossSite() per round: the host sends the forgery cookie-less (twin) then as the victim, reading ' +
+    'its `kovo.crossSite({ read })` URL as the victim around each. Fields are what an attacker page knows (never a token read as the victim).',
   modes: [
     {
       // No role column: `kovo.crossSite` records the forgery + readbacks itself (it takes no role tag).

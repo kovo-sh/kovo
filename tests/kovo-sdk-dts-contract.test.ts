@@ -125,8 +125,9 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     const oracles = describeOracles()
     const routable = oracles.flatMap(r => [r.canonical, ...r.aliases])
     for (const kind of ALLOWED_MINT_KINDS) assert.ok(surface.mintKinds.includes(kind), kind)
+    // Routing notes name settlement slots as bare backticked identifiers (`probe`, `afterRead`).
     const noteRoles = oracles.flatMap(r =>
-      [...(r.note ?? '').matchAll(/role:'(\w+)'/g)].map(m => m[1]!),
+      [...(r.note ?? '').matchAll(/`(\w+)`/g)].map(m => m[1]!),
     )
     assert.ok(noteRoles.length > 0, 'routing notes name role tags')
     const sample = `

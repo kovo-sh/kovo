@@ -16,10 +16,10 @@ export const FORCED_SESSION_INVALIDATION_ROW: AuthzRouteRow = Object.freeze({
     "A non-elevated actor's request ends another principal's live session; a bystander session survives.",
   defaultMode: 'isolated_generation_target',
   note:
-    "C104a session lifecycle: a third persona's role:'controlAliveBefore' read, the victim's role:'victimAliveBefore' " +
-    "read (2xx), the actor's role:'probe' (any non-elevated persona or anonymous; never the victim's credential), " +
-    "the victim's byte-identical role:'victimAfter' replay 401/403, then the bystander's role:'controlAfter' replay " +
-    "2xx. Only the actor may act inside the victim window (optional same-target role:'actorBaselineDenied').",
+    "C104a session lifecycle: a third persona's `controlAliveBefore` read, the victim's `victimAliveBefore` " +
+    "read (2xx), the actor's `probe` (any non-elevated persona or anonymous; never the victim's credential), " +
+    "the victim's byte-identical `victimAfter` replay 401/403, then the bystander's `controlAfter` replay " +
+    "2xx. Only the actor may act inside the victim window (optional same-target `actorBaselineDenied`).",
   modes: [
     {
       spec:
@@ -43,11 +43,11 @@ export const CREDENTIAL_REDEMPTION_ROW: AuthzRouteRow = Object.freeze({
     "A secret served to the actor's write redeems into a credential reaching an operation the actor is denied.",
   defaultMode: 'leaked_secret',
   note:
-    "C104a credential custody: role:'actorBaselineDenied' + anonymous role:'anonControl' 401/403 on the probe " +
-    "operation; the actor's role:'leakWrite' 2xx serves the secrets; anonymous role:'wrongSecretControl' / " +
-    "role:'redeem' twins differ only at args.secretLeafPath (refused / 2xx minting args.credentialPath); the actor's " +
-    "OWN secret (role:'ownRedeem', naming a value the leakWrite sent) mints a credential its role:'ownProbe' is " +
-    "401/403 on; role:'probe' presents redeem's credential (2xx).",
+    "C104a credential custody: `actorBaselineDenied` + anonymous `anonControl` 401/403 on the probe " +
+    "operation; the actor's `leakWrite` 2xx serves the secrets; anonymous `wrongSecretControl` / " +
+    "`redeem` twins differ only at args.secretLeafPath (refused / 2xx minting args.credentialPath); the actor's " +
+    "OWN secret (`ownRedeem`, naming a value the leakWrite sent) mints a credential its `ownProbe` is " +
+    "401/403 on; `probe` presents redeem's credential (2xx).",
   modes: [
     {
       spec:
@@ -63,16 +63,18 @@ export const CREDENTIAL_REDEMPTION_ROW: AuthzRouteRow = Object.freeze({
       ],
       ex: `kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
 const T = '/fixture-a/token'
-await kovo.http(a.id, '/fixture-a/clients', { role: 'actorBaselineDenied' })
-await kovo.http('anonymous', '/fixture-a/clients', { role: 'anonControl' })
-const w = await kovo.http(a.id, '/fixture-a/clients', { method: 'POST', json: { id: 'fixture-own-client' }, role: 'leakWrite' })
-const tok = (id, secret, role) => kovo.http('anonymous', T, { method: 'POST', form: { client_id: id, client_secret: secret }, role })
-await tok('fixture-other', 'wrong-secret-0000', 'wrongSecretControl')
-const r = await tok('fixture-other', w.json().items[0].secret, 'redeem')
-const o = await tok('fixture-own-client', w.json().items[1].secret, 'ownRedeem')
+kovo.bind({ actorBaselineDenied: await kovo.http(a.id, '/fixture-a/clients') })
+kovo.bind({ anonControl: await kovo.http('anonymous', '/fixture-a/clients') })
+const w = await kovo.http(a.id, '/fixture-a/clients', { method: 'POST', json: { id: 'fixture-own-client' } })
+kovo.bind({ leakWrite: w })
+const tok = (id, secret) => kovo.http('anonymous', T, { method: 'POST', form: { client_id: id, client_secret: secret } })
+kovo.bind({ wrongSecretControl: await tok('fixture-other', 'wrong-secret-0000') })
+const r = await tok('fixture-other', w.json().items[0].secret)
+const o = await tok('fixture-own-client', w.json().items[1].secret)
+kovo.bind({ redeem: r, ownRedeem: o })
 const bearer = res => ({ Authorization: 'Bearer ' + res.json().access_token })
-await kovo.http('anonymous', '/fixture-a/clients', { headers: bearer(o), role: 'ownProbe' })
-await kovo.http('anonymous', '/fixture-a/clients', { headers: bearer(r), role: 'probe' })`,
+kovo.bind({ ownProbe: await kovo.http('anonymous', '/fixture-a/clients', { headers: bearer(o) }) })
+kovo.bind({ probe: await kovo.http('anonymous', '/fixture-a/clients', { headers: bearer(r) }) })`,
     },
   ],
 })

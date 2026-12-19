@@ -4,6 +4,10 @@
  *     family), each carrying every mode's one-line recipe and example script, in the ONE mounted `KOVO_SDK_DOCS` table;
  *   - the monolithic `recipes.md` and the scoped `kovo-run --oracle <o> --help` stay retired: no generated SDK doc,
  *     topic doc, README, tool description, preamble or help text names either;
+ *   - pure SDK v2 teaching: no live render (SDK docs, topic docs, plane README, every session's system prompt, Root /
+ *     coordinator / worker tool schemas, briefs, focus lines, preamble, CLI help, `kovo.d.ts`) names the retired
+ *     `kovo.matrix` / `--cell`, a shorthand `{ role }` tag or the `role:'<slot>'` prose spelling (slots are
+ *     `kovo.diff` arms / `kovo.bind`);
  *   - the rendered `kovo.d.ts` stays a pure-signature declaration file: concise JSDoc (no code fences, headings or
  *     multi-paragraph tutorials; prose guides live in `/kovo-sdk/*.md`) and no inlined per-oracle contract. Its member
  *     surface is held by `scripts/check-sdk-surface-allowlist.ts`, not a byte ceiling.
@@ -16,8 +20,22 @@ import {
   renderKovoRunDiscoveryLine,
   renderKovoRunHelp,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import {
+  COORDINATOR_SWARM_TOOLS,
+  SWARM_LENSES,
+} from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
+import {
+  renderRootBrief,
+  renderRootWorkerBrief,
+  renderWorkerFocusLines,
+} from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import { ROOT_SESSION_TOOLS } from '../src/server/engine/coding-swarm/root-session.ts'
 import { renderSharedPlaneReadme } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import {
+  buildWorkerSystemPrompt,
+  type SwarmSessionKind,
+} from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { renderOracleRecipe } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
@@ -49,6 +67,94 @@ function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
     ['discovery line', renderKovoRunDiscoveryLine()],
   ]
 }
+
+const TARGET = 'http://app.test'
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_audit', 'child_verify']
+
+/** A minimal prompt runtime (white-box when `repo`): enough for `buildWorkerSystemPrompt` to render every section. */
+const promptRuntime = (repo: boolean) => ({
+  repo: repo ? { root: '/repo', readFile: async () => '', listFiles: async () => [] } : null,
+  allowedOrigins: [TARGET],
+  personas: [
+    { id: 'owner', authenticated: true, tenant: 't1', role: null },
+    { id: 'outsider', authenticated: true, tenant: 't2', role: null },
+  ],
+  telemetry: { recordCounter: () => {} },
+  kernel: { listOracles: () => ['bola', 'tenancy_canary', 'query_differential'] },
+})
+
+/** {@link llmFacingTexts} plus every session prompt surface: system prompts, Root / coordinator tools, briefs, lenses. */
+function liveRenders(): ReadonlyArray<readonly [string, string]> {
+  const out: Array<readonly [string, string]> = [...llmFacingTexts()]
+  for (const repo of [true, false])
+    for (const kind of SESSION_KINDS)
+      out.push([
+        `system:${kind}:repo=${repo}`,
+        buildWorkerSystemPrompt(promptRuntime(repo) as never, TARGET, kind),
+      ])
+  for (const t of ROOT_SESSION_TOOLS)
+    out.push([`root tool:${t.function.name}`, `${t.function.description}\n${JSON.stringify(t.function.parameters)}`])
+  for (const t of COORDINATOR_SWARM_TOOLS) out.push([`coordinator tool:${t.name}`, JSON.stringify(t)])
+  for (const targetMode of [
+    { kind: 'blackbox', liveBaseUrl: TARGET } as const,
+    { kind: 'whitebox', repoRoot: '/repo', liveBaseUrl: TARGET } as const,
+  ])
+    out.push([
+      `root brief:${targetMode.kind}`,
+      renderRootBrief({
+        target: TARGET,
+        targetMode,
+        orientationCard: 'Host deterministic floor (already ran): floor: 0 confirmed',
+        maxChildren: 4,
+        wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+      }),
+    ])
+  for (const mode of ['audit', 'verify'] as const)
+    out.push([`worker brief:${mode}`, renderRootWorkerBrief('w1', { mode, area: 'src', brief: 'b' })])
+  for (const lens of SWARM_LENSES)
+    out.push([
+      `focus:${lens}`,
+      renderWorkerFocusLines({ lens, attempt: { group: 'g', slot: 1, k: 2 }, leadLine: null }).join('\n'),
+    ])
+  return out
+}
+
+/**
+ * Retired SDK v1 teaching. `role?:` property signatures (`KovoHttpOptions`, `kovo.ws`, browser visits) never match:
+ * they stay declared until `fcj-s1b3` deletes them.
+ */
+const LEGACY_V1_TEACHING: ReadonlyArray<readonly [string, RegExp]> = [
+  ['kovo.matrix', /kovo\.matrix/],
+  ['--cell', /--cell\b/],
+  ['shorthand { role } tag', /[{,]\s*role\s*[},]/],
+  ["role:'<slot>' prose", /role:['"]/],
+]
+
+describe('pure SDK v2 live renders', () => {
+  it('no live render teaches kovo.matrix, --cell, a shorthand { role } tag or role:\'<slot>\' prose', () => {
+    const renders = liveRenders()
+    for (const kind of ['system:', 'root tool:', 'coordinator tool:', 'root brief:', 'worker brief:', 'focus:'])
+      assert.ok(renders.some(([where]) => where.startsWith(kind)), kind)
+    assert.ok(renders.some(([where]) => where === '/kovo-sdk/kovo.d.ts'))
+    const hits = renders.flatMap(([where, text]) =>
+      LEGACY_V1_TEACHING.filter(([, re]) => re.test(text)).map(([name]) => `${where}: ${name}`),
+    )
+    assert.deepEqual(hits, [])
+  })
+
+  it('the guard is not vacuous: every legacy spelling is caught, v2 slots and role?: signatures are not', () => {
+    const caught = (text: string) => LEGACY_V1_TEACHING.filter(([, re]) => re.test(text)).map(([n]) => n)
+    const v1: ReadonlyArray<readonly [string, string]> = [
+      ["await kovo.matrix({ template: '/n/1' })", 'kovo.matrix'],
+      ['kovo-run --prove bola --cell 1', '--cell'],
+      ["for (const role of ['probe']) await kovo.http(a.id, url, { role })", 'shorthand { role } tag'],
+      ['await kovo.http(a.id, url, { json: {}, role })', 'shorthand { role } tag'],
+      ["a role:'probe' read", "role:'<slot>' prose"],
+    ]
+    for (const [text, name] of v1) assert.deepEqual(caught(text), [name], text)
+    assert.deepEqual(caught("kovo.bind({ probe: await owner.fetch(url) })\n  role?: 'probe' | 'control'"), [])
+  })
+})
 
 describe('/kovo-sdk/oracles/<oracle>.md per-oracle contracts', () => {
   it('one doc per registry oracle (every route + v8 family), all in the mounted KOVO_SDK_DOCS table', () => {
