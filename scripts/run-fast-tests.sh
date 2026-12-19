@@ -407,7 +407,9 @@ import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 // --json reports go out with a synchronous fd-1 write: console.log on a POSIX pipe is async, so a
 // process.exit() right after it truncates large reports (the 146 KB inventory was cut at 128 KiB).
-const writeStdoutSync = text => writeFileSync(1, `${text}\n`)
+// writeFdAllSync: a full non-blocking pipe (ssh to a pool node) answers EAGAIN instead of blocking.
+const { writeFdAllSync } = await import(pathToFileURL(resolve('scripts/lib/write-fd-all-sync.mts')).href)
+const writeStdoutSync = text => writeFdAllSync(1, `${text}\n`)
 
 const repoRoot = resolve('.')
 const tiersMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/test-tiers.ts')).href)
@@ -774,7 +776,7 @@ const orderedRunFiles = [...selectedRunFiles].sort((a, b) => expectedMs(b) - exp
 // Per-file verdict manifest (scripts/lib/gate-file-manifest.mts): GATE_FILE_PLAN now, one GATE_FILE_VERDICT per file as
 // it settles, `aborted` for unsettled files on exit / SIGTERM (fail-fast kill). On fd 2 so --json stdout stays one report.
 const fileManifestMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/gate-file-manifest.mts')).href)
-const fileManifest = fileManifestMod.createGateFileManifest(line => writeFileSync(2, `${line}\n`))
+const fileManifest = fileManifestMod.createGateFileManifest(line => writeFdAllSync(2, `${line}\n`))
 fileManifest.plan(orderedRunFiles)
 fileManifestMod.installGateFileManifestTeardown(fileManifest, process)
 const compileCacheDir = (process.env.FAST_TEST_COMPILE_CACHE_DIR || '').trim()
