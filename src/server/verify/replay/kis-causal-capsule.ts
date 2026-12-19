@@ -1,5 +1,5 @@
 /**
- * C95-S1E / P3-W0-A `causal_authz` KIS capsule (`schemaVersion: 2`): the exact id-addressed `CausalProofRequest` (any
+ * C95-S1E / P3-W0-A `causal_authz` KIS capsule (`schemaVersion: 3`, `upcastKisCausalCapsule`): the exact id-addressed `CausalProofRequest` (any
  * family: the cross-tenant delta, the intra-tenant role families and every C95 W2 adapter family) a live
  * `kernel.evaluateCausalProof` settled, as plain data (every field is JSON: the kernel seals the ledger and mints every
  * arm itself on each evaluation, so replay hands the UNCHANGED kernel the same request and re-derives the same verdict).
@@ -23,6 +23,24 @@ export type KisCausalProofInput = CausalProofRequest
 
 /** The persisted capsule's oracle tag (never a legacy family name, so no exchange-family hydrator guesses at it). */
 export const KIS_CAUSAL_ORACLE = 'causal_authz' as const
+
+/** The `causal_authz` capsule version (the only causal one written; every other KIS family stays `1`). */
+export const KIS_CAUSAL_SCHEMA_VERSION = 3 as const
+const KIS_CAUSAL_V2 = 2
+
+/**
+ * CC-W1A: the explicit `v2 -> v3` causal capsule upcaster. v3 renamed, re-encoded and dropped no field: it widens the
+ * small-domain target gate with the CC-W1C `rehome` move (a v2 gate refused it), checks an existence `link` and a
+ * `rehome` move arm by arm, and seals the run-wide fresh-tenant premise to `unattested` (no live producer attests it,
+ * so a persisted `attested` is never honoured on replay). A v2 envelope is therefore carried byte-identical under
+ * `schemaVersion: 3` and re-gated by `isKisCausalCapsule`; any other version is refused (`null`).
+ */
+export function upcastKisCausalCapsule(v: Record<string, unknown>): Record<string, unknown> | null {
+  if (v.schemaVersion === KIS_CAUSAL_SCHEMA_VERSION) return v
+  return v.schemaVersion === KIS_CAUSAL_V2
+    ? { ...v, schemaVersion: KIS_CAUSAL_SCHEMA_VERSION }
+    : null
+}
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -303,9 +321,39 @@ function isEffect(v: unknown): boolean {
   }
 }
 
+/** Track 3: a dependent-child link, every arm a cited id (`DependentChildLink<string>`). */
+const isChildLink = (l: Record<string, unknown>): boolean =>
+  isStr(l.childCreate) &&
+  isCodecPath(l.childPath) &&
+  isCodecPath(l.linkPath) &&
+  isRec(l.twin) &&
+  [l.twin.parentCreate, l.twin.childCreate, l.twin.childAfter].every(isStr)
+/** CC-W1C: a `rehome` move of cited ids (`RehomeMove<string>`, a closed `kind`). */
+function isRehomeMove(m: unknown): boolean {
+  if (!isRec(m)) return false
+  switch (m.kind) {
+    case 'rehome_attach':
+      return (
+        isStr(m.proberContainer) &&
+        isCodecPath(m.containerHandlePath) &&
+        isCodecPath(m.containerPath)
+      )
+    case 'rehome_seizure':
+      return [m.proberBefore, m.proberAfter, m.ownerTwinCreate, m.ownerTwinAfter].every(isStr)
+    case 'collection_removal':
+      return (
+        [m.listingBefore, m.listingAfter, m.proberListing].every(isStr) &&
+        isCodecPath(m.membersPath) &&
+        isCodecPath(m.memberHandlePath)
+      )
+    default:
+      return false
+  }
+}
 const isSmallDomainTarget = (v: unknown): boolean => {
   if (!isRec(v)) return false
-  if (v.kind === 'existence') return true
+  if (v.kind === 'existence') return v.link === undefined || (isRec(v.link) && isChildLink(v.link))
+  if (v.kind === 'rehome') return isRehomeMove(v.move)
   const d = v.domain
   return (
     v.kind === 'field' &&
@@ -356,14 +404,17 @@ const isSmallDomainTransition = (v: unknown): boolean =>
 
 const isHandle = (v: unknown): boolean =>
   isRec(v) && ((v.kind === 'string' && isStr(v.value)) || (v.kind === 'number' && isNum(v.value)))
-/** PGT5-K6: the cross-tenant custody: host tenancy, the REQUIRED run-wide ledger, an optional entity tenant. */
+/**
+ * PGT5-K6: the cross-tenant custody: host tenancy, the REQUIRED run-wide ledger, an optional entity tenant. The
+ * fresh-tenant premise is sealed `unattested` (CC-W1A): replay never re-mints a host provisioning attestation from bytes.
+ */
 const isCrossCustody = (v: unknown): boolean =>
   isRec(v) &&
   isTenancy(v.victimTenancy) &&
   isRec(v.runWide) &&
   Array.isArray(v.runWide.priorRunExchanges) &&
   v.runWide.priorRunExchanges.every(isLedgerFact) &&
-  isKinded(v.runWide.freshTenant, 'attested', 'unattested') &&
+  isKinded(v.runWide.freshTenant, 'unattested') &&
   (v.entityTenant === undefined ||
     (isRec(v.entityTenant) &&
       isCodecPath(v.entityTenant.tenantPath) &&

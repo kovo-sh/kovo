@@ -566,6 +566,8 @@ export type BrowserExecRenderSweep =
       readonly kind: 'bound'
       readonly port: RenderSweepBrowserPort
       readonly personas: readonly string[]
+      /** A persona's host credential identity (`credentialFingerprintOf`): principal distinctness rides on it. */
+      readonly credentialOf: BrowserExecHost['credentialOf']
       readonly budget: RenderSweepBudget
       readonly emitCounter: (name: string) => void
     }
@@ -584,6 +586,7 @@ export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): Brow
         kind: 'bound',
         port: scopedRenderSweepPort(runtime, signal, emitCounter),
         personas: roundPersonasOf(core, state).map(p => p.id),
+        credentialOf: persona => credentialFingerprintOf(core, persona),
         budget: { remainingMs: () => state.clock.drainTimeoutMs() ?? null },
         emitCounter,
       }
@@ -600,6 +603,7 @@ const sweepHostOf = (
 ): RenderSweepHost => ({
   exchanges: state.exchanges,
   personas: sweep.personas,
+  credentialOf: sweep.credentialOf,
   port: sweep.port,
   budget: sweep.budget,
   attestationNonce: mint.nonce,
@@ -756,6 +760,7 @@ export async function settleBrowserExecRoundWithRenderSweep(
   const emitCounter = (name: string) => sweep.kind === 'bound' && sweep.emitCounter(name)
   const live = await liveWitnessNavigationsOf(state, {
     prewrite: prewriteTwinsByRound.get(state) ?? null,
+    credentialOf: host.credentialOf,
     emitCounter,
   })
   if (live.kind === 'tainted') {

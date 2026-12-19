@@ -10,6 +10,7 @@ import {
   LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion, confirmationRemediation, gateScanTarget, normalizeOrigin,
   unscannableLiveMessage,
 } from './live-target.mjs'
+import { labProjectName, readLabRecord } from './lab-boot.mjs'
 import { exportRunToRepo } from './run-export.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { onboardingCommand } from './setup.mjs'
@@ -371,9 +372,25 @@ export function cmdScan(ctx, flags) {
   return agentCommand(ctx, flags, 'scan', emit => scan(ctx, flags, emit))
 }
 
+/**
+ * The lab `kovo lab boot` registered for the repo containing `cwd` (the record is keyed by the repo path), or null.
+ * @param {string} home @param {string} cwd @returns {import('./lab-boot.mjs').LabRecord | null}
+ */
+export function labForCwd(home, cwd) {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const record = readLabRecord(home, labProjectName(dir))
+    if (record !== null) return record
+    if (dirname(dir) === dir) return null
+  }
+}
+
 async function scan(ctx, flags, emit) {
   const example = 'kovo scan --origin https://staging.example.com --json'
   const origins = [...new Set((flags.origin ?? []).map(o => normalizeOrigin(o)))]
+  if (!origins.length && !flags.project) {
+    const lab = labForCwd(resolveHome(ctx, flags.dir), ctx.cwd)
+    if (lab !== null && UUID_RE.test(lab.projectId)) flags = { ...flags, project: lab.projectId }
+  }
   if (!origins.length && !flags.project) throw usage('Provide at least one --origin <url> (or --project <id>).', example)
   if (flags.project && !UUID_RE.test(flags.project)) throw usage('--project must be a project id (UUID).', example)
   const failOn = flags['fail-on'] ?? 'high'

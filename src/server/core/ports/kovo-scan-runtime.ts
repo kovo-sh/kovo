@@ -303,12 +303,6 @@ export type RbacPremiseQueryResult =
       readonly hint: string
     }
 
-/** `kovo-run --cell <persona>@<rowId>`: the ONE `kovo.matrix` cell a proof round replays (host-owned, never `kovo.args`). */
-export interface ProofScriptMatrixCell {
-  readonly persona: string
-  readonly rowId: string
-}
-
 export interface ProofScriptInput {
   readonly oracle: string
   readonly script: string
@@ -330,8 +324,6 @@ export interface ProofScriptInput {
   readonly stateSnapshot?: Readonly<Record<string, unknown>>
   /** `--parent-receipt`: confirmed receipt ids of THIS run the proof chains from (FindingSink lineage only). */
   readonly parentReceiptIds?: readonly string[]
-  /** `--cell`: narrows every spec-form `kovo.matrix` call of the proof rounds to this one cell. */
-  readonly matrixCell?: ProofScriptMatrixCell
   /** C93 M1: host-stamped caller of both rounds (worker-scoped leases + jars). Absent => `run_session`. */
   readonly caller?: RuntimeRoundCaller
 }

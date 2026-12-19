@@ -17,6 +17,7 @@
  */
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
 import * as rolePolicy from '../../boundary/policy/declared-role-policy.ts'
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type {
   ProofScriptGuardAnchor,
   ProofScriptInput,
@@ -26,6 +27,7 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import type {
   BoundKernel,
+  IntraTenantRbacExchange,
   IntraTenantRbacInput,
   IntraTenantRolePremise,
 } from '../../kernel/index.ts'
@@ -106,6 +108,11 @@ export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
   ) => ProveQuiesceWindow
   /** BH83: the round's host event-order stamps of an exchange (kernel readback windows / chronology compare them). */
   readonly hostOrder: (exchangeId: string) => HostOrderFields
+  /**
+   * The run fact log's broker wire-auth custody plane of an exchange (`wireAuthCustodyPlane`): the kernel's principal /
+   * persona axes read it over the scrubbed header plane (slot-delta readback, `D_cal`, principal parity).
+   */
+  readonly wireAuthCustodyOf: (exchangeId: string) => WireAuthCustodyPlane
   /**
    * Gap 2A W2 (M4c): the round's K6 `small_domain_transition` of a served write, settled by the causal kernel on its
    * outranked-peer `bound_denial` role-differential custody (`settleRbacSmallDomainK6`).
@@ -526,11 +533,17 @@ export async function settleProveIntraTenantRbac(
   // An operator `kovo scan --policy` rule matching the probe binds last (no-op without `--policy`).
   const declared = premise ? null : probeDeclaredPolicy(probe, deps.onCounter)
   if (declared?.kind === 'bound') premise = declared.premise
-  const toKernel = (ex: RecordedProveExchange) => ({
+  const toKernel = (ex: RecordedProveExchange): IntraTenantRbacExchange => ({
     ...toRbacExchange(ex),
     ...(merged ? { seq: merged.seqOf.get(ex.exchangeId) ?? ex.seq } : {}),
     ...afterPreRound(deps.hostOrder(ex.exchangeId), merged?.roundShift ?? preRoundShift([])),
+    wireAuthCustody: deps.wireAuthCustodyOf(ex.exchangeId),
   })
+  // Injected ledger witnesses are fact-log hops too: the same custody plane, so no round pair mixes planes.
+  const injected = (merged?.injected ?? []).map(w => ({
+    ...w,
+    wireAuthCustody: deps.wireAuthCustodyOf(w.exchangeId),
+  }))
   // The JSON field / DOM leaf the host-recorded afterRead carries the minted marker in (never script-supplied).
   const readbackField =
     mutationMarker && afterRead
@@ -544,7 +557,7 @@ export async function settleProveIntraTenantRbac(
     ...(afterRead ? { afterReadExchange: toKernel(afterRead) } : {}),
     controlExchanges: controlExchangesFor(premise, controlExchanges).map(toKernel),
     anonExchanges: anonExchanges.map(toKernel),
-    transcript: [...(merged?.injected ?? []), ...exchanges.map(toKernel)],
+    transcript: [...injected, ...exchanges.map(toKernel)],
     ...(tenant ? { targetTenant: tenant } : {}),
     ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
     ...(readbackField ? { readbackField } : {}),

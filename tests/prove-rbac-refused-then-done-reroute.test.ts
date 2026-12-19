@@ -17,7 +17,7 @@ import {
   type ProveRbacPersona,
 } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { NO_SMALL_DOMAIN_K6 } from './helpers/prove-host-test-ports.ts'
+import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4521'
 const CANARY = 'kovo-mut-2b7e4c19d0a5f836'
@@ -113,6 +113,7 @@ async function settle(exchanges: RecordedProveExchange[]) {
       factLogSeqOf: () => null,
       memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
+      wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       originQuiesce: () => QUIET,
     },
     exchanges,

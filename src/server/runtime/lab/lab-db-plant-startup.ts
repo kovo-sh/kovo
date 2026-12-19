@@ -1,7 +1,7 @@
 /**
  * MATRIX-WIRE (a) part 1: lab-startup DB plant. Right after a lab is booted and seeded, plant one fresh `kovo_tc_`
  * marker per (persona, owned table) into a row the plant itself inserts, so every authenticated persona reaches the run
- * with `canaryMarkers` (Turn-0 `kovo.matrix` anchor note + `CodingProvePersonaInfo.seedMarkers`).
+ * with `canaryMarkers` (Turn-0 planted-anchor note + `CodingProvePersonaInfo.seedMarkers`).
  *
  * Universal, schema-only attribution (no ORM adapters, no column-name wordlists, never an `UPDATE` of app state):
  *   1. Lab DB containers come from the compose project's container metadata, plus the DB containers its env names by a

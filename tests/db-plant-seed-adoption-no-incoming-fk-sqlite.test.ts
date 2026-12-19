@@ -11,6 +11,7 @@
  *   - a duplicated email, one row two personas' emails both name, and a marker in two rows all fail closed.
  */
 import assert from 'node:assert/strict'
+import { ADOPTION_PARTIAL_EXIT_CODE } from '../scripts/lib/db-plant-adopt.mts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -55,7 +56,7 @@ describe('kovo-db-plant --adopt-markers with no SQL FK into the identity table (
       { persona: 'alice', plaintext: M.staffBio },
       { persona: 'alice', plaintext: M.aliceNote },
     ])
-    assert.equal(res.status, 1, res.stdout)
+    assert.equal(res.status, ADOPTION_PARTIAL_EXIT_CODE, res.stdout)
     assert.equal(report.adoption['rowsAdopted'], 1, res.stdout)
     assert.deepEqual(report.adoption['refusalsByTableReason'], {
       owner_fk_foreign: { people: 1 },

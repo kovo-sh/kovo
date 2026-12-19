@@ -3017,12 +3017,14 @@ function toIntraRbacExchange(c: Case, ex: Exchange, seq: number): IntraTenantRba
   return {
     exchangeId: ex.id, seq, origin: ex.originOverride ?? ORIGIN, method: ex.method, path: ex.pathAndQuery,
     query: parseQuery(ex.pathAndQuery),
-    requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
+    // Broker custody scrubs the persona credential off the recorded header plane (the live round's view).
+    requestHeaders: { ...(p && !ex.wireAuthCustody ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
     ...(ex.requestJson !== undefined ? { requestBody: ex.requestJson } : {}),
     status: ex.status, responseHeaders: ex.responseHeaders,
     ...(typeof ex.body === 'string' ? { responseBody: ex.body } : {}),
     ...(exchangeBodyJson(ex) !== undefined ? { responseJson: exchangeBodyJson(ex) } : {}),
     actorPersona: p?.handle ?? null, actorTenant: p?.tenant ?? null, actorRole: p?.role ?? null,
+    ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
   }
 }
 

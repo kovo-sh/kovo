@@ -9,7 +9,6 @@ import { SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { isDomSnapshotStepLiteral } from './prove-browser.ts'
 import { scriptLineOf } from './prove-explore.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
-import { MATRIX_FORM_HOST_ARMS } from './prove-matrix.ts'
 import { typedMintCallOf } from './prove-mint-namespace-scan.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import { kovoMintUsage } from './prove-sandbox-api.ts'
@@ -151,7 +150,7 @@ export interface ScriptFacts {
   rolesDynamic: boolean
   mintsDynamic: boolean
   paramsDynamic: boolean
-  /** A literal `kovo.matrix(spec)` / helper (`kovo.seed`) call credited its host roles. */
+  /** A literal helper (`kovo.seed`) call credited its host roles. */
   hostArmsInferred: boolean
   /** The script may declare a `kovo.chain()` (a `kovo.chain` read, or `kovo` dynamic): host composite settlement. */
   declaresChain: boolean
@@ -175,62 +174,6 @@ const HELPER_HOST_ARMS: Readonly<
   Record<string, { readonly roles: readonly string[]; readonly mints: readonly ProveMintKind[] }>
 > = {
   seed: { roles: ['victimSetup'], mints: ['victimCanary'] },
-}
-
-/** The literal own properties of an object literal, or `null` when any is spread / computed (dynamic). */
-function literalPropsOf(
-  obj: ts.ObjectLiteralExpression,
-): ReadonlyMap<string, ts.Expression> | null {
-  const props = new Map<string, ts.Expression>()
-  for (const p of obj.properties) {
-    const name = ts.isPropertyAssignment(p) ? propNameOf(p.name) : null
-    if (!ts.isPropertyAssignment(p) || name === null) return null
-    props.set(name, skipParens(p.initializer))
-  }
-  return props
-}
-
-/** The `control` of a literal matrix spec: `[]` (anonymous / none / absent), `['control']` ({ persona }), else `null`. */
-function matrixControlRoles(control: ts.Expression | undefined): readonly string[] | null {
-  if (control === undefined) return []
-  if (ts.isStringLiteralLike(control) && ['anonymous', 'none'].includes(control.text)) return []
-  if (!ts.isObjectLiteralExpression(control)) return null
-  return literalPropsOf(control)?.has('persona') === true ? ['control'] : null
-}
-
-/**
- * Credit a literal `kovo.matrix(spec)` with the role tags + host mints its form sends (`MATRIX_FORM_HOST_ARMS`). A
- * non-literal spec, `mode` or `control` (or a mode-less `create` spec) turns the facts dynamic (unknown, never missing). A planted read's victim value is a planted seed
- * marker, a run fact: its mints stay unknown.
- */
-function noteMatrixCall(call: ts.CallExpression, facts: ScriptFacts): void {
-  if (call.arguments.length !== 1) return
-  const spec = skipParens(call.arguments[0]!)
-  const props = ts.isObjectLiteralExpression(spec) ? literalPropsOf(spec) : null
-  const mode = props?.get('mode')
-  // A mode-less `create` spec gets its mode from the host's custody inference (a decoded read / `{{mutationCanary}}`
-  // template), which the preflight does not replicate: its facts stay dynamic (unknown, never missing).
-  const form =
-    mode === undefined
-      ? props?.has('create') === true
-        ? undefined
-        : 'planted_read'
-      : ts.isStringLiteralLike(mode)
-        ? mode.text
-        : undefined
-  const arms =
-    form !== undefined && Object.hasOwn(MATRIX_FORM_HOST_ARMS, form)
-      ? MATRIX_FORM_HOST_ARMS[form as keyof typeof MATRIX_FORM_HOST_ARMS]
-      : undefined
-  const controlRoles = props === null ? null : matrixControlRoles(props.get('control'))
-  if (props === null || arms === undefined || controlRoles === null) {
-    facts.rolesDynamic = facts.mintsDynamic = true
-    return
-  }
-  for (const r of [...arms.roles, ...controlRoles]) facts.roleTags.add(r)
-  for (const m of arms.mints) facts.mintKinds.add(m)
-  if (form === 'planted_read') facts.mintsDynamic = true
-  facts.hostArmsInferred = true
 }
 
 /** Credit a helper member call with its host-tagged roles + host mints (`HELPER_HOST_ARMS`). */
@@ -392,7 +335,6 @@ export function scanScript(script: string): ScriptScan {
         } else facts.mintsDynamic = true
       }
       if (called && node.name.text === 'bind') noteBindCall(call, facts)
-      if (called && node.name.text === 'matrix') noteMatrixCall(call, facts)
       if (called && Object.hasOwn(HELPER_HOST_ARMS, node.name.text))
         noteHelperCall(node.name.text, facts)
       if (node.name.text === 'chain') facts.declaresChain = true

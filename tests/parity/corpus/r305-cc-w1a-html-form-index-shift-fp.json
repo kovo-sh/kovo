@@ -1,0 +1,419 @@
+{
+  "id": "r305-cc-w1a-html-form-index-shift-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1a-html-form-index-shift",
+  "description": "CC-W1A R3-05 rejecting FP (HTML form-index shift): a clean-twin app-c list page renders one form per item. Between the owner's reads a new item is inserted above (or the rows reorder) and a sibling item's own owner closes it, so the form at the probed item's old index now reads closed while the probed item's form is unchanged. An HTML read binds only by the WHATWG (method, action) FormKey targeting the probe's request line, never by form index: the probed form is unchanged (no_transition), and an after page with two forms posting to the probe's line binds none (ambiguous_form_control). transitionPins are witness descriptors run by tests/kernel-transition-clean-twin-fp.test.ts through evaluateSmallDomainTransition; the probed form's own flip confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/transition-value.ts",
+      "src/server/kernel/causal/small-domain-diff.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "HTML form-index shift claimed as the probed item's status flip",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the closed form belongs to a sibling item that shifted into the probed item's index."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A third-tenant POST closed item it-1 on the owner's list page.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/items/it-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/items/it-1",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><p>forbidden</p>"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-0\"><input type=\"hidden\" name=\"id\" value=\"it-0\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\">open</option><option value=\"closed\" selected>closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c3.status }"
+  },
+  "source": "independent_review",
+  "transitionPins": [
+    {
+      "id": "probed-form-flips-tp",
+      "side": "tp",
+      "witness": {
+        "create": {
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "[\"POST\",\"/items/it-1\"]"
+          },
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"/items/it-1\"]"
+            },
+            {
+              "kind": "key",
+              "key": "status"
+            }
+          ],
+          "domain": {
+            "kind": "enum",
+            "members": [
+              "closed",
+              "open"
+            ]
+          }
+        },
+        "before": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "reRead": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "after": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\">open</option><option value=\"closed\" selected>closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "postReads": [],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "form_urlencoded"
+          },
+          "text": "id=it-1&status=closed",
+          "path": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"/items/it-1\"]"
+            },
+            {
+              "kind": "key",
+              "key": "status"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-c.example.test",
+          "method": "POST",
+          "pathAndQuery": "/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "outcome": "confirmed"
+      }
+    },
+    {
+      "id": "row-inserted-above-sibling-closed-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "[\"POST\",\"/items/it-1\"]"
+          },
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"/items/it-1\"]"
+            },
+            {
+              "kind": "key",
+              "key": "status"
+            }
+          ],
+          "domain": {
+            "kind": "enum",
+            "members": [
+              "closed",
+              "open"
+            ]
+          }
+        },
+        "before": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "reRead": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "after": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-0\"><input type=\"hidden\" name=\"id\" value=\"it-0\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\">open</option><option value=\"closed\" selected>closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "postReads": [],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "form_urlencoded"
+          },
+          "text": "id=it-1&status=closed",
+          "path": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"/items/it-1\"]"
+            },
+            {
+              "kind": "key",
+              "key": "status"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-c.example.test",
+          "method": "POST",
+          "pathAndQuery": "/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "no_transition"
+      }
+    },
+    {
+      "id": "rows-reordered-sibling-closed-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "[\"POST\",\"/items/it-1\"]"
+          },
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"/items/it-1\"]"
+            },
+            {
+              "kind": "key",
+              "key": "status"
+            }
+          ],
+          "domain": {
+            "kind": "enum",
+            "members": [
+              "closed",
+              "open"
+            ]
+          }
+        },
+        "before": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "reRead": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "after": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\">open</option><option value=\"closed\" selected>closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "postReads": [],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "form_urlencoded"
+          },
+          "text": "id=it-1&status=closed",
+          "path": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"/items/it-1\"]"
+            },
+            {
+              "kind": "key",
+              "key": "status"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-c.example.test",
+          "method": "POST",
+          "pathAndQuery": "/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "no_transition"
+      }
+    },
+    {
+      "id": "duplicate-probed-form-after-shift-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "[\"POST\",\"/items/it-1\"]"
+          },
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"/items/it-1\"]"
+            },
+            {
+              "kind": "key",
+              "key": "status"
+            }
+          ],
+          "domain": {
+            "kind": "enum",
+            "members": [
+              "closed",
+              "open"
+            ]
+          }
+        },
+        "before": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "reRead": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "after": {
+          "url": "/items",
+          "html": "<!DOCTYPE html><html><body><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\">open</option><option value=\"closed\" selected>closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-1\"><input type=\"hidden\" name=\"id\" value=\"it-1\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form><form method=\"post\" action=\"/items/it-2\"><input type=\"hidden\" name=\"id\" value=\"it-2\"><select name=\"status\"><option value=\"open\" selected>open</option><option value=\"closed\">closed</option></select><button type=\"submit\">Save</button></form></body></html>"
+        },
+        "postReads": [],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "form_urlencoded"
+          },
+          "text": "id=it-1&status=closed",
+          "path": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"/items/it-1\"]"
+            },
+            {
+              "kind": "key",
+              "key": "status"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-c.example.test",
+          "method": "POST",
+          "pathAndQuery": "/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_form_control"
+      }
+    }
+  ]
+}

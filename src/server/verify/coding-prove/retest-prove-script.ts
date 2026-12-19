@@ -339,8 +339,6 @@ export async function retestProveScript(
       ? { rolePremise: artifact.roleBindings.rolePremise }
       : {}),
     ...(artifact.args ? { args: artifact.args } : {}),
-    // The confirmed `--cell` narrowing: replaying the full matrix fan-out would judge a different exchange set.
-    ...(artifact.matrixCell !== null ? { matrixCell: artifact.matrixCell } : {}),
     ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
   })
   const verdict = admitRefutation(

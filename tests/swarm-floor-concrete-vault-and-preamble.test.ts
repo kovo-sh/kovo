@@ -428,10 +428,7 @@ describe('(d) matrix-first Script API preamble + bash tool surface', () => {
     )
     assert.doesNotMatch(CODING_SWARM_PROOF_API_PREAMBLE, /kovo\.matrix/)
     const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function.description
-    assert.match(
-      bash,
-      /explore matrix hit replays as its proof: kovo-run --prove <oracle> --from r<N> --cell/,
-    )
+    assert.doesNotMatch(bash, /kovo\.matrix|--cell\b/)
     assert.match(bash, /user\.loginAs\(target: KovoUser \| KovoLoginFlow\): Promise<KovoUser>/)
   })
 })

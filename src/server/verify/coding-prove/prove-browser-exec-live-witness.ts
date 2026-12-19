@@ -8,8 +8,9 @@
  *   await page.goto('/fixture-a/comments')        // clean URL: the payload comes from the writer's stored write
  *
  * Selection (host-only, never a verdict): among the round's armed leases whose host binding received a verified
- * callback, a lease of a persona OTHER than the planting writer's (principal distinctness) with zero script-surface
- * taint is chosen; else a tainted executing lease rejects before the kernel (`browser_exec_live_witness_self_tainted`:
+ * callback, a lease whose persona is a DIFFERENT principal than the planting writer's (a distinct `principalId` sharing
+ * no credential fingerprint with the writer's host identity or its write's wire record) with zero script-surface taint
+ * is chosen; else a tainted executing lease rejects before the kernel (`browser_exec_live_witness_self_tainted`:
  * a `page.route`, a nonce-carrying URL path / query / fragment, or a nonce-carrying typed value could have delivered
  * the nonce); else a same-principal executing lease reaches the untouched kernel, which rejects it
  * (`xss_stored_same_context` / `xss_stored_self_render`). The clean twin is the host's pre-write render of the same
@@ -24,6 +25,12 @@ import {
 import { assertNever } from '../../run-status.ts'
 import { armedVisitFactsOf } from './prove-browser.ts'
 import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
+import {
+  browserPrincipalOf,
+  distinctPrincipals,
+  type BrowserCredentialOf,
+  type BrowserPrincipal,
+} from './prove-browser-principal.ts'
 import type { PrewriteTwinSet, SweptRender } from './prove-browser-render-sweep.ts'
 import type {
   BrowserAttestationRecord,
@@ -74,6 +81,8 @@ export type LiveWitnessSelection =
 export interface LiveWitnessHost {
   /** The round's pre-write clean twins, under the nonce they were armed with (`null` = none captured). */
   readonly prewrite: { readonly nonce: string; readonly twins: PrewriteTwinSet } | null
+  /** A persona's host credential identity: writer / viewer distinctness is decided on it, never on labels alone. */
+  readonly credentialOf: BrowserCredentialOf
   readonly emitCounter: (name: string) => void
 }
 
@@ -138,8 +147,8 @@ interface LiveCandidate {
   readonly probe: BrowserAttestationRecord
   readonly mint: BrowserExecNonceMintRecord
   readonly taints: readonly LiveScriptTaint[]
-  /** The planting write's actor persona; `null` = no attributable write (the kernel then judges it). */
-  readonly writer: string | null
+  /** The planting write's principal (actor + its wire credential); `null` = no attributable write (the kernel judges). */
+  readonly writer: BrowserPrincipal | null
 }
 
 const withoutFragment = (href: string): string => {
@@ -190,11 +199,17 @@ export async function liveWitnessNavigationsOf(
     const probe = liveRecordOf(state, page, index, snap, host.emitCounter)
     if (probe === null) continue
     const planting = plantingWriteOf(state, probe, mint)
-    const writer = planting.kind === 'resolved' ? (planting.write?.actorPersona ?? null) : null
+    const write = planting.kind === 'resolved' ? planting.write : undefined
+    const writer =
+      write === undefined
+        ? null
+        : browserPrincipalOf(write.actorPersona, host.credentialOf, write.credentialFingerprint)
     executing.push({ probe, mint, taints: snap.taints, writer })
   }
   const clean = (c: LiveCandidate) => c.taints.length === 0
-  const distinct = (c: LiveCandidate) => c.writer !== null && c.writer !== c.probe.persona
+  const distinct = (c: LiveCandidate) =>
+    c.writer !== null &&
+    distinctPrincipals(c.writer, browserPrincipalOf(c.probe.persona, host.credentialOf, null))
   const chosen = executing.find(c => clean(c) && distinct(c))
   const tainted = executing.find(c => !clean(c))
   if (chosen === undefined && tainted !== undefined) {

@@ -132,6 +132,7 @@ import {
   KOVO_SDK_ORACLE_DOCS_DIR,
 } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
+import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-bracket.ts'
@@ -144,18 +145,7 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
-import {
-  KOVO_MATRIX_PLANTED_EXAMPLE,
-  KOVO_MATRIX_READ_EXAMPLE,
-  KOVO_MATRIX_SPEC_FORMS,
-  KOVO_LOGIN_AS_FORM,
-} from '../src/server/verify/coding-prove/sdk-inline-forms.ts'
-import { KOVO_MATRIX_DECLARATIONS } from '../src/server/verify/coding-prove/prove-matrix-surface-doc.ts'
-import {
-  MATRIX_FORM_USAGE,
-  normalizeMatrixSpec,
-} from '../src/server/verify/coding-prove/prove-matrix-spec.ts'
-import { FIRST_MATRIX_CALL } from '../src/server/verify/coding-prove/prove-matrix-cell-address.ts'
+import { KOVO_LOGIN_AS_FORM } from '../src/server/verify/coding-prove/sdk-inline-forms.ts'
 import {
   KOVO_HTTP_OPTION_KEYS,
   normalizeProveHttpCall,
@@ -430,9 +420,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '266236c96749ef02f29799f456621dbb23802d0e00600dda8e38a438601cc0ed',
-    child_audit: 'bd8b940d6ac72a0191a7b392f9da26eb403ad54bc82d27a5c58df538a5893178',
-    child_verify: '046401d4fb6340b5d7973a03f93e19ca19085120966198abce884e94dc886e18',
+    root: 'e8f47fd99b0156df0b7ebda2580d7584eeb49ec383af550fc45bff7255eb5e1e',
+    child_audit: 'd97318f13a68cf90ec68191e85c3b020e52fd65e75816ba789aeb590e11efc89',
+    child_verify: 'e616981dc25dd47d2d14ec776d416d9bb8e4d0608fe3d7742647302fe9e3dd52',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2065,50 +2055,19 @@ test('Check 29: the bash tool inlines user.loginAs with the kovo.d.ts-declared s
   const signIn = lines.filter(l => l.startsWith('  user.loginAs('))
   assert.deepEqual(signIn, [KOVO_LOGIN_AS_FORM])
   assert.ok(KOVO_LOGIN_AS_FORM.startsWith(`  user.${signature}: `))
-  // The planted-row example follows the forms line: template method / url slot and the rows shape.
-  assert.equal(lines[lines.indexOf(KOVO_MATRIX_SPEC_FORMS) + 1], KOVO_MATRIX_PLANTED_EXAMPLE)
-  for (const part of ["template: { method: 'GET', url: '/<path>/{{id}}' }", "rows: [{ id: '<seedId>' }"])
-    assert.ok(KOVO_MATRIX_PLANTED_EXAMPLE.includes(part), part)
 })
 
-test('Check 30: kovo.matrix is ONE spec schema across kovo.d.ts, the bash inline forms and normalizeMatrixSpec', () => {
-  const dts = renderKovoSdkDts()
-  assert.ok(dts.includes(KOVO_MATRIX_DECLARATIONS), 'kovo.d.ts renders the matrix surface doc verbatim')
-  const memberDoc = (SDK_SURFACE_SPEC.members.matrix?.doc ?? []).join(' ')
-  // The retired persona x value callback form is gone from every surface (runtime: misuse on any other arity).
+test('Check 30: the retired kovo.matrix member and --cell replay flag are gone from every worker surface', () => {
+  assert.ok(!Object.hasOwn(SDK_SURFACE_SPEC.members, 'matrix'), 'kovo.matrix is no sandbox member')
+  assert.ok(!Object.hasOwn(KOVO_RUN_FLAG_SPEC, 'cell'), '--cell is no kovo-run flag')
+  const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function.description
   for (const [name, text] of [
-    ['kovo.d.ts', dts],
-    ['member doc', memberDoc],
-    ['bash forms', KOVO_MATRIX_SPEC_FORMS],
+    ['kovo.d.ts', renderKovoSdkDts()],
+    ['bash tool', bash],
   ] as const) {
-    assert.ok(!text.includes('KovoMatrixCell') && !text.includes('Cell form'), name)
-    assert.ok(!text.includes('kovo.matrix(personas'), name)
+    for (const retired of ['kovo.matrix', 'KovoMatrix', '--cell '])
+      assert.ok(!text.includes(retired), `${name}: ${retired}`)
   }
-  // Flat create members and custody mode inference are documented on every surface the worker reads.
-  assert.ok(KOVO_MATRIX_DECLARATIONS.includes('interface KovoInferredMatrixSpec extends KovoCreateMatrixFields'))
-  for (const text of [KOVO_MATRIX_SPEC_FORMS, memberDoc, MATRIX_FORM_USAGE.read, MATRIX_FORM_USAGE.mutation])
-    assert.ok(text.includes('infer'), text)
-  // The bash tool's mode-less read example normalizes through the one schema with a custody-inferred read.
-  const spec = KOVO_MATRIX_READ_EXAMPLE.slice(KOVO_MATRIX_READ_EXAMPLE.indexOf('kovo.matrix(') + 12)
-  const literal = spec.slice(0, spec.lastIndexOf('})') + 1).replaceAll("'", '"')
-  const raw = JSON.parse(literal.replace(/([{,]\s*)(\w+):/g, '$1"$2":')) as Record<string, unknown>
-  const personas = ['alice', 'bob'].map(id => ({
-    id,
-    tenant: `t-${id}`,
-    role: 'member',
-    authenticated: true,
-    routingHeaders: {},
-  }))
-  const normalized = normalizeMatrixSpec(
-    {
-      personas,
-      personaOf: id => personas.find(p => p.id === id) ?? 'anonymous',
-      callOrdinal: FIRST_MATRIX_CALL,
-      mintCustody: { canaryMints: () => [], retire: () => undefined },
-    },
-    { ...raw, owner: 'alice' },
-  )
-  assert.deepEqual(normalized.modeSource, { kind: 'inferred', mode: 'read' })
 })
 
 test('Check 31: the kovo.diff cutover is ONE contract across the member table, kovo.d.ts and the topic docs', () => {
@@ -2133,7 +2092,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
 /** The closed-world `kovo.*` surface: v2 members plus the v1 keys still live (adding a key edits this pin). */
 const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite'],
-  ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http', 'matrix'],
+  ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
   ...['personas', 'principals', 'seed', 'settle', 'state', 'ws'],
 ].sort()
 

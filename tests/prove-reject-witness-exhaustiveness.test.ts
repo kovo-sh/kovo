@@ -33,6 +33,8 @@ const KINDS = {
   field_scope_claim_gap: true,
   causal_transition_gap: true,
   private_read_custody_gap: true,
+  public_veto: true,
+  seed_custody_fact: true,
   unwitnessed: true,
 } as const satisfies Record<RoundRejectKind, true>
 const ALL_ROUND_REJECT_KINDS = Object.keys(KINDS) as RoundRejectKind[]
@@ -101,6 +103,17 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
       return { kind, reason: 'owner_readback_missing', probeStep: 3, ownerReadSteps: [2] }
     case 'private_read_custody_gap':
       return { kind, ownerResponseSteps: [1], probeStep: 2, adoptedValues: 0 }
+    case 'public_veto':
+      return { kind, anonControlSteps: [1, 3], anonOkSteps: [3], canaryEchoSteps: [3] }
+    case 'seed_custody_fact':
+      return {
+        kind,
+        status: 'unattested_read_seed',
+        blockedMarkers: 2,
+        missingLeg: 'db_plant_custody',
+        remedy: 'create_fresh_object_in_round',
+        tier2JudgedEligible: true,
+      }
     case 'unwitnessed':
       return { kind }
     default:
@@ -124,8 +137,8 @@ const roleGap: RolePremiseGapFacts = {
 const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)
 
 describe('RoundRejectFacts: closed, exhaustive', () => {
-  it('the closed union has exactly 13 arms, each sampled by an exhaustive switch', () => {
-    assert.equal(ALL_ROUND_REJECT_KINDS.length, 13)
+  it('the closed union has exactly 15 arms, each sampled by an exhaustive switch', () => {
+    assert.equal(ALL_ROUND_REJECT_KINDS.length, 15)
     for (const kind of ALL_ROUND_REJECT_KINDS) assert.equal(sample(kind).kind, kind)
   })
 

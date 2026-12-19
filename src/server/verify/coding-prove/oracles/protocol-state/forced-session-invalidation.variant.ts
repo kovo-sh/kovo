@@ -21,6 +21,12 @@ export const variant: ProtocolVariant = {
       exchanges: state.exchanges,
       privilegeOf: persona => declaredPersonaPrivilege(personaInfoOf(core, persona)),
       pathParam: key => pathArg(state, key),
+      custody: {
+        runId: core.runId,
+        round: state.round,
+        evidence: core.evidence,
+        roundExchanges: state.exchanges,
+      },
     }),
   vetoConfirmed: NO_CONFIRMED_VETO,
 }

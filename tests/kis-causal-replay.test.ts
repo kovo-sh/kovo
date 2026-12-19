@@ -1,6 +1,6 @@
 /**
  * C95-S1E replayable causal KIS tap (<1s): every live `kernel.evaluateCausalProof` settlement recorded through
- * `evaluateCausalProofWithKis` persists a deterministic `schemaVersion: 2` capsule (via the production
+ * `evaluateCausalProofWithKis` persists a deterministic `schemaVersion: 3` capsule (via the production
  * `liveKernelKisTaps` wiring), and replaying it offline (`evaluateSnapshot`, zero network / LLM) reproduces the exact
  * verdict key; corrupted or unknown-version capsules fail closed.
  */
@@ -26,7 +26,7 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { KIS_CAUSAL_SCHEMA_VERSION } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { KIS_CAUSAL_SCHEMA_VERSION } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
 const OWNER_CANARY_VETO = { kind: 'owner_canary_veto' } as const
@@ -196,8 +196,8 @@ async function recordRound(
   return { live, json: inlineInsertedSnapshotJson(store.rows[0]!), row: store.rows[0]! }
 }
 
-describe('causal KIS tap: live settlement -> schemaVersion 2 capsule -> offline replay', () => {
-  test('a live confirm and a live reject each persist a deterministic schemaVersion 2 capsule', async () => {
+describe('causal KIS tap: live settlement -> schemaVersion 3 capsule -> offline replay', () => {
+  test('a live confirm and a live reject each persist a deterministic schemaVersion 3 capsule', async () => {
     for (const [steps, outcome] of [
       [CONFIRM_STEPS, 'confirmed'],
       [REJECT_STEPS, 'rejected'],
@@ -275,8 +275,15 @@ describe('causal KIS tap: live settlement -> schemaVersion 2 capsule -> offline 
       return JSON.stringify(copy)
     }
     assert.ok(parseKernelInputSnapshot(json))
-    assert.equal(parseKernelInputSnapshot(JSON.stringify({ ...raw, schemaVersion: 3 })), null)
+    assert.equal(parseKernelInputSnapshot(JSON.stringify({ ...raw, schemaVersion: 4 })), null)
     assert.equal(parseKernelInputSnapshot(JSON.stringify({ ...raw, schemaVersion: 1 })), null)
+    // CC-W1A: a v2 capsule upcasts losslessly (every field byte-identical, only the version moves) and replays the same.
+    const v2 = parseKernelInputSnapshot(JSON.stringify({ ...raw, schemaVersion: 2 }))
+    const v3 = parseKernelInputSnapshot(json)
+    assert.ok(v2 && v3)
+    assert.equal(v2.schemaVersion, KIS_CAUSAL_SCHEMA_VERSION)
+    assert.deepEqual(v2, v3)
+    assert.deepEqual(evaluateSnapshot(v2), evaluateSnapshot(v3))
     assert.equal(parseKernelInputSnapshot(JSON.stringify({ ...raw, causal: undefined })), null)
     assert.equal(
       parseKernelInputSnapshot(variant(v => ((v.causal as Record<string, unknown>).ledger = 'x'))),

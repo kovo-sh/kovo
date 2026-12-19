@@ -1,5 +1,5 @@
 /**
- * Rung-1 guard (<5s): host `adoptRecordedValue` (the `kovo.matrix` bind) over server-rendered (HTML / redirect) responses.
+ * Rung-1 guard (<5s): host `adoptRecordedValue` over server-rendered (HTML / redirect) responses.
  *   - A well-formed adopt whose response lacks the value (text-span miss / repeat / markup-crossing span, pointer miss,
  *     non-2xx) is a runtime content miss: `ProveAdoptUnusableResponseError` -> `adopt_unusable_response` with its own
  *     `failedStage`, never the call-shape `sandbox_api_misuse` bucket, and it states status, Content-Type, whether a

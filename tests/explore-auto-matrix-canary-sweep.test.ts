@@ -191,7 +191,6 @@ const render = (id: string, out: ExploreScriptOutcome, json = false) =>
     out,
     { hostDir: '/nonexistent-explore-auto-matrix', mountedAt: '/kovo-shared' },
     json,
-    { hits: [], unbound: 0 },
     { kind: 'none' },
   )
 

@@ -12,7 +12,7 @@ import {
   evaluateSmallDomainTransition,
   type SmallDomainOwnerRead,
   type SmallDomainTransitionWitness,
-} from '../src/server/kernel/causal/delta-witness.ts'
+} from '../src/server/kernel/causal/transition-value.ts'
 import {
   readCodecPath,
   type CodecDocument,

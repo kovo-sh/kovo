@@ -8,8 +8,14 @@
  *   - the `settlementArms` auto-armer dispatch table in `src/server/verify/coding-prove/prove-host-settlement.ts`:
  *     a new oracle family is its own per-oracle module (`oracles/<id>/{spec,settle}.ts`) instead of growing the table.
  *
+ * NO-SCRIPT-BLOAT allowlists are frozen shrink-only too (array literals): the standalone `scripts/check-*` set, the
+ * `scripts/*-baseline.json` set, the `ts.createProgram` TypeChecker bedrock and the pinned AST debt in
+ * `scripts/static-invariants/no-script-bloat.mts`, and the spawn-ceiling debt in
+ * `scripts/lib/static-check-spawn-meter.mts`: a new check is a static-invariants plugin, never a new list entry.
+ *
  * Entries are counted structurally with the TypeScript parser: object-literal properties, plus the array elements
- * of an `...Object.fromEntries([ids].map(...))` spread. Any other entry shape fails closed (it cannot be counted).
+ * of an `...Object.fromEntries([ids].map(...))` spread; array-literal elements for an `array_literal_elements`
+ * registry. Any other entry shape fails closed (it cannot be counted).
  * Shrinking below a ceiling passes and prints a hint to lower the ceiling in the same diff.
  *
  * Legacy-oracle freeze (`scripts/legacy-oracle-freeze.json`): legacy oracle files superseded by a C95 causal
@@ -42,13 +48,13 @@ import {
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
-type RegistryKind = 'object_literal_entries'
+type RegistryKind = 'object_literal_entries' | 'array_literal_elements'
 
 interface RegistrySpec {
   readonly id: string
   readonly file: string
   readonly kind: RegistryKind
-  /** Variable name (object literal entries) or switch discriminant text (case arms). */
+  /** Variable name of the object literal (entries) or array literal (elements). */
   readonly anchor: string
   /** Committed shrink-only ceiling: the exact count on main when the ratchet landed. */
   readonly ceiling: number
@@ -77,7 +83,52 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
       'add a per-oracle handler module (src/server/verify/coding-prove/oracles/<id>/{spec,settle}.ts, then ' +
       '`node scripts/gen-oracle-module-index.mts --write`) instead of a settlement arm',
   },
+  ...noScriptBloatAllowlists(),
 ]
+
+/** NO-SCRIPT-BLOAT shrink-only allowlists (each ceiling: the exact count when the lock landed). */
+function noScriptBloatAllowlists(): RegistrySpec[] {
+  const plugin = 'scripts/static-invariants/no-script-bloat.mts'
+  const list = (id: string, file: string, anchor: string, ceiling: number, remediation: string) =>
+    ({ id, file, kind: 'array_literal_elements', anchor, ceiling, remediation }) as const
+  return [
+    list(
+      'standalone-check-scripts',
+      plugin,
+      'STANDALONE_CHECK_SCRIPTS',
+      70,
+      'add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script',
+    ),
+    list(
+      'baseline-jsons',
+      plugin,
+      'BASELINE_JSONS',
+      26,
+      'pin the ratchet structurally (per-item fixtures or a static-invariants plugin) instead of a new *-baseline.json',
+    ),
+    list(
+      'typechecker-bedrock',
+      plugin,
+      'TYPECHECKER_BEDROCK',
+      4,
+      'reuse the shared per-tree program (StaticCheckContext.programs) instead of a new ts.createProgram',
+    ),
+    list(
+      'script-ast-debt',
+      plugin,
+      'AST_DEBT',
+      4,
+      'batch the spawn / precompile the RegExp / read ctx instead of pinning new AST debt',
+    ),
+    list(
+      'spawn-ceiling-debt',
+      'scripts/lib/static-check-spawn-meter.mts',
+      'SPAWN_CEILING_DEBT',
+      9,
+      'batch per-commit / per-file child processes into one call instead of exempting the check',
+    ),
+  ]
+}
 
 type RegistryReport =
   | {
@@ -173,10 +224,35 @@ function countObjectLiteralEntries(sf: ts.SourceFile, name: string): CountOutcom
   return { kind: 'counted', count }
 }
 
+function countArrayLiteralElements(sf: ts.SourceFile, name: string): CountOutcome {
+  const decls = findNode(sf, ts.isVariableDeclaration).filter(
+    d => ts.isIdentifier(d.name) && d.name.text === name,
+  )
+  if (decls.length !== 1)
+    return {
+      kind: 'uncountable',
+      error: `expected exactly one \`${name}\` declaration, found ${decls.length}`,
+    }
+  const init = decls[0]!.initializer
+  if (!init || !ts.isArrayLiteralExpression(init))
+    return { kind: 'uncountable', error: `\`${name}\` is not initialized by an array literal` }
+  const spread = init.elements.find(e => ts.isSpreadElement(e) || ts.isOmittedExpression(e))
+  if (spread) {
+    const { line } = sf.getLineAndCharacterOfPosition(spread.getStart(sf))
+    return {
+      kind: 'uncountable',
+      error: `line ${line + 1}: \`${name}\` element is a spread or hole`,
+    }
+  }
+  return { kind: 'counted', count: init.elements.length }
+}
+
 function countRegistry(spec: RegistrySpec, sf: ts.SourceFile): CountOutcome {
   switch (spec.kind) {
     case 'object_literal_entries':
       return countObjectLiteralEntries(sf, spec.anchor)
+    case 'array_literal_elements':
+      return countArrayLiteralElements(sf, spec.anchor)
     default: {
       const never: never = spec.kind
       throw new Error(`unhandled registry kind ${String(never)}`)

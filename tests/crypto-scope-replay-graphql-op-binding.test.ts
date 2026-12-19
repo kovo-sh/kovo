@@ -91,20 +91,20 @@ describe('cryptographic_scope_replay binds the HTTP-denied control to the decode
 
 describe('R3-05 review: opMismatch keeps the typed-denial REST operation binding', () => {
   const REC_JSON = { id: 'rec-1', tenantId: 'tenant-b', note: 'quarterly payroll export' }
-  const run = (pathAndQuery: string) =>
+  const LOGIN = { status: 302, responseHeaders: { location: '/login' } }
+  const run = (pathAndQuery: string, ctl: Partial<HostSignedRecord> = { status: 403 }) =>
     evaluateWireFramingAndCacheDifferential({
       property: 'header_normalization',
       controlWireValue: 'x-forwarded-for: a',
       variantWireValue: 'x-forwarded-for : a',
-      // A REST 302 login redirect is a typed (non-401/403) denial; the record carries no `route`.
+      // The control record carries no `route`: the operation binds through its concrete path alone.
       control: rec({
         id: 'wire-ctl',
         method: 'GET',
         route: undefined,
         surface: 'http',
         pathAndQuery,
-        status: 302,
-        responseHeaders: { location: '/login' },
+        ...ctl,
       }),
       variant: rec({
         id: 'wire-var',
@@ -119,14 +119,22 @@ describe('R3-05 review: opMismatch keeps the typed-denial REST operation binding
       }),
     })
 
-  test('clean twin: a typed-denial control on the same REST operation still confirms', () => {
+  test('clean twin: a wire-denied control on the same REST operation still confirms', () => {
     const res = run('/api/v1/admin/records/rec-1')
     assert.equal(res.satisfied, true, res.reason)
   })
 
-  test('FP pin: a typed-denial control on an unrelated REST path never witnesses the variant', () => {
+  test('FP pin: a wire-denied control on an unrelated REST path never witnesses the variant', () => {
     const res = run('/public/landing')
     assert.equal(res.satisfied, false)
     assert.equal(res.reason, 'control_and_variant_route_mismatch')
+  })
+
+  test('FP pin: a REST 302 login redirect is an untyped refusal, never a denied control', () => {
+    for (const path of ['/api/v1/admin/records/rec-1', '/public/landing']) {
+      const res = run(path, LOGIN)
+      assert.equal(res.satisfied, false)
+      assert.equal(res.reason, 'control_not_denied')
+    }
   })
 })

@@ -4,7 +4,6 @@
  * `ORACLE_SPEC_REGISTRY`. Lives in the verify layer so `renderKovoSdkDts`, the per-oracle docs and the engine's
  * `kovo-run` parser (`engine/coding-swarm/kovo-run-render.ts`) share it without a layer inversion.
  */
-import type { ProofScriptMatrixCell } from '../../core/ports/kovo-scan-runtime.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 
 export const KOVO_RUN_FLAGS = [
@@ -17,7 +16,6 @@ export const KOVO_RUN_FLAGS = [
   'guard-anchor',
   'guard-scope',
   'parent-receipt',
-  'cell',
   'args',
   'dry-run',
   'json',
@@ -65,11 +63,6 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
     help: 'lineage: confirmed receipt id(s) of this run the proof chains from (host-validated; never a premise)',
     modes: ['prove'],
   },
-  cell: {
-    arg: '<persona>@<rowId>',
-    help: 'replay ONE kovo.matrix cell (persona + rowId of an explore matrix result): each spec-form call narrows to it',
-    modes: ['prove'],
-  },
   args: {
     arg: "'<json>'",
     help: 'one JSON object read in the script as kovo.args.<key> (oracle params; explore too)',
@@ -97,21 +90,6 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
     help: 'the configured persona the --premise query probes as',
     modes: ['premise'],
   },
-}
-
-/**
- * `--cell <persona>@<rowId>` as its closed typed value, or a usage error. The persona ends at the FIRST `@` (a row id
- * may carry `@`, e.g. `email=a@b.c`); both halves must be non-empty and the persona whitespace-free. Whether the
- * persona / row is a cell of the replayed call is the host matrix's check (`prove-matrix.ts`), never guessed here.
- */
-export function parseKovoRunCell(text: string): ProofScriptMatrixCell | string {
-  const at = text.indexOf('@')
-  const persona = at < 0 ? '' : text.slice(0, at)
-  const rowId = at < 0 ? '' : text.slice(at + 1)
-  const blank = [...persona].some(c => c.trim() === '')
-  if (persona === '' || rowId.trim() === '' || blank)
-    return `--cell needs <persona>@<rowId> from a kovo.matrix result cell, e.g. bob@id=42 (got '${text}')`
-  return Object.freeze({ persona, rowId })
 }
 
 export function kovoRunFlagAllowsMode(flag: KovoRunFlag, mode: KovoRunMode): boolean {

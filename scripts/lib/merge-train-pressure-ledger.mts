@@ -17,7 +17,7 @@ import {
   readSync,
 } from 'node:fs'
 import { dirname } from 'node:path'
-import type { Prediction } from './merge-train-e2l.mts'
+import type { Prediction, QueueWaiting } from './merge-train-queue-wait.mts'
 import { TICKET_PRIORITIES, type TicketPriority } from './merge-train-priority.mts'
 
 // QUEUE-DRAIN (a): while over target, release 4 parked runs per 5 landings (the 5th landing drains the queue).
@@ -51,7 +51,11 @@ export type ReleaseCause =
   | { readonly kind: 'operator' }
 export type AdmitWhy =
   | { readonly kind: 'exempt'; readonly reason: ExemptReason }
-  | { readonly kind: 'under_target'; readonly prediction: Prediction; readonly targetMin: number }
+  | {
+      readonly kind: 'under_target'
+      readonly prediction: Prediction
+      readonly queuedWaitTargetMin: number
+    }
   | { readonly kind: 'released'; readonly cause: ReleaseCause }
   | { readonly kind: 'fail_open'; readonly error: string }
 
@@ -64,8 +68,8 @@ export interface ParkRow {
   readonly mode: RunMode
   readonly ownerPid: number
   readonly position: number
-  /** PRESSURE-PARK-PREDICTOR (a): the measured e2l p90 (or stall fallback) that parked the run. */
-  readonly prediction: Prediction
+  /** PRESSURE-FRESH-STATS (a): the live oldest queued wait that parked the run. */
+  readonly prediction: QueueWaiting
 }
 type LandingCause = Extract<ReleaseCause, { kind: 'landing' }>
 export type LedgerRow =

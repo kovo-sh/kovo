@@ -87,6 +87,8 @@ import {
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
 import { CdpNavRequestListener, type CdpNavAttach } from './cdp-nav-request-listener.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
+import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
+import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../../core/budgets/run-safety-budgets-witness.ts'
 
 /** Seam counter (run event) of one refused root-page navigation attempt the lease's nav ledger recorded. */
 const LIVE_NAV_ROOT_ATTEMPT_RECORDED = 'coding_prove.live_nav.root_attempt_recorded'
@@ -280,6 +282,7 @@ export async function openIsolatedLivePage(
     helpers: host.helpers,
     scrub,
     signal,
+    sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
   })
   const navRequests = new CdpNavRequestListener()
   const navLedger = new WireTapNavLedger(
@@ -311,6 +314,8 @@ export async function openIsolatedLivePage(
   // The origins this page's hops reached (a round-jar rotation re-mirrors only those).
   const hopOrigins = new Set<string>()
   const quiesceOf: BrowserQuiesceOf = async origin => {
+    // A surfaced popup is armed before any later hop of the lease (its own navigations included) reaches the target.
+    await witness.windowsArmed()
     const admitted: BrowserHopQuiesce = { ...(await req.quiesceOf(origin)) }
     hopOrigins.add(origin)
     if (round !== null) {
@@ -348,18 +353,21 @@ export async function openIsolatedLivePage(
     (teardown ??= (async () => {
       signal.removeEventListener('abort', onAbort)
       unsubscribeRound()
-      await witness.sealBeforeClose()
-      lifetime.abort(new DOMException('live page closed', 'AbortError'))
-      wireVault.clear()
-      try {
-        wsTap.flush()
-      } finally {
-        await context?.close().catch(() => undefined)
-        await proxy.close().catch(() => undefined)
+      await tearDownLivePage({
+        seal: () => witness.sealBeforeClose(),
+        abortLifetime: () => lifetime.abort(new DOMException('live page closed', 'AbortError')),
+        flushState: () => {
+          wireVault.clear()
+          wsTap.flush()
+        },
+        closeContext: async () => context?.close(),
+        closeProxy: () => proxy.close(),
         // After the context is gone, so no in-flight hop can re-mint the arm's jar (a round jar is the round's).
-        if (round === null) host.broker.releaseRoundSessionJar(jarRunId, jarSession)
-        markClosed()
-      }
+        releaseJar: () => {
+          if (round === null) host.broker.releaseRoundSessionJar(jarRunId, jarSession)
+        },
+        markClosed,
+      })
     })())
   const onAbort = (): void => void close()
   signal.addEventListener('abort', onAbort, { once: true })
@@ -493,7 +501,9 @@ export async function openIsolatedLivePage(
       latch,
     }
 
-    // Every page of the context (popups included) gets the passive observer the moment Chromium creates it.
+    // Every page of the context (popups included) gets the passive observer the moment Chromium creates it, and every
+    // page other than the root the lease's C-8 binding (the root is armed explicitly before its first `goto`).
+    let rootOpened: Page | null = null
     const observers = new WeakMap<Page, PassiveDialogObserver>()
     const observe = (page: Page): PassiveDialogObserver => {
       let observer = observers.get(page)
@@ -507,7 +517,10 @@ export async function openIsolatedLivePage(
       }
       return observer
     }
-    context.on('page', page => void observe(page))
+    context.on('page', page => {
+      observe(page)
+      if (rootOpened !== null && page !== rootOpened) void witness.armWindow(page)
+    })
 
     const wrap = (page: Page, root: boolean): ScopedLivePage => {
       const observer = observe(page)
@@ -563,7 +576,10 @@ export async function openIsolatedLivePage(
             throw new TypeError(
               `live page waitForEvent supports 'popup' and 'close' only, got ${String(event)}`,
             )
-          return wrap(await latch.run(() => page.waitForEvent('popup', options)), false)
+          const popup = await latch.run(() => page.waitForEvent('popup', options))
+          // Armed (memoized with the context's `page` event) before the script can drive the popup.
+          await witness.armWindow(popup)
+          return wrap(popup, false)
         },
         keyboardPress: async key => {
           g.screenValue(key, 'keyboard.press')
@@ -586,6 +602,7 @@ export async function openIsolatedLivePage(
       return Object.freeze(scoped)
     }
     const rootPage = asLivePlaywrightPage(await context.newPage())
+    rootOpened = rootPage
     // Only the root page's main frame is the top-level document (never a popup's or an iframe's).
     bindRootDocumentPage(rootPage)
     // C-8: the host binding is installed before the first `goto` (never by a script option).
