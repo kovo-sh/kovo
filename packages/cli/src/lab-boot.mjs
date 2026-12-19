@@ -12,7 +12,9 @@
 //             into `/data/repos/<projectId>/local/<repo>` with `docker cp -a -`
 //
 // Lab compose runs with a minimal process env (what the engine CLI needs) plus the repo's own `.env.example` / `.env`
-// as `--env-file`s, so `${VAR}` in the lab file can never pull a host secret into the app.
+// and the lab's `.kovo/.env` (secrets, never copied or committed) as `--env-file`s, so `${VAR}` in the lab file can
+// never pull a host secret into the app. Before validating, `lab-repo-config.mjs` keeps `.kovo/.env` gitignored and
+// refuses a committable `.kovo/` file holding one of its values; every failure is scrubbed of those values.
 import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
@@ -24,6 +26,7 @@ import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from
 import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { chooseLabEntry, labComposeViolations } from './lab-compose-policy.mjs'
+import { emulateSeedViolations } from './lab-emulate.mjs'
 import {
   boundedLogTail,
   consentedKovoContainer,
@@ -37,6 +40,7 @@ import {
   probeOrigin,
   PROJECT_LABEL,
 } from './lab-network.mjs'
+import { prepareLabRepo, scrubLabSecrets } from './lab-repo-config.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
@@ -62,8 +66,8 @@ export const RELAY_LABEL = 'sh.kovo.lab-relay'
 /** Server data volume layout read by white-box runs: `<KOVO_DATA_DIR>/repos/<projectId>/<owner>/<repo>`. */
 const SERVER_REPOS_DIR = '/data/repos'
 const REPO_OWNER_DIR = 'local'
-/** Repo env files lab-file variables come from, lowest precedence first. */
-const LAB_ENV_FILES = ['.env.example', '.env']
+/** Repo env files lab-file variables come from (repo-relative segments), lowest precedence first. */
+const LAB_ENV_FILES = [['.env.example'], ['.env'], ['.kovo', '.env']]
 /** Host variables the engine CLI and the runtime adapter need (matched case-insensitively for Windows). */
 const LAB_HOST_ENV = new Set([
   'PATH',
@@ -96,7 +100,8 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--wait', '--wait-timeout'
  * @typedef {{ name: string, healthy: boolean }} LabService
  * @typedef {{ name: string, healthy: boolean, logTail: string[] }} FailedLabService
  * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
- * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[] }
+ * @typedef {import('./lab-repo-config.mjs').ExternalService} ExternalService
+ * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[] }
  *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[] }
  *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string }
  * } LabBootResult
@@ -321,10 +326,21 @@ export function unreachableHint(reach, what) {
 }
 
 /**
- * Validate, boot, connect, probe and register the repo's lab.
+ * Validate, boot, connect, probe and register the repo's lab; no `.kovo/.env` value ever leaves in the result.
  * @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>}
  */
 export async function labBoot(ctx, input) {
+  const secrets = []
+  const result = await bootLab(ctx, input, secrets)
+  return scrubLabSecrets(result, secrets)
+}
+
+/**
+ * @param {LabCtx} ctx @param {LabBootInput} input
+ * @param {import('./lab-repo-config.mjs').LabSecret[]} secrets filled with the `.kovo/.env` values once read
+ * @returns {Promise<LabBootResult>}
+ */
+async function bootLab(ctx, input, secrets) {
   const { engine } = input
   const repoDir = resolve(ctx.cwd, input.repo)
   const composePath = isAbsolute(input.composeFile)
@@ -347,12 +363,15 @@ export async function labBoot(ctx, input) {
       `${composePath} does not exist. Write the lab compose file there, then retry.`,
     )
   }
+  const prepared = await prepareLabRepo(repoDir, args => ctx.runner('git', args, {}))
+  if (prepared.kind === 'refused') return failed('validate', 'compose_file', [], redactText(prepared.hint))
+  secrets.push(...prepared.secrets)
   const shown = rel.split(sep).join('/')
   const project = labProjectName(repoDir)
-  const envFiles = LAB_ENV_FILES.filter(name => {
-    const file = join(repoDir, name)
+  const envFiles = LAB_ENV_FILES.filter(segments => {
+    const file = join(repoDir, ...segments)
     return existsSync(file) && statSync(file).isFile()
-  }).flatMap(name => ['--env-file', engineJoin(input.labRoot, [name])])
+  }).flatMap(segments => ['--env-file', engineJoin(input.labRoot, segments)])
   const base = ['-p', project, '-f', engineJoin(input.labRoot, rel.split(sep)), ...envFiles]
   const lab = (args, options) => engine.compose([...base, ...args], options)
 
@@ -377,12 +396,11 @@ export async function labBoot(ctx, input) {
       `Kovo could not read the normalized compose model: ${redactText(String(error), { max: 200 })}`,
     )
   }
-  const violations = labComposeViolations(model, {
-    root: input.labRoot,
-    hostRoot: repoDir,
-    project,
-    text: readFileSync(composePath, 'utf8'),
-  })
+  const text = readFileSync(composePath, 'utf8')
+  const violations = [
+    ...labComposeViolations(model, { root: input.labRoot, hostRoot: repoDir, project, text }),
+    ...emulateSeedViolations(model, { root: input.labRoot, hostRoot: repoDir, text }),
+  ]
   if (violations.length) {
     const byService = new Map()
     for (const v of violations) {
@@ -494,7 +512,7 @@ export async function labBoot(ctx, input) {
   if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)
 
   const services = readyServices(await serviceStates(lab))
-  return { kind: 'ready', origin, projectId: registered.projectId, services }
+  return { kind: 'ready', origin, projectId: registered.projectId, services, externalServices: prepared.externalServices }
 }
 
 /** Healthy/unhealthy per service from `compose ps`. @returns {LabService[]} */
