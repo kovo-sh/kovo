@@ -37,11 +37,11 @@ import {
 } from './agy-node-registry.mts'
 import { ledgerPath, readLedger, resolveStateDir } from './post-merge-review-ledger.mts'
 import { foldReviewStates } from './post-merge-review-state.mts'
+import { R305_GEMINI_SPILLOVER_OPUS_RETRY_MS } from './opus-quota-outage.mts'
 
 /** R305-GEMINI-SPILLOVER operator threshold: summed remote Gemini quota (percent) that admits a Neon reviewer. */
 export const R305_GEMINI_SPILLOVER_MIN_SUM_PCT = 150
-/** R305-GEMINI-SPILLOVER retry cadence (not a cap): how long an Opus outage holds before the next Opus probe. */
-export const R305_GEMINI_SPILLOVER_OPUS_RETRY_MS = 60 * 60_000
+export { R305_GEMINI_SPILLOVER_OPUS_RETRY_MS, parseOpusQuotaOutage } from './opus-quota-outage.mts'
 export const KERNEL_REVIEW_ROUTE_FILE = 'kernel-review-route.json'
 /** dispatch-worker's handoff exit (worker-registry.mjs HANDOFF_EXIT_CODE): a safety stop / model handoff. */
 export const REVIEWER_SAFETY_STOP_EXIT = 42
@@ -163,60 +163,6 @@ export function classifyReviewerSessionEnd(r: {
   if (r.exit === 0 && r.status === 'approved') return { kind: 'verdict', status: 'approved' }
   if (r.status === 'exhausted') return { kind: 'verdict', status: 'exhausted' }
   return { kind: 'fault', transport: false, detail: `redblue status=${r.status} exit=${r.exit}` }
-}
-
-/**
- * The typed Opus outage in a reviewer session's output, else null. Claude reports a failed API call as
- * `API Error: <http status> <error JSON>`. The outage is HTTP 429 (quota) or 503 (the gateway's pinned account
- * unavailable). The detail names the status and the provider's `error.type`. Stream-json logs carry the line inside
- * a JSON string, so every JSON line's string leaves are read as well as the raw lines.
- */
-export function parseOpusQuotaOutage(text: string): string | null {
-  let unparsed: string | null = null
-  for (const s of candidateStrings(text)) {
-    const at = s.indexOf('API Error: ')
-    if (at < 0) continue
-    const rest = s.slice(at + 'API Error: '.length)
-    const status = Number.parseInt(rest.slice(0, 3), 10)
-    if (status !== 429 && status !== 503) continue
-    const body = rest.slice(3).trim()
-    const type = errorType(body.slice(0, body.lastIndexOf('}') + 1))
-    if (type !== null) return `http=${status} type=${type}`
-    unparsed ??= `http=${status} type=unparsed_body`
-  }
-  return unparsed
-}
-
-/** The provider's `error.type` of an API error body, or null when the body is not that JSON. */
-function errorType(body: string): string | null {
-  try {
-    const doc = JSON.parse(body) as { error?: { type?: unknown } } | null
-    return typeof doc?.error?.type === 'string' ? doc.error.type : null
-  } catch (err) {
-    return err instanceof SyntaxError ? null : String(err)
-  }
-}
-
-function* candidateStrings(text: string): Generator<string> {
-  for (const line of text.split('\n')) {
-    if (!line.includes('API Error: ')) continue
-    yield line
-    const trimmed = line.trim()
-    if (!trimmed.startsWith('{')) continue
-    let doc: unknown
-    try {
-      doc = JSON.parse(trimmed)
-    } catch {
-      continue // the raw line above is the only candidate
-    }
-    yield* stringLeaves(doc)
-  }
-}
-
-function* stringLeaves(v: unknown): Generator<string> {
-  if (typeof v === 'string') yield v
-  else if (Array.isArray(v)) for (const x of v) yield* stringLeaves(x)
-  else if (v && typeof v === 'object') for (const x of Object.values(v)) yield* stringLeaves(x)
 }
 
 const routePath = (stateDir: string) => join(stateDir, KERNEL_REVIEW_ROUTE_FILE)
