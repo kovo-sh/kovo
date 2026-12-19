@@ -37,7 +37,7 @@
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { Attested, AttestedExchangeRef, EvidenceViewSeal } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
-import { carriesToken, isDecimalIntKey } from './carries-token.ts'
+import { isDecimalIntKey } from './carries-token.ts'
 import { foldIdentityText } from './entity-handle.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { extractRequestAddressSurface } from './object-address.ts'
@@ -113,12 +113,39 @@ type ResponseSighting =
 type Seen = Extract<ResponseSighting, { kind: 'seen' }>
 const seenOther = (uri: boolean): Seen => ({ kind: 'seen', exactLeaves: 0, otherSlots: 1, uri })
 
+const isAsciiDigit = (code: number): boolean => code >= 48 && code <= 57
+const isAsciiLetter = (code: number): boolean =>
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+
 /**
- * `view` carries `needle` at least `times` times: a decimal-integer needle only as a whole token (`3` in `/items/3`,
- * never in `h3`, `#333` or `2023`), any other needle as a raw substring.
+ * `view` carries the decimal-integer `needle` as a numeral at least `times` times. A numeral is a maximal ASCII digit
+ * run not preceded by a letter whose integer reading (leading zeros dropped) is `needle`: `3`, `/items/3`, `003`,
+ * `#3`, `3abc` and `3rd` all read as 3 (veto polarity: a padded label or an integer-coerced `3abc` names the same id),
+ * while `h3`, `r305`, `#333`, `2023` and `0x3` do not. A letter-prefixed digit run is a name, never an integer reading.
+ */
+function carriesNumeral(view: string, needle: string, times: 1 | 2): boolean {
+  let hits = 0
+  for (let i = 0; i < view.length;) {
+    if (!isAsciiDigit(view.charCodeAt(i))) {
+      i += 1
+      continue
+    }
+    const start = i
+    while (i < view.length && isAsciiDigit(view.charCodeAt(i))) i += 1
+    if (start > 0 && isAsciiLetter(view.charCodeAt(start - 1))) continue
+    let lead = start
+    while (lead < i - 1 && view.charCodeAt(lead) === 48) lead += 1
+    if (i - lead === needle.length && view.startsWith(needle, lead) && ++hits >= times) return true
+  }
+  return false
+}
+
+/**
+ * `view` carries `needle` at least `times` times: a decimal-integer needle as a numeral (`carriesNumeral`), any other
+ * needle as a raw substring.
  */
 function occursIn(view: string, needle: string, times: 1 | 2): boolean {
-  if (isDecimalIntKey(needle)) return carriesToken(view, needle, times)
+  if (isDecimalIntKey(needle)) return carriesNumeral(view, needle, times)
   const first = view.indexOf(needle)
   return first >= 0 && (times === 1 || view.indexOf(needle, first + needle.length) >= 0)
 }
