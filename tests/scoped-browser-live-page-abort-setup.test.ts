@@ -27,7 +27,11 @@ interface Ledger {
 type Stage = 'proxy' | 'context' | 'context-late' | 'guards'
 
 /** A host whose setup step `abortAt` aborts the lease signal mid-`await` (the race under test). */
-function abortingHost(abortAt: Stage, controller: AbortController, ledger: Ledger): IsolatedBrowserHost {
+function abortingHost(
+  abortAt: Stage,
+  controller: AbortController,
+  ledger: Ledger,
+): IsolatedBrowserHost {
   const context = {
     on: () => undefined,
     clearCookies: async () => undefined,
@@ -108,7 +112,11 @@ async function openAbortedAt(abortAt: Stage): Promise<Ledger> {
   assert.equal(ledger.pagesOpened, 0, 'an aborted lease never opens its root page')
   assert.equal(ledger.proxyClosed, 1, 'the loopback proxy is closed exactly once')
   assert.equal(ledger.jarsReleased, 1, "the arm's lease jar is released exactly once")
-  assert.equal(ledger.contextsClosed, ledger.contextsOpened, 'every opened context is closed exactly once')
+  assert.equal(
+    ledger.contextsClosed,
+    ledger.contextsOpened,
+    'every opened context is closed exactly once',
+  )
   return ledger
 }
 
@@ -124,7 +132,12 @@ describe('openIsolatedLivePage: abort during setup (systemic-50857feb46)', () =>
     const controller = new AbortController()
     controller.abort(new Error('lease aborted'))
     await assert.rejects(
-      openIsolatedLivePage(abortingHost('proxy', controller, ledger), REQ, GRANT, controller.signal),
+      openIsolatedLivePage(
+        abortingHost('proxy', controller, ledger),
+        REQ,
+        GRANT,
+        controller.signal,
+      ),
       /lease aborted/,
     )
     assert.deepEqual(ledger, {
