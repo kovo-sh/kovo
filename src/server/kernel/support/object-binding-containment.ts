@@ -8,6 +8,10 @@
  *     shows the child (the edge minted it); hop 0's edge is the node's own mint;
  *   - an intermediate child (a container itself) first-sights as the owner's server mint at exactly that edge, and the
  *     outermost container first-sights as an owner server mint surely before its child's edge.
+ * The edge shows the child losslessly: its complete, unique-key, numeral-exact JSON response holds the child as a direct
+ * scalar member of exactly ONE object (`jsonRecordsHolding`; never a substring of some text), or (PRG / redirect, a
+ * 302 / 303 edge) its sole same-origin `Location` nests the child as the terminal path slot under the container
+ * (`/<...>/<container>/<...>/<child>`). An HTML page, a cut body or a second holder never shows it.
  * Any hop that does not hold is a broken chain (`victim_anchor_unverified`): a missing middle hop never bridges.
  * Every container on the chain must be fresh and private to the victim: first sighted as public, as the prober's own
  * mint or on two objects / principals, or shown in any 2xx response to a non-owner (anonymous included) before the
@@ -16,11 +20,25 @@
  * A verified chain yields the container mints (they open the grant window and stand for fresh victim-owned containers
  * exactly like verified path scope anchors) and every container key (the grant-window keys).
  *
+ * Lossless JSON enclosure (the one home; `object-binding-audience.ts` / `object-binding-graph.ts` read it here):
+ *   - `canaryAncestors`: the objects on the path from the root to every scalar carrying the canary;
+ *   - `coLocatesInOneObject`: one JSON object holds a scalar equal (folded) to the key and a scalar carrying the canary;
+ *   - `canonicalRecord`: the ONE record holding the canonical id as a direct scalar member, the canary in its subtree.
+ * A numeral the double cannot carry (`12345678901234567891`, `1.0`) or a duplicate key encloses nothing (fail closed).
+ *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import type { AttestedObjectId } from '../../../shared/brands.ts'
-import { objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
+import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  KERNEL_JSON_WALK_MAX_NODES,
+  leafVisitor,
+  walkJsonBounded,
+} from './bounded-json-walk.ts'
+import { carriesCanaryBytes } from './canary-bytes.ts'
+import { foldIdentityText, objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
 import { firstSight } from './first-sight.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { resolveScopedAddress, responseShowsKey } from './object-binding-scope.ts'
@@ -30,10 +48,161 @@ import {
   isSuccess,
   rejected,
   requestCarries,
+  responseTextOf,
   statusOf,
   surelyBefore,
 } from './object-binding-types.ts'
 import type { BindingExchange, BindingRejection, BindingView } from './object-binding-types.ts'
+import { foldRequestHeaders } from './object-address-planes.ts'
+
+type Json = unknown
+export type JsonRecord = Readonly<Record<string, unknown>>
+
+const isScalar = (v: unknown): v is string | number | boolean | null =>
+  v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+
+/** Direct scalar members of `rec` (booleans never name an object). */
+export const directScalars = (rec: JsonRecord): string[] =>
+  Object.values(rec).flatMap(v =>
+    typeof v === 'string' || typeof v === 'number' ? [String(v)] : [],
+  )
+
+/** The JSON objects on the path from the root to every scalar carrying the canary, or `null` past the walk ceilings. */
+export function canaryAncestors(root: Json, canary: string): readonly (readonly object[])[] | null {
+  const out: (readonly object[])[] = []
+  const stack: Array<readonly [Json, readonly object[]]> = [[root, []]]
+  let nodes = 0
+  while (stack.length > 0) {
+    const [value, chain] = stack.pop()!
+    if ((nodes += 1) > KERNEL_JSON_WALK_MAX_NODES || chain.length > KERNEL_JSON_WALK_MAX_DEPTH)
+      return null
+    if (Array.isArray(value)) {
+      for (const item of value) stack.push([item, chain])
+    } else if (value !== null && typeof value === 'object') {
+      for (const v of Object.values(value)) stack.push([v, [...chain, value]])
+    } else if (typeof value === 'string' && carriesCanaryBytes(value, canary)) {
+      out.push(chain)
+    }
+  }
+  return out
+}
+
+/**
+ * Same JSON object holds a scalar equal (folded) to `key` and a scalar carrying the canary. A numeral the double cannot
+ * carry (`12345678901234567891` reads `12345678901234567000`, `1.0` reads `1`) would bind a wire-distinct id, so such a
+ * document co-locates nothing (fail closed); with none, every number's `String` reading is its exact wire numeral.
+ */
+export function coLocatesInOneObject(
+  view: BindingView,
+  x: BindingExchange,
+  key: string,
+  canary: string,
+): boolean {
+  const body = responseTextOf(view, x)
+  if (body.kind !== 'text') return false
+  const wire = parseWireJsonText(body.text)
+  if (wire.kind !== 'unique' || wire.exactNumerals.size > 0) return false
+  const paths = canaryAncestors(wire.value, canary)
+  if (paths === null) return false
+  return paths.some(chain => {
+    const node = chain.at(-1)
+    return (
+      node !== undefined &&
+      Object.values(node).some(
+        v => isScalar(v) && v !== null && foldIdentityText(String(v)) === key,
+      )
+    )
+  })
+}
+
+/**
+ * Every object of `ref`'s complete, unique-key, numeral-exact JSON response holding `key` (folded) as a direct scalar
+ * member; `null` on a cut / lossy / non-JSON body or a walk past the budget.
+ */
+function jsonRecordsHolding(
+  view: BindingView,
+  ref: AttestedExchangeRef,
+  key: string,
+): JsonRecord[] | null {
+  const body = view.rawBodyText(ref, 'response')
+  if ('kind' in body) return null
+  const wire = parseWireJsonText(view.read(body))
+  if (wire.kind !== 'unique' || wire.exactNumerals.size > 0) return null
+  const holders: JsonRecord[] = []
+  const walk = walkJsonBounded(
+    wire.value,
+    leafVisitor(() => undefined, {
+      onObjectEnd: obj => {
+        if (directScalars(obj).some(v => foldIdentityText(v) === key)) holders.push(obj)
+      },
+    }),
+  )
+  return walk.kind === 'complete' ? holders : null
+}
+
+/** `rec`'s subtree spells `canary` in some scalar leaf (a walk past the budget never credits). */
+function recordCarries(rec: JsonRecord, canary: string): boolean {
+  let hit = false
+  const walk = walkJsonBounded(
+    rec,
+    leafVisitor(x => void (hit ||= typeof x !== 'boolean' && String(x).includes(canary))),
+  )
+  return hit && walk.kind === 'complete'
+}
+
+/**
+ * The ONE record of `ref`'s complete, unique-key, numeral-exact JSON body holding `canonical` as a direct scalar member
+ * and `canary` in its subtree; `null` on a cut / lossy / non-JSON body, a walk past the budget, or zero or >= 2 records.
+ */
+export function canonicalRecord(
+  view: BindingView,
+  ref: AttestedExchangeRef,
+  canonical: string,
+  canary: string,
+): JsonRecord | null {
+  const holders = jsonRecordsHolding(view, ref, canonical)
+  if (holders === null || holders.length !== 1) return null
+  return recordCarries(holders[0]!, canary) ? holders[0]! : null
+}
+
+const isPrgRedirect = (status: number): boolean => status === 302 || status === 303
+
+/** The edge's sole same-origin `Location` addresses `child` as its terminal path slot under `container`. */
+function locationNests(
+  view: BindingView,
+  edge: BindingExchange,
+  container: AttestedObjectId,
+  child: AttestedObjectId,
+): boolean {
+  const lines = view.wireHeaders(edge.ref, 'response', 'location')
+  if ('kind' in lines || lines.length !== 1) return false
+  let url: URL
+  try {
+    const base = new URL(edge.request.target, edge.origin)
+    url = new URL(view.read(lines[0]!).trim(), base)
+    if (url.origin !== base.origin) return false
+  } catch {
+    return false
+  }
+  const at = resolveScopedAddress(
+    {
+      method: 'GET',
+      target: `${url.pathname}${url.search}`,
+      headers: foldRequestHeaders({}),
+      attestedAuthHeaders: [],
+      body: null,
+    },
+    child,
+    [{ kind: 'parent_scope', value: container }],
+  )
+  return (
+    at.kind === 'scoped' &&
+    at.target.plane === 'path' &&
+    at.actionTail.length === 0 &&
+    at.scopes.length === 1 &&
+    at.scopes[0]!.carrier.plane === 'path'
+  )
+}
 
 /** A verified chain: `none` = no `contained_in` claim was made. */
 export type ContainmentProof =
@@ -69,10 +238,11 @@ function hopEdge(
   container: AttestedObjectId,
 ): BindingRejection | null {
   if (edge === null) return broken(i, 'edge is not a sealed ledger exchange')
+  const s = statusOf(c.view, edge)
   if (
     edge.principal !== c.owner ||
     isReplaySafeReadMethod(edge.request.method) ||
-    !isSuccess(statusOf(c.view, edge)) ||
+    (!isSuccess(s) && !isPrgRedirect(s)) ||
     !surelyBefore(c.view, edge, c.probe)
   )
     return broken(i, 'edge is not an owner create before the probe')
@@ -81,8 +251,10 @@ function hopEdge(
     return broken(i, 'edge does not address the container as a path slot')
   if (requestCarries(edge.request, child) !== 'absent')
     return broken(i, 'edge request names the child')
-  if (responseShowsKey(c.view, edge, child) !== 'present')
-    return broken(i, 'edge response does not show the child')
+  const shown = isPrgRedirect(s)
+    ? locationNests(c.view, edge, container, child)
+    : jsonRecordsHolding(c.view, edge.ref, child)?.length === 1
+  if (!shown) return broken(i, 'edge response does not losslessly show the child')
   return null
 }
 
