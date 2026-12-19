@@ -44,6 +44,8 @@ import {
   isObject,
   parseJson,
   readBounded,
+  RECALL_FUNNEL_SNAPSHOT,
+  readRecallFunnelSnapshot,
   RecallCliffInputError,
   SNAPSHOT_SCHEMA,
   STAGE_ORDER,
@@ -64,7 +66,7 @@ import {
 
 export { renderRecallFunnelLines }
 // The snapshot reader lives in the kernel-free leaf; re-exported for existing importers of this CLI module.
-export { RECALL_FUNNEL_SNAPSHOT, readRecallFunnelSnapshot, RecallCliffInputError } from './lib/recall-funnel-snapshot.mts'
+export { RECALL_FUNNEL_SNAPSHOT, readRecallFunnelSnapshot, RecallCliffInputError }
 export type { RecallFunnelSnapshot, SnapshotRead } from './lib/recall-funnel-snapshot.mts'
 
 type Manifest = { repos: Record<string, unknown> }
@@ -133,7 +135,6 @@ const blindCode = (code: unknown): string =>
     ? code.trim().toLowerCase()
     : 'unregistered'
 
-
 function readInput(path: string, flag: string): string {
   const r = readBounded(path, INPUT_BYTES)
   if (r.kind === 'ok') return r.text
@@ -143,7 +144,6 @@ function readInput(path: string, flag: string): string {
       : `${flag} file exceeds ${INPUT_BYTES} bytes`,
   )
 }
-
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -399,7 +399,6 @@ function summarize(
     councilModes: ranked.filter(c => c.councilCandidate).map(c => [c.mode, c.bugsLost]),
   }
 }
-
 
 const renderSection = (s: RecallFunnelSnapshot) =>
   [SECTION_HEADING, '', ...bodyLines(s), ''].join('\n')

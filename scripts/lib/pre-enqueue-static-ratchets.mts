@@ -71,9 +71,8 @@ const PRE_ENQUEUE_STATIC_SKIP: ReadonlySet<string> = new Set([
   'check-fix-provenance',
 ])
 /**
- * Ratchets appended only when the tree's `worker-gate.sh` registry lacks their spec id (a registry before the Tenet #2
- * registration, or a stand-in gate) and the tree carries the script and its inputs. The live gate registers the
- * bl-heuristic ratchet itself, so on current trees this dedups to nothing (KERNEL-REFACTOR-SPEED-AB).
+ * Ratchets the gate covers only through a fast suite (`tests/bl-factory-ranker-and-ratchet.test.ts`), run here as
+ * static checks too (KERNEL-REFACTOR-SPEED-AB) whenever the tree carries the script and its inputs.
  */
 const PRE_ENQUEUE_EXTRA_SPECS: ReadonlyArray<StaticCheckSpec & { inputs: readonly string[] }> = [
   {

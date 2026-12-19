@@ -45,7 +45,9 @@ function spawnGroupForTest(
     if (pid === undefined) return
     if (!signalGroup(pid, 'SIGTERM') || (await groupExited(pid, GROUP_KILL_GRACE_MS))) return
     if (!signalGroup(pid, 'SIGKILL') || (await groupExited(pid, GROUP_KILL_GRACE_MS))) return
-    throw new Error(`spawnAsync: process group ${pid} survived SIGKILL for ${GROUP_KILL_GRACE_MS}ms`)
+    throw new Error(
+      `spawnAsync: process group ${pid} survived SIGKILL for ${GROUP_KILL_GRACE_MS}ms`,
+    )
   })
   return child
 }

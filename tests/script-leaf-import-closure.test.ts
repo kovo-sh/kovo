@@ -33,11 +33,17 @@ test('leaf helpers and their former kitchen-sink importers load zero src/ module
   const entry = join(dir, 'entry.mjs')
   writeFileSync(
     entry,
-    SRC_FREE_MODULES.map(m => `await import(${JSON.stringify(pathToFileURL(join(ROOT, m)).href)})`).join('\n'),
+    SRC_FREE_MODULES.map(
+      m => `await import(${JSON.stringify(pathToFileURL(join(ROOT, m)).href)})`,
+    ).join('\n'),
   )
   const [trace] = traceTestImports(ROOT, [entry])
   assert.equal(trace!.status, 0, 'every module imports cleanly')
   for (const m of SRC_FREE_MODULES) assert.ok(trace!.modules.includes(m), `${m} was loaded`)
   const leaks = trace!.edges.filter(e => e.to.startsWith('src/'))
-  assert.deepEqual(leaks, [], `src/ modules reached: ${leaks.map(e => `${e.from} -> ${e.to}`).join(', ')}`)
+  assert.deepEqual(
+    leaks,
+    [],
+    `src/ modules reached: ${leaks.map(e => `${e.from} -> ${e.to}`).join(', ')}`,
+  )
 })

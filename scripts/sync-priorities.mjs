@@ -446,7 +446,6 @@ export async function syncPriorities(opts = {}) {
   return { out, wrote: true, wtStatus: data.wtStatus }
 }
 
-
 /**
  * Split curated markdown into `## ...` (level <= 2) sections, ignoring headings inside code
  * fences. Plan sections are complete when an `Exit Gate` checklist item is `[x]` and no
@@ -534,7 +533,6 @@ export async function renderPlansIfPresent({
     return null
   }
 }
-
 
 export function parseCliArgs(argv) {
   const opts = { quiet: false, gcStale: false, dryRun: false }
