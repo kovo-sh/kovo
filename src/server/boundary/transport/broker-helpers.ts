@@ -7,6 +7,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
+import { isIP } from 'node:net'
 import { preparedObservation, referrerPolicies } from '../../../domain.ts'
 import {
   setCookieAttributes,
@@ -31,12 +32,25 @@ import {
   type RawHttpResponse,
   type SetCookieSummary,
 } from './broker-types.ts'
+import type { EgressRefusalCode } from './broker-lifecycle-custody.ts'
 
-/** IPv4-preferred dial address for a DNS-pinned hop; an empty validated set fails closed rather than dialing nothing. */
+/** A pinned address the socket layer can dial: a literal IP of its declared family (`node:net` `isIP`). */
+const isDialableAddress = (a: PublicAddress): boolean =>
+  (a.family === 4 || a.family === 6) && isIP(a.address) === a.family
+
+/**
+ * IPv4-preferred dial address for a DNS-pinned hop among the DIALABLE validated addresses. A set with no dialable
+ * address (empty, or only malformed / family-mismatched entries) fails closed with the typed `egress_no_address` refusal
+ * rather than handing the socket layer an address it would re-resolve or reject opaquely.
+ */
 export function preferredPinnedAddress(addresses: readonly PublicAddress[]): PublicAddress {
-  const chosen = addresses.find(a => a.family === 4) ?? addresses[0]
+  const dialable = addresses.filter(isDialableAddress)
+  const chosen = dialable.find(a => a.family === 4) ?? dialable[0]
   if (chosen === undefined)
-    throw new BrokerDenied('The target hostname resolved to no validated public address.')
+    throw new BrokerDenied(
+      'The target hostname resolved to no dialable validated public address.',
+      'egress_no_address' satisfies EgressRefusalCode,
+    )
   return chosen
 }
 

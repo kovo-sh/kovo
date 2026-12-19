@@ -15,7 +15,7 @@ import type {
   CausalProofRequest,
   SmallDomainTransitionCausalRequest,
 } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
-import type { SmallDomainTarget } from '../src/server/kernel/causal/delta-witness.ts'
+import type { SmallDomainTarget } from '../src/server/kernel/causal/transition-value.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel, type CausalProofFacadeResult } from '../src/server/kernel/index.ts'

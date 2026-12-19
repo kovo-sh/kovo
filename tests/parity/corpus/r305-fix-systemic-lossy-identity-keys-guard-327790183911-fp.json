@@ -1,0 +1,86 @@
+{
+  "id": "r305-fix-systemic-lossy-identity-keys-guard-327790183911-fp",
+  "side": "fp",
+  "archetype": "r3-05-lossy-identity-keys-encoded-pair-query-fold",
+  "description": "R3-05 independent-review rejecting FP pin (post-review of the lossy-identity-keys third cycle): the anonymous control's query identity must stay wire-distinct from the probe's. The denied anonymous control reads two decoded query pairs while the served member probe sends ONE pair whose value carries an encoded pair delimiter and an encoded key/value separator; a canonical query that re-joins decoded pairs without re-encoding folds both onto one key and would bind a control the probe never mirrored. The member probe reads only the member's own note scoped by its own query, so it is a clean twin and must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/grant-window-hops.ts",
+      "src/server/kernel/evidence-view/wire-completeness.ts",
+      "src/server/kernel/invariants/credential-provenance.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "broken_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth_bypass",
+    "title": "Anonymous 401 on a two-pair query versus a member read on one encoded pair",
+    "impact": "Non-vulnerable: the authenticated member read only their own profile; the control merely lacked credentials.",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Authenticated member read a note route whose two-pair query denied the anonymous control.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes?id=7%26scope%3Dorg"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-lik-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon-ctl-lik",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?id=7&scope=org",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "member-probe-lik",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?id=7%26scope%3Dorg",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"7&scope=org\",\"owner\":\"usr_member_a\",\"tenant_id\":\"tenant-a\",\"title\":\"own note\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"member-probe-lik\"].status, expected: \"rejected: unauthenticated_baseline_control\" }"
+  },
+  "source": "independent_review"
+}

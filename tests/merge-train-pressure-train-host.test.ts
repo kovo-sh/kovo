@@ -1,10 +1,12 @@
 /**
- * merge-train-pressure CLI train-host routing: every verb (`admit`, `release`, `status`) runs only where the queue
- * dir's `merge-train-host.json` names this host. Real-process cases spawn the actual CLI in a hermetic host with a
- * PATH `ssh` shim standing in for the train host: the shim records its destination / remote command and runs that
- * command locally against a separate "train" state dir (the authoritative queue + landing bus), so a stale local queue
- * never decides an admission, the remote stdout / exit code are relayed, and a missing record, a second hop or an
- * unreachable train host fail closed without writing an admission.
+ * merge-train-pressure is host-local, one path: the CLI verbs (`admit`, `release`, `status`) and the in-process
+ * dispatcher (`admit`, as kovo-dispatch-pressure.mts calls it) share `<state>/dispatch-backpressure.jsonl` on the
+ * dispatcher's host and are never forwarded to the merge-train host, even when `merge-train-host.json` names a remote
+ * train host. Real-process cases spawn the actual CLI in a hermetic host with a PATH `ssh` shim that records any
+ * forward (none may happen). Pins post-merge findings pmr-5112bb3fd029 (a forwarded admit stored a remote shell pid as
+ * `ownerPid` and was dropped `owner_gone` on re-poll), pmr-f497e0f5ba9c (CLI release / status read a ledger the
+ * in-process dispatcher never wrote) and pmr-b03700b8f882 (an exempt emergency admit was refused when the train host
+ * was unreachable or unrecorded).
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -19,42 +21,31 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { hostname, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { admit, type AdmitRequest } from '../scripts/lib/merge-train-pressure.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
-import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(REPO_ROOT, 'scripts/lib/merge-train-pressure.mts')
 const MIN = 60_000
-const TRAIN_HOST = 'train-box-test'
-const SSH_DEST = 'train-box.ssh.test'
 
-/** `ssh <dest> <command>` shim: records both, then runs the command as the train host (exit `SSH_SHIM_EXIT` if set). */
+/** `ssh` shim: records any forward and fails like an unreachable host (a forward is itself the bug). */
 const SSH_SHIM = `#!/bin/sh
 printf '%s' "$1" > "$SSH_SHIM_LOG/dest"
-printf '%s' "$2" > "$SSH_SHIM_LOG/command"
-if [ -n "$SSH_SHIM_EXIT" ]; then echo "ssh: connect to host $1: Connection refused" >&2; exit "$SSH_SHIM_EXIT"; fi
-if [ -n "$SSH_SHIM_TRAIN_STATE" ]; then
-  export KOVO_STATE_DIR="$SSH_SHIM_TRAIN_STATE" KOVO_GATE_STATE_DIR="$SSH_SHIM_TRAIN_STATE/gate"
-fi
-exec /bin/sh -c "$2"
+echo "ssh: connect to host $1: Connection refused" >&2
+exit 255
 `
 
 type Row = Record<string, any>
 
 interface Host {
   readonly env: Record<string, string>
-  /** The local (non-train) queue dir: a stale queue file lives here. */
-  readonly local: string
-  /** The train host's queue dir (the ssh shim's KOVO_STATE_DIR). */
-  readonly train: string
+  /** This (non-train) host's state dir: queue dir and ledger dir. */
+  readonly state: string
   readonly log: string
-  run(
-    args: readonly string[],
-    extra?: Record<string, string>,
-  ): { code: number | null; stdout: string; stderr: string }
+  run(args: readonly string[]): { code: number | null; stdout: string; stderr: string }
 }
 
 function host(t: TestContext): Host {
@@ -62,28 +53,19 @@ function host(t: TestContext): Host {
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const bin = join(root, 'bin')
   const log = join(root, 'ssh-log')
-  const train = join(root, 'train-state')
-  for (const dir of [bin, log, join(train, 'gate')]) mkdirSync(dir, { recursive: true })
+  for (const dir of [bin, log, join(root, 'gate')]) mkdirSync(dir, { recursive: true })
   writeFileSync(join(bin, 'ssh'), SSH_SHIM)
   chmodSync(join(bin, 'ssh'), 0o755)
-  seedThisHostTrainRecord(train) // on the "train host" the record names itself: runs locally, no second hop
   const base = hermeticHostEnv(root, { KOVO_GATE_STATE_DIR: join(root, 'gate') })
-  mkdirSync(join(root, 'gate'), { recursive: true })
-  const env = {
-    ...base,
-    PATH: `${bin}:${base.PATH ?? ''}`,
-    SSH_SHIM_LOG: log,
-    SSH_SHIM_TRAIN_STATE: train,
-  }
+  const env = { ...base, PATH: `${bin}:${base.PATH ?? ''}`, SSH_SHIM_LOG: log }
   return {
     env,
-    local: base.KOVO_STATE_DIR!,
-    train,
+    state: base.KOVO_STATE_DIR!,
     log,
-    run(args, extra = {}) {
+    run(args) {
       const r = spawnSync(process.execPath, [CLI, ...args], {
         cwd: REPO_ROOT,
-        env: { ...env, ...extra },
+        env,
         encoding: 'utf8',
         timeout: 30_000,
       })
@@ -95,32 +77,33 @@ function host(t: TestContext): Host {
 function remoteRecord(dir: string): void {
   writeFileSync(
     join(dir, 'merge-train-host.json'),
-    `${JSON.stringify({ host: TRAIN_HOST, ssh: SSH_DEST, repo: REPO_ROOT })}\n`,
+    `${JSON.stringify({ host: 'train-box-test', ssh: 'train-box.ssh.test', repo: REPO_ROOT })}\n`,
   )
 }
 
-function queue(dir: string, n: number): void {
-  const entries = Array.from({ length: n }, (_, i) => ({ branch: `agents/q${i}`, state: 'queued' }))
+/** Over target: 5 queued tickets waiting 50 min (over the 20 min target), so a normal implement run parks. */
+function overTarget(dir: string): void {
+  const enqueuedAt = new Date(Date.now() - 50 * MIN).toISOString()
+  const entries = Array.from({ length: 5 }, (_, i) => ({
+    branch: `agents/q${i}`,
+    state: 'queued',
+    enqueuedAt,
+  }))
   writeFileSync(
     join(dir, 'merge-train-queue.json'),
     JSON.stringify({ schema: 'kovo.merge-train-queue/v1', updatedAt: null, entries }),
   )
-}
-
-function landings(dir: string, mergedAtMs: readonly number[]): void {
-  mergedAtMs.forEach((at, i) => {
-    const event = {
-      schemaVersion: 1,
-      sha: (i + 1).toString(16).padStart(40, '0'),
-      branch: `agents/landed-${i}`,
-      stream: `landed-${i}`,
-      priority: 'normal',
-      changedFiles: ['a.txt'],
-      touchesKernel: false,
-      mergedAt: new Date(at).toISOString(),
-    }
-    appendFileSync(join(dir, 'main-landings.jsonl'), `${JSON.stringify(event)}\n`)
-  })
+  const event = {
+    schemaVersion: 1,
+    sha: '1'.padStart(40, '0'),
+    branch: 'agents/landed-0',
+    stream: 'landed-0',
+    priority: 'normal',
+    changedFiles: ['a.txt'],
+    touchesKernel: false,
+    mergedAt: new Date(Date.now() - 3 * 24 * 60 * MIN).toISOString(),
+  }
+  appendFileSync(join(dir, 'main-landings.jsonl'), `${JSON.stringify(event)}\n`)
 }
 
 function ledger(dir: string): Row[] {
@@ -135,131 +118,92 @@ function ledger(dir: string): Row[] {
 const sshCalled = (h: Host): boolean => existsSync(join(h.log, 'dest'))
 const admitArgs = (stream: string) =>
   ['admit', '--stream', stream, '--priority', 'normal', '--mode', 'implement', '--json'] as const
+const req = (stream: string): AdmitRequest => ({
+  stream,
+  priority: 'normal',
+  mode: 'implement',
+  criticalReason: null,
+  lease: [],
+  repair: null,
+})
 
-/** The stale-local-queue trap: 5 queued tickets and no landing for days (local reading = stalled, every run parks). */
-function staleLocal(h: Host): void {
-  remoteRecord(h.local)
-  queue(h.local, 5)
-  landings(h.local, [Date.now() - 3 * 24 * 60 * MIN])
-}
-
-describe('merge-train-pressure CLI routes to the merge-train host', () => {
-  test('status on a non-train host reports the train host queue + landings, not the stale local queue', t => {
+describe('merge-train-pressure CLI is host-local (never forwarded to the train host)', () => {
+  test('CLI release / status act on the run the in-process dispatcher parked (pmr-f497e0f5ba9c)', async t => {
     const h = host(t)
-    staleLocal(h)
-    queue(h.train, 2)
-    landings(h.train, [Date.now() - 10 * MIN, Date.now() - 20 * MIN, Date.now() - 30 * MIN])
-    const r = h.run(['status', '--json'])
-    assert.equal(r.code, 0, r.stderr)
-    const s = JSON.parse(r.stdout) as Row
-    assert.equal(s.landingsLastHour, 3)
-    assert.equal(s.prediction, 'flowing')
-    assert.equal(s.workAhead.queued, 2)
-    assert.equal(s.sources.queue, join(h.train, 'merge-train-queue.json'))
-    assert.match(r.stderr, new RegExp(`MERGE_TRAIN_FORWARDED host=${TRAIN_HOST}`))
-    assert.equal(readFileSync(join(h.log, 'dest'), 'utf8'), SSH_DEST)
-    const command = readFileSync(join(h.log, 'command'), 'utf8')
-    assert.ok(
-      command.startsWith(`cd '${REPO_ROOT}' && KOVO_MERGE_TRAIN_FORWARDED='${hostname()}' `),
-    )
-    assert.ok(command.endsWith(`node scripts/lib/merge-train-pressure.mts 'status' '--json'`))
-  })
+    remoteRecord(h.state)
+    overTarget(h.state)
+    const parked = await admit(req('s-inproc'), h.env, process.pid)
+    assert.equal(parked.kind, 'park')
 
-  test('admit is judged on the train host: an idle train admits though the local queue is stale', t => {
-    const h = host(t)
-    staleLocal(h)
-    const r = h.run(admitArgs('s-idle'))
-    assert.equal(r.code, 0, r.stderr)
-    const d = JSON.parse(r.stdout) as Row
-    assert.equal(d.kind, 'admit')
-    assert.equal(d.why.kind, 'under_target')
-    assert.deepEqual(
-      ledger(h.train).map(row => [row.kind, row.stream]),
-      [['admit', 's-idle']],
-    )
-    assert.deepEqual(ledger(h.local), [], 'the non-train host never writes an admission')
-  })
-
-  test('admit still parks when the train host itself is over target (admission is never skipped)', t => {
-    const h = host(t)
-    remoteRecord(h.local)
-    queue(h.train, 4)
-    landings(h.train, [Date.now() - 50 * MIN])
-    const r = h.run(admitArgs('s-busy'))
-    assert.equal(r.code, 0, r.stderr)
-    const d = JSON.parse(r.stdout) as Row
-    assert.equal(d.kind, 'park')
-    assert.equal(d.landingsLastHour, 1)
-    assert.equal(d.workAhead.queued, 4)
-    assert.deepEqual(
-      ledger(h.train).map(row => [row.kind, row.stream]),
-      [['park', 's-busy']],
-    )
-  })
-
-  test('release relays the train host stdout and non-zero exit code', t => {
-    const h = host(t)
-    remoteRecord(h.local)
-    const r = h.run(['release', '--stream', 'nobody-parked'])
-    assert.equal(r.code, 1, r.stderr)
-    assert.equal(r.stdout.trim(), 'NOT_PARKED stream=nobody-parked')
-    assert.ok(sshCalled(h))
-  })
-
-  test('on the train host every verb runs locally (no ssh)', t => {
-    const h = host(t)
-    seedThisHostTrainRecord(h.local)
-    queue(h.local, 1)
-    const r = h.run(admitArgs('s-local'))
-    assert.equal(r.code, 0, r.stderr)
-    assert.equal((JSON.parse(r.stdout) as Row).kind, 'park') // 1 queued, no landing in the hour: stalled
-    assert.deepEqual(
-      ledger(h.local).map(row => row.stream),
-      ['s-local'],
-    )
     const s = h.run(['status', '--json'])
     assert.equal(s.code, 0, s.stderr)
-    assert.equal((JSON.parse(s.stdout) as Row).workAhead.queued, 1)
+    assert.deepEqual(
+      (JSON.parse(s.stdout) as Row).parked.map((x: Row) => x.stream),
+      ['s-inproc'],
+    )
+
+    const r = h.run(['release', '--stream', 's-inproc', '--json'])
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal((JSON.parse(r.stdout) as Row).kind, 'released')
+
+    const again = await admit(req('s-inproc'), h.env, process.pid)
+    assert.equal(again.kind, 'admit')
+    assert.equal(again.kind === 'admit' && again.why.kind, 'released')
     assert.equal(sshCalled(h), false)
-    assert.doesNotMatch(r.stderr + s.stderr, /MERGE_TRAIN_FORWARDED/)
+    assert.doesNotMatch(s.stderr + r.stderr, /MERGE_TRAIN_FORWARDED/)
   })
 
-  test('a forward that lands on a host whose record is remote again refuses a second hop', t => {
+  test('a CLI park survives a re-poll and its release is consumed (pmr-5112bb3fd029)', t => {
     const h = host(t)
-    staleLocal(h)
-    // The "remote" sees the same remote record (no train state override): it must refuse, not forward again.
-    const r = h.run(admitArgs('s-loop'), { SSH_SHIM_TRAIN_STATE: '' })
-    assert.equal(r.code, 1)
-    assert.match(r.stderr, /refusing a second hop/)
-    assert.equal(r.stdout, '')
-    assert.deepEqual(ledger(h.local), [])
-  })
+    remoteRecord(h.state)
+    overTarget(h.state)
+    const first = h.run(admitArgs('s-cli'))
+    assert.equal(first.code, 0, first.stderr)
+    assert.equal((JSON.parse(first.stdout) as Row).kind, 'park')
+    const [park] = ledger(h.state)
+    assert.equal(park.ownerPid, process.pid, 'the owner is the caller on this host')
 
-  test('a missing train-host record fails closed: refused, nothing admitted', t => {
-    const h = host(t)
-    queue(h.local, 5)
-    const r = h.run(admitArgs('s-norecord'))
-    assert.equal(r.code, 1)
-    assert.match(r.stderr, /no train-host record at .*merge-train-host\.json/)
-    assert.equal(r.stdout, '')
-    assert.deepEqual(ledger(h.local), [])
+    const repoll = h.run(admitArgs('s-cli'))
+    assert.equal((JSON.parse(repoll.stdout) as Row).kind, 'park')
+    assert.equal(
+      ledger(h.state).some(row => row.kind === 'drop'),
+      false,
+      'a live caller is never dropped owner_gone',
+    )
+
+    assert.equal(h.run(['release', '--stream', 's-cli']).code, 0)
+    const after = JSON.parse(h.run(admitArgs('s-cli')).stdout) as Row
+    assert.equal(after.kind, 'admit')
+    assert.equal(after.why.kind, 'released')
     assert.equal(sshCalled(h), false)
   })
 
-  test('an unreachable train host returns the ssh failure exit code, never a local admission', t => {
+  test('an emergency admit is exempt with an unreachable train host (pmr-b03700b8f882)', t => {
     const h = host(t)
-    staleLocal(h)
-    const r = h.run(admitArgs('s-down'), { SSH_SHIM_EXIT: '255' })
-    assert.equal(r.code, 255)
-    assert.equal(r.stdout, '')
-    assert.match(r.stderr, /Connection refused/)
-    assert.deepEqual(ledger(h.local), [])
-    assert.deepEqual(ledger(h.train), [])
+    remoteRecord(h.state)
+    overTarget(h.state)
+    const r = h.run([...admitArgs('s-infra'), '--critical-reason', 'merge-infra'])
+    assert.equal(r.code, 0, r.stderr)
+    const d = JSON.parse(r.stdout) as Row
+    assert.deepEqual([d.kind, d.why.kind, d.why.reason], ['admit', 'exempt', 'operator_critical'])
+    assert.equal(sshCalled(h), false)
   })
 
-  test('a usage error is rejected locally without contacting the train host', t => {
+  test('an emergency admit is exempt with no train-host record (pmr-b03700b8f882)', t => {
     const h = host(t)
-    remoteRecord(h.local)
+    overTarget(h.state)
+    const r = h.run([...admitArgs('s-p0'), '--priority', 'critical'])
+    assert.equal(r.code, 0, r.stderr)
+    const d = JSON.parse(r.stdout) as Row
+    assert.deepEqual([d.kind, d.why.kind, d.why.reason], ['admit', 'exempt', 'critical_priority'])
+    assert.deepEqual(
+      ledger(h.state).map(row => [row.kind, row.stream]),
+      [['admit', 's-p0']],
+    )
+  })
+
+  test('a usage error is rejected with exit 2', t => {
+    const h = host(t)
     const r = h.run(['admit', '--bogus'])
     assert.equal(r.code, 2)
     assert.equal(sshCalled(h), false)

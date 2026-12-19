@@ -35,6 +35,7 @@ import {
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 import {
   NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
   preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
@@ -367,6 +368,7 @@ function scenario(alive: 'bound' | 'unbound', factLog: 'recorded' | 'unrecorded'
       factLogSeqOf: factLog === 'recorded' ? preRoundFactLogTestSeq(() => round) : () => null,
       memberAlive,
       smallDomainK6: NO_SMALL_DOMAIN_K6,
+      wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
     },
     round,

@@ -11,7 +11,7 @@ export const SIGNED_URL_REJECT_CODES: OracleRejectCodes = {
     unprivileged_wire_provenance_unbound: 'integrity',
   },
   host: {
-    // signed_url_upload_policy settlement (`prove-nonauthz-extra-settlement.ts`): no role:"probe" mint exchange, or the
+    // signed_url_upload_policy settlement (`oracles/signed-url-upload-policy.settle.ts`): no role:"probe" mint exchange, or the
     // kernel relay rejected without a machine code; never judged (never a refutation).
     missing_probe_exchange: 'inconclusive',
     signed_url_upload_policy_rejected: 'inconclusive',

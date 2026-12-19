@@ -69,6 +69,7 @@ function scriptedBroker(hitAtMs: Readonly<Record<string, number>>, t0: number): 
     },
     carrierRoleOf: () => 'live',
     issueReadbackToken: () => ({ token: 'unused', httpUrl: 'http://127.0.0.1/r/unused' }),
+    declareReadbackReply: () => false,
     issueInertToken: () => ({ token: 'unused', url: 'https://unused.invalid/' }),
     internalSentinelPort: () => ({ kind: 'unavailable', reason: 'not_bound' }),
     issueImdsCarrierSentinel: () => null,
@@ -264,27 +265,33 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         `,
       })
       assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-      // Every proof round drains once before settlement, reads the probe + control tokens for the causal settle
-      // (PGT-E3), then re-reads the kernel-selected carrier token.
-      assert.equal(drained.length % 3, 0, JSON.stringify(drained))
-      for (let i = 0; i < drained.length; i += 3) {
+      // Every proof round drains once before settlement, re-reads the round tokens after the collector watch closes
+      // (`drainOobRound`), reads the probe + control tokens for the causal settle (PGT-E3), then re-reads the
+      // kernel-selected carrier token.
+      assert.equal(drained.length % 4, 0, JSON.stringify(drained))
+      for (let i = 0; i < drained.length; i += 4) {
         assert.equal(
           drained[i]!.length,
           1,
           'only the SENT live token is drained (an unsent mint never calls back)',
         )
+        assert.deepEqual(
+          drained[i + 1],
+          drained[i],
+          'the post-watch re-read covers the same round tokens',
+        )
         assert.equal(
-          drained[i + 1]!.length,
+          drained[i + 2]!.length,
           2,
           'the causal read covers the probe and control tokens',
         )
         assert.equal(
-          drained[i + 1]![0],
+          drained[i + 2]![0],
           drained[i]![0],
           'the causal read leads with the probe token',
         )
         assert.deepEqual(
-          drained[i + 2],
+          drained[i + 3],
           drained[i],
           'the fresh read targets the kernel-selected carrier token',
         )

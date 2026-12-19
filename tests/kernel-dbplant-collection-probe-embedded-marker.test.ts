@@ -49,6 +49,7 @@ const ADOPTED_ROW: PersonaPlantedRow = {
   markerCol: 'file_path',
   pk: RECORD_ID,
   fkParents: [{ fkCol: 'user_id', parentTable: 'users', parentPkCol: 'id', parentPk: '5101' }],
+  ownerFkWalk: 'owned',
 }
 
 const disposers: Array<() => Promise<void> | void> = []

@@ -7,6 +7,7 @@ import {
   assertNoPostSyncSerialTwin,
   assertNoSyncCapture,
   captureSyncArm,
+  kovoUserApi,
   kovoUsersApi,
   runKovoSync,
 } from './prove-actor-surface.ts'
@@ -42,16 +43,12 @@ import {
   roundStateApi,
   type ExploreRoundIo,
 } from './prove-explore.ts'
-import { recordFreshSeedBirth } from './prove-fresh-object-reanchor.ts'
 import {
   openVmRejectionScope,
   realmCallValue,
   unboxRealmValue,
   type VmRejectionScope,
 } from './vm-rejection-scope.ts'
-import { withExplicitMatrixLedger } from './prove-auto-matrix.ts'
-import { kovoMatrixRoundApi, plantedMatrixRoundDeps, runMatrixSpec } from './prove-matrix.ts'
-import { matrixCallCounter } from './prove-matrix-cell-address.ts'
 import {
   buildProveSandboxGlobals,
   normalizeProveByteHttpCall,
@@ -62,10 +59,9 @@ import {
 } from './prove-sandbox-api.ts'
 import { frameProveHttpResponse } from './prove-response-helpers.ts'
 import {
-  dispatchPersonaOf,
   releaseRoundQuiesce,
   sandboxPersonasOf,
-  sandboxPersonaViews,
+  sandboxPersonaViewOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
@@ -91,14 +87,14 @@ import {
 } from './unsat-callsite-table.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
+import { kovoCrossSiteApi } from './prove-cross-site.ts'
+import { recordCrossSiteRound } from './prove-cross-site-settlement.ts'
 import {
   beginScopedSeries,
   recordScopedExchange,
   runExchangeScope,
-  scopedExchangeRole,
   type ChoreographyDeps,
-} from './prove-bracket.ts'
-import { kovoPrincipalsApi, kovoSeedApi } from './prove-role-builder.ts'
+} from './prove-exchange-scope.ts'
 import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 import { roundLiveEntry } from './prove-live-nav-arms.ts'
 import { withLiveWitnessEntry } from './prove-browser-exec-live-witness.ts'
@@ -112,7 +108,7 @@ const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({}
 
 const KOVO_SETTLE_USAGE =
   'await kovo.settle(() => kovo.http(persona, url), { windowMs?: number }) -> { outcome, budgetMs, reads }'
-const SETTLE_READ_SCOPE = { role: null, seriesRead: true } as const
+const SETTLE_READ_SCOPE = { seriesRead: true } as const
 const AFTER_EACH_USAGE = 'afterEach(async () => { await owner.fetch(url, { method: "DELETE" }) })'
 
 const settleMisuse = (problem: string) =>
@@ -278,7 +274,7 @@ export function openRoundSandbox(
   sessionSeq: number,
   round: 0 | 1 | 2,
   /** Proof rounds pass their `oracle` (explore rounds have none): it decides `kovo.settle` lease yielding. */
-  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'matrixCell' | 'caller'> &
+  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller'> &
     Partial<Pick<ProofScriptInput, 'oracle'>>,
   usedPlaintexts: Set<string>,
   notes: Map<string, ProveScriptNote>,
@@ -333,19 +329,18 @@ export function openRoundSandbox(
   const callScript = (fn: (...a: unknown[]) => unknown, args: readonly unknown[]) =>
     scope.call(fn, args.map(unboxRealmValue)).then(realmCallValue)
   // Host auth handshakes: their personas ride their own broker jars on every path (the run core's `sendFn`).
-  const handshake = openRoundAuthHandshake(core, state)
+  // The proof call's `usedPlaintexts` ledger is its identity (one per call, shared by its rounds): FP-2 lease pinning.
+  const handshake = openRoundAuthHandshake(core, state, usedPlaintexts)
   // A revocation round's per-persona transport sessions (its plain-jar release runs after every other cleanup).
   const sendCore = scopeRevocationLogins(core, state, plan)
   // Round teardown closes every websocket the round still holds (host cleanup, beside `afterEach`).
   state.deferred.push(() => closeRoundSockets(state))
 
   const normalize = core.wire.byteBodies ? normalizeProveByteHttpCall : normalizeProveHttpCall
-  // Inside a `kovo.diff` arm / `kovo.settle` read: the forced role tag wins; the scopes record it.
   const normalizeScoped = (...args: unknown[]) => {
     const call = normalize(...args)
     assertNoStringifiedPathSegment(call.req.url, state.exchanges)
-    const role = scopedExchangeRole()
-    return role !== null ? { ...call, req: { ...call.req, role } } : call
+    return call
   }
   const scriptFile = proveScriptFilenameOf(round)
   // C96 M2: a `kovo.*` entry's call site, captured synchronously before the gate queues work (presentation only).
@@ -395,13 +390,6 @@ export function openRoundSandbox(
     })
   }
   const mint = roundMintApi(core, state, usedPlaintexts, input.mode)
-  // Each spec-form `kovo.matrix` call's order in the round: later calls' row ids carry `#<k>` (round-unique `--cell`).
-  const nextMatrixCall = matrixCallCounter()
-  const adoptPorts = {
-    maskMinted: (t: string) => scrubMintedSecretsFromBody(t, state),
-    resolveHandles: (t: string) => replaceHandlesRaw(t, state.mints),
-    onCounter: (name: string, delta: number) => core.onCounter?.(name, delta),
-  }
   const sync = function sync(thunks: unknown) {
     const framed = frameAt(captureScriptCall(sync, scriptFile, 'kovo.sync'))
     return callGate(() =>
@@ -419,18 +407,11 @@ export function openRoundSandbox(
     core.allowedOrigins,
     sandboxPersonasOf(core, state),
   )
-  // C96 M4 choreography primitives: every hop rides this round's own `kovo.http` / `kovo.mint`.
+  // The `kovo.diff` choreography primitive: every hop rides this round's own `kovo.http`.
   const choreography: ChoreographyDeps = {
     gate: op => callGate(op),
     callScript,
-    mintCanary: kind => String(mint(kind)),
-    http,
     onCounter: core.onCounter,
-  }
-  const plaintextOf = (handle: string) => {
-    const minted = state.mints.get(handle)
-    if (minted === undefined) throw new Error(`kovo: ${handle} is not a round mint`)
-    return minted.plaintext
   }
   /**
    * Global `afterEach(fn)`: `fn` (sync or async, any return value) runs as a LIFO cleanup after settlement whose
@@ -478,6 +459,19 @@ export function openRoundSandbox(
     roundTap: openPlaywrightRoundRecorder(core, state),
   })
   state.deferred.push(() => userPages.closeAll())
+  const users = kovoUsersApi({
+    personas: scopeMetadata.personas,
+    http,
+    secret: (persona, slot) => handshake.secret(persona, slot),
+    pages: userPages,
+    loginAs: target =>
+      callGate(async signal => sandboxPersonaViewOf(await handshake.loginAs(target, signal))),
+    disposable: handshake.disposable,
+    disposableUser:
+      handshake.disposableUser === undefined
+        ? undefined
+        : sandboxPersonaViewOf(handshake.disposableUser),
+  })
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
@@ -490,31 +484,23 @@ export function openRoundSandbox(
       io.bundleArchive ?? null,
     ),
     sync,
-    users: kovoUsersApi({
-      personas: scopeMetadata.personas,
-      http,
-      secret: (persona, slot) => handshake.secret(persona, slot),
-      pages: userPages,
-      loginAs: target =>
-        callGate(async signal => {
-          const [view] = sandboxPersonaViews([await handshake.loginAs(target, signal)])
-          return view!
-        }),
-    }),
-    principals: kovoPrincipalsApi(scopeMetadata.personas, choreography),
-    seed: kovoSeedApi({
-      ...choreography,
-      plaintextOf,
-      dispatchPersona: persona => dispatchPersonaOf(core, state, persona),
-      roundExchanges: () => state.exchanges,
-      recordBirth: birth => recordFreshSeedBirth(state, birth, core.onCounter),
-    }),
+    users,
+    user: kovoUserApi(users),
     diff: kovoDiffApi({
       ...choreography,
       bind: slots => applyProveBindCall(state.bindings, state.exchanges, slots),
       view,
       isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
       record: c => diffCalls.push(c),
+    }),
+    crossSite: kovoCrossSiteApi({
+      ...choreography,
+      http,
+      port: core.browser.kind === 'bound' ? core.browser.crossSite : core.browser,
+      resolveHandles: t => replaceHandlesRaw(t, state.mints),
+      targetOrigin: core.targetOrigin,
+      signal: state.signal,
+      record: entry => recordCrossSiteRound(state, entry),
     }),
     mint,
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
@@ -535,25 +521,6 @@ export function openRoundSandbox(
       custody: browserCustody,
       quiesceOf: browserQuiesce,
     }),
-    matrix: kovoMatrixRoundApi(
-      // Every spec form rides the round's own `kovo.http` normalizer + dispatch, `kovo.mint` and host value adoption.
-      // Its endpoints are ledgered so the host's settlement auto-matrix never re-sweeps them.
-      spec =>
-        callGate(() =>
-          withExplicitMatrixLedger(state, () =>
-            runMatrixSpec(
-              plantedMatrixRoundDeps(sendCore, state, {
-                armOf: normalizeScoped,
-                mint,
-                adoptPorts,
-                matrixCell: input.matrixCell ?? null,
-                callOrdinal: nextMatrixCall(),
-              }),
-              spec,
-            ),
-          ),
-        ),
-    ),
     settle: roundSettleApi({
       core,
       state,

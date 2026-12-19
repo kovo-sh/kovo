@@ -11,6 +11,9 @@
  * `leaseWait` is a pure file-lease mutex: the node starts once every listed upstream TERMINATED (ok, failed or
  * skipped) and is never skipped for their failure.
  *
+ * Prerequisites: a job may declare `requires` (file / export / member rules, dispatch-requires-preflight.mts), checked
+ * against the node's resolved `baseSha` right before launch: a missing one fails the node (PREFLIGHT_MISSING_PREREQ).
+ *
  * Leases: a job may declare `lease: string[]` (repo-relative file globs), a SOFT HINT (kovo-dispatch-optimistic-lease.mts):
  * concurrent overlapping leases launch at once (SOFT_LEASE_OVERLAP_HINT) unless a side sets `"exclusive": true`, which
  * chains the pair by a `leaseWait` edge and takes a per-node cross-process claim released when the node terminates.
@@ -91,13 +94,19 @@ import {
   withNodeExclusiveGate,
 } from './kovo-dispatch-lease-queue.mts'
 import { EXCLUSIVE_KEY, parseExclusive } from './kovo-dispatch-optimistic-lease.mts'
-import { auditNodeLease, branchTouchedFiles, orderingEdges } from './kovo-dispatch-dag-lease.mjs'
+import {
+  auditNodeLease,
+  branchTouchedFiles,
+  DAG_LEASE_DEFAULT_TARGET,
+  orderingEdges,
+} from './kovo-dispatch-dag-lease.mjs'
 import { SOFT_DEPENDS_ON_KEY, nodeReadiness, parseOrderEdges } from './kovo-dispatch-dag-order.mts'
 import { branchLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
 import { defaultTargetRequeueDeps, requeueTargetHeadsSafely } from './kovo-dispatch-dag-requeue.mts'
 import { onDagNodeFailed } from './dag-runner.mts'
 import { spawnGitRun } from './landed-on-main.mts'
 import { BOUNDED_REPAIR_MODEL, unclassifiedBounceRepair } from './kovo-dispatch-gate-repair.mts'
+import { deriveBranchLease } from './merge-train-orphan-derived-lease.mts'
 import {
   orderConcurrentLeases,
   landWithLeaseGate,
@@ -129,6 +138,11 @@ import { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief
 import { REPAIR_OWNED_DETAIL, awaitRepairOwnedLanding } from './kovo-dispatch-repair-claim.mts'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
 import { parseLeaseOrigin } from './merge-train-lease-source.mts'
+import {
+  parseRequires,
+  requiresRefusalResult,
+  withRequiresPreflight,
+} from './dispatch-requires-preflight.mts'
 import {
   AUTO_RESUME_TIMEOUT_KEY,
   runWithTimeoutAutoResume,
@@ -176,6 +190,7 @@ const DAG_KEYS = new Set([
   'lease',
   'allowLedgers',
   'leaseOrigin',
+  'requires',
 ])
 DAG_KEYS.add(AUTO_RESUME_TIMEOUT_KEY).add('afterBranches').add(EXCLUSIVE_KEY)
 for (const k of DAG_TARGET_KEYS) DAG_KEYS.add(k) // per-node integration branch (kovo-dispatch-dag-targets.mts)
@@ -236,6 +251,7 @@ export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError })
       raw.lease !== undefined ||
       raw.allowLedgers !== undefined ||
       raw.leaseOrigin !== undefined ||
+      raw.requires !== undefined ||
       raw[AUTO_RESUME_TIMEOUT_KEY] !== undefined
     ) {
       throw new UsageError(
@@ -262,6 +278,8 @@ export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError })
     ? parseLeaseOrigin(raw.leaseOrigin, `${where} (${id})`, UsageError)
     : null
   const targetDeps = { UsageError, targetBranchProblem, isCmd: false, mode: job.mode }
+  const requires =
+    raw.requires === undefined ? null : parseRequires(raw.requires, `${where} (${id})`, UsageError)
   return {
     id,
     kind: 'job',
@@ -272,6 +290,7 @@ export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError })
     ...(lease ? { lease, leaseOrigin } : {}),
     ...parseExclusive(raw, { where: `${where} (${id})`, isCmd: false, lease }, UsageError),
     ...(raw.allowLedgers === false ? { allowLedgers: false } : {}),
+    ...(requires ? { requires } : {}),
     ...(raw[AUTO_RESUME_TIMEOUT_KEY] === false ? { [AUTO_RESUME_TIMEOUT_KEY]: false } : {}),
   }
 }
@@ -528,7 +547,8 @@ export function rebaseStreamOntoMain({
 /**
  * Hot-resume loop for one merge-failed implement row. Deps: `rebase(row)` -> rebase verdict,
  * `remerge(row, { flakeRetry })` / `redispatch(row, prompt, attempt)` -> `{ exit, detail, merge }`, `reformat(row)` ->
- * `runPreGateOxfmtAll` verdict. A formatting-only bounce (FORMAT_REASON) that rebases cleanly is fixed by
+ * `runPreGateOxfmtAll` verdict, `deriveLease()` -> an unleased bounded round's `deriveBranchLease` verdict.
+ * A formatting-only bounce (FORMAT_REASON) that rebases cleanly is fixed by
  * `reformat` and re-merged for $0 (AUTO_REPAIR_OXFMT); only an unfixable one falls through to a worker.
  * `mainRedLocked(current)` (the bounce about to be repaired) is re-read before every attempt: while main is red
  * (`'lock'` / `'probe'`, the trigger the deferral names; `true` = the lock) nothing starts and the row is returned
@@ -549,6 +569,7 @@ export async function runAutoRepair(
     reformat,
     kernelScope,
     branchFiles,
+    deriveLease,
     mainRedLocked,
     kernelFlakeRetry = kernelFlake.KERNEL_FLAKE_RETRY_UNWIRED,
     lease = null,
@@ -603,6 +624,8 @@ export async function runAutoRepair(
             stream: row.stream,
             branch: row.branch,
             lease,
+            deriveLease, // unleased: the one shared branch-lease rule (REPAIR_LEASE_DERIVED)
+            say,
             merge: current.merge ?? null,
             isRedLock: Boolean(hold),
             touchesKernel: kernelScope?.touchesKernel !== false, // unknown scope: R3-05 stays armed
@@ -893,6 +916,7 @@ export async function repairMergeFailedRow(row, deps) {
       reformat,
       kernelScope,
       branchFiles: () => branchFilesFrom(touched()),
+      deriveLease: () => deriveBranchLease(repoRoot, DAG_LEASE_DEFAULT_TARGET, row.branch),
       // A held lock defers only a bounce main can have caused; a branch-local one repairs while main heals.
       mainRedLocked: cur =>
         redMainHold(cur?.merge, {
@@ -1264,9 +1288,11 @@ export async function runDagDispatch(opts, host) {
     }
     const logOf = r =>
       `${r.log && existsSync(r.log) ? readFileSync(r.log, 'utf8') : ''}\n${r.tail ?? ''}`
+    // `requires` preflight against each launch's exact plan baseSha: a missing prerequisite never spawns a worker.
+    const launch = (p, o) => executePlan(p, o, { signalTarget: nodeSignals, overrun })
     const run = await runWithTimeoutAutoResume(nodeOpts, {
       planFor,
-      execute: (p, o) => executePlan(p, o, { signalTarget: nodeSignals, overrun }),
+      execute: withRequiresPreflight(node, launch, say),
       git: defaultSalvageGit,
       isTimeout: r => r.exit === TIMEOUT_EXIT_CODE,
       rescueOf: r => parseJobLog(logOf(r)).rescue,
@@ -1274,7 +1300,12 @@ export async function runDagDispatch(opts, host) {
       isAborted: () => abort.aborted,
       say,
       env,
+    }).catch(err => {
+      const refused = requiresRefusalResult(err) // the node fails at $0; any other error propagates
+      if (!refused) throw err
+      return { refused }
     })
+    if (run.refused) return run.refused
     const { plan } = run
     let { exitCode, rows } = run
     if (RED_MAIN_WAIT_DETAILS.has(rows[0]?.detail) && remerge) {

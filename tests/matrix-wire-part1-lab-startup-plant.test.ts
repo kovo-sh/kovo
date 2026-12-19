@@ -7,7 +7,7 @@
  *     own login email, INSERTs one fresh `kovo_tc_` marker row per FK-owned table (never writing an app row) and
  *     refuses a table whose other required columns the catalog cannot satisfy. The enriched bundle passes the persona-bundle loader, and through the real
  *     `resolvePersonas` + `buildWorkerSystemPrompt` the planted markers stay host custody (never on Turn 0)
- *     while `CodingProvePersonaInfo.seedMarkers` admits a planted-row `kovo.matrix` call;
+ *     while `CodingProvePersonaInfo.seedMarkers` feeds the host planted matrix's owner-exclusive markers;
  *   - real process: `scripts/kovo-db-plant.mts --auto` (PATH `docker` shim) writes the enriched `0600` bundle, and
  *     fails open (exit 0, bundle unchanged, typed skip) when the compose project has no DB container.
  */
@@ -28,12 +28,8 @@ import {
   type PersonaBundleEntry,
 } from '../src/server/runtime/lab/persona-bundle.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { runMatrixSpec } from '../src/server/verify/coding-prove/prove-matrix.ts'
-import { FIRST_MATRIX_CALL } from '../src/server/verify/coding-prove/prove-matrix-cell-address.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { ownerPlantedMarkers } from '../src/server/verify/coding-prove/prove-planted-matrix.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
-import { matrixMintCustodyFake } from './helpers/matrix-normalizer-test-ports.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -154,8 +150,8 @@ function seamPersonas(entries: readonly PersonaBundleEntry[]) {
   return resolvePersonas(seam)
 }
 
-describe('lab-startup DB plant -> enriched persona bundle -> Turn 0 + kovo.matrix', () => {
-  test('plants FK-owned rows, refuses the shared row, and both markers bind on Turn 0 and in kovo.matrix', async () => {
+describe('lab-startup DB plant -> enriched persona bundle -> Turn 0 + host planted matrix', () => {
+  test('plants FK-owned rows, refuses the shared row, and both markers stay custody and feed the planted matrix', async () => {
     const dir = mkdtempSync(join(root, 'inproc-'))
     const dbFile = join(dir, 'lab.sqlite')
     seedLabDb(dbFile)
@@ -279,88 +275,15 @@ describe('lab-startup DB plant -> enriched persona bundle -> Turn 0 + kovo.matri
       ],
     )
 
-    // kovo.matrix over the real planted row: the leaky lab app serves note 21 to any signed-in persona.
-    const counters = new Map<string, number>()
-    const exchanges: RecordedProveExchange[] = []
-    const served = (url: string) => {
-      const read = new DatabaseSync(dbFile)
-      try {
-        const row = read
-          .prepare('SELECT id, body FROM notes WHERE id = ?')
-          .get(Number(url.split('/').at(-1)))
-        return row
-          ? { status: 200, body: JSON.stringify(row) }
-          : { status: 404, body: '{"error":"not_found"}' }
-      } finally {
-        read.close()
-      }
-    }
-    const result = await runMatrixSpec(
-      {
-        personas: prove,
-        mintCustody: matrixMintCustodyFake(),
-        personaOf: id => {
-          const p = prove.find(x => x.id === id)
-          if (p) return p
-          if (id === 'anonymous') return 'anonymous'
-          throw new ProveSandboxApiMisuseError(`unknown_persona: ${id}`, 'kovo.personas')
-        },
-        send: async (persona, request, role) => {
-          const url = String(request['url'])
-          const { status, body } = served(url)
-          const p = prove.find(x => x.id === persona)
-          const ex: RecordedProveExchange = {
-            exchangeId: `x${exchanges.length + 1}`,
-            seq: exchanges.length + 1,
-            origin: ORIGIN,
-            method: 'GET',
-            path: url,
-            pathAndQuery: url,
-            query: {},
-            rawRequestUrl: `${ORIGIN}${url}`,
-            rawRequestHeaders: {},
-            rawRequestBody: undefined,
-            requestHeaders: {},
-            requestBody: undefined,
-            requestJson: undefined,
-            status,
-            responseHeaders: { 'content-type': 'application/json' },
-            responseBody: body,
-            responseJson: JSON.parse(body) as unknown,
-            actorPersona: persona,
-            actorTenant: p?.tenant ?? null,
-            actorRole: p?.role ?? null,
-            credentialFingerprint: p ? `fp-${persona}` : null,
-            roleTag: role,
-            usedHandles: [],
-          }
-          exchanges.push(ex)
-          return ex
-        },
-        anonControl: async () => null,
-        deleteAnonControl: { kind: 'matrix_sends' },
-        livenessRead: () => null,
-        mint: kind => ({ handle: `h_${kind}`, plaintext: `kovo_tc_${kind}_00000000000000000000` }),
-        adopt: () => '1',
-        quiesce: () => ({ kind: 'single_worker_transcript', reason: 'hermetic' }) as never,
-        exchanges: () => exchanges,
-        // No run beyond this round: the binder's own round-send anti-forgery is the whole scope.
-        runSends: () => [],
-        scrub: text => text,
-        cell: { kind: 'all' },
-        callOrdinal: FIRST_MATRIX_CALL,
-        onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-      },
-      {
-        template: { url: '/notes/{{id}}' },
-        owner: 'alice',
-        rows: [{ id: '21' }],
-        probes: ['bob'],
-        control: 'none',
-      },
+    // The host planted matrix admits each persona's own planted rows as owner-exclusive markers.
+    assert.deepEqual(
+      ownerPlantedMarkers(prove, 'alice').map(m => m.plaintext),
+      [...new Set(alice)],
     )
-    assert.equal(result.admitted, true)
-    assert.equal(counters.get('coding_prove.matrix.admitted'), 1)
+    assert.deepEqual(
+      ownerPlantedMarkers(prove, 'bob').map(m => m.plaintext),
+      [...new Set(bob)],
+    )
   })
 
   test('outside lab provenance fails open without touching the engine', async () => {
@@ -759,6 +682,7 @@ describe('scripts/kovo-db-plant.mts --auto (real process, PATH docker shim)', ()
               parentPk: String(r['account_id']),
             },
           ],
+          ownerFkWalk: 'owned',
         },
       ]),
     )

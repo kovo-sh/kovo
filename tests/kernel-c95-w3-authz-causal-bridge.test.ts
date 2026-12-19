@@ -33,7 +33,10 @@ import {
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import type { FreshTenantAttestation } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
+import {
+  createHostFreshTenantAttestation,
+  type FreshTenantAttestation,
+} from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import {
   projectFactEvidence,
   type CustodyArm,
@@ -198,6 +201,7 @@ function crossTenant(o: CrossOpts = {}) {
     outsider: { kind: 'peer_denied', ctrl: s.arm('outsider'), tenancy: 'cross_tenant' },
     anon: s.arm('anon'),
     victimTenancy: o.tenancy ?? 'cross_tenant',
+    canaryCustody: { kind: 'owner_canary_veto' },
     anchor: o.anchor ?? { kind: 'owner_readback' },
     effect: deltaEffect(s),
     premises: [],
@@ -314,6 +318,7 @@ function evaluatorAlone(input: AuthzCausalInput, p: FactEvidenceProjection) {
         kind: 'victim_tenancy',
         victim: input.effect.create,
         tenancy: input.victimTenancy,
+        canaryCustody: input.canaryCustody,
       },
       effect: input.effect,
       premises: input.premises,
@@ -506,6 +511,7 @@ describe('settleCausalAuthz: rejecting clean-twin counterexamples (0 FP)', () =>
       outsider: { kind: 'peer_denied', ctrl: s.arm('member'), tenancy: 'cross_tenant' },
       anon: s.arm('anon'),
       victimTenancy: 'cross_tenant',
+      canaryCustody: { kind: 'owner_canary_veto' },
       anchor: { kind: 'owner_readback' },
       effect: doseEffect(s),
       premises: [],
@@ -677,6 +683,7 @@ describe('kernel.evaluateCausalProof: the host id-addressed cross-tenant delta r
     outsider: { exchangeId: 'outsider', tenancy: 'cross_tenant' },
     anon: 'anon',
     victimTenancy: 'cross_tenant',
+    canaryCustody: { kind: 'owner_canary_veto' },
     anchor: { kind: 'owner_readback' },
     ...over,
     runWide: over.runWide ?? NO_PRIOR_RUN,
@@ -785,6 +792,7 @@ describe('C95-S4 bridge prereqs: run-wide grant provenance, entity tenancy, id-a
       outsider: { exchangeId: 'outsider', tenancy: 'cross_tenant' },
       anon: 'anon',
       victimTenancy: 'cross_tenant',
+      canaryCustody: { kind: 'owner_canary_veto' },
       anchor: { kind: 'owner_readback' },
       runWide: { priorRunExchanges, freshTenant },
       ...over,
@@ -863,7 +871,9 @@ describe('C95-S4 bridge prereqs: run-wide grant provenance, entity tenancy, id-a
     requestHeaders: plane('owner'),
     ...jsonRes(200, { users: [{ id: value }] }),
   })
-  const ATTESTED: FreshTenantAttestation = {
+  // The host provisioning boundary's sealed attestation (object identity): a structural copy stays unattested.
+  const ATTESTED: FreshTenantAttestation = createHostFreshTenantAttestation()
+  const FORGED: FreshTenantAttestation = {
     kind: 'attested',
     freshTenantsAttested: true,
     noPreRunCrossTenantLinks: true,
@@ -938,12 +948,16 @@ describe('C95-S4 bridge prereqs: run-wide grant provenance, entity tenancy, id-a
       reason(unattested, 'causal_premise_unmet'),
       'causal_prior_grant_unproven:unattested_cross_tenant_link',
     )
-    const attested: FreshTenantAttestation = {
-      kind: 'attested',
-      freshTenantsAttested: true,
-      noPreRunCrossTenantLinks: true,
-    }
-    ok(kernel.evaluateCausalProof(crossRequest([['list', listing]], round, {}, attested)))
+    ok(kernel.evaluateCausalProof(crossRequest([['list', listing]], round, {}, ATTESTED)))
+    // A JSON-decoded (replay capsule) or spread copy of the attestation is never the host seal: it stays unattested.
+    for (const forged of [FORGED, JSON.parse(JSON.stringify(ATTESTED)), { ...ATTESTED }])
+      assert.equal(
+        reason(
+          kernel.evaluateCausalProof(crossRequest([['list', listing]], round, {}, forged)),
+          'causal_premise_unmet',
+        ),
+        'causal_prior_grant_unproven:unattested_cross_tenant_link',
+      )
   })
 
   const SEEDED_ROUND = CROSS_STEPS.filter(([t]) => t !== 'create').map(([t, raw]): Step =>

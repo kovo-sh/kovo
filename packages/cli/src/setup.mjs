@@ -1,9 +1,8 @@
 // Resumable onboarding. The state file contains progress only. A Windows sign-in staged for reboot is DPAPI-encrypted.
 import { rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
-import { createInterface } from 'node:readline/promises'
 import { resolve } from 'node:path'
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { JOB_STARTING } from './background-job.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -21,7 +20,7 @@ import { startImagePrefetch } from './image-prefetch.mjs'
 import { creditWarning, recheckModelCredit, testModelProfile, withCreditWarning } from './model-credit.mjs'
 import { hostPreflightContext, preflight } from './preflight.mjs'
 import { mintPairingLink, resolveHome } from './rpc.mjs'
-import { runWindowsPowerShell, runtimeCommandContext } from './runtime/index.mjs'
+import { runtimeCommandContext } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import {
   advance,
@@ -37,15 +36,18 @@ import {
   SETUP_STEPS,
   statusData,
 } from './setup-state.mjs'
+import { assertSameApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { acquireSetupLock, activeSetupRun } from './setup-lock.mjs'
+import { readyReport } from './setup-ready.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps, runtimeFlag, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
+import { onboardingCommand } from './setup-envelope.mjs'
+import { ask, bootId, openBrowser, presentDashboard } from './setup-host.mjs'
 import { restartStatusWithSignIn, settleSkippedSignIn } from './signin-failure.mjs'
 import {
   handleRestart,
   labSource,
   notifyStopped,
-  presentWindowsDashboard,
   restartChoices,
   setupSurface,
   waitingRestartSignIn,
@@ -65,7 +67,6 @@ import {
   normalizeRemediation,
   remediation,
   runtimeOutcome,
-  withJsonFlag,
 } from './setup-recovery.mjs'
 import {
   emitRunning,
@@ -103,116 +104,7 @@ const progress = {
 /** @typedef {keyof typeof AGENT_EXIT_CODES} Status */
 /** @typedef {import('./setup-state.mjs').SetupApp} SetupApp */
 
-/** The same one-line wire envelope is used by the package and the server CLI. */
-function emitOnboarding(
-  ctx,
-  flags,
-  command,
-  started,
-  status,
-  message,
-  data = {},
-  fixes = [],
-  warnings = [],
-) {
-  const exitCode = AGENT_EXIT_CODES[status]
-  if (flags.json) {
-    return emitAgentEnvelope(
-      {
-        schemaVersion: AGENT_SCHEMA_VERSION,
-        command,
-        status,
-        exitCode,
-        data: { ...data, message },
-        warnings,
-        // An agent that called with --json runs the next command the same way.
-        remediation: fixes.map(({ text, command }) => ({
-          code: 'next_step',
-          message: text,
-          command: withJsonFlag(command),
-        })),
-        telemetry: {
-          durationMs: Math.max(0, Math.floor(ctx.now() - started)),
-          runId: data.runId ?? null,
-        },
-      },
-      { write: ctx.write },
-    )
-  }
-  const print = status === 'ok' ? ctx.out : ctx.err
-  print(message)
-  for (const item of fixes) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
-  return exitCode
-}
-
-/** Run onboarding command handlers through the same error and JSON envelope policy. */
-export async function onboardingCommand(ctx, flags, command, run) {
-  const started = ctx.now()
-  const emit = (...args) => emitOnboarding(ctx, flags, command, started, ...args)
-  try {
-    return await run(emit)
-  } catch (error) {
-    const status = error?.exitCode === 8 ? 'usage' : error?.exitCode === 4 ? 'env_missing' : 'error'
-    const hint = error?.hint
-    return emit(
-      status,
-      redactText(error?.message ?? error),
-      {},
-      hint
-        ? [remediation(redactText(hint), hint === 'kovo setup --reset --json' ? hint : null)]
-        : [],
-    )
-  }
-}
-
-async function ask(question) {
-  const rl = createInterface({ input: process.stdin, output: process.stderr })
-  const abort = new AbortController()
-  rl.once('close', () => abort.abort())
-  try {
-    return (await rl.question(question, { signal: abort.signal })).trim()
-  } catch (error) {
-    if (error.name === 'AbortError' || error.code === 'ERR_USE_AFTER_CLOSE') return ''
-    throw error
-  } finally {
-    rl.close()
-  }
-}
-
-async function openBrowser(ctx, url) {
-  if (ctx.platform === 'win32') {
-    const result = await windows.openDashboard(runtimeCommandContext(ctx), url)
-    if (result.kind === 'opened') return
-    throw new Error('Windows could not open the default browser.')
-  }
-  const result = await ctx.runner(ctx.platform === 'darwin' ? 'open' : 'xdg-open', [url], {
-    env: ctx.env,
-  })
-  if (result.code !== 0) throw new Error('Could not open the default browser.')
-}
-
-async function presentDashboard(ctx, home, url, restartChoice, deps) {
-  if (ctx.platform === 'win32') return presentWindowsDashboard(ctx, deps, url, restartChoice)
-  // A direct OS launcher open is a user-typed navigation (`Sec-Fetch-Site: none`), which every server image accepts.
-  // Accepted trade-off: the single-use URL sits on the launcher argv for about a second; it is never printed.
-  const link = new URL(url)
-  if (link.protocol !== 'http:' && link.protocol !== 'https:')
-    throw new CliError('Invalid dashboard sign-in link.')
-  await openBrowser(ctx, link.href)
-  return true
-}
-
-/**
- * Windows' boot counter (incremented once per boot, readable without admin). Unlike `LastBootUpTime`, which is
- * derived from the wall clock and moves when the clock is changed, it changes only when Windows actually restarts.
- */
-const BOOT_ID_KEY = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters'
-async function bootId(ctx) {
-  const res = await runWindowsPowerShell(ctx, `(Get-ItemProperty -LiteralPath '${BOOT_ID_KEY}' -Name BootId).BootId`)
-  if (res.code !== 0 || !/^\d+$/.test(res.stdout.trim()))
-    throw new CliError('Could not read the Windows boot id.')
-  return `boot-${res.stdout.trim()}`
-}
+export { onboardingCommand } from './setup-envelope.mjs'
 
 function explicitApp(flags) {
   const choices = [
@@ -274,6 +166,17 @@ async function pickApp(ctx, flags, deps, interactive) {
       fixes,
       candidates,
     }
+  if (result.app.kind === 'url') {
+    const probe = await deps.probeRunningApp(ctx, result.app.origin)
+    if (probe.kind === 'unreachable')
+      return {
+        kind: 'needs_human',
+        reason: `Kovo could not reach ${result.app.origin} from this computer (${probe.reason}). Start the app, or ` +
+          'check the URL, then run setup again with the same --app-url.',
+        fixes,
+        candidates,
+      }
+  }
   const app =
     result.app.kind === 'url'
       ? { kind: 'url', url: result.app.origin }
@@ -310,6 +213,8 @@ const setupDeps = {
   stopSignInListener,
   recordListenerFailure,
   pickApp,
+  probeRunningApp,
+  registerRunningApp,
   startImagePrefetch,
   notify: (ctx, title, body, url) => windows.notify(runtimeCommandContext(ctx), title, body, url),
   openDashboard: (ctx, url) => windows.openDashboard(runtimeCommandContext(ctx), url),
@@ -414,6 +319,9 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
   const chosen = await chooseLinuxRuntime(ctx, flags, deps, home, state)
   state = chosen.state
   const emit = withNote(recordEmit, chosen.note)
+  const requestedApp = explicitApp(flags)
+  if (requestedApp !== undefined && isPassed(state.steps.app) && state.app !== null)
+    await assertSameApp(ctx, requestedApp, state.app, deps.gitTopLevel)
   if ((flags['restart-now'] || flags['restart-later']) && !state.restartPending) {
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
   }
@@ -432,19 +340,12 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
   const lab = await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce)
-  if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
-  if (lab.kind === 'failed') {
-    const data = { ...statusData(state), ...labData(lab.result), restored: false }
-    const hint = lab.result.kind === 'failed' ? lab.result.hint : 'reason' in lab.result ? lab.result.reason : ''
-    return emit('lab_boot_failed', `The lab stopped (for example after a restart) and Kovo could not restore it. ${hint}`, data, [
-      remediation('Boot the lab again', LAB_BOOT),
-    ])
-  }
+  if (lab.kind !== 'live') return emitLabRevival(emit, state, lab)
   const finishSkipped = flags['model-key'] || flags['key-stdin']
   // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
   if (finishSkipped && (state.steps.model_key.status === 'skipped' || creditWarning(state) !== null)) {
     show('model_key', true)
-    const outcome = modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(home, ctx.now()))
+    const outcome = modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags))
     // A redo only records success: the skipped record keeps later steps valid until the key is saved.
     if (outcome.kind !== 'done')
       return emit(
@@ -509,7 +410,7 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
       case 'model_key': {
         outcome = flags['skip-model-key']
           ? { kind: 'skipped', reason: 'Skipped. Add an OpenRouter key later in the dashboard.' }
-          : modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(home, ctx.now()))
+          : modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags))
         break
       }
       case 'app': {
@@ -528,7 +429,11 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
       }
       case 'lab_boot': {
         if (state.app.kind === 'url') {
-          outcome = completed({ kind: 'skipped', url: state.app.url })
+          const project = await deps.registerRunningApp(ctx, localConnection(local, home), state.app.url)
+          outcome =
+            project.kind === 'registered'
+              ? completed({ kind: 'skipped', url: state.app.url, projectId: project.projectId })
+              : failed(project.reason, [remediation('Retry registering the app', STEP_COMMAND_RESUME)])
           break
         }
         const source = await labSource(ctx, deps, runtime, state.app.path)
@@ -585,28 +490,38 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
       outcome.fixes ?? outcome.remediation ?? [remediation(outcome.action)],
     )
   }
+  // The steps this call ran (e.g. `start` after an engine switch) may have left a booted lab down: never report ready
+  // before the lab answers again.
+  if (!revivedOnly) {
+    const after = await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce)
+    if (after.kind !== 'live') return emitLabRevival(emit, state, after)
+  }
   // A revive that ends ready records a fresh `ready`: the window a failed revive left open closes on that signal.
   if (revivedOnly) state = advance(home, 'ready', completed(state.steps.ready.details), ctx.now())
   const ready = state.steps.ready.details
-  const fixes = [
-    ...(ready.delivered ? [] : [remediation('Get a fresh one-time sign-in link', 'kovo login --json')]),
+  const report = await readyReport(ctx, ready, () => deps.mintPairingLink(ctx, localConnection(ctx, home)))
+  return emit('ok', report.message, { ...statusData(state), ...ready, ...report.data }, [
+    ...report.fixes,
     ...skippedFixes(state),
-  ]
-  return emit(
-    'ok',
-    ready.delivered
-      ? `Kovo is ready. Dashboard ${ready.dashboardUrl}`
-      : `Kovo is ready, but the browser did not open, so the dashboard is not open. ${ready.dashboardUrl} alone ` +
-          'needs a one-time sign-in link: run `kovo login --json` and open its link.',
-    { ...statusData(state), ...ready },
-    fixes,
-  )
+  ])
+}
+
+/** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' | 'unrecorded' }>} lab */
+function emitLabRevival(emit, state, lab) {
+  if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
+  if (lab.kind !== 'failed') throw new CliError('Unexpected lab revival result.')
+  const data = { ...statusData(state), ...labData(lab.result), restored: false }
+  const hint = lab.result.kind === 'failed' ? lab.result.hint : 'reason' in lab.result ? lab.result.reason : ''
+  return emit('lab_boot_failed', `The lab stopped (for example after a restart) and Kovo could not restore it. ${hint}`, data, [
+    remediation('Boot the lab again', LAB_BOOT),
+  ])
 }
 
 /** True when setup booted a lab that no longer answers from Kovo's network, or that Kovo has no record of. */
 async function labIsDown(ctx, home, state, deps) {
   if (!isPassed(state.steps.lab_boot) || !state.app || state.app.kind === 'url') return false
-  return (await deps.labLive(ctx, deps.labEngine(ctx, home), home, state.app.path)).kind !== 'live'
+  const deadline = ctx.now() + JOB_WAIT_MS
+  return (await deps.labLive(ctx, deps.labEngine(ctx, home), home, state.app.path, deadline)).kind !== 'live'
 }
 
 /**

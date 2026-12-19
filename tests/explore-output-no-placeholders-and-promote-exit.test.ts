@@ -22,10 +22,7 @@ import {
   promotedRoundOutput,
 } from '../src/server/engine/coding-swarm/kovo-run-auto-settle.ts'
 import { renderRoundRawFacts } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
-import {
-  exploreMatrixHitsOf,
-  renderExploreOutput,
-} from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
+import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-explore-no-placeholders-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -70,10 +67,9 @@ const outcomeOf = (autoSettle: ExploreAutoSettle): ExploreScriptOutcome => ({
 function render(settle: ExploreAutoSettle): { text: string; json: string } {
   const out = outcomeOf(settle)
   const plan = new AutoSettlePromotions().plan(out.autoSettle, false)
-  const matrix = exploreMatrixHitsOf(out)
   return {
-    text: renderExploreOutput('r3', out, plane, false, matrix, plan),
-    json: renderExploreOutput('r3', out, plane, true, matrix, plan),
+    text: renderExploreOutput('r3', out, plane, false, plan),
+    json: renderExploreOutput('r3', out, plane, true, plan),
   }
 }
 

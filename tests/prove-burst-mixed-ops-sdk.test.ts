@@ -115,6 +115,7 @@ async function harness(t: TestContext) {
       },
       snapshot: token => inner.snapshot(token),
       holdDeadline: token => inner.holdDeadline(token),
+      assignmentOf: caller => inner.assignmentOf(caller),
     },
     send: async (_persona, req, signal) => {
       const path = new URL(req.url).pathname

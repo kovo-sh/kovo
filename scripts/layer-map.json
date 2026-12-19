@@ -56,7 +56,7 @@
           "rank": 1,
           "globs": [
             "src/server/kernel/{custody,evidence-view}/**",
-            "src/server/kernel/{wire-body-dispatch,wire-event-leaves,wire-html-leaves,wire-leaves}.ts",
+            "src/server/kernel/{wire-archive-leaves,wire-body-dispatch,wire-event-leaves,wire-html-leaves,wire-leaves}.ts",
             "src/server/{evidence-provenance,host-fact-evidence-view,host-fact-log,nonce-ledger}.ts"
           ]
         },

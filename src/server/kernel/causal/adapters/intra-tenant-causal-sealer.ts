@@ -17,7 +17,7 @@ import {
   type SmallDomainTransitionEffect,
 } from '../evaluator.ts'
 import type { CredentialStanding } from '../credential-custody.ts'
-import type { SmallDomainTarget } from '../delta-witness.ts'
+import type { SmallDomainTarget } from '../transition-value.ts'
 import type { EntityOrigin } from '../evaluator-helpers.ts'
 import { mapTargetArms, targetLinkArms } from '../linked-existence.ts'
 import {
@@ -338,7 +338,12 @@ export function withBoundary<R>(
       return use<'cross_tenant'>({
         claim: { dimension: 'cross_tenant', probe },
         control: { ...b.control, ctrl: cite.arm(b.control.ctrl) },
-        entitlement: { ...b.entitlement, victim: cite.arm(b.entitlement.victim) },
+        // Gap 2A Blocker 2: an id-addressed cited claim confirms alone (no owner canary stands behind it).
+        entitlement: {
+          ...b.entitlement,
+          victim: cite.arm(b.entitlement.victim),
+          canaryCustody: { kind: 'standalone' },
+        },
       })
     case 'intra_tenant_role':
       return use<'intra_tenant_role'>({

@@ -80,8 +80,10 @@ import {
   brokerBodyFields,
   projectExactScrubbedWireView,
   recordedRequestBody,
+  requestBinaryPayloads,
   requestBodyTextView,
 } from './live-wire-body.ts'
+import { attestBinaryUpload } from '../verify/coding-prove/support/binary-upload-attestation.ts'
 import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
@@ -522,6 +524,8 @@ function recordV9Exchange(
   }
   const callerHeaders = asRawCallerHeaders(sent.headers ?? {})
   const sentBody = recordedRequestBody(req)
+  // The fact keeps a binary payload as a digest only: attest its carried canaries while the sent bytes are in hand.
+  const binaryUploadCanariesCarried = attestBinaryUpload(requestBinaryPayloads(req))
   // Read the host clock once, as the response lands: the fact log's startedAt/endedAt is the clock OOB custody binds to.
   const clock = liveExchangeWallClock({ sentAtMs: sent0.atMs, durationMs: res.durationMs })
   e.metrics.probesSent += 1
@@ -596,6 +600,7 @@ function recordV9Exchange(
       plane.routingHeaders,
     ),
     rawRequestBody: sentBody ?? null,
+    ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
     responseHeaders: traceHeaders,
     rawResponseBody: factBody,
     ...factActorWitnessOf(actorPersona, pRec, usePersona, res),

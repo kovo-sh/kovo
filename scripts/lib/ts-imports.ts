@@ -123,7 +123,13 @@ function staticStringArg(node: ts.CallExpression): string | null {
 
 /** Extract every static module edge from TypeScript/JavaScript source text. */
 export function extractImports(sourceText: string, filePath = 'module.ts'): ImportEdge[] {
-  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, false, scriptKindFor(filePath))
+  return extractSourceFileImports(
+    ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, false, scriptKindFor(filePath)),
+  )
+}
+
+/** `extractImports` over an already-parsed source file (a caller's memoized parse is never repeated). */
+function extractSourceFileImports(sf: ts.SourceFile): ImportEdge[] {
   const edges: ImportEdge[] = []
   const push = (specifier: string, kind: ImportEdgeKind, syntax: ImportSyntax, node: ts.Node): void => {
     edges.push({ specifier, kind, syntax, line: lineOf(sf, node), isNodeBuiltin: isNodeBuiltinSpecifier(specifier) })
@@ -297,7 +303,20 @@ export function resolveSpecifier(
 /** Extract + resolve every edge of a repo file. */
 export function extractResolvedImports(fileRel: string, config: ResolverConfig, sourceText?: string): ResolvedImportEdge[] {
   const text = sourceText ?? readFileSync(join(config.rootDir, fileRel), 'utf8')
-  return extractImports(text, fileRel).map(edge => {
+  return resolveImportEdges(extractImports(text, fileRel), fileRel, config)
+}
+
+/** `extractResolvedImports` over an already-parsed source file of `fileRel` (one parse per file per caller memo). */
+export function extractResolvedSourceFileImports(
+  sf: ts.SourceFile,
+  fileRel: string,
+  config: ResolverConfig,
+): ResolvedImportEdge[] {
+  return resolveImportEdges(extractSourceFileImports(sf), fileRel, config)
+}
+
+function resolveImportEdges(edges: readonly ImportEdge[], fileRel: string, config: ResolverConfig): ResolvedImportEdge[] {
+  return edges.map(edge => {
     if (edge.isNodeBuiltin) return { ...edge, resolved: null, isLocal: false }
     return { ...edge, ...resolveSpecifier(edge.specifier, fileRel, config) }
   })

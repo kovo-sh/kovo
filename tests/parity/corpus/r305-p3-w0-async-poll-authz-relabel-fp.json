@@ -449,6 +449,24 @@
           },
           {
             "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}",
+            "exchangeId": "owner-re-read",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
             "method": "PATCH",
             "pathAndQuery": "/api/notes/n-1",
             "requestHeaders": {
@@ -465,7 +483,7 @@
             },
             "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
             "exchangeId": "ex-5",
-            "seq": 5
+            "seq": 6
           },
           {
             "origin": "https://app.example.test",
@@ -483,7 +501,7 @@
             },
             "responseBody": "{\"id\":\"n-1\",\"code\":\"111111111111111111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000000000000000001\"}",
             "exchangeId": "ex-6",
-            "seq": 6
+            "seq": 7
           },
           {
             "origin": "https://app.example.test",
@@ -501,7 +519,7 @@
             },
             "responseBody": "<!doctype html><title>note</title>",
             "exchangeId": "ex-7",
-            "seq": 7
+            "seq": 8
           },
           {
             "origin": "https://app.example.test",
@@ -521,7 +539,7 @@
             },
             "responseBody": "{\"id\":\"peer-own-1\"}",
             "exchangeId": "zz-own-ex-4",
-            "seq": 8
+            "seq": 9
           }
         ],
         "carrier": "ex-6",

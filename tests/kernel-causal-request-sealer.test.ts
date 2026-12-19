@@ -34,11 +34,13 @@ import { foldStatus } from '../src/server/kernel/support/typed-outcome.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureCausalProofSnapshot,
-  KIS_CAUSAL_SCHEMA_VERSION,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { causalKisVerdictOf } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import {
+  causalKisVerdictOf,
+  KIS_CAUSAL_SCHEMA_VERSION,
+} from '../src/server/verify/replay/kis-causal-capsule.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'
@@ -163,6 +165,7 @@ function crossTenantDelta(): CrossTenantDeltaRequest {
     outsider: { exchangeId: id(3), tenancy: 'cross_tenant' },
     anon: id(6),
     victimTenancy: 'cross_tenant',
+    canaryCustody: { kind: 'owner_canary_veto' },
     anchor: { kind: 'owner_readback' },
     runWide: { priorRunExchanges: [], freshTenant: { kind: 'unattested' } },
   }
@@ -191,7 +194,9 @@ const intraTenant = (peerRole: 'outranks_actor' | 'same_rank' = 'outranks_actor'
 const browserExec = (frameBy = 'owner') =>
   ({
     family: 'browser_exec',
-    ledger: ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad(frameBy)]),
+    // Gap 2A Blocker 2: a cited cross-tenant typed delta confirms alone (`standalone`), so the owner re-reads after the
+    // pre-probe control (CONTROL_FIRST, anchored on the baseline).
+    ledger: reReadBefore(ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad(frameBy)]), id(4)),
     boundary: crossBoundary,
     sink,
     frame: { kind: 'app_origin_frame', frameLoad: id(6) },
@@ -922,7 +927,7 @@ describe('kernel.evaluateCausalProof: one id-addressed request per family', () =
   test('R3-05: an async poll never settles an authz delta below the authz bridge', () => {
     const cross = {
       ...asyncPoll(),
-      ledger: ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad('peer')]),
+      ledger: reReadBefore(ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad('peer')]), id(4)),
     }
     rejected(
       kernel.evaluateCausalProof({ ...cross, boundary: crossBoundary }),

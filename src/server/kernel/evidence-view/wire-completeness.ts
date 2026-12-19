@@ -401,7 +401,8 @@ export function decodeRawWireJson(framed: WireBody): DecodedValue<unknown> {
   }
 }
 
-const decodeQueryPart = (raw: string): string | null => {
+/** One query part, `+` as space (`application/x-www-form-urlencoded`); `null` on a malformed escape (fail closed). */
+export const decodeQueryPart = (raw: string): string | null => {
   try {
     return decodeURIComponent(raw.replaceAll('+', ' '))
   } catch (err) {

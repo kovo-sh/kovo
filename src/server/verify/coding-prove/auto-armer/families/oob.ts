@@ -21,6 +21,7 @@ import type { OobAddressClass } from '../../../../kernel/oracles/oob-custody.ts'
 import { assertNever } from '../../../../run-status.ts'
 import type { InternalSentinelPort, ProveOobCarrier, ProveOobMint } from '../../prove-host-ports.ts'
 import type { ProveOobRoundAttestation } from '../../prove-oob-custody.ts'
+import { oobRoundDrainReject } from '../../oob-round-drain.ts'
 
 /** The fixed Tier-B ladder: a followed 3xx, the metadata sentinel, then the internal service sentinel. */
 const OOB_TIER_B_LADDER = [
@@ -112,6 +113,7 @@ export interface OobEscalationPort {
   readonly mint: (carrier: ProveOobCarrier) => ProveOobMint | null
   /** Replay the probe with `mint` swapped in; true iff the recorded arm carries it and no longer the probe token. */
   readonly replay: (mint: ProveOobMint) => Promise<boolean>
+  /** Re-settle the round inside its ONE drain window (`OobHostArmPort.attest`): a rung never reopens the window. */
   readonly attest: () => Promise<ProveOobRoundAttestation>
   readonly onCounter: (name: string) => void
 }
@@ -141,6 +143,11 @@ export async function escalateOobArms(
     }
     port.onCounter('coding_prove.auto_armer.oob_escalation_sent')
     const next = await port.attest()
+    // A rung whose own carrier base cannot route (`drain_rejected`) moves on to the next rung, like a rejection.
+    if (next.kind === 'drain_rejected') {
+      port.onCounter(`${counter}.${oobRoundDrainReject(next.witness)[0]}`)
+      continue
+    }
     if (next.kind !== 'rejected') return next
     port.onCounter(`${counter}.${next.reasonCode}`)
   }

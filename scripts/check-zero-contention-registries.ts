@@ -6,10 +6,16 @@
  *   - `TENANCY_PINS` in `tests/kernel-parity-pin.test.ts`: new tenancy corpus cases embed a typed `tenancyPin`
  *     block in their own `tests/parity/corpus/<id>.json` (validated by `tests/helpers/parity-tenancy-pin.ts`).
  *   - the `settlementArms` auto-armer dispatch table in `src/server/verify/coding-prove/prove-host-settlement.ts`:
- *     a new oracle family registers as its own per-oracle handler module instead of growing the table.
+ *     a new oracle family is its own per-oracle module (`oracles/<id>/{spec,settle}.ts`) instead of growing the table.
+ *
+ * NO-SCRIPT-BLOAT allowlists are frozen shrink-only too (array literals): the standalone `scripts/check-*` set, the
+ * `scripts/*-baseline.json` set, the `ts.createProgram` TypeChecker bedrock and the pinned AST debt in
+ * `scripts/static-invariants/no-script-bloat.mts`, and the spawn-ceiling debt in
+ * `scripts/lib/static-check-spawn-meter.mts`: a new check is a static-invariants plugin, never a new list entry.
  *
  * Entries are counted structurally with the TypeScript parser: object-literal properties, plus the array elements
- * of an `...Object.fromEntries([ids].map(...))` spread. Any other entry shape fails closed (it cannot be counted).
+ * of an `...Object.fromEntries([ids].map(...))` spread; array-literal elements for an `array_literal_elements`
+ * registry. Any other entry shape fails closed (it cannot be counted).
  * Shrinking below a ceiling passes and prints a hint to lower the ceiling in the same diff.
  *
  * Legacy-oracle freeze (`scripts/legacy-oracle-freeze.json`): legacy oracle files superseded by a C95 causal
@@ -18,6 +24,9 @@
  * replacement). The manifest itself is shrink-only against `--base <ref>` (default `$KOVO_GATE_BASE_REF`): raising a
  * `maxLines` or dropping an entry whose file still exists fails; an unresolvable base fails closed; a base without the
  * manifest is the bootstrap landing. Every run prints the remaining frozen files and total legacy LOC.
+ *
+ * Generated per-item indexes (`scripts/lib/zero-contention-kinds.mts`): every zero-contention kind's generated outputs
+ * (e.g. the per-oracle module index) must be byte-fresh against its generator; drift or an invalid discovery fails.
  *
  * TP scenario registry (`scripts/check-tp-scenarios.ts`, C103): `tests/parity/tp-scenarios/*.json` is the one per-item
  * true-positive registry (layout, closed grammar, neutral substrates, never-drop `active` floor vs `--base`).
@@ -31,16 +40,21 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import { checkTpScenarios } from './check-tp-scenarios.ts'
+import {
+  checkZeroContentionKinds,
+  formatZeroContentionKind,
+  zeroContentionKindOk,
+} from './lib/zero-contention-kinds.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
-type RegistryKind = 'object_literal_entries'
+type RegistryKind = 'object_literal_entries' | 'array_literal_elements'
 
 interface RegistrySpec {
   readonly id: string
   readonly file: string
   readonly kind: RegistryKind
-  /** Variable name (object literal entries) or switch discriminant text (case arms). */
+  /** Variable name of the object literal (entries) or array literal (elements). */
   readonly anchor: string
   /** Committed shrink-only ceiling: the exact count on main when the ratchet landed. */
   readonly ceiling: number
@@ -66,9 +80,55 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     anchor: 'settlementArms',
     ceiling: 19,
     remediation:
-      'extract a per-oracle handler module instead of adding a `case` arm to the settlement switch',
+      'add a per-oracle handler module (src/server/verify/coding-prove/oracles/<id>/{spec,settle}.ts, then ' +
+      '`node scripts/gen-oracle-module-index.mts --write`) instead of a settlement arm',
   },
+  ...noScriptBloatAllowlists(),
 ]
+
+/** NO-SCRIPT-BLOAT shrink-only allowlists (each ceiling: the exact count when the lock landed). */
+function noScriptBloatAllowlists(): RegistrySpec[] {
+  const plugin = 'scripts/static-invariants/no-script-bloat.mts'
+  const list = (id: string, file: string, anchor: string, ceiling: number, remediation: string) =>
+    ({ id, file, kind: 'array_literal_elements', anchor, ceiling, remediation }) as const
+  return [
+    list(
+      'standalone-check-scripts',
+      plugin,
+      'STANDALONE_CHECK_SCRIPTS',
+      70,
+      'add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script',
+    ),
+    list(
+      'baseline-jsons',
+      plugin,
+      'BASELINE_JSONS',
+      26,
+      'pin the ratchet structurally (per-item fixtures or a static-invariants plugin) instead of a new *-baseline.json',
+    ),
+    list(
+      'typechecker-bedrock',
+      plugin,
+      'TYPECHECKER_BEDROCK',
+      4,
+      'reuse the shared per-tree program (StaticCheckContext.programs) instead of a new ts.createProgram',
+    ),
+    list(
+      'script-ast-debt',
+      plugin,
+      'AST_DEBT',
+      4,
+      'batch the spawn / precompile the RegExp / read ctx instead of pinning new AST debt',
+    ),
+    list(
+      'spawn-ceiling-debt',
+      'scripts/lib/static-check-spawn-meter.mts',
+      'SPAWN_CEILING_DEBT',
+      9,
+      'batch per-commit / per-file child processes into one call instead of exempting the check',
+    ),
+  ]
+}
 
 type RegistryReport =
   | {
@@ -164,10 +224,35 @@ function countObjectLiteralEntries(sf: ts.SourceFile, name: string): CountOutcom
   return { kind: 'counted', count }
 }
 
+function countArrayLiteralElements(sf: ts.SourceFile, name: string): CountOutcome {
+  const decls = findNode(sf, ts.isVariableDeclaration).filter(
+    d => ts.isIdentifier(d.name) && d.name.text === name,
+  )
+  if (decls.length !== 1)
+    return {
+      kind: 'uncountable',
+      error: `expected exactly one \`${name}\` declaration, found ${decls.length}`,
+    }
+  const init = decls[0]!.initializer
+  if (!init || !ts.isArrayLiteralExpression(init))
+    return { kind: 'uncountable', error: `\`${name}\` is not initialized by an array literal` }
+  const spread = init.elements.find(e => ts.isSpreadElement(e) || ts.isOmittedExpression(e))
+  if (spread) {
+    const { line } = sf.getLineAndCharacterOfPosition(spread.getStart(sf))
+    return {
+      kind: 'uncountable',
+      error: `line ${line + 1}: \`${name}\` element is a spread or hole`,
+    }
+  }
+  return { kind: 'counted', count: init.elements.length }
+}
+
 function countRegistry(spec: RegistrySpec, sf: ts.SourceFile): CountOutcome {
   switch (spec.kind) {
     case 'object_literal_entries':
       return countObjectLiteralEntries(sf, spec.anchor)
+    case 'array_literal_elements':
+      return countArrayLiteralElements(sf, spec.anchor)
     default: {
       const never: never = spec.kind
       throw new Error(`unhandled registry kind ${String(never)}`)
@@ -499,6 +584,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const base = baseIdx >= 0 ? argv[baseIdx + 1]! : process.env.KOVO_GATE_BASE_REF?.trim() || null
   const reports = checkZeroContentionRegistries(root)
   const legacyOracleFreeze = checkLegacyOracleFreeze(root, base)
+  const generatedIndexes = await checkZeroContentionKinds(root)
   // C103 TP scenario registry (R1-R4: layout, closed grammar, neutral substrates, active floor vs base).
   const tpScenarios = checkTpScenarios(
     root,
@@ -507,12 +593,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const ok =
     reports.every(r => r.status === 'ok') &&
     legacyFreezeOk(legacyOracleFreeze) &&
+    generatedIndexes.every(zeroContentionKindOk) &&
     tpScenarios.kind === 'ok'
   const out = argv.includes('--json')
-    ? JSON.stringify({ ok, reports, legacyOracleFreeze, tpScenarios }, null, 2)
+    ? JSON.stringify({ ok, reports, generatedIndexes, legacyOracleFreeze, tpScenarios }, null, 2)
     : [
         `zero-contention-registries ${ok ? 'PASS' : 'FAIL'}`,
         ...reports.map(formatReport),
+        ...generatedIndexes.flatMap(formatZeroContentionKind),
         ...formatLegacyFreeze(legacyOracleFreeze),
         ...(tpScenarios.kind === 'ok'
           ? [`  ok   tp-scenarios ${tpScenarios.summary}`, ...tpScenarios.warnings]

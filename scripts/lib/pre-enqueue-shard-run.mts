@@ -43,6 +43,7 @@ import {
   medianExpectedMs,
   planDynamicShards,
   readGateTimings,
+  readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
 import {
@@ -70,6 +71,8 @@ type PreEnqueuePoolLibs = GateLibs & {
     nodes: PoolRow[],
     o: { job: string; minHeadroom: number; leasePid: number },
   ): { decision: Decision; lease: { id: string } | null }
+  /** pool-scheduler: drop the critical board waiter `ownerPid`'s picks of `job` posted (a no-op when none). */
+  dropCriticalWait(job: string, ownerPid: number): void
   /** pool-scheduler: the nodes whose role (GATE-NODE a) admits `job`. */
   roleAdmittedNodes<N extends PoolRow>(nodes: readonly N[], job: string): N[]
   /** merge-gate-placement: the bounded placement wait (capacity waits re-poll every `pollSec`). */
@@ -137,6 +140,22 @@ export function headroomPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[]) {
     minHeadroom: lib.SHARD_GATE_MIN_HEADROOM,
     leasePid: process.pid,
   })
+}
+
+/**
+ * One critical-pick scope of this process: its headroom picks (re)post a `pre-enqueue-check` board waiter while they
+ * wait; however the scope ends (placed, fell through to a floor pick, timed out or threw) the waiter is dropped, so
+ * normal picks on free nodes never yield behind a pick that stopped waiting.
+ */
+export async function withCriticalWaitScope<T>(
+  lib: PreEnqueuePoolLibs,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run()
+  } finally {
+    lib.dropCriticalWait(JOB, process.pid)
+  }
 }
 
 /** One retry placement: a leased place, or why none (a transient `wait`, or a permanent `refuse`: stop retrying). */
@@ -263,12 +282,14 @@ export async function placePreEnqueuePeers(
   const left = () =>
     online.filter(n => !picks.some(p => p.node === n.name || p.host === (n.host ?? n.name)))
   try {
-    while (picks.length < limit && left().length) {
-      const next = headroomPick(lib, left())
-      if (!next.lease) break
-      leased.push(next.lease.id)
-      picks.push(peerPick(next.decision, next.lease.id, 0))
-    }
+    await withCriticalWaitScope(lib, async () => {
+      while (picks.length < limit && left().length) {
+        const next = headroomPick(lib, left())
+        if (!next.lease) break
+        leased.push(next.lease.id)
+        picks.push(peerPick(next.decision, next.lease.id, 0))
+      }
+    })
     while (picks.length < limit && left().length) {
       const holding = [...held, ...picks.map(p => p.node)]
       const pick = floorPick(lib, online, left(), holding, leased, say)
@@ -294,15 +315,12 @@ export function planPreEnqueueStream(
     all: readonly string[],
     parts: readonly (readonly string[])[],
   ) => { ok: boolean },
+  repoRoot: string,
 ): { readonly heads: string[][]; readonly batches: string[][] } {
   const path = gateTimingsPath()
   const capacities = [...held, ...Array.from({ length: slots }, () => Math.min(...held))]
-  const plan = planDynamicShards(
-    tests,
-    capacities,
-    readGateTimings(path),
-    readShard1PreloadMs(path),
-  )
+  const timings = readPlacementTimings(path, repoRoot, process.env)
+  const plan = planDynamicShards(tests, capacities, timings, readShard1PreloadMs(path))
   const heads = plan.heads.map(h => h.files)
   const out = {
     heads: heads.slice(0, held.length),
@@ -640,6 +658,13 @@ async function runStreamShard(
     deferredBuild: 0,
     selection: `stream: ${groups} group(s)`,
     sharded: 0,
+    phasesMs: {
+      plan: 0,
+      setup: 0,
+      tsc: 0,
+      static: 0,
+      tests: Math.round(performance.now() - started),
+    },
   }
   io.out(`${RESULT_MARKER}${JSON.stringify(receipt)}`)
   return 0
@@ -745,7 +770,12 @@ function emitOverlap(
   if (cr.kind === 'inconclusive') return c.lines.length ? raw(c) : faultLine(cr, io)
   if (tr.kind === 'inconclusive') return t.lines.length ? raw(t) : faultLine(tr, io)
   if (cr.value.ok && tr.value.ok) {
-    io.out(`${RESULT_MARKER}${JSON.stringify({ ...tr.value, tsc: cr.value.tsc, elapsedMs })}`)
+    // The checks half's plan / tsc / static beside the suites half's tests (pre-enqueue-phase-ms.mts).
+    const checks = cr.value.phasesMs
+    const suites = tr.value.phasesMs
+    const phasesMs = checks && suites ? { phasesMs: { ...checks, tests: suites.tests } } : {}
+    const receipt = { ...tr.value, tsc: cr.value.tsc, elapsedMs, ...phasesMs }
+    io.out(`${RESULT_MARKER}${JSON.stringify(receipt)}`)
     return 0
   }
   return faultLine(

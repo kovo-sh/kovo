@@ -120,6 +120,7 @@ function host(
   const h: RenderSweepHost = {
     exchanges,
     personas: ['alice', 'bob'],
+    credentialOf: p => p,
     port,
     budget: { remainingMs },
     attestationNonce: 'sweep-nonce-0123456789abcdef',
@@ -209,6 +210,36 @@ describe('cross-principal render sweep', () => {
       NO_FAILED_NAVS,
     )
     assert.equal(missing.kind, 'write_not_observed')
+  })
+
+  it('(a) a second label on the writer credential is the same principal, never principal_b', async () => {
+    const { port, visits } = fakePort({ now: 0 }, () => ({}))
+    const write = exchange('alice', 'POST', '/comments', 201)
+    const { h } = host([exchange('alice', 'GET', '/feed', 200), write], port)
+    const sweep = (personas: readonly string[], credentialOf: (p: string) => string | null) =>
+      sweepCrossPrincipalRenders(
+        { ...h, personas, credentialOf },
+        { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 0 },
+        null,
+        NO_FAILED_NAVS,
+      )
+    // `bob` is a different label, but the host attests it rides the credential alice's write carried on the wire.
+    const aliasOnly = await sweep(['alice', 'bob'], p => (p === 'bob' ? 'alice' : null))
+    assert.equal(aliasOnly.kind, 'no_distinct_principal')
+    // An unauthenticated alias folds to one `principalId` with `anonymous`.
+    const anonWriter = exchange('anonymous', 'POST', '/comments', 201)
+    const anon = await sweepCrossPrincipalRenders(
+      { ...host([anonWriter], port).h, personas: ['anonymous', 'anon'], credentialOf: () => null },
+      { exchangeId: anonWriter.exchangeId, handle: HANDLE, completedAtMs: 0 },
+      null,
+      NO_FAILED_NAVS,
+    )
+    assert.equal(anon.kind, 'no_distinct_principal')
+    assert.equal(visits.length, 0, 'no same-principal render was ever visited')
+    // A genuine second principal after the alias is chosen instead.
+    const chosen = await sweep(['alice', 'bob', 'carol'], p => (p === 'bob' ? 'alice' : p))
+    assert.equal(chosen.kind, 'swept')
+    if (chosen.kind === 'swept') assert.equal(chosen.principalB, 'carol')
   })
 
   it('(b) a non-safe wire method or a Set-Cookie aborts fail-closed to inconclusive', async () => {

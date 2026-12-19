@@ -10,7 +10,11 @@ import { describe, test } from 'node:test'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { NO_SMALL_DOMAIN_K6, boundRoleWitnessTestPort } from './helpers/prove-host-test-ports.ts'
+import {
+  NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
+  boundRoleWitnessTestPort,
+} from './helpers/prove-host-test-ports.ts'
 
 describe('intra_tenant_rbac: a target-denied probe settles through the kernel (no host short-circuit)', () => {
   const PERSONAS = [
@@ -84,6 +88,7 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
         factLogSeqOf: () => null,
         memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
+        wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       exchanges,

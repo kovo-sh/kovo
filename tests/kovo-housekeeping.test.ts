@@ -1,0 +1,333 @@
+/**
+ * kovo-housekeeping (scripts/kovo-housekeeping.mts) end to end against temp git repos + a temp KOVO_STATE_DIR (never
+ * the real ~/.config/kovo or worktrees): merged idle branches / worktrees are pruned, while active, recent, unmerged,
+ * queued, dispatch-held, DAG-held, held-namespace, dirty and process-held ones are NEVER touched; >14d logs are
+ * pruned; an oversized dispatch-rejections.jsonl rotates by rename (2 archives) and its reader still sees the window;
+ * a busy lock or an unreadable holder source fails closed; and the kovo-dispatch throttle spawns one detached run.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { spawnAsync } from './helpers/spawn-async.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const SCRIPT = join(ROOT, 'scripts', 'kovo-housekeeping.mts')
+const lib = (name: string) => pathToFileURL(join(ROOT, 'scripts', 'lib', name)).href
+const q = await import(lib('merge-train-queue.mjs'))
+const { appendDispatchRejection } = await import(lib('dispatch-rejection-ledger.mts'))
+const { readDispatchRejections } = await import(lib('merge-queue-silent-failures.mts'))
+const { scheduleHousekeeping } = await import(lib('housekeeping-throttle.mts'))
+
+const DAY_S = 86_400
+const nowS = Math.floor(Date.now() / 1000)
+const gitDate = (daysAgo: number) => `@${nowS - daysAgo * DAY_S} +0000`
+
+interface Fx {
+  root: string
+  repo: string
+  worktrees: string
+  state: string
+  env: NodeJS.ProcessEnv
+}
+
+function git(cwd: string, args: string[], daysAgo: number | null = 3): string {
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }
+  if (daysAgo !== null)
+    Object.assign(env, { GIT_AUTHOR_DATE: gitDate(daysAgo), GIT_COMMITTER_DATE: gitDate(daysAgo) })
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    env,
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout.trim()
+}
+
+function fixture(t: { after: (fn: () => void) => void }): Fx {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-housekeeping-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const repo = join(root, 'repo')
+  mkdirSync(repo)
+  git(repo, ['init', '-q', '-b', 'main'])
+  git(repo, ['commit', '-q', '--allow-empty', '-m', 'base'])
+  git(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+  const state = join(root, 'state')
+  mkdirSync(state)
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    KOVO_STATE_DIR: state,
+    KOVO_GATE_STATE_DIR: state,
+  }
+  delete env.KOVO_DISPATCH_LOG_DIR
+  delete env.KOVO_WORKTREES_DIR
+  return { root, repo, worktrees: join(root, 'worktrees'), state, env }
+}
+
+function run(fx: Fx, args: string[]): { code: number | null; report: any; stderr: string } {
+  const r = spawnSync(process.execPath, [SCRIPT, '--json', '--repo', fx.repo, ...args], {
+    env: fx.env,
+    encoding: 'utf8',
+  })
+  return { code: r.status, report: JSON.parse(r.stdout), stderr: r.stderr }
+}
+
+const branches = (repo: string) =>
+  git(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/agents/'])
+    .split('\n')
+    .filter(Boolean)
+    .sort()
+
+/** A worktree on a new branch at main, whose activity stamps (dir, index, HEAD) are `daysAgo` old. */
+function oldWorktree(fx: Fx, name: string, daysAgo = 3): string {
+  const wt = join(fx.worktrees, name)
+  git(fx.repo, ['worktree', 'add', '-q', '-b', `agents/${name}`, wt])
+  const gitDir = join(fx.repo, '.git', 'worktrees', name)
+  const t = nowS - daysAgo * DAY_S
+  for (const p of [wt, join(gitDir, 'index'), join(gitDir, 'HEAD')])
+    if (existsSync(p)) utimesSync(p, t, t)
+  return wt
+}
+
+function aged(path: string, content: string, daysAgo: number): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, content)
+  const t = nowS - daysAgo * DAY_S
+  utimesSync(path, t, t)
+}
+
+test('dry-run plans only; --apply prunes merged idle branches / worktrees and never a held, recent or unmerged one', t => {
+  const fx = fixture(t)
+  const landedSha = git(fx.repo, ['rev-parse', 'HEAD'])
+  git(fx.repo, ['branch', 'agents/merged-landed'])
+  git(fx.repo, ['commit', '-q', '--allow-empty', '-m', 'second'])
+  git(fx.repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+  const main = git(fx.repo, ['rev-parse', 'HEAD'])
+  for (const b of ['merged-old', 'merged-queued', 'merged-dispatch', 'merged-dag', 'exp-held'])
+    git(fx.repo, ['branch', `agents/${b}`])
+  git(fx.repo, ['branch', 'agents/merged-recent'], null) // reflog entry written now
+  git(fx.repo, ['checkout', '-q', '-b', 'agents/unmerged-8d'], 8)
+  git(fx.repo, ['commit', '-q', '--allow-empty', '-m', 'wip'], 8)
+  git(fx.repo, ['checkout', '-q', '-b', 'agents/unmerged-3d', 'main'], 3)
+  git(fx.repo, ['commit', '-q', '--allow-empty', '-m', 'wip'], 3)
+  git(fx.repo, ['checkout', '-q', 'main'])
+  oldWorktree(fx, 'wt-orphan')
+  const busy = oldWorktree(fx, 'wt-busy')
+  const dirty = oldWorktree(fx, 'wt-dirty')
+  writeFileSync(join(dirty, 'uncommitted.txt'), 'wip\n')
+  void spawnAsync(t, 'sleep', ['30'], { cwd: busy, timeout: 30_000 }) // a live process inside wt-busy
+
+  // Live holders, written by / in the shape of their real producers.
+  const queueFile = join(fx.state, 'merge-train-queue.json')
+  q.enqueueBranch({ branch: 'agents/merged-queued', sha: main }, { file: queueFile })
+  q.enqueueBranch({ branch: 'agents/merged-landed', sha: landedSha }, { file: queueFile })
+  q.markLanded('agents/merged-landed', landedSha, { file: queueFile, landedSha })
+  mkdirSync(join(fx.state, 'dispatch-jobs'))
+  writeFileSync(
+    join(fx.state, 'dispatch-jobs', 'merged-dispatch.json'),
+    JSON.stringify({
+      schema: 'kovo.dispatch-job/v1',
+      stream: 'merged-dispatch',
+      branch: 'agents/merged-dispatch',
+      pid: 2 ** 22 + 7,
+      worktreePath: join(fx.worktrees, 'merged-dispatch'),
+      session: null,
+      node: null,
+      state: { kind: 'running' },
+      startedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }),
+  )
+  mkdirSync(join(fx.state, 'dag-runs', 'run-1'), { recursive: true })
+  writeFileSync(
+    join(fx.state, 'dag-runs', 'run-1', 'meta.json'),
+    JSON.stringify({
+      version: 1,
+      runId: 'run-1',
+      pid: process.pid,
+      repo: fx.repo,
+      ownerRoom: null,
+      closed: false,
+      appendDeadlineTs: null,
+      nodes: [{ id: 'n1', status: 'active', stream: 'merged-dag', lease: null, dependsOn: [] }],
+    }),
+  )
+  aged(join(fx.state, 'merge-logs', 'old.log'), 'x', 20)
+  aged(join(fx.state, 'merge-logs', 'new.log'), 'x', 2)
+  aged(join(fx.state, 'worker-logs', 'nested', 'old.log'), 'x', 15)
+
+  const before = branches(fx.repo)
+  const dry = run(fx, ['--dry-run'])
+  assert.equal(dry.code, 0, dry.stderr + JSON.stringify(dry.report.errors))
+  assert.deepEqual(branches(fx.repo), before, 'dry-run deletes nothing')
+  assert.ok(existsSync(join(fx.worktrees, 'wt-orphan')))
+  assert.ok(existsSync(join(fx.state, 'merge-logs', 'old.log')))
+  const why = (b: string) => dry.report.branches.plan.find((e: any) => e.branch === b)
+  assert.equal(why('agents/merged-old').action, 'prune')
+  assert.equal(why('agents/merged-landed').action, 'prune', 'a landed ticket no longer holds')
+  assert.deepEqual(why('agents/merged-recent').reasons, ['recent-activity'])
+  assert.deepEqual(why('agents/merged-queued').reasons, ['live-holder'])
+  assert.deepEqual(why('agents/merged-dispatch').reasons, ['live-holder'])
+  assert.deepEqual(why('agents/merged-dag').reasons, ['live-holder'])
+  assert.deepEqual(why('agents/exp-held').reasons, ['held-branch'])
+  assert.deepEqual(why('agents/unmerged-8d').reasons, ['not-merged'])
+  assert.deepEqual(why('agents/wt-busy').reasons, ['checked-out'])
+  const wtPlan = (name: string) =>
+    dry.report.worktrees.plan.find((e: any) => e.path.endsWith(`/${name}`))
+  assert.equal(wtPlan('wt-orphan').action, 'prune')
+  assert.ok(wtPlan('wt-busy').reasons.some((r: string) => r.startsWith('live-process:')))
+  assert.ok(wtPlan('wt-dirty').reasons.includes('dirty'))
+
+  const applied = run(fx, ['--apply'])
+  assert.equal(applied.code, 0, applied.stderr + JSON.stringify(applied.report.errors))
+  assert.ok(!existsSync(join(fx.worktrees, 'wt-orphan')), 'orphaned merged idle worktree removed')
+  assert.ok(
+    existsSync(busy) && existsSync(join(dirty, 'uncommitted.txt')),
+    'busy / dirty worktrees kept',
+  )
+  assert.deepEqual(branches(fx.repo), [
+    'agents/exp-held',
+    'agents/merged-dag',
+    'agents/merged-dispatch',
+    'agents/merged-queued',
+    'agents/merged-recent',
+    'agents/unmerged-3d',
+    'agents/unmerged-8d',
+    'agents/wt-busy',
+    'agents/wt-dirty',
+  ])
+  assert.deepEqual(applied.report.branches.deleted.map((d: any) => d.branch).sort(), [
+    'agents/merged-landed',
+    'agents/merged-old',
+    'agents/wt-orphan',
+  ])
+  assert.ok(!existsSync(join(fx.state, 'merge-logs', 'old.log')))
+  assert.ok(!existsSync(join(fx.state, 'worker-logs', 'nested', 'old.log')))
+  assert.ok(
+    existsSync(join(fx.state, 'merge-logs', 'new.log')),
+    'a log inside the retention window stays',
+  )
+
+  const stale = run(fx, ['--apply', '--prune-stale-unmerged'])
+  assert.equal(stale.code, 0, JSON.stringify(stale.report.errors))
+  assert.deepEqual(
+    stale.report.branches.deleted.map((d: any) => d.branch),
+    ['agents/unmerged-8d'],
+  )
+  assert.ok(
+    branches(fx.repo).includes('agents/unmerged-3d'),
+    'an unmerged branch idle < 7d is never deleted',
+  )
+})
+
+test('an unreadable holder source or a busy lock keeps everything (fail closed)', async t => {
+  const fx = fixture(t)
+  git(fx.repo, ['branch', 'agents/merged-old'])
+  writeFileSync(join(fx.state, 'merge-train-queue.json'), '{"schema":"other"}')
+  const corrupt = run(fx, ['--apply'])
+  assert.equal(corrupt.code, 1)
+  assert.deepEqual(corrupt.report.branches.plan[0].reasons, ['liveness-unknown'])
+  assert.ok(corrupt.report.errors.some((e: string) => e.includes('unexpected schema')))
+  assert.deepEqual(branches(fx.repo), ['agents/merged-old'])
+
+  rmSync(join(fx.state, 'merge-train-queue.json'))
+  const ready = join(fx.root, 'lock-held')
+  const lockArgs = [join(fx.state, 'housekeeping.lock'), '-c', `touch '${ready}'; exec sleep 30`]
+  void spawnAsync(t, 'flock', lockArgs, { cwd: fx.root, timeout: 30_000 })
+  for (let i = 0; i < 200 && !existsSync(ready); i++) await new Promise(ok => setTimeout(ok, 20))
+  const busy = run(fx, ['--apply'])
+  assert.equal(busy.code, 0)
+  assert.equal(busy.report.skipped, 'lock-busy')
+  assert.deepEqual(branches(fx.repo), ['agents/merged-old'])
+})
+
+test('oversized dispatch-rejections.jsonl rotates by rename keeping 2 archives; its reader still sees the window', t => {
+  const fx = fixture(t)
+  const ledger = join(fx.state, 'dispatch-rejections.jsonl')
+  writeFileSync(`${ledger}.2`, 'oldest\n')
+  writeFileSync(`${ledger}.1`, 'older\n')
+  for (const stream of ['a', 'b', 'c'])
+    assert.equal(
+      appendDispatchRejection(fx.state, {
+        ts: new Date().toISOString(),
+        reason: 'usage',
+        streams: [stream],
+      }),
+      null,
+    )
+  const lines = readFileSync(ledger, 'utf8')
+  const otherLedger = join(fx.state, 'flake-ledger.jsonl')
+  writeFileSync(otherLedger, 'x'.repeat(200))
+
+  const r = run(fx, ['--apply', '--rotate-bytes', '100'])
+  assert.equal(r.code, 0, JSON.stringify(r.report.errors))
+  assert.equal(r.report.rotation.rotation.kind, 'rotated')
+  assert.ok(!existsSync(ledger))
+  assert.equal(readFileSync(`${ledger}.1`, 'utf8'), lines, 'every line moved whole')
+  assert.equal(readFileSync(`${ledger}.2`, 'utf8'), 'older\n', 'only 2 archives are kept')
+  assert.deepEqual(r.report.rotation.oversizedUnrotated, [{ file: otherLedger, bytes: 200 }])
+  assert.equal(
+    readFileSync(otherLedger, 'utf8').length,
+    200,
+    'a correctness ledger is reported, never rotated',
+  )
+
+  appendDispatchRejection(fx.state, {
+    ts: new Date().toISOString(),
+    reason: 'usage',
+    streams: ['d'],
+  })
+  const seen = readDispatchRejections(fx.state, Date.now())
+  assert.deepEqual(seen.list.map((x: any) => x.record.streams[0]).sort(), ['a', 'b', 'c', 'd'])
+  assert.equal(seen.malformed, 0)
+})
+
+test('the kovo-dispatch throttle spawns one detached --apply run per interval', async t => {
+  const fx = fixture(t)
+  git(fx.repo, ['branch', 'agents/merged-old'])
+  const said: string[] = []
+  const first = scheduleHousekeeping({
+    env: fx.env,
+    repo: fx.repo,
+    now: Date.now(),
+    say: (l: string) => said.push(l),
+  })
+  assert.equal(first.kind, 'spawned', said.join('\n'))
+  const second = scheduleHousekeeping({
+    env: fx.env,
+    repo: fx.repo,
+    now: Date.now(),
+    say: (l: string) => said.push(l),
+  })
+  assert.equal(second.kind, 'not-due')
+  for (let i = 0; i < 200 && !readFileSync(first.log, 'utf8').includes('logs:'); i++)
+    await new Promise(ok => setTimeout(ok, 25))
+  assert.match(
+    readFileSync(first.log, 'utf8'),
+    /kovo-housekeeping \(apply\)[\s\S]*deleted agents\/merged-old/,
+  )
+  assert.deepEqual(branches(fx.repo), [])
+  const hermetic = scheduleHousekeeping({
+    env: { ...fx.env, KOVO_STATE_DIR: '', NODE_TEST_CONTEXT: 'child-v8' },
+    repo: fx.repo,
+    now: Date.now(),
+    say: () => {},
+  })
+  assert.equal(
+    hermetic.kind,
+    'hermetic',
+    'a test runner without its own state dir never triggers housekeeping',
+  )
+})

@@ -355,6 +355,7 @@ describe('Mode 2 cross-site Chromium session (real Chromium)', () => {
       target: new URL(targetOrigin),
       virtualHost: mintCrossSiteVirtualHost(),
       seeds,
+      origin: { scheme: crossSiteVirtualScheme(new URL(targetOrigin)), extraUpstreams: new Map() },
       signal: AbortSignal.timeout(30_000),
     })
     assert.equal(session.kind, 'open', JSON.stringify(session))

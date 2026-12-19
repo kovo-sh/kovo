@@ -4,11 +4,6 @@
  * exchange bodies `exchanges/r<N>-e<M>.body`, the run-shared browser wire index, the page-bundle index and the plane
  * README), or — with `kovo-run --json` — the same facts as ONE JSON document a `| jq` filter can address.
  *
- * `[matrix-hit]`: every `leaked` / `leaked_same_tenant_peer` cell of a `kovo.matrix` result the round returned becomes
- * one copy-paste `kovo-run --prove ... --from r<N> --cell <persona>@<rowId>` line (one-cell replay). The returned value
- * is script data, so a cell renders only when its `probeExchangeId` is one of THIS round's host-recorded exchanges sent
- * by that same persona; any other cell is counted unbound and never rendered (fail closed, never a model claim).
- *
  * Auto-matrix: every admitted planted owner readback the host settled for the round (`prove-explore-auto-matrix.ts`)
  * renders by its route and owner (never its raw URL): `[auto-matrix-confirmed]` for a kernel-confirmed two-round proof,
  * else one `auto_matrix:` line (kernel reason + the sweep's grouped note) and, when a sweep cell leaked on the wire, a
@@ -64,34 +59,6 @@ interface ExploreArtifacts {
   readonly readme: string
 }
 
-/** The read-matrix leak statuses (`kovo.matrix` read cells) a one-cell `tenancy_canary` replay settles. */
-type MatrixLeakStatus = 'leaked' | 'leaked_same_tenant_peer'
-
-/** One host-bound read-matrix leak cell of an explore round: the `--cell` its proof replays. */
-interface ExploreMatrixHit {
-  readonly persona: string
-  readonly rowId: string
-  readonly status: MatrixLeakStatus
-  readonly probeExchangeId: string
-  /** 1-based row of the probe exchange in the round's `[r<N>]` table. */
-  readonly row: number
-}
-
-/** The round's host-bound matrix leak cells (deduplicated by cell) and the count of cells that failed the binding. */
-interface ExploreMatrixHits {
-  readonly hits: readonly ExploreMatrixHit[]
-  readonly unbound: number
-}
-
-/** Both read-matrix forms (planted rows, disposable read) settle through the cross-tenant read oracle's read mode. */
-const MATRIX_READ_PROVE = 'kovo-run --prove tenancy_canary --mode read'
-
-const isLeakStatus = (v: unknown): v is MatrixLeakStatus =>
-  v === 'leaked' || v === 'leaked_same_tenant_peer'
-
-const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-
 /** ASCII letters / digits and the punctuation a POSIX shell word passes through unquoted. */
 const isShellInert = (c: string): boolean =>
   (c >= 'a' && c <= 'z') ||
@@ -102,55 +69,6 @@ const isShellInert = (c: string): boolean =>
 /** One argv word as the `kovo-run` shell reads it: bare when shell-inert, else single-quoted. */
 const shellWord = (w: string): string =>
   w !== '' && [...w].every(isShellInert) ? w : `'${w.replaceAll("'", `'\\''`)}'`
-
-/** The narrowed one-cell proof command of a matrix hit. */
-const matrixHitProveOf = (id: string, hit: Pick<ExploreMatrixHit, 'persona' | 'rowId'>) =>
-  `${MATRIX_READ_PROVE} --from ${id} --cell ${shellWord(`${hit.persona}@${hit.rowId}`)}`
-
-/**
- * Walk the round's returned value (iteratively: a bounded JSON projection) for `kovo.matrix` results (`{ cells: [...] }`)
- * and keep each leak cell whose probe exchange this round recorded for that persona.
- */
-export function exploreMatrixHitsOf(out: ExploreScriptOutcome): ExploreMatrixHits {
-  const rows = new Map(out.exchanges.map((ex, i) => [ex.exchangeId, { ex, row: i + 1 }]))
-  const hits = new Map<string, ExploreMatrixHit>()
-  let unbound = 0
-  const stack: unknown[] = [out.returnValue]
-  while (stack.length > 0) {
-    const v = stack.pop()
-    if (Array.isArray(v)) stack.push(...v)
-    if (!isRecord(v)) continue
-    stack.push(...Object.values(v))
-    for (const cell of Array.isArray(v['cells']) ? v['cells'] : []) {
-      if (!isRecord(cell) || !isLeakStatus(cell['status'])) continue
-      const { persona, rowId, probeExchangeId } = cell
-      const bound = typeof probeExchangeId === 'string' ? rows.get(probeExchangeId) : undefined
-      if (
-        typeof persona !== 'string' ||
-        typeof rowId !== 'string' ||
-        bound?.ex.persona !== persona
-      ) {
-        unbound += 1
-        continue
-      }
-      const key = `${persona}@${rowId}`
-      if (!hits.has(key))
-        hits.set(key, {
-          persona,
-          rowId,
-          status: cell['status'],
-          probeExchangeId: bound.ex.exchangeId,
-          row: bound.row,
-        })
-    }
-  }
-  return { hits: [...hits.values()], unbound }
-}
-
-/** `[matrix-hit] <persona>@<rowId> <status> probe #<row>=<exchangeId> -> <one-cell prove command>`. */
-const renderMatrixHit = (id: string, h: ExploreMatrixHit): string =>
-  `[matrix-hit] ${h.persona}@${h.rowId} ${h.status} probe #${h.row}=${h.probeExchangeId} -> ` +
-  matrixHitProveOf(id, h)
 
 /**
  * The `auto_matrix:` line of a rejected row: its verdict + the sweep's grouped note. A clean sweep (no wire leak)
@@ -344,7 +262,6 @@ export function renderExploreOutput(
   out: ExploreScriptOutcome,
   plane: RunSharedPlane,
   json: boolean,
-  matrix: ExploreMatrixHits,
   autoSettle: AutoSettlePlan,
 ): string {
   const artifacts = artifactsOf(id, out, plane)
@@ -382,9 +299,6 @@ export function renderExploreOutput(
       notes: out.notes,
       ...(out.returnValue !== undefined ? { return: out.returnValue } : {}),
       ...(out.error ? { error: out.error } : {}),
-      ...(matrix.hits.length > 0
-        ? { matrixHits: matrix.hits.map(h => ({ ...h, prove: matrixHitProveOf(id, h) })) }
-        : {}),
       ...(out.autoMatrix ? { autoMatrix: out.autoMatrix.map(({ url: _url, ...row }) => row) } : {}),
       ...(out.autoRefusedThenDone
         ? { autoRefusedThenDone: out.autoRefusedThenDone.map(autoRefusedThenDoneJson) }
@@ -396,7 +310,6 @@ export function renderExploreOutput(
   }
   const table = renderExploreRun(id, out)
   const hitLines = [
-    ...matrix.hits.map(h => renderMatrixHit(id, h)),
     ...(out.autoMatrix ?? []).flatMap(row => renderAutoMatrixRow(id, row)),
     ...(out.autoRefusedThenDone ?? []).map(renderAutoRefusedThenDoneRow),
     ...renderAutoSettlePlan(id, autoSettle),

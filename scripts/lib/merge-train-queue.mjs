@@ -74,15 +74,21 @@ import {
 } from './kovo-dispatch-kernel-review.mjs'
 import * as lane from './merge-train-priority.mts'
 import * as gateHint from './merge-train-lane-hint.mts'
-import { inCriticalScope, unverifiedHold } from './merge-train-critical-scope.mts'
+import {
+  inCriticalScope,
+  migrateLegacyOpenP0Admissions,
+  unverifiedHold,
+} from './merge-train-critical-scope.mts'
 import { readFastLaneWait } from './merge-train-fast-lane-wait.mts'
 import * as drumLane from './merge-train-drum.mts'
 import * as ringFence from './proof-gt-ringfence.mts'
 import * as op from './merge-train-operator.mts'
+import { hostHoldFacts, sweepHolds } from './merge-train-hold-sweep.mts'
 import * as size from './merge-train-batch-size.mts'
 import { markClaimsStopped, recordClaimStopsOnSignal } from './merge-train-claim-stop.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 import * as reslice from './merge-train-reslice.mts'
+import { enqueueRefusalOf, settleEnqueueRefusal } from './merge-train-enqueue-refusal.mts'
 import { DEFAULT_LANDING, ticketLanding } from './merge-batch-ticket-landing.mts'
 import { remergeFacts } from './merge-train-remerge-facts.mts'
 import {
@@ -265,6 +271,7 @@ export function readQueue(file = queuePath()) {
     throw new Error(`merge-train queue ${file} has an unexpected schema; refusing to overwrite it`)
   }
   migrateLegacyDerivedLeases(data.entries) // pre-0a648f0fa derived `lease` -> `derivedLease` (persisted on next write)
+  migrateLegacyOpenP0Admissions(data.entries) // retired critical `open_p0` admission -> `high` (STRICT-CRITICAL)
   return data
 }
 
@@ -383,7 +390,7 @@ export function enqueueBranch(
     // One commit, one gate: another branch's ticket at this SHA is retired or refuses this one (merge-train-reslice).
     const same = reslice.sameShaVerdict(q, { branch, sha, cur })
     if (same.kind === 'refused') return (log(same.line), { branch, sha, ...cur, ...same.ticket })
-    // One admission point: open P0 / main-red / operator reason ride critical, any other critical caps to high.
+    // One admission point: main-red / operator reason / tooling ride critical; an open P0 floors to high.
     const base = reslice.higherPriority(
       priority ?? lane.entryPriority(cur ?? {}),
       same.facts.priority,
@@ -537,6 +544,9 @@ export function enqueueBranch(
  * Unverified tickets (pre-enqueue-deferral.mts): a lead claims alone, others stay queued, and while one gates under a
  * live claim only an emergency critical-lane claim proceeds (it gates on main); every other claim is held
  * (`CLAIM_HELD reason=unverified_in_flight`, merge-train-critical-scope.mts `unverifiedHold`): nothing stacks on it.
+ * `holdFacts`: the git / dispatcher facts dead operator holds are swept with (null: host facts, cwd repo).
+ * A ticket whose check re-runs (`recheck_pending`, merge-train-unverified-recheck.mts) is left queued while its owner
+ * lives, so the verified tickets behind it are claimed and batched (`recheckPendingHold`).
  */
 export function dequeueReadyBatch({
   file = queuePath(),
@@ -549,11 +559,15 @@ export function dequeueReadyBatch({
     false
   ),
   admit = () => true,
+  holdFacts = /** @type {import('./merge-train-hold-sweep.mts').HoldFacts | null} */ (null),
 } = {}) {
   return withQueue(file, q => {
     const at = new Date().toISOString()
     for (const line of size.reclaimDeadClaims(q.entries, pidAlive, at)) log(line)
     for (const line of dropSupersededP0Tickets(q.entries, env, at)) log(line) // closed P0 fix-forwards
+    // Dead / expired operator holds (merge-train-hold-sweep.mts): HOLD_AUTO_RELEASED / HOLD_EXPIRED
+    for (const line of sweepHolds(q, holdFacts ?? hostHoldFacts(process.cwd(), env, now())))
+      log(line)
     const hold = unverifiedHold(size.unverifiedInFlight(q.entries, pidAlive), criticalOnly)
     if (hold.kind === 'unverified_in_flight') {
       log(
@@ -561,7 +575,9 @@ export function dequeueReadyBatch({
       )
       return [] // never stack a claim on an unverified gate
     }
-    const waiting = new Set()
+    const rechecks = size.recheckPendingHold(q.entries, pidAlive) // re-checking unverified tickets stay queued
+    for (const line of rechecks.lines) log(line)
+    const waiting = new Set(rechecks.pending)
     for (const e of q.entries) {
       const hold = e.state === 'queued' ? op.activeHold(q, e.branch) : null
       if (!hold) continue
@@ -637,9 +653,10 @@ export function criticalClaimable(file, scope) {
 const claimable = (file, scope) => {
   const q = readQueue(file) // dequeueReadyBatch holds the same claims meanwhile (an emergency one proceeds)
   if (unverifiedHold(size.unverifiedInFlight(q.entries, pidAlive), scope).kind !== 'none') return []
+  const rechecking = size.recheckPendingHold(q.entries, pidAlive).pending // a read: never written back
   return q.entries.filter(
     e =>
-      (e.state === 'queued' && !op.activeHold(q, e.branch)) ||
+      (e.state === 'queued' && !op.activeHold(q, e.branch) && !rechecking.has(e.branch)) ||
       (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
   )
 }
@@ -1191,10 +1208,10 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       )
       await delay(lockPollMs)
     }
-    if (ticket.refused) {
-      await recordRepairEnqueueRefusal(env, { branch, sha, stream, message: ticket.refused }, say)
-      return outcome(branch, MERGE_STATUS.DROPPED, 1, `repair enqueue refused: ${ticket.refused}`)
-    }
+    // Only a real refusal is ledgered and DROPPED; a SHA another ticket carries follows it (merge-train-enqueue-refusal).
+    const refusal = enqueueRefusalOf(ticket)
+    if (refusal.kind !== 'admitted')
+      return settleEnqueueRefusal(refusal, { branch, sha, stream }, { env, say, wait, outcome })
     say(
       `[kovo-dispatch] MERGE_ENQUEUED job=${stream} sha=${sha.slice(0, 12)} state=${ticket.state}`,
     )
@@ -1366,12 +1383,13 @@ export async function cli(argv) {
         `merge-train: ENQUEUE_NOT_REARMED branch=${o.branch} sha=${checkedSha.slice(0, 12)} state=${r.state} ` +
           `failed_main=${String(r.failedMainSha || 'unknown').slice(0, 12)} (re-arms once main moves; see rearmRefusal)\n`,
       )
-    if (!r.refused) return 0
+    const why = enqueueRefusalOf(r)
+    if (why.kind !== 'refused') return 0 // admitted, or a SHA in flight / landed on another ticket (no refusal)
     const rec = {
       branch: o.branch,
       sha: checkedSha,
       stream: o.stream || o.branch,
-      message: r.refused,
+      message: why.message,
     }
     await recordRepairEnqueueRefusal(process.env, rec, l => process.stderr.write(`${l}\n`))
     return 1

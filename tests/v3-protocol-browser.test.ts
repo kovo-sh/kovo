@@ -274,6 +274,8 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
     }, makeLabGrant(origin, { tier: 2 }), sig)
     assert.equal(boundedFrames.connected, true)
     assert.ok(boundedFrames.receivedFrames <= 2, `expected <= 2 frames, got ${boundedFrames.receivedFrames}`)
+    assert.equal(boundedFrames.captureTruncated, true, 'a maxFrames stop on a still-talking socket is a cut')
+    assert.ok(boundedFrames.truncatedFrames >= 1, 'the frame past maxFrames is counted uncaptured, never logged')
 
     const boundedBytes = await broker.probeWebsocket({
       origin,
@@ -623,6 +625,7 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const broker = new RequestBroker({ rejectUnauthorized: false })
     const browser = new ScopedBrowser(broker)
+    t.after(() => browser.close()) // the warm pooled Chromium lives until close()
     const sig = AbortSignal.timeout(60_000)
 
     const canary = 'kovoInteractiveCanary7331'

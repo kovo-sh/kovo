@@ -1,6 +1,6 @@
 import type { OracleRejectCodes } from './types.ts'
 
-/** `file_boundary` oracle reject codes (`kernel/oracles/file-boundary*.ts`, `zip-boundary-parse.ts`). */
+/** `file_boundary` oracle reject codes (`kernel/oracles/file-boundary*.ts`, `kernel/wire-archive-leaves.ts`). */
 export const FILE_BOUNDARY_REJECT_CODES: OracleRejectCodes = {
   registry: 'file-boundary',
   kernel: {
@@ -40,7 +40,7 @@ export const FILE_BOUNDARY_REJECT_CODES: OracleRejectCodes = {
     // variant download has no complete broker byte capture (UTF-8 / secret-bearing / truncated body): a host gap.
     missing_archive_entry_canary: 'flash_suppliable',
     archive_entry_custody_unavailable: 'inconclusive',
-    // file_boundary settlement (`prove-file-boundary-settlement.ts`, `prove-nonauthz-extra-settlement.ts`): missing arms,
+    // file_boundary settlement (`prove-file-boundary-settlement.ts`, `oracles/file-boundary/relay.obligation.ts`): missing arms,
     // fs sentinel or snapshots, an unknown mode, or a kernel relay without a machine code; never judged, never refuted.
     missing_file_boundary_arms: 'inconclusive',
     missing_fs_sentinel: 'inconclusive',

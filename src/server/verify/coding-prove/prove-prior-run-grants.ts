@@ -39,6 +39,7 @@ import { queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
 import { preRoundHostOrder, type HostOrderFields } from './prove-host-order.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
+import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
   roundCredentialCustodyOf,
@@ -52,7 +53,14 @@ import {
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 export interface ProvePriorRunGrantPersonas {
-  readonly personaInfoOf: (persona: string) => {
+  /**
+   * The tenant / role of `persona` on the run fact `fact` rode (`null`: no matching fact): a host sign-in resolves its
+   * incarnation (round-end tombstones included), never the configured directory's `tenant: null` for an ended id.
+   */
+  readonly personaInfoOf: (
+    persona: string,
+    fact: { readonly seq: number; readonly fingerprint: string | null } | null,
+  ) => {
     readonly tenant: string | null
     readonly role: string | null
   }
@@ -192,8 +200,14 @@ function toPriorRunGrant(
 ): TenancyCanaryExchange {
   const fact = factLog.getExchange(ex.exchangeId)
   const url = new URL(ex.pathAndQuery, ex.origin)
-  const persona = ex.persona ?? null
-  const info = persona ? dir.personaInfoOf(persona) : { tenant: null, role: null }
+  // RSR-W0 P1 #6: a host-persona hop rode the transport as another principal; its host attribution names the real one.
+  const host = fact ? factHostPersonaOf(fact) : null
+  const persona = host?.persona ?? ex.persona ?? null
+  // The wire-attested credential first; an anonymous-jar ride attests none, so its incarnation's captured fingerprint.
+  const wireFingerprint = factCredentialFingerprintOf(custody)
+  const fingerprint = persona ? (wireFingerprint ?? host?.incarnation.fingerprint ?? null) : null
+  const at = fact ? { seq: fact.seq, fingerprint } : null
+  const info = persona ? dir.personaInfoOf(persona, at) : { tenant: null, role: null }
   // DISTILLED-V7-GRANT-LISTING-QUERY-FILTER: the sealed raw wire body first (the round view's `wireRequestBodyOf` order). A
   // pre-parsed decode alone seals `pre_parsed_lossy`, so every earlier-round hop read as a blind redeemer of any handle.
   const requestBody = ex.requestBody ?? ex.requestJson
@@ -214,7 +228,7 @@ function toPriorRunGrant(
     actorTenant: info.tenant,
     actorRole: info.role,
     // EP-PROBE-ISO P0-2: the credential this exchange rode, as attested when it landed (never the persona's latest).
-    credentialFingerprint: persona ? factCredentialFingerprintOf(custody) : null,
+    credentialFingerprint: fingerprint,
     // C10V16-P0-3: the proof pool's run-wide axis (`seq` included); a candidate with no fact keeps its index, unstamped.
     ...(fact ? runAxisStampsOf(factLog, fact) : {}),
   }

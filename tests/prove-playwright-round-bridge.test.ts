@@ -43,8 +43,22 @@ import type {
   Grant,
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
+import { resolveJarKey } from '../src/server/boundary/transport/broker-jar.ts'
+import { liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
 import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import {
+  RUN_SESSION_CALLER,
+  type RuntimeRoundCaller,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  createSeamRoundCustody,
+  type SeamKernelState,
+} from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import { workerAssignmentIdOf } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
+import type {
+  ProveHostCore,
+  ProveOriginQuiescePort,
+} from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { nextHostTick, roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
@@ -87,7 +101,9 @@ interface Harness {
   readonly admissions: BrowserHopQuiesce[]
 }
 
-function harness(opts: { persona?: string; control?: boolean } = {}): Harness {
+function harness(
+  opts: { persona?: string; control?: boolean; brokerScope?: WireTapSite['brokerScope'] } = {},
+): Harness {
   const sent: BrokerHttpRequest[] = []
   const events: WireTapEvent[] = []
   const denied: DeniedRequest[] = []
@@ -112,7 +128,7 @@ function harness(opts: { persona?: string; control?: boolean } = {}): Harness {
     assetScope: undefined,
     pageOrigin: APP,
     persona: opts.persona,
-    brokerScope: {
+    brokerScope: opts.brokerScope ?? {
       runId: `run-${randomUUID()}`,
       session: 'round-jar',
       ...(opts.control ? { sessionGroupRole: 'control' as const } : {}),
@@ -277,7 +293,10 @@ describe('WireTap B4/B5 bedrock', () => {
 })
 
 /** A structural round over the real round ledger primitives. */
-function roundOf(): { core: ProveHostCore; state: RoundState; counters: string[] } {
+function roundOf(
+  originQuiesce: ProveOriginQuiescePort = { kind: 'unavailable', reason: 'test_no_round_broker' },
+  caller: RuntimeRoundCaller = RUN_SESSION_CALLER,
+): { core: ProveHostCore; state: RoundState; counters: string[] } {
   const counters: string[] = []
   const core = {
     runId: 'run-round-bridge',
@@ -297,6 +316,7 @@ function roundOf(): { core: ProveHostCore; state: RoundState; counters: string[]
     attestedCredentials: new Map(),
     hostPersonaSessions: new Map(),
     onCounter: (name: string) => void counters.push(name),
+    originQuiesce,
   } as unknown as ProveHostCore
   const state = {
     round: 1,
@@ -312,6 +332,7 @@ function roundOf(): { core: ProveHostCore; state: RoundState; counters: string[]
     ]),
     mathChallenges: [],
     seq: 0,
+    caller,
   } as unknown as RoundState
   return { core, state, counters }
 }
@@ -494,5 +515,60 @@ describe('round exchange ledger bridge', () => {
       'a repeated query key is never folded last-wins into the ledger',
     )
     assert.ok(counters.includes('coding_prove.live_round.repeated_query_unrecorded'))
+  })
+})
+
+describe('round jar key: a round page and kovo.http ride ONE broker jar on every admission', () => {
+  const SESSION_ASSIGNMENT = 'asg-session'
+  /** The engine's real round custody: its origin quiesce port mints the round's broker assignment. */
+  const seamCustody = () =>
+    createSeamRoundCustody(
+      {
+        runId: 'run-round-bridge',
+        seam: { v9ProveRoundBroker: { workerId: SESSION_ASSIGNMENT, broker: {} } },
+        bump: () => undefined,
+      } as unknown as SeamKernelState,
+      async () => {
+        throw new Error('no prove send in this test')
+      },
+    )
+
+  for (const caller of [
+    RUN_SESSION_CALLER,
+    { kind: 'swarm_worker', workerId: 'w3', signal: new AbortController().signal } as const,
+  ]) {
+    test(`JAR-KEY (${caller.kind}): a per-hop-leased page hop keys the jar kovo.http and user.loginAs ride`, async () => {
+      const { core, state } = roundOf(seamCustody().originQuiesce, caller)
+      const tapRound = openPlaywrightRoundRecorder(core, state)
+      const assignmentId = workerAssignmentIdOf(SESSION_ASSIGNMENT, caller)
+      assert.deepEqual(tapRound.assignment, { kind: 'bound', assignmentId })
+      // The live page's own scope; its hop enters on a per-hop lease (`HOP_LEASE_ONLY`: no worker on the hop).
+      const h = harness({
+        persona: 'owner',
+        brokerScope: liveJarScopeOf(core.runId, tapRound, tapRound.scopeRef),
+      })
+      assert.deepEqual(await tap(h.site, { method: 'POST', postData: '{}' }), ['fulfill:200'])
+      assert.deepEqual(h.admissions, [{ kind: 'hop_lease' }])
+      // The jar a round `kovo.http` hop rides (`live-egress` broker request) and `user.loginAs` mints into.
+      const httpJar = resolveJarKey({
+        runId: core.runId,
+        persona: 'owner',
+        session: roundSessionBrokerHandle(state.session),
+        assignmentId,
+      }).jarKey
+      assert.equal(resolveJarKey(h.sent[0]!).jarKey, httpJar, 'one jar, never `${runId}\\0default`')
+    })
+  }
+
+  test('JAR-KEY: a round tap with no round broker custody fails closed (no page on a guessed jar key)', () => {
+    const { core, state } = roundOf()
+    const tapRound = openPlaywrightRoundRecorder(core, state)
+    assert.deepEqual(tapRound.assignment, { kind: 'unavailable', reason: 'test_no_round_broker' })
+    assert.throws(
+      () => liveJarScopeOf(core.runId, tapRound, tapRound.scopeRef),
+      /live_page_round_jar_unbound: test_no_round_broker/,
+    )
+    // A `lease` jar keys its own session handle (no round assignment).
+    assert.deepEqual(liveJarScopeOf(null, null, 'lp_x'), { runId: undefined, session: 'lp_x' })
   })
 })

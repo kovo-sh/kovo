@@ -129,6 +129,7 @@ describe('merge-train-pressure admits critical priority far over target', () => 
     const entries = Array.from({ length: 4 }, (_, i) => ({
       branch: `agents/q${i}`,
       state: 'queued',
+      enqueuedAt: new Date(Date.now() - 50 * MIN).toISOString(), // waiting 50 min: over the 20 min target
     }))
     const queue = { schema: 'kovo.merge-train-queue/v1', updatedAt: null, entries }
     writeFileSync(join(state, 'merge-train-queue.json'), JSON.stringify(queue))

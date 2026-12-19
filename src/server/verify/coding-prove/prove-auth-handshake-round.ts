@@ -26,7 +26,21 @@ import {
   type CodingProvePersonaInfo,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import type { HostPersonaRide } from './prove-host-persona-sessions.ts'
+import {
+  reoccupiedIncarnationOf,
+  slotAfterRelease,
+  type HostPersonaIncarnation,
+  type HostPersonaRide,
+  type HostPersonaSlot,
+} from './prove-host-persona-sessions.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
+import { watchRunSecret } from './prove-host-mints-nonauthz.ts'
+import {
+  disposableRotationOf,
+  disposableUserVisible,
+  openRoundDisposablePool,
+  type DisposableAccount,
+} from './prove-disposable-pool.ts'
 import { projectPersonaCarrier, type FlowJarObservation } from './prove-carrier-projection.ts'
 import {
   handshakeActorOf,
@@ -35,7 +49,10 @@ import {
   remaskHandshakeHops,
   type HandshakeLedgerRef,
 } from './prove-handshake-ledger.ts'
-import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
+import {
+  bindRoundSecretCustody,
+  type SecretPlaceholderCustody,
+} from './prove-secret-placeholders.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import { FRESH_JAR_GENERATION_HOP } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -93,6 +110,10 @@ export interface RoundAuthHandshakeApi {
   readonly secret: (persona: unknown, slot: unknown) => string
   /** The round's `user.secret` placeholder registry + vault port (`user.newPage()` fills resolve through it). */
   readonly secretCustody: SecretPlaceholderCustody
+  /** `kovo.users.disposable()`: the round's live disposable lease placeholders (`prove-disposable-pool.ts`). */
+  readonly disposable: () => DisposableAccount
+  /** `kovo.users.disposableUser`: the vault pool persona this round holds (`undefined`: pool empty / none). */
+  readonly disposableUser: CodingProvePersonaInfo | undefined
 }
 
 /** Every key a script-built `loginAs` external flow may carry (anything else is a misuse, never silently dropped). */
@@ -164,6 +185,8 @@ function nonEmptyString(raw: unknown, what: string): string {
 export function openRoundAuthHandshake(
   core: ProveHostCore,
   state: RoundState,
+  /** The proof call's identity (one object per proof call, shared by its rounds): FP-2 pins its disposable lease. */
+  proofScope: object,
 ): RoundAuthHandshakeApi {
   const registry = personaRegistryOf(core)
   // Every id this round reserved (`pending`) or registered: round end drops each one it still owns.
@@ -177,8 +200,12 @@ export function openRoundAuthHandshake(
   /** Every credential value a handshake hop may carry: substituted vault secrets, captured + minted values. */
   const handshakeSecrets = (): Set<string> => {
     const out = new Set<string>()
-    for (const { persona, slot } of session.placeholders.values()) {
-      const value = port.vaultSecret(persona, slot)
+    // Vault slots, and every disposable lease the round registry holds (live, excluded or an earlier round's retired).
+    for (const entry of session.placeholders.values()) {
+      const value =
+        entry.kind === 'vault'
+          ? port.vaultSecret(entry.persona, entry.slot)
+          : entry.lease.values[entry.mint]
       if (value !== null) out.add(value)
     }
     for (const headers of session.flowHeaders.values()) for (const v of headers.values()) out.add(v)
@@ -224,6 +251,7 @@ export function openRoundAuthHandshake(
       // A sign-in into this round's own fresh jar: no per-persona mutex, no exclusive origin hold (C100 M3).
       const actor = handshakeActorOf(jarKey)
       const sent = await ledgerSend(actor, ANONYMOUS_PERSONA, { ...req, session: jarKey }, [])
+      disposable.observeHop(req, sent.res.status)
       const cookiesSet = (flowJars.get(jarKey)?.cookiesSet ?? false) || hasSetCookie(sent.res)
       flowJars.set(jarKey, { lastExchangeId: sent.ref.exchangeId, cookiesSet })
       return sent.res
@@ -268,6 +296,18 @@ export function openRoundAuthHandshake(
     nextGenerationOrdinal: persona => core.nextHandshakeGenerationOrdinal(persona),
   }
   const session = openAuthHandshakeSession(port)
+  // RSR-W0 P1 #5 / #8: `kovo.users.disposable()` leases ride the session's placeholder registry (header / body only).
+  const disposable = openRoundDisposablePool({
+    run: core.disposablePool,
+    placeholders: session.placeholders,
+    watch: value => watchRunSecret(core, state, { secretKind: 'ephemeral_credential', value }),
+    atRoundEnd: fn => state.deferred.push(fn),
+    rotation: disposableRotationOf(state.retryAfter, state.round, proofScope),
+    round: state,
+    onCounter: name => core.onCounter?.(name),
+  })
+  // `kovo.http` never substitutes a placeholder: it refuses any hop carrying one of this round's (zero hops).
+  bindRoundSecretCustody(state, session)
   // Round end: tombstone the personas THIS round registered (never a concurrent round's: a stale handle or a replay
   // of one fails closed on every host path, never reaching the transport as an unknown static persona), drop its
   // still-pending reservations (nothing rode as them), release every handshake jar, then the session state.
@@ -275,8 +315,8 @@ export function openRoundAuthHandshake(
     for (const id of registered) {
       const slot = core.hostPersonaSessions.get(id)
       if (slot === undefined || slot.kind === 'tombstone' || slot.owner !== state) continue
-      if (slot.kind === 'registered') core.hostPersonaSessions.set(id, { kind: 'tombstone' })
-      else core.hostPersonaSessions.delete(id)
+      // RSR-W0 P1 #6: the tombstone keeps the ended incarnation's tenant / role / fingerprint / creationSeq.
+      releaseSlot(id, slot)
       registry.delete(id)
     }
     registered.clear()
@@ -306,14 +346,21 @@ export function openRoundAuthHandshake(
       core.onCounter?.(AUTH_HANDSHAKE_DUPLICATE_LABEL_COUNTER)
       throw err
     }
-    core.hostPersonaSessions.set(id, { kind: 'pending', owner: state })
+    const previous = reoccupiedIncarnationOf(core.hostPersonaSessions, id)
+    core.hostPersonaSessions.set(id, { kind: 'pending', owner: state, previous })
     registered.add(id)
+  }
+  /** A live or pending slot leaves: back to the tombstone of its latest ended incarnation (else no slot). */
+  const releaseSlot = (id: string, slot: HostPersonaSlot): void => {
+    const after = slotAfterRelease(slot)
+    if (after === undefined) core.hostPersonaSessions.delete(id)
+    else core.hostPersonaSessions.set(id, after)
   }
   /** Releases this round's still-`pending` reservation of `id` (a failed or aborted handshake). */
   const release = (id: string): void => {
     const slot = core.hostPersonaSessions.get(id)
     if (slot?.kind !== 'pending' || slot.owner !== state) return
-    core.hostPersonaSessions.delete(id)
+    releaseSlot(id, slot)
     registered.delete(id)
   }
   const register = (
@@ -325,9 +372,17 @@ export function openRoundAuthHandshake(
     reservedHere: boolean,
   ) => {
     assertUnregistered(info.id, 'user.loginAs', reservedHere)
+    const incarnation: HostPersonaIncarnation = Object.freeze({
+      tenant: info.tenant,
+      role: info.role,
+      fingerprint: info.credentialFingerprint ?? null,
+      creationSeq: evidenceFactLog(core.evidence)?.orderedExchanges().at(-1)?.seq ?? 0,
+      previous: reoccupiedIncarnationOf(core.hostPersonaSessions, info.id),
+    })
     registry.set(info.id, info)
     core.hostPersonaSessions.set(info.id, {
       kind: 'registered',
+      incarnation,
       rides,
       jarKey,
       headerOrigin: core.targetOrigin,
@@ -343,6 +398,12 @@ export function openRoundAuthHandshake(
     target: UserLoginTarget,
     signal: AbortSignal,
   ): Promise<CodingProvePersonaInfo> => {
+    // A vault pool user another round holds (or one retired) never signs in here: zero hops.
+    if (
+      target.kind === 'persona_login' &&
+      !disposableUserVisible(core.disposablePool, state, target.persona)
+    )
+      throw misuse(`user.loginAs: ${target.persona} is not this round's disposable user`)
     const raw = handshakeSpecOf(target)
     const label = raw['mode'] === 'external_flow' ? raw['label'] : undefined
     // Reserved synchronously, BEFORE the first await: a concurrent same-label handshake fails here with 0 wire hops.
@@ -415,6 +476,9 @@ export function openRoundAuthHandshake(
   return Object.freeze({
     loginAs,
     secretCustody: session,
+    disposable: disposable.account,
+    disposableUser:
+      disposable.vaultUser === undefined ? undefined : personaInfoOf(core, disposable.vaultUser),
     secret: (persona: unknown, slot: unknown) => {
       vaultOf(core)
       return kovoSecretPlaceholder(

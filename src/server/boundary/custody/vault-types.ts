@@ -1,5 +1,6 @@
 import type {
   PersonaAuthKind,
+  PersonaLifecycle,
   PersonaLoginConfig,
   PersonaPlantedRow,
   PersonaPrivilege,
@@ -22,6 +23,8 @@ export interface PlaywrightStorageCookie {
   httpOnly: boolean
   secure: boolean
   sameSite: 'Strict' | 'Lax' | 'None'
+  /** Set when Playwright reported a CHIPS `partitionKey` for the cookie. */
+  partitioned?: boolean
 }
 
 /** Playwright `context.storageState()` per-origin localStorage shape. */
@@ -114,6 +117,8 @@ export interface ResolvedPersona {
   roleLabel: string
   tenantRef?: string | null
   privilege?: PersonaPrivilege | null
+  /** Vault `.lifecycle` sidecar (`persona-lifecycle-sidecar.ts`); absent = `shared` (a hand-built grant persona). */
+  lifecycle?: PersonaLifecycle
   originAllowlist: string[]
   authKind: PersonaAuthKind
   headerName: string | null

@@ -59,6 +59,8 @@ export function createH2Transport(deps: H2TransportDeps): Transport {
           locationCount: h2.locationCount,
           headerTruncated: h2.headerTruncated,
           ...(h2.egressIp ? { egressIp: h2.egressIp } : {}),
+          // Native pinned H2 settles SSE through the same bounded reader: its capture rides like H1's.
+          ...(h2.sseCapture ? { sseCapture: h2.sseCapture } : {}),
         }
       }
       ctx.response = { protocol: 'h2', raw }

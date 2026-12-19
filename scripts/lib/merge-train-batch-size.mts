@@ -31,10 +31,12 @@
  *
  * An `unverified` ticket (its pre-enqueue check reached no verdict, pre-enqueue-deferral.mts) is never grouped:
  * `isolateUnverified` claims it alone when it leads, else leaves it queued, and `unverifiedInFlight` holds every
- * other claim (a speculative batch or a critical ticket stacked on its candidate) while it gates.
+ * other claim (a speculative batch or a critical ticket stacked on its candidate) while it gates. A ticket whose
+ * check re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never claimed while its
+ * owner lives (`recheckPendingHold`): verified tickets behind it batch; its re-check's outcome decides what it becomes.
  */
 import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
-import { isUnverifiedTicket } from './pre-enqueue-deferral.mts'
+import { isUnverifiedTicket, recheckPendingFact } from './pre-enqueue-deferral.mts'
 import { claimEndedByStop } from './merge-train-claim-stop.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
@@ -634,4 +636,38 @@ export function unverifiedInFlight<
     entries.find(e => e.state === 'in_flight' && alive(e.claimedBy) && isUnverifiedTicket(e)) ??
     null
   )
+}
+
+/**
+ * The queued tickets a claim leaves queued while their pre-enqueue re-check runs (`recheck_pending` owned by a live
+ * pid). A pending fact whose owner died is reverted to `unverified` (it gates solo when it leads, as before the
+ * re-check started), with one `PRE_ENQUEUE_RECHECK still_unverified` line each. Mutates `entries` (under the lock).
+ */
+export function recheckPendingHold<
+  T extends {
+    readonly branch: string
+    readonly sha?: unknown
+    readonly state?: unknown
+    preEnqueue?: unknown
+  },
+>(
+  entries: readonly T[],
+  alive: (pid: unknown) => boolean,
+): { readonly pending: ReadonlySet<string>; readonly lines: readonly string[] } {
+  const pending = new Set<string>()
+  const lines: string[] = []
+  for (const e of entries) {
+    const fact = e.state === 'queued' ? recheckPendingFact(e) : null
+    if (fact === null) continue
+    if (alive(fact.pid)) {
+      pending.add(e.branch)
+      continue
+    }
+    e.preEnqueue = { kind: 'unverified', diagnostic: fact.diagnostic }
+    lines.push(
+      `PRE_ENQUEUE_RECHECK still_unverified branch=${e.branch} sha=${String(e.sha).slice(0, 12)} ` +
+        `(re-check owner pid=${fact.pid} gone since=${fact.since})`,
+    )
+  }
+  return { pending, lines }
 }

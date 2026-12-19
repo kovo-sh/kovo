@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startDetachedNode } from './detached-process.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
-import { OPENROUTER_KEYS_URL, prepareOpenRouter, saveOpenRouter, SIGN_IN_TIMEOUT_MS } from './openrouter-auth.mjs'
+import { isRemoteSession, OPENROUTER_KEYS_URL, prepareOpenRouter, saveOpenRouter, SIGN_IN_TIMEOUT_MS } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { runWindowsPowerShell } from './runtime/index.mjs'
@@ -213,13 +213,10 @@ export const waitingResult = (url, fresh) => ({
   kind: /** @type {const} */ ('needs_human'),
   reason: fresh
     ? `Sign in to OpenRouter and approve Kovo: ${url} (a browser tab may already be open).`
-    : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url}`,
+    : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url} (Kovo is still waiting).`,
   action: `Sign in to OpenRouter and approve Kovo: ${url} Then run kovo setup --json again.`,
   url,
 })
-
-/** True when Kovo runs over SSH: the browser sign-in's localhost redirect would land on another computer. */
-const isRemoteSession = env => Boolean(String(env.SSH_CONNECTION ?? '').trim() || String(env.SSH_TTY ?? '').trim())
 
 /** The remote fallback: the existing OPENROUTER_API_KEY route (never a key pasted into chat). */
 const REMOTE_KEY_STEPS =

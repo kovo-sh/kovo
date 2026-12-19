@@ -28,6 +28,11 @@ import type {
   QuiesceHoldKind,
 } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { PersonaRoutingAttestation } from '../../boundary/custody/vault-secret-needles.ts'
+import type {
+  CrossSiteCsrfOutcome,
+  CrossSiteReadback,
+  PersonaCrossSiteForgery,
+} from '../../boundary/browser/cross-site-csrf.ts'
 import type { ProveExchangeStamper } from './prove-exchange-custody.ts'
 import {
   DEFAULT_PROVE_DIALECTS_CATALOG,
@@ -36,12 +41,13 @@ import {
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import { declaredPersonaRank } from './prove-persona-privilege.ts'
 import {
+  hostPersonaIncarnationAt,
   hostPersonaSessionSend,
-  isForeignRoundPersona,
   roundPersonasOf,
   type HostPersonaSessions,
 } from './prove-host-persona-sessions.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
 import type {
   CodingProveRejection,
   RecordedProveExchange as RecordedRoundExchange,
@@ -78,6 +84,7 @@ import {
 import type { ProveCredentialVaultPort } from './prove-auth-handshake.ts'
 import { tappedSettlementKernel } from './prove-settlement-tenancy-tap.ts'
 import type { RoundIsolation } from './prove-quiet-window.ts'
+import type { SealedHostBindingLedger } from './prove-binding-ledger.ts'
 
 export interface CodingProvePersonaInfo {
   readonly id: string
@@ -109,6 +116,8 @@ export interface CodingProvePersonaInfo {
    * (`{}` = the grant attests none). The only broker-injected persona headers an anonymous / lower-tier replay may carry.
    */
   readonly routingHeaders: Readonly<Record<string, PersonaRoutingAttestation>>
+  /** A vault pool user (`kovo.users.disposableUser`, `prove-disposable-pool.ts`); absent = a `shared` persona. */
+  readonly lifecycle?: 'round_owned_disposable'
 }
 
 /** One host-verified source guard anchor (`kovo-run --prove --guard-anchor <relPath:line> --guard-scope <scope>`). */
@@ -174,6 +183,19 @@ export type ProveBrowserBinding =
       readonly forRound: (quiesceOf: ProveRoundQuiesceOf) => ProveBrowserPort
       /** Persona-scoped real Chromium cross-origin read (`header_contract` CORS browser witness). */
       readonly crossOriginRead: ProveCorsReadPort
+      /** Persona-scoped real Chromium cross-site forgery recorder (`kovo.crossSite`, `browser_csrf`). */
+      readonly crossSite: ProveCrossSitePort
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** The run browser's Mode 2 forgery recorder; `unavailable` => `kovo.crossSite()` rejects and nothing settles. */
+export type ProveCrossSitePort =
+  | {
+      readonly kind: 'bound'
+      readonly forge: (
+        req: PersonaCrossSiteForgery,
+        readback: CrossSiteReadback,
+      ) => Promise<CrossSiteCsrfOutcome>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -192,9 +214,11 @@ export type ProveKernelSnapshotPort =
   | {
       readonly kind: 'bound'
       readonly onRbacKernel: (input: IntraTenantRbacInput, verdict: IntraTenantRbacVerdict) => void
+      /** OB-W1C: the settlement's sealed host binding ledger rides into the capsule beside the kernel input. */
       readonly onTenancyCanaryEvaluated: (
         input: TenancyCanaryInput,
         verdict: TenancyCanaryVerdict,
+        bindingLedger: SealedHostBindingLedger,
       ) => void
       /** C94 M6: the one non-authz tap (`browser_exec`, key-safe `oob_custody`, ...). */
       readonly onNonAuthzEvaluated: NonAuthzSnapshotTap
@@ -237,6 +261,11 @@ export type ProveOriginQuiescePort =
       readonly snapshot: (leaseToken: string) => OriginQuiesceLeaseSnapshot
       /** C93 M1: read-only revocation deadline of the lease's live exclusive hold (bounds the settlement clock). */
       readonly holdDeadline: (leaseToken: string) => OriginQuiesceHoldDeadline
+      /**
+       * The broker assignment a round's caller sends as: its leases' barrier worker and the assignment its session jar
+       * is keyed under (`kovo.http`, `user.loginAs`), so a round's live page rides that same jar on any admission.
+       */
+      readonly assignmentOf: (caller: RuntimeRoundCaller) => string
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -364,6 +393,8 @@ export interface ProveHostCore {
   readonly bindWireValue: (value: string) => WireBindingHmac
   /** Run-scoped `persona_login` generation ordinal of `persona` (`<persona>#g<n>`): fresh on every call, never reused. */
   readonly nextHandshakeGenerationOrdinal: (persona: string) => number
+  /** Run-scoped `kovo.users.disposable()` pool (lease ordinals + retired leases) and the vault pool user slots. */
+  readonly disposablePool: DisposableRunPool
   readonly wire: {
     readonly byteBodies: boolean
     readonly endSession: ProveSessionEnd
@@ -388,7 +419,11 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     runId: opts.runId,
     targetOrigin,
     allowedOrigins: allowedSet,
-    sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions),
+    // RSR-W0 P1 #6: every host-persona hop's fact is attributed to the persona incarnation it rode.
+    sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions, {
+      evidence: opts.evidence,
+      onCounter: name => opts.onCounter?.(name),
+    }),
     browser: opts.browserPort,
     oobCustody: opts.oobCustody,
     guardAnchors: opts.guardAnchors,
@@ -420,6 +455,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
       generationOrdinals.set(persona, ordinal + 1)
       return ordinal
     },
+    disposablePool: openDisposableRunPool(opts.personas),
   }
 }
 
@@ -520,7 +556,11 @@ export function priorRunGrantsOf(
   exchanges: readonly RecordedRoundExchange[],
 ): ReturnType<typeof provePriorRunGrants> {
   return provePriorRunGrants(core.evidence, exchanges, {
-    personaInfoOf: p => personaInfoOf(core, p),
+    personaInfoOf: (p, fact) => {
+      // RSR-W0 P1 #6: an ended (tombstoned) or re-occupied host sign-in keeps the tenant of the incarnation that rode.
+      const inc = fact && hostPersonaIncarnationAt(core.hostPersonaSessions, p, fact)
+      return inc ? { tenant: inc.tenant, role: inc.role } : personaInfoOf(core, p)
+    },
     onCounter: (name, delta) => core.onCounter?.(name, delta),
   })
 }
@@ -556,20 +596,20 @@ export function sandboxPersonasOf(
   return sandboxPersonaViews(roundPersonasOf(core, round))
 }
 
+/** One persona's view: configured metadata plus its declared role rank. */
+export const sandboxPersonaViewOf = (p: CodingProvePersonaInfo): SandboxPersonaView => ({
+  ...{ id: p.id, tenant: p.tenant, role: p.role, authenticated: p.authenticated },
+  ...{ rank: declaredPersonaRank(p), label: p.label ?? null },
+})
+
 /** The ONE persona view projection: `kovo.personas` and the run-shared plane's `personas.json` both render it. */
 export function sandboxPersonaViews(
   personas: Iterable<CodingProvePersonaInfo>,
 ): readonly SandboxPersonaView[] {
-  const configured = [...personas].map(p => {
-    return {
-      id: p.id,
-      tenant: p.tenant,
-      role: p.role,
-      authenticated: p.authenticated,
-      rank: declaredPersonaRank(p),
-      label: p.label ?? null,
-    }
-  })
+  // A vault pool user is never a roster entry: its round alone sees it, as `kovo.users.disposableUser`.
+  const configured = [...personas]
+    .filter(p => p.lifecycle !== 'round_owned_disposable')
+    .map(sandboxPersonaViewOf)
   if (configured.some(p => p.id === ANONYMOUS_PERSONA)) return configured
   return [
     ...configured,
@@ -589,8 +629,8 @@ export function sandboxPersonaViews(
  * live round's) or unauthenticated aliases go on the wire.
  */
 export function dispatchPersonaOf(core: ProveHostCore, round: RoundState, persona: string): string {
-  const visible = (id: string) =>
-    core.personaMap.has(id) && !isForeignRoundPersona(core.hostPersonaSessions, round, id)
+  // The round's own registry view: no foreign round's sign-in, no vault pool user another round holds.
+  const visible = (id: string) => roundPersonasOf(core, round).some(p => p.id === id)
   if (visible(persona)) return persona
   const canonical = canonicalPersonaId(persona)
   if (canonical === ANONYMOUS_PERSONA || visible(canonical)) return canonical

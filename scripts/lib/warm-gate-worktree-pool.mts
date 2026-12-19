@@ -8,10 +8,11 @@
  *   1. Lock the first free slot `slot-<n>.lock` (create-only owner file `<host>\t<pid>\t<nonce>`); a same-host lock
  *      whose holder PID is dead is reclaimed through file-lock.mts `removeLockIf` (re-judged under the reclaim guard,
  *      so one reclaimer wins and no third gate can share the slot). A foreign-host or live holder is busy.
- *   2. Warm slot: `git checkout --force --detach <sha>` + `git clean -fdx -e /.kovo` in the existing checkout (only
- *      the changed files are rewritten; the slot never holds a branch, so reuse cannot move a branch ref; every
- *      tracked edit, untracked or ignored file and stale build artifact is wiped, while the root `.kovo/` incremental
- *      tsc state survives), then verify it is healthy: the worktree's common git dir is the pool repo's, `HEAD` is
+ *   2. Warm slot: `git checkout --force --detach <sha>` + `git clean -fdx -e /.kovo -e /build` in the existing
+ *      checkout (only the changed files are rewritten; the slot never holds a branch, so reuse cannot move a branch
+ *      ref; every tracked edit, untracked or ignored file is wiped, while the root `.kovo/` incremental tsc state and
+ *      a real `build/` survive; worker-gate reuses that build/ only on a matching build-input stamp, gate-build-reuse.sh),
+ *      then verify it is healthy: the worktree's common git dir is the pool repo's, `HEAD` is
  *      exactly `<sha>`, and `git status --porcelain` is empty. The `-x` clean drops the dependency symlinks (never
  *      their targets); they are re-linked below. A missing checkout is created with `git worktree add --force
  *      --detach` (cold fill of the slot).
@@ -27,7 +28,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { createLockFile, pidSignalable, removeLockIf } from './file-lock.mts'
@@ -134,8 +135,12 @@ export type WarmGateLease =
       readonly release: () => void
     }
 
-/** Root-anchored `git clean -e` pattern of the only state a slot keeps across reuse (incremental tsc / run state). */
-const SLOT_KEPT_STATE = '/.kovo'
+/**
+ * Root-anchored `git clean -e` patterns of the only state a slot keeps across reuse: `.kovo/` (incremental tsc / run
+ * state) and a real `build/` directory, which worker-gate reuses only when its build-input stamp matches the checkout
+ * (scripts/lib/gate-build-reuse.sh). A `build` symlink is removed first (never followed: its target is shared).
+ */
+const SLOT_KEPT_STATE = ['/.kovo', '/build'] as const
 
 const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 
@@ -173,9 +178,11 @@ function resetSlot(cfg: WarmGatePoolConfig, worktree: string, sha: string): stri
   // Identity first: a slot that lost its `.git` link would let reset/clean walk up into an enclosing repository.
   const foreign = checkSlotIdentity(cfg, worktree)
   if (foreign !== null) return foreign
+  const build = join(worktree, 'build')
+  if (lstatSync(build, { throwIfNoEntry: false })?.isSymbolicLink()) rmSync(build, { force: true })
   const steps: ReadonlyArray<readonly string[]> = [
     ['checkout', '--force', '--quiet', '--detach', sha],
-    ['clean', '-fdx', '--quiet', '-e', SLOT_KEPT_STATE],
+    ['clean', '-fdx', '--quiet', ...SLOT_KEPT_STATE.flatMap(p => ['-e', p])],
   ]
   for (const args of steps) {
     const r = cfg.git(worktree, args)

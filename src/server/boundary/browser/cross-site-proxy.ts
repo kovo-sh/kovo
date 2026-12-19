@@ -21,6 +21,7 @@ import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import { createCrossSiteLoopbackProxy } from '../egress/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
 import { virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
+import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 
 /** Chromium trust pin for the HTTPS virtual origin: base64 SHA-256 of the ephemeral CA's SubjectPublicKeyInfo. */
 export interface CrossSiteSpkiPin {
@@ -240,18 +241,36 @@ async function closeBoth(proxy: EgressLoopbackProxy, server: Server): Promise<vo
   if (serverClosed.status === 'rejected') throw serverClosed.reason
 }
 
+/** How a session reaches its virtual origin: the canary page's scheme and any extra host-registered upstreams. */
+export interface CrossSiteOriginOptions {
+  /**
+   * Scheme of the canary page: {@link crossSiteVirtualScheme} for reads, or the target's own scheme for a cross-site
+   * navigation, so the browser's `Origin` serialization is never nulled by an HTTPS -> HTTP downgrade.
+   */
+  readonly scheme: 'https:' | 'http:'
+  /** Extra loopback virtual upstreams (lab aliases such as `http://mock-idp:8080`); empty when the run has none. */
+  readonly extraUpstreams: VirtualUpstreamMap
+}
+
 /**
  * Open one virtual cross-site origin for `target`: the host's own canary document server on an ephemeral loopback port
- * (TLS with a fresh CA when the scheme is HTTPS) and the exact-origin proxy that reaches it as a virtual upstream.
+ * (TLS with a fresh CA when the scheme is HTTPS) and the exact-origin proxy that reaches it as a virtual upstream, plus
+ * every extra upstream (an extra key colliding with the canary host or the target host fails closed).
  */
 export async function openCrossSiteOrigin(
   target: URL,
   virtualHost: string,
+  opts: CrossSiteOriginOptions,
 ): Promise<CrossSiteOrigin> {
   const host = virtualHost.toLowerCase()
   if (!host.endsWith('.invalid') || host.includes(':') || host === target.hostname.toLowerCase())
     throw new Error(`cross_site_virtual_host_invalid: ${virtualHost}`)
-  const scheme = crossSiteVirtualScheme(target)
+  for (const key of opts.extraUpstreams.keys()) {
+    const upstream = new URL(key).hostname.toLowerCase()
+    if (upstream === host || upstream === target.hostname.toLowerCase())
+      throw new Error(`cross_site_extra_upstream_collides: ${key}`)
+  }
+  const { scheme } = opts
   let server: Server
   let tls: CrossSiteTls
   if (scheme === 'https:') {
@@ -271,6 +290,7 @@ export async function openCrossSiteOrigin(
   const port = await listenLoopback(server)
   const canonicalPort = scheme === 'https:' ? 443 : 80
   const upstreams = new Map([
+    ...opts.extraUpstreams,
     [
       virtualUpstreamKey(scheme, host, canonicalPort),
       { host: '127.0.0.1' as const, port, allowConnect: scheme === 'https:' },

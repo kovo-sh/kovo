@@ -24,8 +24,8 @@ import type { ProveMintKind } from './prove-round-state.ts'
 import type { BooleanOperandFormat } from './prove-sandbox-api.ts'
 import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
-import { KOVO_MATRIX_DECLARATIONS } from './prove-matrix-surface-doc.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
+import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import type { TypedMintMethod } from './prove-mint-namespace.ts'
 
 /** One `kovo.mint(kind)`: TypeScript of its `opts` / return value (rendered verbatim) and its doc line. */
@@ -298,6 +298,7 @@ export const AUTH_HANDSHAKE_FAILURE_REASONS = [
   'redirect_loop',
   'secret_in_url',
   'secret_foreign_origin',
+  'secret_retired',
   'capture_missing',
   'id_token_unattested',
   'principal_alias_rejected',
@@ -319,6 +320,10 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '(`authenticated: false`); pair RBAC roles by `rank` (declared role rank), never by array order.',
     '`label` carries operator notes (e.g. disposable account); the same list is `/kovo-shared/personas.json`.',
   ),
+  user: member(
+    '(id: KovoPersonaId) => KovoUser',
+    '`kovo.users` entry by `kovo.personas` id (unknown ids throw).',
+  ),
   http: member('KovoHttp', 'Brokered HTTP (the only way to reach the target).'),
   sync: member(
     'KovoSync',
@@ -334,6 +339,12 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'declared rank alone; `anon` is always present, any other slot the topology cannot fill is `undefined`',
     '(`kovo.users.admin ?? owner`). Pass users into helpers as parameters (`(user: KovoUser) => ...`) or loop',
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
+    "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",
+    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`kovo.http`',
+    'refuses a placeholder). A rate-limit proof (`anti_abuse_parity`, `app_stated_limits`) keeps ONE account for both',
+    'rounds and never rotates it on a `429`.',
+    "`kovo.users.disposableUser`: closed registration (no sign-up)? This round's vault-custodied pool `KovoUser`",
+    "(`undefined` when none is configured or left); round 2 gets the next one, a rate-limit proof keeps round 1's.",
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
@@ -371,42 +382,16 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'KovoBrowser',
     'Rendered browser over the broker; rejects with `browser_unavailable` when the run has none.',
   ),
-  matrix: member(
-    'KovoMatrix',
-    "Planted-row form: owner-first admission of a `{{slot}}` template against the owner's planted seed rows",
-    "(`role:'victimSetup'`, 2xx + marker returned, never sent; rejected rows return a diff and send no probe), then",
-    "each probe persona x admitted row (`role:'probe'`) + one negative control. Ordinary hops the kernel settles; a",
-    'proof round settles ONE probe: replay the explore hit with `kovo-run --prove ... --from r<N> --cell <persona>@<rowId>`.',
-    "A 0-slot template is one `rows`-less row (`'singleton'`). An equal-tier peer of the owner's own tenant that gets",
-    'the victim value is `leaked_same_tenant_peer` (any other same-tenant principal: `served_same_tenant_non_peer`);',
-    '`anonymous` is only ever the negative control, never a probe.',
-    'Create forms (one schema; `bind` / `beforeRead` / `afterRead` nested in `create` or flat beside it): `mode` omitted',
-    "is inferred from custody (a `{{mutationCanary}}` template: write; a decoded read template: read; declare 'delete').",
-    'Read (unplanted targets): ONE owner-created row (`request` carries the host `{{victimCanary}}`) gates every probe',
-    "read of `template`; cells' rowId `'disposable'`. Write / delete: each probe persona gets its own owner-created row",
-    '(`bind` adopts its id slots, `beforeRead` must return the canary; the first row gates every probe). Then probe (a',
-    'write carries the host `{{mutationCanary}}`) > owner `afterRead`, the control where the kernel judges it, and each',
-    'cell reports its `originQuiesce` window. Submit with `--mode write|delete`. Exactly ONE spec argument.',
-  ),
-  principals: member(
-    'KovoPrincipals',
-    'Deterministic principal selection from `kovo.personas` (declared rank descending, undeclared last, ties in',
-    "array order); a topology without the mode's distinct principals fails closed (`principals_topology_missing`).",
-    'Every pairing also returns `anon` (the unauthenticated entry); `cross_tenant` adds `outsider` (a third tenant, or null).',
-  ),
-  seed: member(
-    '<C>(ownerId: KovoPersonaId, spec: KovoSeedSpec<C>) => Promise<KovoSeedResult<C>>',
-    'Owner seed: mints a `victimCanary`, runs `create(canary)` (tagged `victimSetup`, exactly one hop carries it),',
-    'adopts the custodied `201` / `302` / `303` `Location` (else `url(created)`), resolves `id` as the ONE url path',
-    'segment the create path lacks, then sends TWO owner GETs that must both echo the canary (a one-shot flash fails',
-    'closed: `seed_flash_vanished`). Ambiguity fails closed with a typed `seed_*` reason, never a guess.',
-  ),
+  crossSite: CROSS_SITE_MEMBER,
   diff: member(
-    '<S = undefined>(opts: KovoDiffOptions<S>) => Promise<KovoDiffResult<S>>',
-    'Arms: `setup()` > `control(s)` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
+    '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
+      '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
+    'Arms: `setup()` > `control(s)?` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
     'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws).',
-    'Each arm binds its one write, else one request (`control`/`beforeRead`/`probe`/`afterRead`; more fail closed);',
-    "owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
+    "Each arm binds one jar's last-sent write, else one request (`control`/`beforeRead`/`probe`/`afterRead`); two",
+    'jars, two writes or a request after the write fail closed (re-read in `observe`); `probe` sends ONE request',
+    '(no preparation: it goes in `setup`), after host controls.',
+    "Owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
     'Explore auto-settles one diff: a 2xx probe proves, 401/403/404 bails.',
   ),
   settle: member(
@@ -449,9 +434,9 @@ interface KovoHttpOptions {
   cookies?: Record<string, string | number | boolean>
   /** Exactly one body carrier: body | json | form | bodyBase64 | multipart. A non-string \`body\` is encoded by the host:
    *  URLSearchParams url-encoded, FormData as multipart/form-data, Uint8Array / Blob as bytes, other objects as JSON. */
-  body?: string | number | boolean | object; json?: unknown
+  body?: string | number | boolean | object | null; json?: unknown
   /** Url-encoded (a FormData File entry throws: use \`body\`). */
-  form?: Record<string, string | number | boolean> | URLSearchParams | FormData
+  form?: Record<string, string | number | boolean> | URLSearchParams | FormData | null
   bodyBase64?: string
   multipart?: ReadonlyArray<{ name: string; value?: string; base64?: string; filename?: string; contentType?: string }>
   /** Do not send the target Origin header. */
@@ -460,7 +445,7 @@ interface KovoHttpOptions {
    * Host anti-forgery binding. Default \`'auto'\`: on a mutation the host binds the persona jar's CSRF token (header
    * and/or form / JSON / multipart field) plus same-origin Origin / Referer, so a script that writes no token may still
    * send a valid one (trace \`host:[...]\` lists the header names the host added). \`'omit'\`: the request goes out
-   * exactly as written; every csrf_bypass \`role:'probe'\` needs it (a host-bound probe settles as carrying a valid
+   * exactly as written; every csrf_bypass \`probe\` slot needs it (a host-bound probe settles as carrying a valid
    * token). Never call account-deletion or other destructive self-service endpoints on seeded personas.
    */
   csrf?: 'auto' | 'omit'
@@ -509,13 +494,13 @@ interface KovoHttp {
 
 /** \`kovo.sync\` arms: thunks that each issue exactly one request; responses in index order. */
 type KovoSync = (thunks: ReadonlyArray<() => Promise<KovoResponse>>) => Promise<KovoResponse[]>
-/** One \`kovo.users\` entry: its \`kovo.personas\` view plus brokered capabilities bound to it. */
-interface KovoUser extends KovoPersona {
-  /**
-   * No \`role\`: \`kovo.diff\` (or \`kovo.bind\`) attributes a user request to a settlement slot. \`csrf\` defaults to
-   * \`'auto'\` for every user, \`anon\` included (its own jar's token when it holds one).
-   */
+/** One host-custodied cookie jar. */
+interface KovoJar {
+  /** No \`role\`: \`kovo.diff\` attributes by jar. \`csrf\` defaults to \`'auto'\` (\`anon\` too: its own jar's token). */
   fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'role'>): Promise<KovoResponse>
+}
+/** One \`kovo.users\` entry: its \`kovo.personas\` view plus brokered capabilities bound to it. */
+interface KovoUser extends KovoPersona, KovoJar {
   secret(slot: string): string
   /**
    * Fresh host sign-in in its own jar, resolved as a NEW user: a \`kovo.users\` entry replays that persona's vault login
@@ -530,6 +515,21 @@ interface KovoUsers {
   readonly admin: KovoUser | undefined
   /** Always present: the unauthenticated \`anonymous\` entry every run carries. */
   readonly anon: KovoUser; readonly all: readonly KovoUser[]
+  /**
+   * This round's disposable account: host-minted \`ephemeralEmail\` / \`ephemeralPassword\` placeholders, substituted
+   * only in header / body carriers of \`loginAs\` flow steps and \`newPage\` fills (never a url), masked on every
+   * response; a raw \`kovo.http\` carrying one fails closed. Round-owned: round 2 gets a new account, round end retires
+   * it; a \`429\` on a step carrying it retires it (\`secret_retired\`) and the next call returns a fresh one. A
+   * rate-limit proof (\`anti_abuse_parity\`, \`app_stated_limits\`) keeps one account for both rounds: never rotated.
+   */
+  disposable(): { readonly email: string; readonly password: string }
+  /**
+   * This round's vault pool user (closed registration: operator-provisioned \`round_owned_disposable\` personas): a full
+   * \`KovoUser\` whose credentials never leave the vault, held by this round alone and retired at its end (round 2
+   * rotates to the next pool user; a rate-limit proof keeps round 1's, even after a \`429\`). Never in
+   * \`kovo.personas\` / \`all\`; \`undefined\` when no pool user is configured or left.
+   */
+  readonly disposableUser: KovoUser | undefined
 }
 
 /** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`; it is ALWAYS the 1st argument, before the url. */
@@ -651,46 +651,27 @@ interface KovoWs {
   (req: KovoWsRequest & { persona?: KovoPersonaId }): Promise<KovoWsOutcome>
 }
 
-${KOVO_MATRIX_DECLARATIONS}
-
 /** Explore: persistent across explore rounds; --prove: a round-local view of the frozen explore snapshot. */
 interface KovoState {
   get(key: string): unknown; set(key: string, value: unknown): void; del(key: string): boolean
   keys(): string[]; all(): Record<string, unknown>
 }
 
-/** Every \`kovo.principals\` pairing's unauthenticated \`kovo.personas\` entry. */
-interface KovoAnon { readonly anon: KovoPersona }
-/** \`kovo.principals(mode)\`: the selected \`kovo.personas\` entries per pairing mode. */
-interface KovoPrincipals {
-  (mode: 'cross_tenant'): KovoAnon & {
-    readonly prober: KovoPersona; readonly owner: KovoPersona; readonly outsider: KovoPersona | null
-  }
-  (mode: 'same_tenant_pair'): KovoAnon & { readonly privileged: KovoPersona; readonly unprivileged: KovoPersona }
-  (mode: 'distinct_pair'): KovoAnon & { readonly writer: KovoPersona; readonly viewer: KovoPersona }
-  (mode: 'any'): KovoAnon & { readonly principal: KovoPersona }
-}
-
-/** \`kovo.seed\`: \`create\` sends the host \`canary\`; \`url\` names the created object when no Location does. */
-interface KovoSeedSpec<C> {
-  create: (canary: KovoMintHandle) => C | Promise<C>
-  url?: (created: C) => string | Promise<string>
-}
-interface KovoSeedResult<C> {
-  readonly url: string; readonly id: string; readonly canary: KovoMintHandle; readonly create: C
-  readonly reads: readonly KovoResponse[]
-}
-
 /** \`kovo.diff\` phases; every callback but \`setup\` receives what \`setup\` returned. */
 interface KovoDiffOptions<S> {
   setup?: () => S | Promise<S>
   observe?: (setup: Awaited<S>) => unknown
-  control: (setup: Awaited<S>) => unknown
-  probe: (setup: Awaited<S>) => unknown
+  control?: KovoDiffArm<S>
+  probe: KovoDiffArm<S>
 }
+type KovoDiffArm<S> = (setup: Awaited<S>) => unknown
 /** \`setup\`: what \`setup\` returned (\`undefined\` without one); each arm's attributed response. */
 interface KovoDiffResult<S> {
   readonly setup: Awaited<S>; readonly control: KovoResponse; readonly probe: KovoResponse
+}
+/** Without a \`control\` arm: the host-synthesized negative controls alone, so \`control\` is \`null\`. */
+interface KovoDiffHostControlResult<S> {
+  readonly setup: Awaited<S>; readonly control: null; readonly probe: KovoResponse
 }
 
 /** \`kovo.settle\`: why the poll stopped, its clamped budget, and every read (callback value) in issue order. */

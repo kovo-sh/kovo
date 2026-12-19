@@ -35,7 +35,7 @@ export function parseStaticCheckSpecs(tsv: string): StaticCheckSpec[] {
   return specs
 }
 
-/** Short id used by `--only`: the script basename without extension (`check-clones`). */
+/** Short id used by `--only`: the script basename without extension (`check-unwired`). */
 export function specId(spec: Pick<StaticCheckSpec, 'script'>): string {
   const base = spec.script.split('/').pop() ?? spec.script
   return base.replace(/\.[cm]?[jt]s$/, '')

@@ -1,6 +1,6 @@
 /**
  * @kernel
- * PGT-D: the small-domain typed state-transition witness (`evaluateSmallDomainTransition`, `delta-witness.ts`) behind
+ * PGT-D: the small-domain typed state-transition witness (`evaluateSmallDomainTransition`, `transition-value.ts`) behind
  * the causal evaluator's `small_domain_transition` effect. A boolean / enum / small-integer / reference flip of an
  * entity another principal created confirms only under strict host order, owner reads of the probe's own REST resource
  * (the own-target delta leaf), a write-quiet window, whole lossless reads, an anonymous AND a third-tenant denial of
@@ -11,12 +11,12 @@ import assert from 'node:assert/strict'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
+import { evaluateTypedStateDelta } from '../src/server/kernel/causal/delta-witness.ts'
 import {
   evaluateSmallDomainTransition,
-  evaluateTypedStateDelta,
   type SmallDomainTarget,
   type SmallDomainTransitionWitness,
-} from '../src/server/kernel/causal/delta-witness.ts'
+} from '../src/server/kernel/causal/transition-value.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { decodeHtmlFormDocument } from '../src/server/kernel/causal/html-form-document.ts'
 import {
@@ -175,7 +175,12 @@ function transition(f: Fixture) {
   const spec: CausalProofSpec<'cross_tenant', DimensionBoundedEffect> = {
     claim: { dimension: 'cross_tenant', probe: arms[probeAt]! },
     control: { kind: 'peer_denied', ctrl: arms[2]!, tenancy: 'cross_tenant' },
-    entitlement: { kind: 'victim_tenancy', victim: arms[0]!, tenancy: 'cross_tenant' },
+    entitlement: {
+      kind: 'victim_tenancy',
+      victim: arms[0]!,
+      tenancy: 'cross_tenant',
+      canaryCustody: { kind: 'owner_canary_veto' },
+    },
     effect,
     premises: [],
   }

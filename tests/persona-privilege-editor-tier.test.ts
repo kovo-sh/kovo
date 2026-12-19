@@ -30,6 +30,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {
   NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
   preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
@@ -249,6 +250,7 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
       factLogSeqOf: preRoundFactLogTestSeq(() => exchanges),
       memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
+      wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
     },
     exchanges,

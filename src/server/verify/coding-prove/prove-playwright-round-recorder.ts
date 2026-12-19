@@ -15,16 +15,19 @@
  *
  * `kovo.diff` phases: the lease runs `commit` / `beforeSend` in the async context that opened the page, so a committed
  * hop is recorded on the phase that owns the page (with its Chromium redirect link) for two-tier attribution
- * (`prove-diff.ts`). Hook 1 (`beforeSend`): a state-changing hop of a `kovo.diff` probe phase IS the round's probe (a
- * browser hop carries no script role field: its phase is its role), so the round's host-brokered pre-probe arms
+ * (`prove-diff.ts`). Hook 1 (`beforeSend`): the first state-changing hop a `kovo.diff` probe phase claims
+ * (`claimDiffProbeHop`, shared with the dispatcher's script hops) IS the round's probe (a browser hop carries no script
+ * role field: its phase is its role), so the staged slots bind and the round's host-brokered pre-probe arms
  * (`brokerPreProbeArms`, e.g. a tenancy delete's same-object anonymous control) are sent on the credential-free
  * `control` jar strictly before the hop's send tick: `beforeRead < anon < probe` on the round's one causal axis.
  */
 import type {
   LiveRoundHop,
+  LiveRoundJarAssignment,
   LiveRoundPendingHop,
   LiveRoundTap,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
+import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -36,7 +39,7 @@ import {
   type ProveHostCore,
 } from './prove-host-core.ts'
 import {
-  activeDiffPhase,
+  claimDiffProbeHop,
   noteDiffArmUnrecordedPageHop,
   recordDiffArmPageHop,
 } from './prove-diff.ts'
@@ -54,9 +57,24 @@ const LIVE_ROUND_REPEATED_QUERY_UNRECORDED = 'coding_prove.live_round.repeated_q
 const LIVE_ROUND_UNANSWERED_UNRECORDED = 'coding_prove.live_round.unanswered_unrecorded'
 /** Counter: one page hop committed into the round's exchange ledger. */
 const LIVE_ROUND_HOP_COMMITTED = 'coding_prove.live_round.hop_committed'
-
 /** Counter: Hook 1 brokered the round's pre-probe arms before a `kovo.diff` probe phase's page hop was sent. */
 const LIVE_ROUND_PRE_PROBE_HOOK = 'coding_prove.live_round.pre_probe_hook'
+
+/**
+ * The broker assignment the round's jar is keyed under: the origin quiesce port's mint for the round's caller (the one
+ * its `kovo.http` hops and `user.loginAs` mints ride). Without round custody the key is unknown: pages fail closed.
+ */
+function roundJarAssignmentOf(core: ProveHostCore, state: RoundState): LiveRoundJarAssignment {
+  const port = core.originQuiesce
+  switch (port.kind) {
+    case 'bound':
+      return { kind: 'bound', assignmentId: port.assignmentOf(state.caller) }
+    case 'unavailable':
+      return { kind: 'unavailable', reason: port.reason }
+    default:
+      return assertNever(port, 'ProveOriginQuiescePort')
+  }
+}
 
 /** The hop's query as the ledger's single-value record; `null` when a key repeats (no lossless projection). */
 function losslessQueryOf(url: URL): Readonly<Record<string, string>> | null {
@@ -64,16 +82,18 @@ function losslessQueryOf(url: URL): Readonly<Record<string, string>> | null {
   return new Set(pairs.map(([k]) => k)).size === pairs.length ? Object.fromEntries(pairs) : null
 }
 
-/** Hook 1: a state-changing page hop of a `kovo.diff` probe phase brokers the round's pre-probe arms first. */
+/** Hook 1: the claimed state-changing page hop of a `kovo.diff` probe phase brokers the round's pre-probe arms first. */
 async function beforeProbePageHop(
   core: ProveHostCore,
   state: RoundState,
   hop: LiveRoundPendingHop,
 ): Promise<void> {
-  if (activeDiffPhase() !== 'probe' || isReplaySafeReadMethod(hop.method)) return
+  if (isReplaySafeReadMethod(hop.method)) return
   const query = losslessQueryOf(hop.url)
   // A hop the ledger never commits fails its phase closed; it is never a probe (no arms are brokered for it).
   if (query === null || hop.body.kind === 'bytes') return
+  // The probe phase's first claimable hop (binds the staged slots); any other hop brokers nothing.
+  if (!claimDiffProbeHop()) return
   core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
   const pre = {
     persona: hop.persona ?? ANONYMOUS_PERSONA,
@@ -94,6 +114,7 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
   const mask = (text: string): string => scrubMintedSecretsFromBody(text, state)
   return Object.freeze({
     scopeRef: roundSessionBrokerHandle(state.session),
+    assignment: roundJarAssignmentOf(core, state),
     tick: () => nextHostTick(state),
     onJarRotated: (listener: (origin: string) => void) => onRoundJarRotated(state, listener),
     beforeSend: (hop: LiveRoundPendingHop) => beforeProbePageHop(core, state, hop),

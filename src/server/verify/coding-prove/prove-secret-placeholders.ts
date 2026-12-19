@@ -5,13 +5,29 @@
  * vault login is registered on (`personaLoginOrigins`) and only while the vault holds the slot; anything else refuses
  * the whole carrier (fail closed: no partial substitution). Every resolved value returns as a `NamedSecret` carrying
  * its stable `[redacted:kovo.secret:<persona>:<slot>]` label, which the caller masks on every egress.
+ *
+ * A host-minted ephemeral credential (`kovo.users.disposable()`, `prove-disposable-pool.ts`) rides the same registry:
+ * it resolves at any in-scope origin (`allowedOrigins`) and only while its disposable lease is live; a retired lease's
+ * placeholder refuses the whole carrier (`secret_retired`), never sending a dead account's credential.
  */
 import type { NamedSecret } from '../../redact.ts'
+import {
+  liveLeaseValue,
+  type DisposableLease,
+  type EphemeralMint,
+} from './prove-disposable-pool.ts'
+
+/** One registered placeholder: a vault persona slot (`user.secret`) or a disposable lease's ephemeral mint. */
+export type SecretPlaceholderEntry =
+  | { readonly kind: 'vault'; readonly persona: string; readonly slot: string }
+  | { readonly kind: 'ephemeral'; readonly lease: DisposableLease; readonly mint: EphemeralMint }
 
 /** The round's placeholder registry and the vault port it resolves through (an `AuthHandshakeSession` is one). */
 export interface SecretPlaceholderCustody {
-  readonly placeholders: ReadonlyMap<string, { readonly persona: string; readonly slot: string }>
+  readonly placeholders: ReadonlyMap<string, SecretPlaceholderEntry>
   readonly port: {
+    /** The run's in-scope origins (the only origins an ephemeral mint resolves at). */
+    readonly allowedOrigins: ReadonlySet<string>
     /** Origins a persona's vault login is registered on (the only origins its placeholders resolve at). */
     readonly personaLoginOrigins: (persona: string) => ReadonlySet<string>
     /** Raw vault secret of a persona slot, `null` when the vault holds none. */
@@ -19,12 +35,33 @@ export interface SecretPlaceholderCustody {
   }
 }
 
+export type SecretRefusal = 'secret_foreign_origin' | 'secret_retired'
+
 export type SecretResolution =
   | { readonly kind: 'resolved'; readonly text: string; readonly used: readonly NamedSecret[] }
-  | { readonly kind: 'refused'; readonly reason: 'secret_foreign_origin' }
+  | { readonly kind: 'refused'; readonly reason: SecretRefusal }
 
-const secretLabel = (persona: string, slot: string): string =>
-  `[redacted:kovo.secret:${persona}:${slot}]`
+const secretLabel = (entry: SecretPlaceholderEntry): string =>
+  entry.kind === 'vault'
+    ? `[redacted:kovo.secret:${entry.persona}:${entry.slot}]`
+    : `[redacted:kovo.disposable:d${entry.lease.ordinal}:${entry.mint}]`
+
+/** The raw value one entry substitutes at `origin`, or why the carrier is refused. */
+function entryValue(
+  custody: SecretPlaceholderCustody,
+  entry: SecretPlaceholderEntry,
+  origin: string,
+): { readonly value: string } | { readonly refused: SecretRefusal } {
+  if (entry.kind === 'ephemeral') {
+    if (!custody.port.allowedOrigins.has(origin)) return { refused: 'secret_foreign_origin' }
+    const value = liveLeaseValue(entry.lease, entry.mint)
+    return value === null ? { refused: 'secret_retired' } : { value }
+  }
+  if (!custody.port.personaLoginOrigins(entry.persona).has(origin))
+    return { refused: 'secret_foreign_origin' }
+  const value = custody.port.vaultSecret(entry.persona, entry.slot)
+  return value === null ? { refused: 'secret_foreign_origin' } : { value }
+}
 
 /** Whether `text` carries any registered placeholder (a carrier that may never hold one fails closed on it). */
 export function holdsSecretPlaceholder(custody: SecretPlaceholderCustody, text: string): boolean {
@@ -35,8 +72,8 @@ export function holdsSecretPlaceholder(custody: SecretPlaceholderCustody, text: 
 /** `text` with every registered placeholder replaced by its stable label (a transcript / log form; never a value). */
 export function labelSecretPlaceholders(custody: SecretPlaceholderCustody, text: string): string {
   let out = text
-  for (const [placeholder, { persona, slot }] of custody.placeholders)
-    if (out.includes(placeholder)) out = out.split(placeholder).join(secretLabel(persona, slot))
+  for (const [placeholder, entry] of custody.placeholders)
+    if (out.includes(placeholder)) out = out.split(placeholder).join(secretLabel(entry))
   return out
 }
 
@@ -48,14 +85,35 @@ export function resolveSecretPlaceholders(
 ): SecretResolution {
   let out = text
   const used: NamedSecret[] = []
-  for (const [placeholder, { persona, slot }] of custody.placeholders) {
+  for (const [placeholder, entry] of custody.placeholders) {
     if (!text.includes(placeholder)) continue
-    if (!custody.port.personaLoginOrigins(persona).has(origin))
-      return { kind: 'refused', reason: 'secret_foreign_origin' }
-    const value = custody.port.vaultSecret(persona, slot)
-    if (value === null) return { kind: 'refused', reason: 'secret_foreign_origin' }
-    used.push({ placeholder: secretLabel(persona, slot), value })
-    out = out.split(placeholder).join(value)
+    const resolved = entryValue(custody, entry, origin)
+    if ('refused' in resolved) return { kind: 'refused', reason: resolved.refused }
+    used.push({ placeholder: secretLabel(entry), value: resolved.value })
+    out = out.split(placeholder).join(resolved.value)
   }
   return { kind: 'resolved', text: out, used }
+}
+
+/**
+ * Round state -> every placeholder registry the round opened (`openRoundAuthHandshake`). Keyed on the round state (a
+ * `WeakMap`): disposed with its round, never an unbounded run map.
+ */
+const ROUND_SECRET_CUSTODY = new WeakMap<object, SecretPlaceholderCustody[]>()
+
+/** Bind `custody` to its round, so a raw `kovo.http` hop of that round can refuse its placeholders. */
+export function bindRoundSecretCustody(round: object, custody: SecretPlaceholderCustody): void {
+  const bound = ROUND_SECRET_CUSTODY.get(round)
+  if (bound === undefined) ROUND_SECRET_CUSTODY.set(round, [custody])
+  else bound.push(custody)
+}
+
+/**
+ * Whether any of `texts` carries a placeholder registered on `round` (live, excluded, or an earlier round's retired
+ * one). Only `user.loginAs` flow steps and `newPage` fills substitute placeholders; any other carrier holding one would
+ * put the literal placeholder token on the wire, so its hop fails closed before it is sent.
+ */
+export function carriesRoundSecretPlaceholder(round: object, texts: readonly string[]): boolean {
+  const bound = ROUND_SECRET_CUSTODY.get(round) ?? []
+  return bound.some(custody => texts.some(text => holdsSecretPlaceholder(custody, text)))
 }

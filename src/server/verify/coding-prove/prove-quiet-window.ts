@@ -25,7 +25,7 @@
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import { assertNever } from '../../run-status.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
-import type { ProveSettlementKind } from './oracle-spec-registry.ts'
+import type { ProveSettlementKind } from './oracle-spec-compile.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { TappedTenancyEvaluation } from './prove-settlement-tenancy-tap.ts'
 import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
@@ -46,7 +46,7 @@ import { ProveHttpTransportError } from './prove-transport-error.ts'
 export const QUIET_WINDOW_RACE_REJECT = 'foreign_mutations_in_window'
 
 /**
- * The `missing_authentication`-kind route whose settlement (`settleAuthenticationRoute`) window-guards its burst ->
+ * The `missing_authentication`-kind route whose settlement (`oracles/anti-abuse-parity.settle.ts`) window-guards its burst ->
  * control span against ANY foreign target-origin exchange (`foreign_exchange_in_burst_window`).
  */
 const ANTI_ABUSE_PARITY_ROUTE = 'anti_abuse_parity'

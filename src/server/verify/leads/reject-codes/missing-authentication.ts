@@ -3,7 +3,7 @@ import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
 
 /**
  * `missing_authentication` (CWE-306) reject codes (`kernel/support/missing-authentication.ts`), relayed bare by the
- * settlement (`prove-nonauthz-extra-settlement.ts`). A total record over the kernel union, so a new or renamed kernel
+ * settlement (`prove-missing-auth-settlement.ts`). A total record over the kernel union, so a new or renamed kernel
  * code fails to compile here. No code refutes: a denied anonymous probe (`probe_denied`) means this route enforces
  * authentication, not that the lead is disproven, so it stays a non-refuted hard drop and the lead is never retired.
  * Script / binding shape defects (arms, credentials, method, operation) are `integrity`; every other code is an

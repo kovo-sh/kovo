@@ -111,11 +111,18 @@ export function sessionGuardOutcome(input: SessionGuardInput): SessionGuardOutco
   switch (input.account.kind) {
     case 'unbound_declared':
       return ADMITTED // no persona at admission; every wire hop re-judges its account against host custody
-    case 'round_owned_rotatable':
-      // A round-owned generation's credential on an unbound hop is host custody: judged as `shared_immutable` below.
-      if (!carriesHeldGeneration(input))
-        return { kind: 'round_owned_admitted', effect: classification.kind }
+    case 'round_owned_rotatable': {
+      const owned = roundOwnedHopAccountOf(input)
+      switch (owned.kind) {
+        case 'round_owned_account':
+          return { kind: 'round_owned_admitted', effect: classification.kind }
+        case 'round_owned_generation':
+          break // a persona login generation shares the persona's account: judged as `shared_immutable` below
+        default:
+          return assertNever(owned, 'RoundOwnedHopAccount')
+      }
       break
+    }
     case 'shared_immutable':
       break
     default:
@@ -142,12 +149,31 @@ function judgedSessionCustody(input: SessionGuardInput): SessionEndCustody {
   return input.hasAuthMutation ? SHARED_SESSION_END_CUSTODY : input.session
 }
 
-function carriesHeldGeneration(input: SessionGuardInput): boolean {
+/**
+ * Which account a `round_owned_rotatable` hop's carriers address:
+ *  - `round_owned_account`: no carrier holds any credential value of the caller round's own isolated login
+ *    generations, so the hop authenticates only a wire-minted account of the round: every effect is admitted;
+ *  - `round_owned_generation`: a carrier holds a round-owned generation's credential value. A generation is a login of
+ *    a scan persona and shares that persona's password / factor / principal, so the hop is judged as
+ *    `shared_immutable` (account teardown stays blocked; a single-session end only as an isolated revocation).
+ */
+type RoundOwnedHopAccount =
+  | { readonly kind: 'round_owned_account' }
+  | { readonly kind: 'round_owned_generation' }
+
+function roundOwnedHopAccountOf(input: SessionGuardInput): RoundOwnedHopAccount {
   const { revocation } = input
-  return (
-    revocation.kind === 'held' &&
-    carriesRoundOwnedGeneration(input.request, revocation.roundOwnedGenerations)
-  )
+  switch (revocation.kind) {
+    case 'unheld':
+      // An unheld hop's round generations are already in its host custody (`unboundHopAccountCustody`).
+      return { kind: 'round_owned_account' }
+    case 'held':
+      return carriesRoundOwnedGeneration(input.request, revocation.roundOwnedGenerations)
+        ? { kind: 'round_owned_generation' }
+        : { kind: 'round_owned_account' }
+    default:
+      return assertNever(revocation, 'IsolatedRevocationCustody')
+  }
 }
 
 /** A blocked single-session end, re-judged as a cross-principal isolated-generation revocation (module doc). */

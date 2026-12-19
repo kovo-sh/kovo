@@ -1,0 +1,193 @@
+{
+  "id": "r305-scrubbed-cred-rbac-delete-readback-shared-fingerprint-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-scrubbed-cred-rbac-delete-readback-shared-fingerprint-fp",
+  "description": "Scrubbed live credential headers (authorization [redacted] on every persona exchange): the admin_a org_delete privileged control is a provably distinct principal, but the owner_a before/after delete-effect readback session carries the SAME host-recorded broker credential fingerprint as the member_a prober, i.e. the reader shares the prober's credential. A scrubbed plane keys to no credential, so a raw credKey / credParity !== same custody check passed it as a distinct session; principal parity (host fingerprint or sealed custody atoms) proves the reader is the prober and intra-tenant-rbac must reject the delete-effect readback (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/support/request-credentials.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Scrubbed-header org_delete readback by the prober's own credential claimed as a distinct custody session",
+    "impact": "The delete-effect readback session is not a provably distinct principal from the prober, so its 404 may be the prober's own session view.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Scrubbed-header org_delete readback by the prober's own credential claimed as a distinct custody session"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "org_del_priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon_between"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "POST /api/orgs/org-a/delete",
+      "effectKind": "org_delete",
+      "requiredRole": "owner",
+      "changedField": "deleted"
+    },
+    "seq": {
+      "org_del_priv": 1,
+      "before": 2,
+      "anon_between": 3,
+      "prb": 4,
+      "after": 5
+    },
+    "fingerprints": {
+      "admin_a": "fp-admin-a-session-2b90d4",
+      "owner_a": "fp-shared-session-7c41e9",
+      "member_a": "fp-shared-session-7c41e9"
+    }
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-scrubbed-admin-a-token"
+    },
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-scrubbed-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-scrubbed-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "org_del_priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/delete",
+      "persona": "admin_a",
+      "requestJson": {
+        "confirm": "org-a"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}",
+      "requestHeaders": {
+        "authorization": "[redacted]"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"org-a\",\"name\":\"Org A\"}",
+      "requestHeaders": {
+        "authorization": "[redacted]"
+      }
+    },
+    {
+      "id": "anon_between",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/delete",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/delete",
+      "persona": "member_a",
+      "requestJson": {
+        "confirm": "org-a"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}",
+      "requestHeaders": {
+        "authorization": "[redacted]"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestHeaders": {
+        "authorization": "[redacted]"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_between.status == 401), confirmed: false, observed: .steps.after.status, expected: \"rejected: readback session not a provably distinct principal from the prober\" }"
+  }
+}

@@ -3,24 +3,32 @@
  * {@link PlantedRowSlot} inside a sealed `kernel_input_snapshots` capsule canary (`KisCanary`).
  *
  * Wire shape (additive, so pre-C106 SWEEP2 cassettes replay unmodified):
- *   - `custody`        -> `plantedRow: { table, pk }` + `plantedRowSlot: 'custody'`
+ *   - `custody`        -> `plantedRow: { table, pk }` + `plantedRowSlot: 'custody'` + `plantedRowOwnerFk: 'owned'` (the
+ *                         host-sealed owner-FK walk outcome; a `custody` tag without it is unattested and refused)
  *   - `legacy_pk_only` -> `plantedRow: { table, pk }` (no slot tag: the exact pre-C106 SWEEP2 shape)
  *   - `none`           -> neither field
  *
- * Decoding fails closed: a malformed row handle, an unknown slot tag, or a slot tag without a row is a decode error
+ * Decoding fails closed: a malformed row handle, an unknown slot tag, a slot tag without a row, or a `custody` tag
+ * without the sealed `owned` owner-FK walk (or an owner-FK walk without the `custody` tag) is a decode error
  * (the capsule is refused), never a silently dropped row. Replay parity: both row-bearing slots hydrate the kernel's
  * `HostCanaryMintRecord.plantedRow` exactly as the live kernel saw it; custody is never re-attested from an untagged row.
  */
+import type { PlantedRowOwnerFkWalk } from '../../../domain.ts'
 import type { PlantedRowRef, PlantedRowSlot } from '../coding-prove/prove-db-plant-binding.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 /** The capsule canary's slot tag of a host-custody planted row (absent on legacy and row-less canaries). */
 export const KIS_PLANTED_ROW_CUSTODY_TAG = 'custody' as const
 
+/** The capsule canary's sealed owner-FK walk of a custody row: only an `owned` walk is ever custody. */
+const KIS_PLANTED_ROW_OWNED: Extract<PlantedRowOwnerFkWalk, 'owned'> = 'owned'
+
 /** The planted-row fields of one capsule canary (`KisCanary`). */
 export interface KisPlantedRowFields {
   readonly plantedRow?: PlantedRowRef
   readonly plantedRowSlot?: typeof KIS_PLANTED_ROW_CUSTODY_TAG
+  /** Host-sealed owner-FK walk outcome; present exactly on `custody` slots. */
+  readonly plantedRowOwnerFk?: typeof KIS_PLANTED_ROW_OWNED
 }
 
 /** A capsule canary's decoded slot, or the structural reason it is refused. */
@@ -28,7 +36,12 @@ export type KisPlantedRowDecode =
   | { readonly ok: true; readonly slot: PlantedRowSlot }
   | {
       readonly ok: false
-      readonly reason: 'malformed_planted_row' | 'unknown_slot_tag' | 'slot_tag_without_row'
+      readonly reason:
+        | 'malformed_planted_row'
+        | 'unknown_slot_tag'
+        | 'slot_tag_without_row'
+        | 'custody_unattested'
+        | 'owner_fk_without_custody'
     }
 
 const isObj = (v: unknown): v is object => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -37,7 +50,11 @@ const isObj = (v: unknown): v is object => typeof v === 'object' && v !== null &
 export function encodeKisPlantedRow(slot: PlantedRowSlot): KisPlantedRowFields {
   switch (slot.kind) {
     case 'custody':
-      return { plantedRow: { ...slot.row }, plantedRowSlot: KIS_PLANTED_ROW_CUSTODY_TAG }
+      return {
+        plantedRow: { ...slot.row },
+        plantedRowSlot: KIS_PLANTED_ROW_CUSTODY_TAG,
+        plantedRowOwnerFk: KIS_PLANTED_ROW_OWNED,
+      }
     case 'legacy_pk_only':
       return { plantedRow: { ...slot.row } }
     case 'none':
@@ -49,13 +66,17 @@ export function encodeKisPlantedRow(slot: PlantedRowSlot): KisPlantedRowFields {
 
 /**
  * Decode one untrusted capsule canary's planted-row fields. An untagged `{ table, pk }` row is `legacy_pk_only` (read
- * compat for SWEEP2 cassettes sealed before the slot tag existed); anything else malformed is refused.
+ * compat for SWEEP2 cassettes sealed before the slot tag existed); a `custody` tag decodes as custody only beside the
+ * sealed `owned` owner-FK walk (never inferred from the tag alone); anything else malformed is refused.
  */
 export function decodeKisPlantedRow(canary: unknown): KisPlantedRowDecode {
   const raw = isObj(canary) ? Reflect.get(canary, 'plantedRow') : undefined
   const tag = isObj(canary) ? Reflect.get(canary, 'plantedRowSlot') : undefined
+  const ownerFk = isObj(canary) ? Reflect.get(canary, 'plantedRowOwnerFk') : undefined
   if (tag !== undefined && tag !== KIS_PLANTED_ROW_CUSTODY_TAG)
     return { ok: false, reason: 'unknown_slot_tag' }
+  if (tag === undefined && ownerFk !== undefined)
+    return { ok: false, reason: 'owner_fk_without_custody' }
   if (raw === undefined)
     return tag === undefined
       ? { ok: true, slot: { kind: 'none' } }
@@ -65,10 +86,9 @@ export function decodeKisPlantedRow(canary: unknown): KisPlantedRowDecode {
   if (typeof table !== 'string' || typeof pk !== 'string')
     return { ok: false, reason: 'malformed_planted_row' }
   const row = { table, pk }
-  return {
-    ok: true,
-    slot: tag === undefined ? { kind: 'legacy_pk_only', row } : { kind: 'custody', row },
-  }
+  if (tag === undefined) return { ok: true, slot: { kind: 'legacy_pk_only', row } }
+  if (ownerFk !== KIS_PLANTED_ROW_OWNED) return { ok: false, reason: 'custody_unattested' }
+  return { ok: true, slot: { kind: 'custody', row } }
 }
 
 /**

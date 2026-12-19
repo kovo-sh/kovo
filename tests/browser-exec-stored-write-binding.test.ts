@@ -115,6 +115,7 @@ function app(opts: { readonly writeStatus: number }) {
       kind: 'bound',
       forRound: () => browser,
       crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+      crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
     },
   })
 }

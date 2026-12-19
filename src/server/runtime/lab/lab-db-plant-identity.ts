@@ -11,9 +11,11 @@
  *     companion row, read from its own cell), and no other persona's value names any of them; the referenced row is
  *     the identity row, the others its `facets`;
  *   - a value naming one row in each of >= 2 tables (never >= 2 rows of one table), none of which any other
- *     persona's value names, settles to the declared FK parent every other named row reaches through FK edges among
- *     those rows' own cells, else to the one named row matched on its table's single-column primary key / UNIQUE text
- *     column (`disambiguate`); any other shape stays ambiguous;
+ *     persona's value names, settles to the declared FK parent every other named row reaches through 1:1 FK edges
+ *     (a NOT NULL single-column UNIQUE or sole-primary-key FK column, so a parent holds at most one such child) among
+ *     those rows' own cells, the other named rows becoming its `facets`; a non-UNIQUE (shared, multi-row) FK is never
+ *     a dominance edge. Else it settles to the one named row matched on its table's single-column primary key /
+ *     UNIQUE text column (`disambiguate`, no facets); any other shape stays ambiguous;
  *   - a persona's wire-accepted credential principal (`CredentialPrincipal`: RFC 7617 `Basic` user-id / RFC 7519 JWT
  *     `sub`) is matched exactly, and ONLY on a principal table's single-column text / uuid primary key or a
  *     single-column UNIQUE text column (never other text cells, integer keys, or containment); its one
@@ -115,8 +117,23 @@ type IdentityRow = {
   readonly row: DbRowRef
   readonly facets: readonly DbRowRef[]
 }
-const identityRow = (row: DbRowRef): IdentityRow => ({ kind: 'row', row, facets: [] })
 type StagedOutcome = IdentityRow | Extract<IdentityOutcome, { kind: 'refused' }>
+
+/**
+ * Declared single-column FKs of `t` to `to`'s single primary key whose column is alone `t`'s primary key, or is NOT NULL
+ * and alone a UNIQUE key of `t`: a 1:1 companion edge (catalog metadata only). A non-UNIQUE FK column is a shared,
+ * multi-row edge (many children, one parent) and never qualifies.
+ */
+function oneToOneFks(graph: DbSchemaGraph, t: DbTableSchema, to: string): DbForeignKey[] {
+  return t.foreignKeys.filter(
+    fk =>
+      fk.refTable === to &&
+      singlePkOf(graph, to) === fk.refColumn &&
+      ((t.primaryKey.length === 1 && t.primaryKey[0] === fk.column) ||
+        (t.columns.get(fk.column)?.required === true &&
+          t.uniqueKeys.some(k => k.length === 1 && k[0] === fk.column))),
+  )
+}
 
 /** Matched keys of one batched lookup; callers pass catalog tables and columns, so a refusal is a host breach. */
 function keysOf(outcome: DbKeyLookupOutcome | undefined, req: DbKeyLookup, what: string): string[] {
@@ -194,13 +211,27 @@ async function resolveExact(
   )
   const staged = personas.map((_, persona) => {
     const resolved = new Map<string, DbRowRef>()
+    const companions = new Map<string, DbRowRef[]>()
     const unsettled: (readonly DbRowRef[])[] = []
     for (const [value, hits] of hitsOf[persona]!) {
-      const only = hits.length === 1 ? hits[0]! : settledOf.get(JSON.stringify([persona, value]))
-      if (only !== undefined && only !== null) resolved.set(rowId(only), only)
-      else if (hits.length > 1) unsettled.push(hits)
+      const only: Settled | null | undefined =
+        hits.length === 1
+          ? { row: hits[0]!, facets: [] }
+          : settledOf.get(JSON.stringify([persona, value]))
+      if (only === undefined || only === null) {
+        if (hits.length > 1) unsettled.push(hits)
+        continue
+      }
+      resolved.set(rowId(only.row), only.row)
+      companions.set(rowId(only.row), [...(companions.get(rowId(only.row)) ?? []), ...only.facets])
     }
-    return { rows: [...resolved.values()], unsettled }
+    // A row a value settled as another row's 1:1 facet is that row's companion, never a disagreeing identity.
+    const facetIds = new Set([...companions.values()].flat().map(rowId))
+    const rows = [...resolved.values()].filter(r => !facetIds.has(rowId(r)))
+    const facetsOf = (row: DbRowRef): DbRowRef[] => [
+      ...new Map((companions.get(rowId(row)) ?? []).map(f => [rowId(f), f])).values(),
+    ]
+    return { rows, unsettled, facetsOf }
   })
   // Disagreeing rows of distinct tables no other persona's value names: candidates for one identity with 1:1 facets.
   const facetSets = staged.flatMap(({ rows }, persona) =>
@@ -216,7 +247,7 @@ async function resolveExact(
     facetSets.map(f => f.rows),
     signal,
   )
-  return staged.map(({ rows, unsettled }, persona): ExactStage => {
+  return staged.map(({ rows, unsettled, facetsOf }, persona): ExactStage => {
     const all = allHits[persona]!
     const ambiguous: ExactStage = {
       outcome: { kind: 'refused', reason: 'identity_ambiguous' },
@@ -227,15 +258,12 @@ async function resolveExact(
       hits: all,
     })
     // One resolved row: an ambiguous value is discarded (it named this row among others, or nothing of its own).
-    if (rows.length === 1) return resolvedTo(rows[0]!)
+    if (rows.length === 1) return resolvedTo(rows[0]!, facetsOf(rows[0]!))
     if (rows.length > 1) {
       const root = facetRoots[facetSets.findIndex(f => f.persona === persona)] ?? null
-      return root === null
-        ? ambiguous
-        : resolvedTo(
-            root,
-            rows.filter(r => rowId(r) !== rowId(root)),
-          )
+      if (root === null) return ambiguous
+      const facets = rows.flatMap(r => [...(rowId(r) === rowId(root) ? [] : [r]), ...facetsOf(r)])
+      return resolvedTo(root, [...new Map(facets.map(f => [rowId(f), f])).values()])
     }
     const [first, ...rest] = unsettled
     if (first === undefined) return { outcome: null, hits: all }
@@ -259,14 +287,7 @@ async function settleFacets(
   sets: readonly (readonly DbRowRef[])[],
   signal: AbortSignal,
 ): Promise<(DbRowRef | null)[]> {
-  const oneToOne = (t: DbTableSchema, to: string): DbForeignKey[] =>
-    t.foreignKeys.filter(
-      fk =>
-        fk.refTable === to &&
-        singlePkOf(graph, to) === fk.refColumn &&
-        ((t.primaryKey.length === 1 && t.primaryKey[0] === fk.column) ||
-          t.uniqueKeys.some(k => k.length === 1 && k[0] === fk.column)),
-    )
+  const oneToOne = (t: DbTableSchema, to: string): DbForeignKey[] => oneToOneFks(graph, t, to)
   const selects: { at: number; row: DbRowRef; req: DbRowSelect }[] = []
   for (const [at, rows] of sets.entries())
     for (const row of rows) {
@@ -328,13 +349,22 @@ function cellsOf(
   return new Map(req.columns.map((c, k) => [c, only[k] ?? null] as const))
 }
 
+/** A disputed set's settled identity row and its 1:1 companions (empty: settled by catalog-key narrowing). */
+interface Settled {
+  readonly row: DbRowRef
+  readonly facets: readonly DbRowRef[]
+}
+
 /**
  * The ONE row each disputed hit set settles to (aligned with `disputed`; `null`: still ambiguous), from catalog
  * declarations and the rows' own cells only (never a table or column name):
- *   1. declared FK-parent dominance: the unique row every other row of the set reaches through declared single-column
- *      FK edges among the set's own rows (a child's FK cell equal to the parent's referenced cell, one batched select);
+ *   1. declared 1:1 FK-parent dominance: the unique row every other row of the set reaches through 1:1 FK edges
+ *      (`oneToOneFks`: a NOT NULL single-column UNIQUE or sole-primary-key FK column) among the set's own rows (a
+ *      child's FK cell equal to the parent's primary key, one batched select); every other row is then a 1:1 companion
+ *      of the root and settles as its facet. A non-UNIQUE FK (a parent shared by many children) is never an edge, so
+ *      a shared parent row never becomes one persona's identity;
  *   2. else catalog-key narrowing: the unique row of the set whose table holds the value in its single-column primary
- *      key or a single-column UNIQUE text column (one batched lookup).
+ *      key or a single-column UNIQUE text column (one batched lookup; the other rows are copies, never facets).
  * A row the select no longer finds exactly once leaves its set ambiguous (fail closed, neither rule applies).
  */
 async function disambiguate(
@@ -342,11 +372,13 @@ async function disambiguate(
   graph: DbSchemaGraph,
   disputed: readonly Disputed[],
   signal: AbortSignal,
-): Promise<(DbRowRef | null)[]> {
-  const fksAmong = (child: DbRowRef, hits: readonly DbRowRef[]): DbForeignKey[] =>
-    (graph.tables.get(child.table)?.foreignKeys ?? []).filter(fk =>
-      hits.some(h => h !== child && h.table === fk.refTable),
-    )
+): Promise<(Settled | null)[]> {
+  const fksAmong = (child: DbRowRef, hits: readonly DbRowRef[]): DbForeignKey[] => {
+    const t = graph.tables.get(child.table)
+    if (t === undefined) return []
+    const parents = new Set(hits.flatMap(h => (h === child ? [] : [h.table])))
+    return [...parents].flatMap(to => oneToOneFks(graph, t, to))
+  }
   const selects: { at: number; row: DbRowRef; req: DbRowSelect }[] = []
   for (const [at, d] of disputed.entries())
     for (const row of d.hits) {
@@ -413,13 +445,15 @@ async function disambiguate(
           keyed.map(k => k.req),
           signal,
         )
-  return disputed.map((_, at): DbRowRef | null => {
+  return disputed.map((d, at): Settled | null => {
     if (vanished.has(at)) return null
-    if (dominant[at] !== null) return dominant[at]!
+    const root = dominant[at]
+    if (root !== null && root !== undefined)
+      return { row: root, facets: d.hits.filter(h => rowId(h) !== rowId(root)) }
     const onKey = keyed.flatMap((k, i) =>
       k.at === at && keysOf(keyHits[i], k.req, 'key narrowing').includes(k.row.pk) ? [k.row] : [],
     )
-    return onKey.length === 1 ? onKey[0]! : null
+    return onKey.length === 1 ? { row: onKey[0]!, facets: [] } : null
   })
 }
 
@@ -461,15 +495,18 @@ async function resolveCredentials(
       ? [{ persona, value: values[persona]![0]!, hits }]
       : []
   })
-  // Every hit is already a catalog-key hit, so `disambiguate` settles a set only by declared FK-parent dominance.
+  // Every hit is already a catalog-key hit, so `disambiguate` settles a set only by declared 1:1 FK-parent dominance.
   const settled = await disambiguate(plant, graph, disputed, signal)
   const settledOf = new Map(disputed.map((d, i) => [d.persona, settled[i] ?? null]))
   return personas.map((_, persona): StagedOutcome | null => {
     if (values[persona]!.length > 1) return { kind: 'refused', reason: 'identity_ambiguous' }
     const [only, ...more] = hitsOf[persona]!.values()
     if (only === undefined) return null
-    const row = more.length === 0 ? only : (settledOf.get(persona) ?? null)
-    return row === null ? { kind: 'refused', reason: 'identity_ambiguous' } : identityRow(row)
+    const one: Settled | null =
+      more.length === 0 ? { row: only, facets: [] } : (settledOf.get(persona) ?? null)
+    return one === null
+      ? { kind: 'refused', reason: 'identity_ambiguous' }
+      : { kind: 'row', row: one.row, facets: one.facets }
   })
 }
 

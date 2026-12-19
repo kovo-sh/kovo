@@ -22,7 +22,7 @@ import {
 } from '../src/server/kernel/wire-leaves.ts'
 import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import type { ProveCorsReadPort } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
-import { settleCorsReadWithInput } from '../src/server/verify/coding-prove/prove-nonauthz-extra-settlement.ts'
+import { settleCorsReadWithInput } from '../src/server/verify/coding-prove/oracles/header-contract.settle.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureHeaderContractSnapshot,
@@ -282,6 +282,7 @@ test('CORS settlement hands the KIS tap the browser-witnessed input its verdict 
       kind: 'bound' as const,
       forRound: () => assert.fail('kovo.browser is not driven by CORS settlement'),
       crossOriginRead: read,
+      crossSite: { kind: 'unavailable' as const, reason: 'test_no_cross_site' },
     },
     onCounter: (name: string) => void counters.push(name),
   })

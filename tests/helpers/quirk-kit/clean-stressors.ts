@@ -326,8 +326,15 @@ type RbEx = RB.IntraTenantRbacInput['probeExchange']
 const RBO = 'http://127.0.0.1'
 const MARK = 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90'
 const PRIOR = 'kovo_rb_ffeeddccbbaa99887766554433221100'
-const OWNER = { actorPersona: 'org-a:owner', actorTenant: 'org-a', actorRole: 'owner' }
-const MEMBER = { actorPersona: 'org-a:member', actorTenant: 'org-a', actorRole: 'member' }
+// Broker host fingerprints of the named personas (live wire: credential headers scrubbed).
+const OWNER = {
+  ...{ actorPersona: 'org-a:owner', actorTenant: 'org-a', actorRole: 'owner' },
+  credentialFingerprint: 'fp-org-a:owner',
+}
+const MEMBER = {
+  ...{ actorPersona: 'org-a:member', actorTenant: 'org-a', actorRole: 'member' },
+  credentialFingerprint: 'fp-org-a:member',
+}
 const rx = (id: string, seq: number, method: string, path: string, o: Partial<RbEx>): RbEx =>
   ({ exchangeId: id, seq, method, path, origin: RBO, status: 200, ...o }) as RbEx
 // The record each read serves: the org's own settings, or (dismiss) the notice the probe acts on. R3-05 fb7b94c8ba: a

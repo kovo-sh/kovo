@@ -1,6 +1,7 @@
 /**
- * c57 M2 split-horizon resolver: one `LabExtResolverMap` drives Chromium `--host-resolver-rules`, the host Node
- * transport (`PersonaAuthManager` egress), and sandbox `--add-host` entries, so the OIDC `iss` the container
+ * c57 M2 split-horizon resolver: one `LabExtResolverMap` drives Chromium's reach of `mock-idp:8080` (loopback-proxy
+ * virtual upstreams, `virtualUpstreams()`, wired into the Mode 2 cross-site proxy; no `--host-resolver-rules`), the host
+ * Node transport (`PersonaAuthManager` egress), and sandbox `--add-host` entries, so the OIDC `iss` the container
  * back-channel sees over the AF_UNIX relay is byte-identical to what host clients see over `mock-idp:8080`.
  */
 import assert from 'node:assert/strict'

@@ -241,6 +241,11 @@ describe('settleAndRepairRows auto-salvage (real classifier + live-lease reader)
       reformat: async () => null,
       kernelScope: { touchesKernel: false },
       branchFiles: () => ({ kind: 'known', files: [] }),
+      deriveLease: () => ({
+        kind: 'escalate',
+        reason: 'unleased_branch',
+        detail: 'no leasable path',
+      }),
       mainRedLocked: () => false,
       say: (l: string) => log.push(l),
     })

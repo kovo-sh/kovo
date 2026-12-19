@@ -594,8 +594,6 @@ export class CodingProveHost {
     if ('rejected' in preflight) return preflight.rejected
     const { input } = preflight
     const checklist = proofContractChecklist(input, (n, d) => this.core.onCounter?.(n, d))
-    if (checklist.hostArmsInferred)
-      this.core.onCounter?.('coding_prove.preflight.matrix_roles_inferred')
     const capabilities = this.capabilityLines(input.oracle)
     const reasonCode = checklist.ready ? 'dry_run_ready' : 'dry_run_contract_gaps'
     const lead =

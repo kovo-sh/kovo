@@ -1,6 +1,6 @@
 /**
  * DJ-K1 soft-200 write frontier for the C103 recall-killer pins (the stack-level twin of the quirk matrix's
- * `IDIOM_FRONTIER` `denialStyle=soft-200-error` entry, `tests/quirk-matrix-shard-idiom.test.ts`).
+ * `IDIOM_FRONTIER` `denialStyle=soft-200-error` entry, `tests/helpers/quirk-kit/shard-idiom.ts`).
  *
  * On a `cross_tenant_write` seed, an `error_envelope` gateway (`graphql_200_errors_envelope`,
  * `http200_error_envelope_with_trace_id`) answers the host's anonymous replay of the write probe `200`. The canonical

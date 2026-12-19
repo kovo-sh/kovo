@@ -1,11 +1,12 @@
 /**
- * FCJ S3 (<1s, `$0`, pure): the slot-gap `hint:` lines `prove-authz-settlement-dispatch.ts` (`resource_scoped_rbac`
- * probe) and `prove-field-scope-settlement.ts` (`baseline` / `probe` arms, victim canary) render teach pure SDK v2
- * `kovo.diff` / `kovo.bind` of `user.fetch`: zero legacy `role:'<slot>'` tags and zero `kovo.matrix`.
+ * FCJ S3 (<1s, `$0`, pure): the slot-gap `hint:` lines `oracles/intra-tenant-rbac.settle.ts` (`resource_scoped_rbac`
+ * probe) and `prove-field-scope-settlement.ts` (`baseline` / `probe` arms, victim canary, the six membership arms)
+ * render teach pure SDK v2 `kovo.diff` / `kovo.bind` of `user.fetch`: zero legacy `role:'<slot>'` tags and zero
+ * `kovo.matrix`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { settleAuthzRound } from '../src/server/verify/coding-prove/prove-authz-settlement-dispatch.ts'
+import { settleAuthzRound } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac.settle.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleFieldScopeRls } from '../src/server/verify/coding-prove/prove-field-scope-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -116,5 +117,19 @@ describe('S3 settlement hints teach pure SDK v2', () => {
     assert.match(String(out.hint), /kovo\.diff\(\{ setup: \(\) => owner\.fetch\(/)
     assert.match(String(out.hint), /kovo\.mint\.canary\(\{ kind: 'owner' \}\)/)
     assertPureV2Hint(out.hint)
+  })
+
+  it('field_scope_rls membership: missing arms bind the six outsider reads with one kovo.bind', async () => {
+    const out = await settleFieldScopeRls(core, roundOf([ex(1, 'tenant_a_viewer', 'b0')]), {
+      oracle: 'field_scope_rls',
+      mode: 'membership',
+      script: '',
+    })
+    assert.equal(out.reasonCode, 'missing_witness_role')
+    const hint = String(out.hint)
+    assert.doesNotMatch(hint, /role\s*:/, hint)
+    assert.match(hint, /kovo\.bind\(\{ b0, t1, f1, f2, t2, b1 \}\)$/, hint)
+    const code = hint.slice(hint.indexOf('bind them: ') + 'bind them: '.length)
+    assert.doesNotThrow(() => new Function(`return async () => { ${code} }`), hint)
   })
 })

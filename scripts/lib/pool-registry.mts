@@ -20,7 +20,9 @@
  * `disabled`, `brokerNode` (a home broker that runs `git push` / `gh` / pool ssh through the node channel as the same OS
  * user every process there shares: NEVER takes a dispatched job; `loadPoolConfig` drops it unless `includeBrokerNodes`,
  * `partitionByLifecycle` parks it as `broker_node`, and `assertNotBrokerTarget` refuses any remote run aimed at it
- * with BROKER_NODE_FORBIDDEN; not allowed on `local`). Pool-level option (object form only): `autoBurstOnSaturation`
+ * with BROKER_NODE_FORBIDDEN; not allowed on `local`), `gateDisabled` (the node never takes a gate-class job: merge gate,
+ * merge-train check, worker gate, pre-enqueue check, KVM cert; pool-profiles `partitionByNodeRole` + gate-worker-health
+ * `drainUnhealthyGateNodes`; coding / research / ops jobs still place there). Pool-level option (object form only): `autoBurstOnSaturation`
  * (default `false`: standby VMs start only on LAN outage or a manual `--burst`). The legacy remote `repoDir` maps to
  * `layout.repo`. Unknown `layout` keys are rejected; unknown node keys only warn. Every consumer discovers nodes through
  * `loadPoolConfig` and filters container placement with `sandboxEligibleNodes` (untrusted targets: rootless only).
@@ -283,6 +285,7 @@ const NODE_KEYS = new Set([
   'standby',
   'disabled',
   'brokerNode',
+  'gateDisabled',
 ])
 
 /**
@@ -382,6 +385,8 @@ export interface PoolNodeConfig {
   location?: string
   /** Operator display flag for war-room nodes (Machines dialog badge). */
   warRoom?: boolean
+  /** Never takes a gate-class job (pool-profiles `node_gate_disabled`); absent = gates allowed. */
+  gateDisabled?: boolean
 }
 type Warn = (message: string) => void
 const stderrWarn: Warn = message => void process.stderr.write(`[pool-registry] WARN ${message}\n`)
@@ -553,6 +558,9 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
   if (raw.warRoom !== undefined && typeof raw.warRoom !== 'boolean') {
     throw new PoolConfigError(`compute pool node "${name}": warRoom must be a boolean`)
   }
+  if (raw.gateDisabled !== undefined && typeof raw.gateDisabled !== 'boolean') {
+    throw new PoolConfigError(`compute pool node "${name}": gateDisabled must be a boolean`)
+  }
   const sandboxRuntime = raw.sandboxRuntime
   if (
     sandboxRuntime !== undefined &&
@@ -583,6 +591,7 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
     ...(typeof raw.brokerNode === 'boolean' ? { brokerNode: raw.brokerNode } : {}),
     ...(typeof location === 'string' ? { location } : {}),
     ...(typeof raw.warRoom === 'boolean' ? { warRoom: raw.warRoom } : {}),
+    ...(typeof raw.gateDisabled === 'boolean' ? { gateDisabled: raw.gateDisabled } : {}),
   }
 }
 

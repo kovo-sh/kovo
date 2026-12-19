@@ -99,7 +99,8 @@ describe('veto polarity: dispatched events and the trailing fragment link; cuts 
   test('a complete stream ending on a dispatch is whole', () => {
     const scan = sseVetoLinkScan('data: {"id":"a"}\n\n', { kind: 'complete_eof' })
     assert.equal(scan.linksTruncated, false)
-    assert.deepEqual(scan.texts, ['{"id":"a"}'])
+    // Veto links every dispatched field, the WHATWG event type included (`message` when unnamed): a superset.
+    assert.deepEqual(scan.texts, ['message', '{"id":"a"}'])
   })
 
   test('a trailing fragment links its text and stamps linksTruncated', () => {

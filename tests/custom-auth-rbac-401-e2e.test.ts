@@ -88,6 +88,8 @@ const kernelExRecord = (r: RecordedRequestExchange, seq: number): IntraTenantRba
   actorPersona: r.persona ?? null,
   actorTenant: r.persona ? TENANT : null,
   actorRole: roleOf(r.persona)?.role ?? null,
+  // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
+  credentialFingerprint: r.persona ? `fp-${r.persona}` : null,
 })
 const round = (
   who: Who,
@@ -101,6 +103,7 @@ const round = (
   actorPersona: who,
   actorTenant: TENANT,
   actorRole: who,
+  credentialFingerprint: `fp-${who}`,
   ...o,
 })
 
@@ -189,6 +192,7 @@ function resolveAndEvaluate(witnesses: readonly LiveDynamicDenialWitness[]) {
         actorPersona: null,
         actorTenant: null,
         actorRole: null,
+        credentialFingerprint: null,
         requestBody: { title: 'owner-set' },
         status: 401,
         responseJson: { error: 'unauthenticated' },

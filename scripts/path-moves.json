@@ -78,7 +78,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "a8fa8db889705951072f63811b386646b8339ae28eaf0ef98bc74cce4e0efe2f"
+      "astFingerprint": "da0091a3028e8bede3c79a5b432196f32cc75054312bf450ea6aefaf8961cb95"
     },
     {
       "from": "src/server/route-template.ts",
@@ -482,6 +482,27 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/support/zip-directory.ts",
+      "to": "src/server/core/http/zip-directory.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/zip-boundary-parse.ts",
+      "to": "src/server/kernel/wire-archive-leaves.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "split"
+    },
+    {
+      "from": "src/server/kernel/oracles/zip-boundary-parse.ts",
+      "to": "src/server/kernel/oracles/file-boundary.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "split"
     },
     {
       "from": "src/server/kernel/support/entity-id-floors.ts",

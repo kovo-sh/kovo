@@ -31,6 +31,11 @@ description: >-
 - Kernel, gate-scope and timeout-cap changes go to Will as a `<pino-action>` card: caps and timeouts cite [`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md) with no `recommended`; other cards follow [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md).
 - Agent-doc changes go to `@meta-agent-docs-skills`.
 
+## Perf sign-off replies
+
+- When a room sends a perf `signoff` ([`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md#perf-sign-off-performance-landings)), measure each expected metric change once it has about 20 events after the landing (checks and gates run about 50 per hour, so about 30 minutes); never wait for the next digest.
+- Reply `<pino-msg kind="reply">` with `ACCEPTED`, `GAPS FOUND` listing each metric that missed and its measured value, or `TOO FEW SAMPLES` giving n and the wait still needed when a claim has under 20 events.
+
 ## Report
 
 - Report each landed win as one `<pino-result>` card (metric before → after, sourced from the digest).

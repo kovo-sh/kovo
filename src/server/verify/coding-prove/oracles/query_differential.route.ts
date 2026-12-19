@@ -1,0 +1,32 @@
+/** The `query_differential` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
+import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+
+const BOOLEAN_EX = `const m = kovo.mint('booleanPair', { baseValue: '42' })
+const search = id => kovo.http(a.id, '/fixture-b/search', { query: { id } })
+kovo.bind({ baseline: await search(m.base) })
+kovo.bind({ trueArm: await search(m.trueArm) })
+kovo.bind({ falseArm: await search(m.falseArm) })`
+
+export const spec: RouteRow = {
+  menuRank: 80,
+  personas: 'any',
+  route: ['query_differential', 'query_differential', 'sqli'],
+  aliases: ['boolean', 'sqli_boolean', 'sqli_error', 'nosqli'],
+  summary: 'Host-minted boolean arms flip the response; the benign baseline stays stable.',
+  modes: [
+    ...(['numeric', 'single_quote', 'double_quote'] as const).map(style => ({
+      spec: `query_differential_${style} sqli_boolean | booleanPair | baseline trueArm falseArm`,
+      ex: BOOLEAN_EX.replace("'42' }", `'42', style: '${style}' }`),
+      syntax: { kind: 'boolean_style', booleanStyle: style } as const,
+    })),
+    ...(
+      [
+        ['query_differential_error', 'sqli_error'],
+        ['query_differential_nosqli', 'nosqli'],
+      ] as const
+    ).map(([id, mode]) => ({
+      spec: `${id} ${mode} | booleanPair | baseline trueArm falseArm`,
+      ex: BOOLEAN_EX,
+    })),
+  ],
+}

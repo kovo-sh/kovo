@@ -115,6 +115,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT_PATH="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
 # shellcheck source=lib/merge-early-layer1.sh
 source "${SCRIPT_DIR}/lib/merge-early-layer1.sh"
+# shellcheck source=lib/gate-build-reuse.sh
+source "${SCRIPT_DIR}/lib/gate-build-reuse.sh"
 # shellcheck source=lib/merge-rc-verdict.sh
 source "${SCRIPT_DIR}/lib/merge-rc-verdict.sh"
 # shellcheck source=lib/merge-stream-sweep.sh
@@ -1005,6 +1007,9 @@ prepare_build() {
     && ! build_stamp_matches "${WORKTREE_DIR}/build" "$merged_sha"; then
     rm -rf "${WORKTREE_DIR}/build"
   fi
+  # worker-gate's own build-input reuse check, decided now (before any parallel early Layer-1 leg boots build/), so
+  # the gate never wipes a build/ another leg is serving.
+  [[ ! -d "${WORKTREE_DIR}/build" ]] || build_reuse_check_in "$WORKTREE_DIR" >&2
   if [[ -f "${WORKTREE_DIR}/package.json" && -e "${WORKTREE_DIR}/node_modules" && ! -e "${WORKTREE_DIR}/build" ]]; then
     fast_mode="$(gate_scope_fast_test_mode "$base_sha")"
     if [[ -f "${REPO_ROOT}/build/server/server.js" && -d "${REPO_ROOT}/build/client" ]]; then
@@ -1035,6 +1040,7 @@ prepare_build() {
       set -e
       if (( build_rc == 0 )) && [[ -d "${WORKTREE_DIR}/build" && ! -L "${WORKTREE_DIR}/build" ]]; then
         printf '%s\n' "$merged_sha" >"${WORKTREE_DIR}/build/${BUILD_STAMP_NAME}" 2>/dev/null || true
+        build_reuse_stamp_in "$WORKTREE_DIR" || echo "WARN: merge-stream: build-input stamp not written; worker-gate rebuilds build/" >&2
       fi
     elif (( have_root_build == 1 )); then
       build_target="$(readlink -f "${REPO_ROOT}/build" 2>/dev/null || echo "${REPO_ROOT}/build")"
@@ -1585,15 +1591,15 @@ acquire_landing_locks() {
   return 0
 }
 
-# Atomically update host incremental `tsc` seed cache (+ `.origin.json`, `.sha` = landed tip) AFTER PASS +
-# fast-forward via scripts/lib/tsc-seed.mts promote-main (same contract as merge-batch.mjs): a degenerate stub
-# (e.g. a warm-slot test fixture) is never promoted, and only a `main` base (or explicit KOVO_TSC_CACHE_FILE) is.
+# Atomically update BOTH host incremental `tsc` seeds (main + strict, each + `.origin.json`, `.sha` = landed tip)
+# AFTER PASS + fast-forward via scripts/lib/tsc-seed.mts promote (same contract as merge-batch.mjs): a degenerate stub
+# or another TypeScript version's buildinfo is never promoted, and only a `main` base (or explicit
+# KOVO_TSC_CACHE_FILE) is. A refusal is printed on stderr (never fails the merge).
 refresh_tsc_seed() {
   [[ -s "${WORKTREE_DIR}/.kovo/tsc.tsbuildinfo" ]] || return 0
   local tip
   tip="$(git -C "$WORKTREE_DIR" rev-parse --verify HEAD 2>/dev/null)" || return 0
-  node "${SCRIPT_DIR}/lib/tsc-seed.mts" promote-main --root "$WORKTREE_DIR" \
-    --from "${WORKTREE_DIR}/.kovo/tsc.tsbuildinfo" --sha "$tip" --base "$BASE_REF" >/dev/null || true
+  node "${SCRIPT_DIR}/lib/tsc-seed.mts" promote --root "$WORKTREE_DIR" --sha "$tip" --base "$BASE_REF" >/dev/null || true
   return 0
 }
 

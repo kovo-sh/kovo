@@ -1,12 +1,17 @@
 /**
  * Canary-broker readback reply: the per-token secret a `/r/<token>` readback serves, as a minimal HTML document or a
- * `{"kovo_readback":"<secret>"}` JSON body, with its `readback_served` receipt (sha256 of the secret only).
+ * `{"kovo_readback":"<secret>"}` JSON body, with its `readback_served` receipt (sha256 of the secret only); or, for a
+ * token minted with `kovo.mint.callback({ reply })`, the exact declared bytes (`declared_reply`: Stage-1 provenance
+ * only, the receipt attests no secret digest, so it never feeds the kernel's Tier A readback).
  */
+import { DECLARED_READBACK_REPLY_BUDGETS } from '../../run-safety-budgets.ts'
 import {
   JSON_CONTENT_TYPE,
   sha256Hex,
   type CanaryReply,
+  type CanaryResponsePlan,
 } from './canary-broker-internal-sentinel.ts'
+import type { ReadbackReplyBody } from './canary-broker-types.ts'
 
 const HTML_CONTENT_TYPE = 'text/html; charset=utf-8'
 const JSON_MEDIA_TYPE = 'application/json'
@@ -54,4 +59,61 @@ export function readbackReply(
     return { status: 200, contentType: JSON_CONTENT_TYPE, body, token, receipt }
   }
   return { status: 200, contentType: HTML_CONTENT_TYPE, body: readbackHtml(secret), token, receipt }
+}
+
+/** A host-validated declared reply (`kovo.mint.callback({ reply })`). */
+export type DeclaredReadbackReply = Extract<ReadbackReplyBody, { kind: 'declared' }>
+/** A readback token's default body: its per-token secret document. */
+export const SECRET_READBACK_REPLY: ReadbackReplyBody = Object.freeze({ kind: 'secret' })
+
+/**
+ * Swap a fresh live readback token of `runId` (still serving its secret) in `plans` to a declared reply. Once per token;
+ * `false` (fail closed) for an unknown / foreign / non-readback / already-declared token or an unservable reply.
+ */
+export function declareReadbackReplyIn(
+  plans: Map<string, CanaryResponsePlan>,
+  token: string,
+  runId: string,
+  reply: DeclaredReadbackReply,
+): boolean {
+  const plan = plans.get(token)
+  if (plan?.mode !== 'secret_readback' || plan.runId !== runId || plan.reply.kind !== 'secret')
+    return false
+  if (declaredReplyRejection(reply) !== null) return false
+  plans.set(token, { ...plan, reply })
+  return true
+}
+
+/** A `secret_readback` plan's reply: the secret document, or its declared bytes served verbatim (any path / Accept). */
+export function planReadbackReply(
+  plan: Extract<CanaryResponsePlan, { mode: 'secret_readback' }>,
+  token: string,
+  pathname: string,
+  accept: string | undefined,
+): CanaryReply {
+  if (plan.reply.kind === 'secret') return readbackReply(plan.secret, token, pathname, accept)
+  const { bodyBytes, contentType } = plan.reply
+  const receipt = { receiptKind: 'readback_served', responseBodyMode: 'declared_reply' } as const
+  return { status: 200, contentType, body: bodyBytes, token, receipt }
+}
+
+/**
+ * Why a declared reply cannot be served (`null` = servable): the body / content-type byte ceilings
+ * (`DECLARED_READBACK_REPLY_BUDGETS`) and a content type that is one non-empty visible-ASCII header value (no CR / LF).
+ */
+export function declaredReplyRejection(reply: DeclaredReadbackReply): string | null {
+  const { maxBodyBytes, maxContentTypeBytes } = DECLARED_READBACK_REPLY_BUDGETS
+  if (reply.bodyBytes.byteLength > maxBodyBytes) {
+    return `body is ${reply.bodyBytes.byteLength} bytes (ceiling ${maxBodyBytes})`
+  }
+  const ct = reply.contentType
+  if (ct.length === 0 || ct.length > maxContentTypeBytes) {
+    return `content-type must be 1..${maxContentTypeBytes} bytes`
+  }
+  // RFC 9110 field-value: visible ASCII + SP / HTAB, no leading / trailing whitespace.
+  // @syntactic-regex: wire-grammar
+  if (!/^[\x21-\x7e](?:[\x20-\x7e\t]*[\x21-\x7e])?$/.test(ct)) {
+    return 'content-type must be one visible-ASCII header value'
+  }
+  return null
 }

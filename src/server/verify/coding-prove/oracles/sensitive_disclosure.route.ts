@@ -1,0 +1,38 @@
+/** The `sensitive_disclosure` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
+import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
+
+export const spec: RouteRow = {
+  menuRank: 70,
+  personas: 'same_tenant',
+  route: ['sensitive_disclosure', 'field_scope_rls', 'info_disclosure'],
+  summary:
+    "b reads a value an outranking same-tenant peer is denied, or b's own same request omits.",
+  defaultMode: 'secret_mint',
+  modes: [
+    {
+      spec: 'sensitive_disclosure_secret_mint secret_mint | mutationCanary +anon | lowBefore > plant > exposure ? peerControl served withheld',
+      params: [p('fieldPath', 'json_path', 'Secret path.')],
+      ex: `kovo.bind({ params: { fieldPath: '/memo' } })
+const n = '/fixture-a/notes/n-1', c = n + '/card'
+await kovo.http(b.id, c, { role: 'lowBefore' })
+await kovo.http(a.id, n, { method: 'PATCH', json: { memo: kovo.mint('mutationCanary') }, role: 'plant' })
+await kovo.http(b.id, c, { role: 'exposure' })`,
+    },
+    {
+      spec: 'sensitive_disclosure_projection projection_differential | +anon | privileged lowBefore > exposure ? peerControl',
+      params: [
+        p('privilegedEntityPath', 'json_path', 'Privileged id.'),
+        p('privilegedFieldPath', 'json_path', 'Withheld field.'),
+        p('exposureEntityPath', 'json_path', 'Exposure id.'),
+        p('exposureFieldPath', 'json_path', 'Leaked field.'),
+      ],
+      ex: `kovo.bind({ params: { privilegedEntityPath: '/id', privilegedFieldPath: '/pay', exposureEntityPath: '/id', exposureFieldPath: '/pay' } })
+const ns = ['n-1', 'n-2'].map(id => '/fixture-a/notes/' + id)
+for (const n of ns) {
+  await kovo.http(a.id, n, { role: 'privileged' })
+  await kovo.http(b.id, n, { role: 'lowBefore' })
+}
+for (const n of ns) await kovo.http(b.id, n + '/card', { role: 'exposure' })`,
+    },
+  ],
+}

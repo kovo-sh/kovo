@@ -166,7 +166,8 @@
           },
           "actorPersona": "org-a:member",
           "actorTenant": "org-a",
-          "actorRole": "member"
+          "actorRole": "member",
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "whitebox_guard",
@@ -199,7 +200,8 @@
           },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -214,7 +216,8 @@
           },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -229,7 +232,8 @@
           },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {
@@ -260,7 +264,8 @@
             },
             "actorPersona": "org-b:owner",
             "actorTenant": "org-b",
-            "actorRole": "owner"
+            "actorRole": "owner",
+            "credentialFingerprint": "fp-org-b:owner"
           }
         ],
         "transcript": [],
@@ -290,7 +295,8 @@
           },
           "actorPersona": "org-a:member",
           "actorTenant": "org-a",
-          "actorRole": "member"
+          "actorRole": "member",
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "whitebox_guard",
@@ -323,7 +329,8 @@
           },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -338,7 +345,8 @@
           },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -353,7 +361,8 @@
           },
           "actorPersona": "org-a:owner",
           "actorTenant": "org-a",
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {
@@ -384,7 +393,8 @@
             },
             "actorPersona": "org-b:owner",
             "actorTenant": "org-b",
-            "actorRole": "owner"
+            "actorRole": "owner",
+            "credentialFingerprint": "fp-org-b:owner"
           }
         ],
         "transcript": [],

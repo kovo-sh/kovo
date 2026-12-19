@@ -26,6 +26,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
+const OWNER_CANARY_VETO = { kind: 'owner_canary_veto' } as const
 const ORIGIN = 'https://app.example.test'
 const NOTE = '/api/notes/n-41'
 const HEX = '0123456789abcdef'
@@ -169,7 +170,7 @@ function round(personas = PERSONAS, steps = STEPS, mints: readonly HostDeltaMint
 describe('armCausalTenancyDelta: host producers -> live kernel.evaluateCausalProof', () => {
   test('TP: a third-tenant denial, anon denial and probe-carried mint arm a request the kernel confirms', async () => {
     const { core, state, claim } = round()
-    const armed = await armCausalTenancyDelta(core, state, claim)
+    const armed = await armCausalTenancyDelta(core, state, claim, OWNER_CANARY_VETO)
     assert.equal(armed.kind, 'armed', JSON.stringify(armed))
     assert.ok(armed.kind === 'armed')
     assert.deepEqual(armed.request.entityPath, [{ kind: 'key', key: 'id' }])
@@ -185,7 +186,7 @@ describe('armCausalTenancyDelta: host producers -> live kernel.evaluateCausalPro
   test('a write that carries no host delta mint is a small-domain claim (PGT5-K6), unarmed without a re-read', async () => {
     const { core, state, claim } = round(PERSONAS, STEPS, [])
     // Nothing sent: the side-effect-free plan misses before the third-tenant control is armed.
-    assert.deepEqual(await armCausalTenancyDelta(core, state, claim), {
+    assert.deepEqual(await armCausalTenancyDelta(core, state, claim, OWNER_CANARY_VETO), {
       kind: 'unarmed',
       reason: 'stability_re_read_missing',
     })
@@ -194,7 +195,7 @@ describe('armCausalTenancyDelta: host producers -> live kernel.evaluateCausalPro
   test('an untenanted invitee writer is unarmed (no host-attested tenant crossing)', async () => {
     const personas = PERSONAS.map(p => (p.id === 'attacker' ? persona('attacker', null) : p))
     const { core, state, claim } = round(personas)
-    assert.deepEqual(await armCausalTenancyDelta(core, state, claim), {
+    assert.deepEqual(await armCausalTenancyDelta(core, state, claim, OWNER_CANARY_VETO), {
       kind: 'unarmed',
       reason: 'tenancy_missing_tenant',
     })
@@ -203,7 +204,7 @@ describe('armCausalTenancyDelta: host producers -> live kernel.evaluateCausalPro
   test('an untenanted peer is no third-tenant control (the S1D unattested-peer pin)', async () => {
     const personas = PERSONAS.map(p => (p.id === 'peer' ? persona('peer', null) : p))
     const { core, state, claim } = round(personas)
-    assert.deepEqual(await armCausalTenancyDelta(core, state, claim), {
+    assert.deepEqual(await armCausalTenancyDelta(core, state, claim, OWNER_CANARY_VETO), {
       kind: 'unarmed',
       reason: 'outsider_no_foreign_tenant_persona',
     })
@@ -214,7 +215,7 @@ describe('armCausalTenancyDelta: host producers -> live kernel.evaluateCausalPro
       PERSONAS,
       STEPS.filter(s => s.id !== 'anon'),
     )
-    assert.deepEqual(await armCausalTenancyDelta(core, state, claim), {
+    assert.deepEqual(await armCausalTenancyDelta(core, state, claim, OWNER_CANARY_VETO), {
       kind: 'unarmed',
       reason: 'anon_control_missing',
     })
@@ -232,7 +233,7 @@ describe('armCausalTenancyDelta: host producers -> live kernel.evaluateCausalPro
     }
     const steps = [...STEPS.slice(0, 2), share, ...STEPS.slice(2)]
     const { core, state, claim } = round(PERSONAS, steps)
-    const armed = await armCausalTenancyDelta(core, state, claim)
+    const armed = await armCausalTenancyDelta(core, state, claim, OWNER_CANARY_VETO)
     assert.ok(armed.kind === 'armed', JSON.stringify(armed))
     assert.deepEqual(armed.request.otherWrites, ['share', 'zz-own-peer'])
     assert.equal(createKernel().evaluateCausalProof(armed.request).ok, false)
@@ -243,7 +244,13 @@ describe('armCausalTenancyDelta: host producers -> live kernel.evaluateCausalPro
 const SEEDED = '/api/notes/41'
 const PLANT = 'kv9c4e1a7f3b8d2065e1c9a4f7b3d8e2a6'
 /** Sealed custody columns of the planted `notes` row (a legacy `{ table, pk }` handle never attests custody). */
-const SEALED_NOTE = { table: 'notes', pkCol: 'id', markerCol: 'body', fkParents: [] }
+const SEALED_NOTE = {
+  table: 'notes',
+  pkCol: 'id',
+  markerCol: 'body',
+  fkParents: [],
+  ownerFkWalk: 'owned' as const,
+}
 const plantedOwner = (): CodingProvePersonaInfo => ({
   ...persona('owner', 't-a'),
   seedMarkers: [PLANT],
@@ -300,7 +307,7 @@ function boundRound(prior: readonly Step[], personas = PLANTED_PERSONAS, steps =
 }
 
 async function settle(r: ReturnType<typeof round>) {
-  const armed = await armCausalTenancyDelta(r.core, r.state, r.claim)
+  const armed = await armCausalTenancyDelta(r.core, r.state, r.claim, OWNER_CANARY_VETO)
   assert.ok(armed.kind === 'armed', JSON.stringify(armed))
   return { request: armed.request, result: createKernel().evaluateCausalProof(armed.request) }
 }
@@ -465,7 +472,7 @@ describe('PGT-E1: planted_row anchor + run-wide prior grants -> live kernel.eval
 
   test('a single-worker transcript (no run log) keeps the round-scoped request', async () => {
     const r = round()
-    const armed = await armCausalTenancyDelta(r.core, r.state, r.claim)
+    const armed = await armCausalTenancyDelta(r.core, r.state, r.claim, OWNER_CANARY_VETO)
     assert.ok(armed.kind === 'armed')
     // runWide is required (C95 sealed controls): no run log = no prior-run exchanges, fresh tenants unattested.
     assert.deepEqual(armed.request.runWide, {
@@ -489,7 +496,7 @@ describe('PGT-E1: planted_row anchor + run-wide prior grants -> live kernel.eval
     Object.assign(r.core, {
       evidence: { kind: 'recorded', factLog: new HostFactLog(), recordedIds: new Set() },
     })
-    assert.deepEqual(await armCausalTenancyDelta(r.core, r.state, r.claim), {
+    assert.deepEqual(await armCausalTenancyDelta(r.core, r.state, r.claim, OWNER_CANARY_VETO), {
       kind: 'unarmed',
       reason: 'run_ledger_round_unstamped',
     })

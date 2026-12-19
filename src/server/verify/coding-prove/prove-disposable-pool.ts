@@ -1,0 +1,332 @@
+/**
+ * RSR-W0 P1 #5 / #8 (`layer: verify`): `kovo.users.disposable()`, the round-owned disposable account pool.
+ *
+ * A lease is a host-minted ephemeral identity: `ephemeralEmail` (`kovo-d<n>-<hex>@kovo-mint.invalid`) and
+ * `ephemeralPassword`. The script only ever holds them as opaque placeholders; the host substitutes them in header /
+ * body carriers of `loginAs` external-flow steps and `newPage` fills (the `user.secret` resolver,
+ * `prove-secret-placeholders.ts`), never in a URL, masks both values back to their labels on every egress, and watches
+ * both as Plane-1 run secrets (`watchRunSecret`) until round close.
+ *  - Round ownership + R1 -> R2 rotation: a round's first `disposable()` call leases a fresh identity under a run-wide
+ *    ordinal (`d<n>`), so round 2 of a proof signs up a NEW account, never round 1's (possibly mutated) one.
+ *  - Deterministic retirement: round end retires every lease the round holds (`round_ended`). The run pool keeps every
+ *    ended lease's placeholders (one pair per lease, disposed with the run core) and registers them into each later
+ *    round, so a stale placeholder carried across rounds refuses its carrier (`secret_retired`), never sent as text.
+ *  - Rate-limit exclusion: a flow hop that carried a live lease's value and drew `429` (RFC 6585) retires that lease
+ *    (`rate_limited`): its placeholders refuse their carrier (`secret_retired`), and the next `disposable()` call
+ *    leases a fresh identity.
+ *  - FP-2 rate-limit pinning (`pinned`): a proof round of a rate-limit route (the declared oracle's `raw_429` policy:
+ *    `anti_abuse_parity`, `app_stated_limits`, `xff_ratelimit_bypass`) measures the target's own limiter, so a fresh
+ *    account would reset the per-account quota the proof observes and read as a missing limit. Such a round NEVER
+ *    rotates: a `429` keeps the lease live (counted, never excluded), and Round 2 of the same proof call re-leases
+ *    Round 1's identity (fresh placeholders, same account). The lease retires at its proof's Round 2 end; a proof that
+ *    never reaches Round 2 drops it with the proof call (the pinned map is keyed on the proof call's own scope).
+ *
+ * RSR P1 #5a, the vault pool (`kovo.users.disposableUser`): a closed-registration target cannot sign up a fresh
+ * account, so the operator pre-provisions vault personas with `lifecycle: 'round_owned_disposable'`. Their credentials
+ * stay in vault custody exactly like a shared persona's (the broker injects them; the script only holds a `KovoUser`
+ * handle). Every round allocates the first `unused` pool persona (run persona order) at round open: Round 1 holds pool
+ * user 1, Round 2 rotates to pool user 2, and round end retires the held user for the run, so a retired account is
+ * NEVER re-issued; an empty pool (or none configured) yields `undefined`. A pool persona is visible (`kovo.http`, ws,
+ * `kovo.browser`, `loginAs`) only to the round holding it (`disposableUserVisible`). FP-2: a pinned (rate-limit) proof's
+ * Round 1 user is parked `pinned` at Round 1's end and re-held by that proof's Round 2 (never a fresh account), then
+ * retired at Round 2's end; a pinned proof that never reaches Round 2 leaves its user parked, never re-issued.
+ */
+import { randomBytes } from 'node:crypto'
+import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
+import type { PersonaLifecycle } from '../../../domain.ts'
+import { assertNever } from '../../run-status.ts'
+import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
+import type { SecretPlaceholderEntry } from './prove-secret-placeholders.ts'
+
+/** The two host-minted credential halves of one disposable lease. */
+export type EphemeralMint = 'ephemeralEmail' | 'ephemeralPassword'
+
+/** Why a lease stopped resolving (module doc). */
+export type DisposableRetirement = 'round_ended' | 'rate_limited'
+
+export type DisposableLeaseState =
+  | { readonly kind: 'leased' }
+  | { readonly kind: 'retired'; readonly reason: DisposableRetirement }
+
+/** One round-owned disposable identity; its raw values never leave the host. */
+export interface DisposableLease {
+  readonly ordinal: number
+  readonly values: Readonly<Record<EphemeralMint, string>>
+  state: DisposableLeaseState
+}
+
+/** What `kovo.users.disposable()` returns: the live lease's placeholders (never a value). */
+export interface DisposableAccount {
+  readonly email: string
+  readonly password: string
+}
+
+/** The raw value of a live lease's mint; `null` once the lease is retired. */
+export function liveLeaseValue(lease: DisposableLease, mint: EphemeralMint): string | null {
+  return lease.state.kind === 'leased' ? lease.values[mint] : null
+}
+
+/** Live counters: a lease minted, retired at round end, or excluded after a rate-limited hop. */
+export const DISPOSABLE_LEASED_COUNTER = 'coding_prove.disposable.leased'
+export const DISPOSABLE_RETIRED_COUNTER = 'coding_prove.disposable.retired'
+export const DISPOSABLE_RATE_LIMITED_COUNTER = 'coding_prove.disposable.rate_limited'
+/** A `429` on a pinned (rate-limit route) lease: kept live, never rotated (FP-2). */
+export const DISPOSABLE_RATE_LIMITED_PINNED_COUNTER = 'coding_prove.disposable.rate_limited_pinned'
+/** A pinned Round 2 re-leased its proof's Round 1 identity instead of minting a fresh one. */
+export const DISPOSABLE_PINNED_REUSED_COUNTER = 'coding_prove.disposable.pinned_reused'
+
+/**
+ * How a round's disposable leases rotate: `rotating` = a fresh identity per round and after a rate-limited hop;
+ * `pinned` = one identity for the whole proof call `proof` (FP-2, module doc), retired at its `final` round's end.
+ */
+export type DisposableRotation =
+  | { readonly kind: 'rotating' }
+  | { readonly kind: 'pinned'; readonly proof: object; readonly final: boolean }
+
+/**
+ * The rotation of round `round` of a proof call `proof` under its declared oracle's Retry-After policy: a rate-limit
+ * route (`raw_429`) pins, every other round (explore included: it always honors) rotates.
+ */
+export function disposableRotationOf(
+  policy: RoundRetryAfterPolicy,
+  round: 0 | 1 | 2,
+  proof: object,
+): DisposableRotation {
+  switch (policy) {
+    case 'honor':
+      return { kind: 'rotating' }
+    case 'raw_429':
+      return { kind: 'pinned', proof, final: round === 2 }
+    default:
+      return assertNever(policy)
+  }
+}
+
+/** One `round_owned_disposable` vault persona's pool slot (module doc): `unused -> held -> (pinned -> held ->) retired`. */
+export type VaultDisposableSlot =
+  | { readonly kind: 'unused' }
+  | { readonly kind: 'held'; readonly round: object }
+  | { readonly kind: 'pinned'; readonly proof: object }
+  | { readonly kind: 'retired' }
+
+/** Vault pool counters: a user allocated, re-held by its pinned proof's Round 2, retired, or none left to allocate. */
+export const DISPOSABLE_VAULT_ALLOCATED_COUNTER = 'coding_prove.disposable.vault_allocated'
+export const DISPOSABLE_VAULT_PINNED_REUSED_COUNTER = 'coding_prove.disposable.vault_pinned_reused'
+export const DISPOSABLE_VAULT_RETIRED_COUNTER = 'coding_prove.disposable.vault_retired'
+export const DISPOSABLE_VAULT_EMPTY_COUNTER = 'coding_prove.disposable.vault_pool_empty'
+
+/** The run-scoped pool (`ProveHostCore.disposablePool`): the lease ordinal allocator and every ended lease. */
+export interface DisposableRunPool {
+  /** Fresh on every lease, never reused across rounds. */
+  readonly nextOrdinal: () => number
+  /** Placeholder -> its retired entry (one pair per ended round lease). */
+  readonly retired: Map<string, SecretPlaceholderEntry>
+  /** Proof call scope -> its pinned identity (FP-2): disposed with the proof call, never an unbounded run map. */
+  readonly pinned: WeakMap<object, DisposableLease>
+  /** Vault pool persona id -> its slot, in run persona order (bounded by the run's configured persona set). */
+  readonly vaultUsers: Map<string, VaultDisposableSlot>
+}
+
+/** The run pool over the run's personas: every `round_owned_disposable` one seeds an `unused` vault slot. */
+export function openDisposableRunPool(
+  personas: readonly { readonly id: string; readonly lifecycle?: PersonaLifecycle }[],
+): DisposableRunPool {
+  let ordinal = 0
+  const vaultUsers = new Map<string, VaultDisposableSlot>()
+  for (const p of personas)
+    if (p.lifecycle === 'round_owned_disposable') vaultUsers.set(p.id, { kind: 'unused' })
+  return { nextOrdinal: () => ordinal++, retired: new Map(), pinned: new WeakMap(), vaultUsers }
+}
+
+/** True unless `persona` is a vault pool persona the round `round` does not hold (unused, parked or retired). */
+export function disposableUserVisible(
+  run: Pick<DisposableRunPool, 'vaultUsers'>,
+  round: object,
+  persona: string,
+): boolean {
+  const slot = run.vaultUsers.get(persona)
+  return slot === undefined || (slot.kind === 'held' && slot.round === round)
+}
+
+/** Allocate the round's vault pool user (module doc): its pinned proof's parked user, else the first unused one. */
+function allocateVaultUser(deps: RoundDisposableDeps): string | undefined {
+  const { run, rotation, round } = deps
+  if (rotation.kind === 'pinned') {
+    for (const [id, slot] of run.vaultUsers) {
+      if (slot.kind !== 'pinned' || slot.proof !== rotation.proof) continue
+      run.vaultUsers.set(id, { kind: 'held', round })
+      deps.onCounter(DISPOSABLE_VAULT_PINNED_REUSED_COUNTER)
+      return id
+    }
+  }
+  for (const [id, slot] of run.vaultUsers) {
+    if (slot.kind !== 'unused') continue
+    run.vaultUsers.set(id, { kind: 'held', round })
+    deps.onCounter(DISPOSABLE_VAULT_ALLOCATED_COUNTER)
+    return id
+  }
+  if (run.vaultUsers.size > 0) deps.onCounter(DISPOSABLE_VAULT_EMPTY_COUNTER)
+  return undefined
+}
+
+/** Round end of the round's vault user: parked for its pinned proof's Round 2, else retired for the run. */
+function endVaultUser(deps: RoundDisposableDeps, id: string): void {
+  const { rotation } = deps
+  if (rotation.kind === 'pinned' && !rotation.final) {
+    deps.run.vaultUsers.set(id, { kind: 'pinned', proof: rotation.proof })
+    return
+  }
+  deps.run.vaultUsers.set(id, { kind: 'retired' })
+  deps.onCounter(DISPOSABLE_VAULT_RETIRED_COUNTER)
+}
+
+export interface RoundDisposableDeps {
+  readonly run: DisposableRunPool
+  /** The round's placeholder registry (`AuthHandshakeSession.placeholders`). */
+  readonly placeholders: Map<string, SecretPlaceholderEntry>
+  /** Watch a minted value as a Plane-1 run secret until round close (`watchRunSecret`). */
+  readonly watch: (value: string) => void
+  /** Run `fn` at round end (`RoundState.deferred`). */
+  readonly atRoundEnd: (fn: () => void) => void
+  /** The round's rotation (`disposableRotationOf`). */
+  readonly rotation: DisposableRotation
+  /** The round's identity (its `RoundState`): the holder of its vault pool user. */
+  readonly round: object
+  readonly onCounter: (name: string) => void
+}
+
+export interface RoundDisposablePool {
+  /** `kovo.users.disposable()`: the round's live lease (leased on first call, re-leased after an exclusion). */
+  readonly account: () => DisposableAccount
+  /** One external-flow hop as sent (placeholders substituted) and its status: a `429` excludes the leases it carried. */
+  readonly observeHop: (sent: RuntimeHttpRequest, status: number) => void
+  /** `kovo.users.disposableUser`: the vault pool persona id this round holds (`undefined`: pool empty / none). */
+  readonly vaultUser: string | undefined
+}
+
+const placeholderOf = (): string => `kovo-secret-${randomBytes(12).toString('hex')}`
+
+function mintLease(ordinal: number): DisposableLease {
+  const tag = randomBytes(8).toString('hex')
+  return {
+    ordinal,
+    values: Object.freeze({
+      ephemeralEmail: `kovo-d${ordinal}-${tag}@kovo-mint.invalid`,
+      // Upper, lower, digit and symbol classes: common password policies accept it as-is.
+      ephemeralPassword: `Kv-${randomBytes(12).toString('hex')}-a9!`,
+    }),
+    state: { kind: 'leased' },
+  }
+}
+
+/**
+ * A round placeholder entry as the run pool keeps it after its round ended: always `retired` (a stale placeholder never
+ * resolves again, even while a pinned lease lives on into its proof's Round 2), same values (still masked).
+ */
+function endedEntryOf(entry: SecretPlaceholderEntry): SecretPlaceholderEntry {
+  if (entry.kind !== 'ephemeral' || entry.lease.state.kind === 'retired') return entry
+  const ended: DisposableLease = {
+    ordinal: entry.lease.ordinal,
+    values: entry.lease.values,
+    state: { kind: 'retired', reason: 'round_ended' },
+  }
+  return { ...entry, lease: ended }
+}
+
+export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposablePool {
+  const { rotation } = deps
+  // Every lease this round holds and its placeholder entries (round-scoped, handed to the run pool at round end).
+  const leases: DisposableLease[] = []
+  const entries = new Map<string, SecretPlaceholderEntry>()
+  for (const [placeholder, entry] of deps.run.retired) deps.placeholders.set(placeholder, entry)
+  let current: { readonly lease: DisposableLease; readonly account: DisposableAccount } | null =
+    null
+  // Held for the whole round: a `429` never rotates it mid-round (a stable `KovoUser` handle), only round end does.
+  const vaultUser = allocateVaultUser(deps)
+  const retire = (lease: DisposableLease, reason: DisposableRetirement): void => {
+    if (lease.state.kind === 'retired') return
+    lease.state = { kind: 'retired', reason }
+    deps.onCounter(
+      reason === 'rate_limited' ? DISPOSABLE_RATE_LIMITED_COUNTER : DISPOSABLE_RETIRED_COUNTER,
+    )
+  }
+  deps.atRoundEnd(() => {
+    if (vaultUser !== undefined) endVaultUser(deps, vaultUser)
+    switch (rotation.kind) {
+      case 'rotating':
+        for (const lease of leases) retire(lease, 'round_ended')
+        break
+      case 'pinned':
+        // Never retired before its proof's final round: Round 2 re-leases the same account.
+        if (rotation.final) {
+          for (const lease of leases) retire(lease, 'round_ended')
+          deps.run.pinned.delete(rotation.proof)
+        }
+        break
+      default:
+        assertNever(rotation)
+    }
+    for (const [placeholder, entry] of entries)
+      deps.run.retired.set(placeholder, endedEntryOf(entry))
+    leases.length = 0
+    entries.clear()
+    current = null
+  })
+  /** Register fresh round placeholders for `held` (watched as run secrets while the round is open). */
+  const hold = (
+    held: DisposableLease,
+  ): { readonly lease: DisposableLease; readonly account: DisposableAccount } => {
+    const email = placeholderOf()
+    const password = placeholderOf()
+    entries.set(email, { kind: 'ephemeral', lease: held, mint: 'ephemeralEmail' })
+    entries.set(password, { kind: 'ephemeral', lease: held, mint: 'ephemeralPassword' })
+    for (const placeholder of [email, password])
+      deps.placeholders.set(placeholder, entries.get(placeholder)!)
+    deps.watch(held.values.ephemeralEmail)
+    deps.watch(held.values.ephemeralPassword)
+    leases.push(held)
+    return { lease: held, account: Object.freeze({ email, password }) }
+  }
+  const lease = (): { readonly lease: DisposableLease; readonly account: DisposableAccount } => {
+    if (rotation.kind === 'pinned') {
+      const pinned = deps.run.pinned.get(rotation.proof)
+      if (pinned !== undefined && pinned.state.kind === 'leased') {
+        deps.onCounter(DISPOSABLE_PINNED_REUSED_COUNTER)
+        return hold(pinned)
+      }
+    }
+    const minted = mintLease(deps.run.nextOrdinal())
+    if (rotation.kind === 'pinned') deps.run.pinned.set(rotation.proof, minted)
+    deps.onCounter(DISPOSABLE_LEASED_COUNTER)
+    return hold(minted)
+  }
+  return Object.freeze({
+    vaultUser,
+    account: () => {
+      if (current === null || current.lease.state.kind !== 'leased') current = lease()
+      return current.account
+    },
+    observeHop: (sent: RuntimeHttpRequest, status: number) => {
+      if (status !== 429) return
+      const carried = [
+        ...Object.values(sent.headers ?? {}),
+        ...(sent.body === undefined ? [] : [sent.body]),
+      ]
+      for (const l of leases) {
+        const values = Object.values(l.values)
+        if (!carried.some(text => values.some(v => text.includes(v)))) continue
+        switch (rotation.kind) {
+          case 'rotating':
+            retire(l, 'rate_limited')
+            break
+          case 'pinned':
+            // FP-2: the 429 IS the rate-limit evidence; a fresh account would reset the quota it measures.
+            deps.onCounter(DISPOSABLE_RATE_LIMITED_PINNED_COUNTER)
+            break
+          default:
+            assertNever(rotation)
+        }
+      }
+    },
+  })
+}

@@ -25,7 +25,6 @@ import {
 } from '../../protocol/operation-ir.ts'
 import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import { isSmallIntKey as isSmallIntFkId } from '../../kernel/support/object-binding-scope.ts'
 import {
   ineligibleBaselineIdFacts,
   isNamedTenant,
@@ -38,6 +37,13 @@ import type { RoundCredentialCustody } from './prove-round-credential-custody.ts
 import { createdLocationReadbackOf } from './prove-redirect-create.ts'
 import { originQuiesceInputOf, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import {
+  isFkScalar,
+  isSmallIntFkId,
+  mapFkLeaves,
+  smallIntFkControlPremiseOf,
+  type SmallIntFkControlPremise,
+} from './prove-secondary-fk-int-control.ts'
 import {
   bindMutationCanary,
   hostMintLedgerOf,
@@ -57,18 +63,6 @@ export interface SecondaryFkBindingRejection {
   readonly hint: string
 }
 
-/**
- * The premise of the host-brokered unissued-id control (`prove-secondary-fk-int-control.ts`): a canonical small-int
- * victim FK id the kernel admits only beside a refused same-op control carrying another, never-served small int.
- */
-export type SmallIntFkControlPremise =
-  | {
-      readonly kind: 'small_int'
-      readonly victimFkId: string
-      readonly fkLeafPath: readonly string[]
-    }
-  | { readonly kind: 'none' }
-
 export interface SecondaryFkSettlementPlan {
   readonly probe: RecordedProveExchange
   readonly fkControl: SmallIntFkControlPremise
@@ -85,12 +79,6 @@ export interface SecondaryFkSettlementPlan {
   ) => TenancyCanaryInput
 }
 
-const isScalar = (v: unknown): v is string | number =>
-  typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
-
-/** RFC 6901 array-index token (`0` or a non-zero-led decimal); `01`, `-1`, `1.5` never index an array. */
-const isArrayIndexToken = (seg: string): boolean => /^(?:0|[1-9][0-9]*)$/.test(seg)
-
 /**
  * Scalar values at every path of `root` whose trailing segments equal `segs`. An array-index segment (`/teams/0`,
  * `/items/1/orgId`) must name exactly that element of an array hop (an out-of-bounds index or a non-array target
@@ -105,59 +93,6 @@ function fkLeafValuesOf(
   const out = new Set<string>()
   const { truncated } = mapFkLeaves(root, segs, leaf => (out.add(String(leaf)), leaf))
   return { values: [...out], truncated }
-}
-
-/**
- * `root` rebuilt with every scalar at an `fkLeafPath` match ({@link fkLeafValuesOf} semantics) replaced by `fn(leaf)`;
- * every other node is kept verbatim. `truncated` when a budget clipped (the caller fails closed).
- */
-export function mapFkLeaves(
-  root: unknown,
-  segs: readonly string[],
-  fn: (leaf: string | number) => unknown,
-): { readonly root: unknown; readonly truncated: boolean } {
-  const { maxDepth, maxArrayElements } = SECONDARY_FK_SCAN_BUDGETS
-  let truncated = false
-  // States: how many leading `segs` the path so far ends with (0 keeps a match free to start deeper).
-  const step = (states: ReadonlySet<number>, next: (i: number) => number | null): Set<number> => {
-    const after = new Set<number>([0])
-    for (const i of states) {
-      const n = next(i)
-      if (n !== null) after.add(n)
-    }
-    return after
-  }
-  const walk = (node: unknown, states: ReadonlySet<number>, depth: number): unknown => {
-    if (isScalar(node)) return states.has(segs.length) ? fn(node) : node
-    if (!node || typeof node !== 'object') return node
-    if (depth > maxDepth) {
-      truncated = true
-      return node
-    }
-    if (Array.isArray(node)) {
-      if (node.length > maxArrayElements) truncated = true
-      return node.map((x, idx) => {
-        if (idx >= maxArrayElements) return x
-        const viaIndex = (i: number): number | null => {
-          const seg = segs[i]
-          if (seg === undefined || !isArrayIndexToken(seg)) return i
-          return seg === String(idx) ? i + 1 : null
-        }
-        return walk(x, step(states, viaIndex), depth + 1)
-      })
-    }
-    return Object.fromEntries(
-      Object.entries(node).map(([k, v]) => [
-        k,
-        walk(
-          v,
-          step(states, i => (segs[i] === k ? i + 1 : null)),
-          depth + 1,
-        ),
-      ]),
-    )
-  }
-  return { root: walk(root, new Set([0]), 0), truncated }
 }
 
 /**
@@ -202,7 +137,7 @@ function responseCarriesScalar(root: unknown, value: string): boolean | null {
   const { maxDepth, maxArrayElements } = SECONDARY_FK_SCAN_BUDGETS
   let truncated = false
   const walk = (node: unknown, depth: number): boolean => {
-    if (isScalar(node)) return String(node) === value
+    if (isFkScalar(node)) return String(node) === value
     if (!node || typeof node !== 'object') return false
     if (depth > maxDepth) {
       truncated = true
@@ -461,9 +396,7 @@ export function planSecondaryFkSettlement(args: {
   }
   return {
     probe,
-    fkControl: isSmallIntFkId(victimFkId)
-      ? { kind: 'small_int', victimFkId, fkLeafPath }
-      : { kind: 'none' },
+    fkControl: smallIntFkControlPremiseOf(victimFkId, fkLeafPath),
     window: window.filter((e): e is RecordedProveExchange => e !== undefined),
     kernelInput,
   }

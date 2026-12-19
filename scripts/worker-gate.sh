@@ -59,8 +59,9 @@
 #
 # Phase report: every phase (each static check, typecheck, unwired, prod-deps, fast suites, slice, full
 # gate) gets a row in the final `== phase summary` table (status + wall-clock seconds). On failure the
-# gate prints `worker-gate: FAILED_PHASES=<label>; ...` plus the last lines of each failing phase's
-# log right before the final `worker-gate: PASS|FAIL (Ns)` line.
+# gate prints `worker-gate: FAILED_PHASES=<label>; ...` (real FAIL phases only), then `ABORTED_PHASES=` (fail-fast
+# victims) and `INFRA_PHASES=` (KILLED / INFRA) lines when non-empty, plus the last lines of each FAIL / KILLED / INFRA
+# phase's log right before the final `worker-gate: PASS|FAIL (Ns)` line.
 #
 # Gate slice: outside CI (and not --preflight/--print-*), the gate re-execs ONCE inside a systemd user scope in
 # `kovo-gates.slice` (node-role caps from scripts/lib/worker-memcap.mjs; sentinel KOVO_GATE_SLICED=1 opts out).
@@ -266,9 +267,6 @@ static_checks_declare() {
   static_check "fixture-contamination ratchet lint" node scripts/check-fixture-contamination.ts
   static_check "direct DB writes ratchet" node scripts/check-direct-db-writes.ts
   static_check "run-scoped state ratchet" node scripts/check-run-scoped-state.ts
-  static_check "clone & safety-primitive dedup ratchet" node scripts/check-clones.ts
-  static_check "function growth & file size baseline ratchet" node scripts/check-function-growth.ts --baseline
-  static_check "test-shape source-text regex ratchet" node scripts/check-test-shape.ts
   static_check "security-optional & test-seam boundary ratchet" node scripts/check-security-optional.ts
   # SEAM-ADT-AUDIT a (<1s, parser-only): no NEW optional callables / runtime controls on port & seam types.
   if fixture_ships scripts/check-port-optionality.mts; then
@@ -289,16 +287,13 @@ static_checks_declare() {
   if fixture_ships scripts/check-state-dir-reads.mts; then
     static_check "host state-dir direct-read ratchet" node scripts/check-state-dir-reads.mts
   fi
-  # TRAIN-RELIABILITY c (<1s, parser-only): tests never read/copy live repo or host state (QUARANTINE.json,
-  # STREAM-BACKLOG.md, .kovo/, ~/.config/kovo/) — shrink-only scripts/test-live-state-baseline.json.
+  # TRAIN-RELIABILITY c (<1s, parser-only): tests never touch live repo or host state (QUARANTINE.json, .kovo/,
+  # ~/.config/kovo/); the checker's inline ALLOW map is shrink-only.
   if fixture_ships scripts/check-test-live-state.mts; then
-    static_check "test live-state read ratchet" node scripts/check-test-live-state.mts
+    static_check "test live-state guard" node scripts/check-test-live-state.mts
   fi
-  # CUTOVER-CLOSEOUT-GATES a (<1s): closed-world kovo.* allowlist + shrink-only pending v1 / v2-users ratchet.
-  fixture_ships scripts/check-sdk-surface-allowlist.ts src/server/verify/coding-prove/sdk-surface-spec.ts &&
-    static_check "SDK surface allowlist ratchet" node scripts/check-sdk-surface-allowlist.ts --base "${KOVO_GATE_BASE_REF-main}"
-  fixture_ships scripts/check-zero-contention-registries.ts tests/kernel-parity-pin.test.ts &&
-    static_check "zero-contention registries shrink-only ratchet" node scripts/check-zero-contention-registries.ts
+  fixture_ships scripts/check-zero-contention-registries.ts tests/kernel-parity-pin.test.ts scripts/lib/zero-contention-kinds.mts &&
+    static_check "zero-contention registries ratchet + generated per-item indexes" node scripts/check-zero-contention-registries.ts
   static_check "empty-catch lifecycle settlement ratchet" node scripts/check-empty-catch.ts
   static_check "handle-teardown 0-growth AST ratchet" node scripts/check-handle-teardown.ts
   static_check "exhaustive union switch lint" node scripts/check-exhaustive.ts
@@ -760,7 +755,7 @@ async function classify() {
       );
       return {
         ...full('documentation and skill paths', baseRef, changedFiles),
-        mode: 'docs-only', runTsc: false, runStrictScope: false, runUnwired: changedFiles.includes('ARCHITECTURE.md'),
+        mode: 'docs-only', runTsc: false, runStrictScope: false, runUnwired: false,
         fastTestMode: 'skip', markdownFiles, briefFiles,
       };
     }
@@ -937,21 +932,25 @@ phase_record() {
   local status="$1" label="$2" log="${3:-}" tf="${4:-}"
   PHASE_ROWS+=("${status}"$'\t'"$(phase_secs "$tf")"$'\t'"${label}"$'\t'"${log}")
 }
+# Phase lines: FAILED_PHASES= names only real FAIL rows (empty when none failed: the line still marks a failed gate),
+# then ABORTED_PHASES= (fail-fast victims) and INFRA_PHASES= (KILLED / INFRA, no verdict) when non-empty, right after
+# it (merge-gate-phases.mts `parseFailedPhases` reads all three). Tails: FAIL / KILLED / INFRA rows, never ABORTED.
 phase_summary() {
-  local row status secs label log failed=()
+  local row status secs label log failed=() n_fail="" n_aborted="" n_infra=""
   step "phase summary"
   for row in "${PHASE_ROWS[@]}"; do
     IFS=$'\t' read -r status secs label log <<<"$row"
     printf '  %-8s %7ss  %s\n' "$status" "$secs" "$label"
-    case "$status" in FAIL|ABORTED|KILLED|INFRA) failed+=("$row");; esac
+    case "$status" in
+      FAIL) n_fail+="${n_fail:+; }${label}"; failed+=("$row");;
+      ABORTED) n_aborted+="${n_aborted:+; }${label}";;
+      KILLED|INFRA) n_infra+="${n_infra:+; }${label}"; failed+=("$row");;
+    esac
   done
-  (( ${#failed[@]} > 0 )) || return 0
-  local names=""
-  for row in "${failed[@]}"; do
-    IFS=$'\t' read -r status secs label log <<<"$row"
-    names+="${names:+; }${label}"
-  done
-  echo "worker-gate: FAILED_PHASES=${names}"
+  [[ -n "$n_fail$n_aborted$n_infra" ]] || return 0
+  echo "worker-gate: FAILED_PHASES=${n_fail}"
+  [[ -z "$n_aborted" ]] || echo "worker-gate: ABORTED_PHASES=${n_aborted}"
+  [[ -z "$n_infra" ]] || echo "worker-gate: INFRA_PHASES=${n_infra}"
   for row in "${failed[@]}"; do
     IFS=$'\t' read -r status secs label log <<<"$row"
     [[ -n "$log" && -s "$log" ]] || continue
@@ -1136,12 +1135,16 @@ PREBUILD_STATE="none"   # none | running | done
 PREBUILD_RC=""
 PREBUILD_PID=""
 PREBUILD_T0=0
+# Warm slots keep build/: reuse it only when its build-input stamp matches this checkout, else wipe it (any role:
+# check-prod-deps scans build/server whenever it exists).
+if [[ -f scripts/lib/gate-build-reuse.sh ]]; then source scripts/lib/gate-build-reuse.sh; build_reuse_check; fi
 if (( NEED_PREBUILD == 1 )) && [[ -f package.json && -x node_modules/.bin/vite ]] \
   && [[ ! -f build/server/server.js || ! -d build/client ]]; then
   if [[ "${KOVO_FAST_TESTS_POOL:-0}" == "1" || "${KOVO_FAST_TESTS_POOL:-}" == "true" ]]; then
     step "prebuild (build/ missing; blocking for --pool)"
     if npm run build >"$GATE_LOG_DIR/build.log" 2>&1; then
       echo "PASS: npm run build"
+      ! declare -F build_reuse_stamp >/dev/null || build_reuse_stamp
     else
       tail -20 "$GATE_LOG_DIR/build.log"
       echo "WARN: npm run build failed; UI suites will report it" >&2
@@ -1213,7 +1216,7 @@ watch_check() {
 # the fast suites (fail-fast), but still run every other static check so all issues are printed.
 (( fail != 0 )) && FAILFAST_REASON="wiring invariant"
 
-# C12 check memo (scripts/lib/gate-check-memo.sh): shard 1 skips only a check with an exact (tree, base, toolchain) PASS.
+# C12 check memo (scripts/lib/gate-check-memo.sh): shard 1 skips only a check with an exact (tree[, base], toolchain) PASS.
 if [[ -f scripts/lib/gate-check-memo.sh ]]; then source scripts/lib/gate-check-memo.sh; gate_memo_consult; fi
 if (( RUN_TSC == 1 )); then
   bg_launch "$GATE_LOG_DIR/tsc.log" "$GATE_LOG_DIR/tsc.rc" run_typecheck_incremental
@@ -1306,6 +1309,7 @@ prebuild_harvest() {
   [[ ! -s "$GATE_LOG_DIR/build.rc" ]] && kill -0 "$PREBUILD_PID" 2>/dev/null && return 0
   wait "$PREBUILD_PID" 2>/dev/null || true
   if [[ -s "$GATE_LOG_DIR/build.rc" ]]; then PREBUILD_RC="$(<"$GATE_LOG_DIR/build.rc")"; else PREBUILD_RC="125"; fi
+  [[ "$PREBUILD_RC" != 0 ]] || ! declare -F build_reuse_stamp >/dev/null || build_reuse_stamp
   PREBUILD_STATE="done"
   PREBUILD_DONE_S="$(date +%s)"
   (( GATE_RUNS_CHECKS == 0 )) || bg_launch "$GATE_LOG_DIR/prod-deps.log" "$GATE_LOG_DIR/prod-deps.rc" "${PROD_DEPS_CMD[@]}"
@@ -1468,12 +1472,11 @@ else
   cat "$GATE_LOG_DIR/tsc.log"
   ! phase_verdict typecheck "$GATE_LOG_DIR/tsc.log" "$GATE_LOG_DIR/tsc.rc.t" \
     "typecheck (tsc --noEmit + check-tsc-budget.ts ceilings)" "${CHK_RC[tsc]:-ABORTED}" || echo "PASS: typecheck"
-  ! declare -F gate_memo_record_tsc >/dev/null || gate_memo_record_tsc
 fi
 
-step "unwired-export / cycle / doc-citation ratchet"
+step "unwired-export / cycle ratchet"
 if (( RUN_UNWIRED == 0 )); then
-  echo "unwired-export ratchet: SKIPPED (${SKIP_WHY:-narrow diff does not touch src/, scripts/, worker/, or ARCHITECTURE.md})"
+  echo "unwired-export ratchet: SKIPPED (${SKIP_WHY:-narrow diff does not touch src/, scripts/, or worker/})"
   phase_record SKIPPED "unwired-export ratchet"
 else
   cat "$GATE_LOG_DIR/unwired.log"
@@ -1487,6 +1490,7 @@ else
       "unwired-export ratchet (node scripts/check-unwired.ts)" "${CHK_RC[unwired]:-ABORTED}" || true
   fi
 fi
+! declare -F gate_memo_record >/dev/null || gate_memo_record # C12: record this run's exact PASSes
 
 # --preflight only (never a merge gate): the affected-suite selector named its own `error` mode; no child exit is read.
 preflight_selection_failed() {

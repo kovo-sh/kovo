@@ -1,0 +1,20 @@
+/** The `signed_url_upload_policy` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
+import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
+
+export const spec: RouteRow = {
+  menuRank: 160,
+  personas: 'any',
+  route: ['signed_url_upload_policy', 'signed_url_upload_policy', 'signed_url_mint'],
+  summary: "A minted upload URL omits its source handler's size bounds.",
+  note:
+    '`probe` = the 2xx JSON upload-URL mint; kovo.args.handler = its host AST-attested mint handler, ' +
+    'kovo.args.mintedUrl = the URL the kernel re-checks for size bounds.',
+  modes: [
+    {
+      spec: 'signed_url_upload_mint upload_url_mint | +witness | probe',
+      params: [p('handler', 'json', 'Mint handler ref { handlerFile, handlerSymbol }.')],
+      ex: `const r = await kovo.http(a.id, 'POST /fixture-a/uploads/sign', { json: { name: 'a.png' }, role: 'probe' })
+console.log('minted', r.status)`,
+    },
+  ],
+}

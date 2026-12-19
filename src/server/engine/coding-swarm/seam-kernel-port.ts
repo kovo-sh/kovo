@@ -106,6 +106,7 @@ import {
   roundCancelOf,
   roundHopAdmission,
   type RoundLeaseAttribution as RoundLeases,
+  workerAssignmentIdOf,
 } from './seam-worker-identity.ts'
 
 /**
@@ -269,6 +270,10 @@ function seamBrowserBinding(st: SeamKernelState, leases: RoundLeases | null): Pr
     crossOriginRead: crossOriginRead
       ? { kind: 'bound', read: crossOriginRead }
       : { kind: 'unavailable', reason: 'seam_cross_origin_read_absent' },
+    // `kovo.crossSite`: the run browser's Mode 2 forgery recorder (victim + credential-free twin).
+    crossSite: st.seam.v9CrossSiteCsrf
+      ? { kind: 'bound', forge: st.seam.v9CrossSiteCsrf }
+      : { kind: 'unavailable', reason: 'seam_cross_site_absent' },
   }
 }
 
@@ -331,6 +336,8 @@ export function createSeamRoundCustody(
       }
     },
     holdDeadline: leaseToken => broker.quiesceHoldDeadline(st.runId, leaseToken),
+    // The same mint `kovo.http` (live-egress) and `user.loginAs` (credential vault) key the round jar under.
+    assignmentOf: caller => workerAssignmentIdOf(workerId, caller),
   }
   const endSession: ProveSessionEnd = session => {
     const jars = broker.releaseRoundSessionJar(st.runId, roundSessionBrokerHandle(session))

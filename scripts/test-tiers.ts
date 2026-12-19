@@ -21,14 +21,11 @@ export const KERNEL_TEST_RE =
   /^tests\/.*(?:oracle|receipt|confirm-consistency|floor-recipe|verify-kernel|dispatch-funnel|contract-canary|path-parity|taxonomy-conformance).*\.test\.ts$/
 
 export const CORE_GATE_INVARIANT_TESTS: readonly string[] = Object.freeze([
-  'tests/v4-m7-orch.test.ts',
   'tests/v5-m1-wiring-correctness.test.ts',
   'tests/v5-m2-state.test.ts',
   'tests/sys-contract-canary.test.ts',
   'tests/v7-dispatch-funnel.test.ts',
   'tests/v7-confirm-consistency.test.ts',
-  'tests/cq-3-merge-gate.test.ts',
-  'tests/r2-02-quarantine.test.ts',
   'tests/r3-06-quarantine.test.ts',
 ])
 

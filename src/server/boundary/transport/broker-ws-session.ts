@@ -207,6 +207,18 @@ export class BrokerWsSession {
     return { kind: 'message', message }
   }
 
+  /**
+   * Listen for one more message past the reader's frame budget WITHOUT logging it: an arrival is counted as an
+   * uncaptured frame (`truncatedFrames` / `truncatedBytes`), so the capture is a cut and the log never exceeds the
+   * caller's `maxFrames`. Returns true when a message arrived.
+   */
+  async recvUncaptured(timeoutMs: number): Promise<boolean> {
+    const message = await this.#session.nextMessage(timeoutMs)
+    if (!message) return false
+    this.log.uncaptured(message.data.length)
+    return true
+  }
+
   /** Close the socket (idempotent) and release every still-open mutation window at close. */
   close(code = 1000, reason = ''): void {
     if (!this.#closed) {

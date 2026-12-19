@@ -76,6 +76,7 @@ function roundOf(deleteIntent = false) {
       ],
     ]),
     attestedCredentials: new Map(),
+    originQuiesce: { kind: 'unavailable', reason: 'test_no_round_broker' },
     hostPersonaSessions: new Map(),
     onCounter: (name: string) => void counters.push(name),
   } as unknown as ProveHostCore
@@ -454,5 +455,38 @@ describe('FP clean twin: a page outside the diff never stands in for the probe',
     const probe = byId(calls[0]!.probe)
     assert.equal(probe.actorPersona, 'outsider')
     assert.equal(probe.status, 404, 'the denied probe is never swapped for the owner 2xx write')
+  })
+})
+
+describe('probe hop claim: one claim shared by script and page hops', () => {
+  test('a page probe navigates (read) then writes: the write claims, staged slots bind before it is sent', async () => {
+    const { state, tap } = roundOf()
+    const { diff, bound } = diffOf(state)
+    let boundAtSend = -1
+    const watched: LiveRoundTap = {
+      ...tap,
+      beforeSend: async hop => {
+        await tap.beforeSend(hop)
+        if (hop.method === 'POST') boundAtSend = bound.length
+      },
+    }
+    const out = await diff({
+      control: control2(tap),
+      probe: async () => {
+        const page = openLease(watched, 'outsider')
+        await page.hop({ path: '/notes/9' })
+        await page.hop({ method: 'POST', path: '/notes/9/archive', resourceType: 'fetch' })
+      },
+    })
+    assert.equal(out.probe, 'POST /notes/9/archive 200')
+    assert.equal(
+      boundAtSend,
+      1,
+      'the staged control slot bound on the claimed write, before its send',
+    )
+    assert.deepEqual(
+      bound.map(b => Object.keys(b)),
+      [['control'], ['probe']],
+    )
   })
 })

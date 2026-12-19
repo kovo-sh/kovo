@@ -1,6 +1,6 @@
 /**
- * Long-lived persona browser page ({@link ScopedBrowser.openLivePage}): ONE dedicated Chromium + hardened context behind
- * the same per-lease loopback proxy, egress guards and context-level WireTap an isolated visit uses, kept open so a
+ * Long-lived persona browser page ({@link ScopedBrowser.openLivePage}): ONE dedicated hardened context (on the run's
+ * warm pooled Chromium, never shared with another lease) behind the same per-lease loopback proxy, egress guards and context-level WireTap an isolated visit uses, kept open so a
  * script drives real Playwright `Page` / `Locator` calls instead of a replayed step list. Every page / popup request is
  * classified and brokered by the WireTap under the lease's persona (exchanges reach the run recorder); a script route
  * can only fall through to it or abort. Torn down on `close()` or when the owning lease / browser signal aborts.
@@ -14,13 +14,13 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
 import {
-  newHardenedBrowserContext,
   type PlaywrightBrowserContext as BrowserContext,
   type PlaywrightLivePage as Page,
   type PlaywrightRequest,
@@ -33,7 +33,6 @@ import {
 import { screenedInputFilePayloads } from './scoped-browser-file-inputs.ts'
 import {
   installIsolatedContextGuards,
-  launchIsolatedBrowser,
   recordDialogNonceSeen,
   scopedContextOptions,
   type IsolatedBrowserHost,
@@ -49,6 +48,7 @@ import type {
   LivePageRequest,
   LivePageSession,
   LiveRoundPendingHop,
+  LiveRoundTap,
   ScopedLivePage,
   ScopedLiveResponse,
 } from './scoped-browser-live-page-types.ts'
@@ -65,6 +65,7 @@ import {
   installWireTap,
   type BrowserHopQuiesce,
   type BrowserQuiesceOf,
+  type WireTapBrokerScope,
   type WireTapContext,
   type WireTapSite,
 } from './wire-tap.ts'
@@ -86,6 +87,8 @@ import {
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
 import { CdpNavRequestListener, type CdpNavAttach } from './cdp-nav-request-listener.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
+import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
+import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../../core/budgets/run-safety-budgets-witness.ts'
 
 /** Seam counter (run event) of one refused root-page navigation attempt the lease's nav ledger recorded. */
 const LIVE_NAV_ROOT_ATTEMPT_RECORDED = 'coding_prove.live_nav.root_attempt_recorded'
@@ -203,6 +206,36 @@ async function disableHttpCache(
 }
 
 /**
+ * The broker jar key `(runId, assignmentId, session)` every hop of a live page rides. A `round` jar keys it under the
+ * round's assignment (the one its `kovo.http` hops and `user.loginAs` mints ride), on any admission: a per-hop lease
+ * presents no worker, so the scope must. A `lease` jar (its own session handle) carries none.
+ */
+export function liveJarScopeOf(
+  runId: string | null,
+  round: LiveRoundTap | null,
+  session: string,
+): WireTapBrokerScope {
+  return { runId: runId ?? undefined, session, ...roundJarAssignmentOf(round) }
+}
+
+/**
+ * The broker assignment a round-jar page keys the round's jar under; a `lease` jar carries none. A round tap with no
+ * known assignment fails closed: a page on a guessed key would ride a split jar while its exchanges commit into the
+ * round ledger as if shared.
+ */
+function roundJarAssignmentOf(round: LiveRoundTap | null): { readonly assignmentId?: string } {
+  if (round === null) return {}
+  switch (round.assignment.kind) {
+    case 'bound':
+      return { assignmentId: round.assignment.assignmentId }
+    case 'unavailable':
+      throw new BrokerDenied(`live_page_round_jar_unbound: ${round.assignment.reason}`)
+    default:
+      return assertNever(round.assignment, 'LiveRoundJarAssignment')
+  }
+}
+
+/**
  * Open one live persona page lease. Before the first `goto` no navigation is admitted (the WireTap has no site and
  * aborts every request); each `goto` target must be an in-grant http(s) URL passing the visit's destructive screen.
  */
@@ -214,6 +247,17 @@ export async function openIsolatedLivePage(
 ): Promise<LivePageSession> {
   const tier = assertBrowserTierEnabled(grant)
   signal.throwIfAborted()
+  // A `lease` jar: a per-lease broker session handle (`[a-z0-9_-]{1,32}`), cloned from the persona baseline on first
+  // use and never shared with a sibling arm. A `round` jar: the round's own session handle (the round releases it).
+  const round = req.jar.jar === 'round' ? req.jar.tap : null
+  const jarSession = round !== null ? round.scopeRef : `lp_${randomBytes(12).toString('hex')}`
+  // Every page hop, the jar mirror and the rotation re-mirror ride this one key (fails closed on an unbound round jar).
+  const jarScope = liveJarScopeOf(req.runId, round, jarSession)
+  // A round lease's hops commit (and run their pre-send hook) in the async context that opened the lease: the opener's
+  // `kovo.diff` phase owns the page (it closes with the phase), so the round attributes its hops to that phase.
+  const inOpener = AsyncLocalStorage.snapshot()
+  // The round exchange id of every committed hop, keyed by its Chromium request (redirect links, response attribution).
+  const committedHops = new WeakMap<PlaywrightRequest, string>()
   const { hasDestructiveInput } = host.helpers
   const allowLocalLab = grantAllowsLocalLab(grant)
   const storage = host.options.storage ?? grant.storage ?? host.broker.getStorage()
@@ -238,6 +282,7 @@ export async function openIsolatedLivePage(
     helpers: host.helpers,
     scrub,
     signal,
+    sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
   })
   const navRequests = new CdpNavRequestListener()
   const navLedger = new WireTapNavLedger(
@@ -264,22 +309,15 @@ export async function openIsolatedLivePage(
     },
     url => navRequests.requestedOf(url),
   )
-  // A `lease` jar: a per-lease broker session handle (`[a-z0-9_-]{1,32}`), cloned from the persona baseline on first
-  // use and never shared with a sibling arm. A `round` jar: the round's own session handle (the round releases it).
-  const round = req.jar.jar === 'round' ? req.jar.tap : null
-  // A round lease's hops commit (and run their pre-send hook) in the async context that opened the lease: the opener's
-  // `kovo.diff` phase owns the page (it closes with the phase), so the round attributes its hops to that phase.
-  const inOpener = AsyncLocalStorage.snapshot()
-  // The round exchange id of every committed hop, keyed by its Chromium request (redirect links, response attribution).
-  const committedHops = new WeakMap<PlaywrightRequest, string>()
-  const jarSession = round !== null ? round.scopeRef : `lp_${randomBytes(12).toString('hex')}`
   // A round-bound hop's send tick, keyed by the hop's own admission object (one fresh object per hop).
   const sentTicks = new WeakMap<BrowserHopQuiesce, number>()
-  // The broker assignment each origin's hops were keyed under (a round lease's worker), for round-jar re-mirroring.
-  const hopAssignments = new Map<string, string | undefined>()
+  // The origins this page's hops reached (a round-jar rotation re-mirrors only those).
+  const hopOrigins = new Set<string>()
   const quiesceOf: BrowserQuiesceOf = async origin => {
+    // A surfaced popup is armed before any later hop of the lease (its own navigations included) reaches the target.
+    await witness.windowsArmed()
     const admitted: BrowserHopQuiesce = { ...(await req.quiesceOf(origin)) }
-    hopAssignments.set(origin, admitted.kind === 'round_lease' ? admitted.hold.workerId : undefined)
+    hopOrigins.add(origin)
     if (round !== null) {
       // Hook 1: the round's pre-probe arms land strictly before this hop's send tick.
       const pending = pendingRoundHopOf(hopRequestStore.getStore(), req.persona)
@@ -294,10 +332,7 @@ export async function openIsolatedLivePage(
     () => navLedger.noteRootDocumentResponse(),
     () => navLedger.submitResponses(),
   )
-  const jarRunId = host.broker.resolveJarKey(
-    { runId: req.runId ?? undefined, session: jarSession },
-    grant,
-  ).runId
+  const jarRunId = host.broker.resolveJarKey(jarScope, grant).runId
   const proxy = await host.createVisitLoopbackProxy({
     grant,
     tier,
@@ -306,9 +341,10 @@ export async function openIsolatedLivePage(
     wireVault,
     getBlockedOrigins: () => blockedOrigins,
   })
-  const browser = await launchIsolatedBrowser(host, proxy, wireVault)
   const lifetime = new AbortController()
   let context: BrowserContext | null = null
+  // Set once the teardown passed its context step: a context that opens after it is closed by its own opener.
+  let contextStepDone = false
   let teardown: Promise<void> | null = null
   let markClosed!: () => void
   const closed = new Promise<void>(resolve => {
@@ -319,35 +355,47 @@ export async function openIsolatedLivePage(
     (teardown ??= (async () => {
       signal.removeEventListener('abort', onAbort)
       unsubscribeRound()
-      await witness.sealBeforeClose()
-      lifetime.abort(new DOMException('live page closed', 'AbortError'))
-      wireVault.clear()
-      try {
-        wsTap.flush()
-      } finally {
-        await context?.close().catch(() => undefined)
-        await browser.close().catch(() => undefined)
-        await proxy.close().catch(() => undefined)
+      await tearDownLivePage({
+        seal: () => witness.sealBeforeClose(),
+        abortLifetime: () => lifetime.abort(new DOMException('live page closed', 'AbortError')),
+        flushState: () => {
+          wireVault.clear()
+          wsTap.flush()
+        },
+        closeContext: async () => {
+          contextStepDone = true
+          await context?.close()
+        },
+        closeProxy: () => proxy.close(),
         // After the context is gone, so no in-flight hop can re-mint the arm's jar (a round jar is the round's).
-        if (round === null) host.broker.releaseRoundSessionJar(jarRunId, jarSession)
-        markClosed()
-      }
+        releaseJar: () => {
+          if (round === null) host.broker.releaseRoundSessionJar(jarRunId, jarSession)
+        },
+        markClosed,
+      })
     })())
   const onAbort = (): void => void close()
   signal.addEventListener('abort', onAbort, { once: true })
 
   try {
-    const hardened = await newHardenedBrowserContext(
-      browser,
+    // An abort during the proxy setup `await` fired before `onAbort` was attached: re-check it (the `catch` closes). Every
+    // later setup `await` re-checks too, so an aborted lease never opens a page, subscribes, or returns a session.
+    signal.throwIfAborted()
+    // A launch / context failure lands in this `try`: `close()` releases the proxy, vault and arm jar.
+    const hardened = await host.newContext(
       scopedContextOptions(proxy.proxyConfig, 'Kovo/3 scoped live page'),
     )
     context = asLivePlaywrightContext(hardened)
+    // An abort mid-`newContext` ran the teardown's context step on `null`: this late context is never leaked.
+    if (contextStepDone) await context.close()
+    signal.throwIfAborted()
     await installIsolatedContextGuards(hardened, {
       grant,
       allowLocalLab,
       assetScope: () => assetScope,
       wsTap,
     })
+    signal.throwIfAborted()
     let navigation: LiveNavigation | null = null
     const site = (nav: LiveNavigation): WireTapSite => ({
       broker: host.broker,
@@ -358,7 +406,7 @@ export async function openIsolatedLivePage(
       pageOrigin: nav.origin,
       persona: req.persona ?? undefined,
       validatedFetch: null,
-      brokerScope: { runId: req.runId ?? undefined, session: jarSession },
+      brokerScope: jarScope,
       quiesceOf,
       requestGuard: req.requestGuard,
       secrets,
@@ -430,6 +478,7 @@ export async function openIsolatedLivePage(
       navLedger.recordIntervention('no_site')
       return null
     })
+    signal.throwIfAborted()
 
     const latch = new LiveFailureLatch()
     const scopeOrigin = (): string => navigation?.origin ?? 'about:blank'
@@ -465,7 +514,9 @@ export async function openIsolatedLivePage(
       latch,
     }
 
-    // Every page of the context (popups included) gets the passive observer the moment Chromium creates it.
+    // Every page of the context (popups included) gets the passive observer the moment Chromium creates it, and every
+    // page other than the root the lease's C-8 binding (the root is armed explicitly before its first `goto`).
+    let rootOpened: Page | null = null
     const observers = new WeakMap<Page, PassiveDialogObserver>()
     const observe = (page: Page): PassiveDialogObserver => {
       let observer = observers.get(page)
@@ -479,7 +530,10 @@ export async function openIsolatedLivePage(
       }
       return observer
     }
-    context.on('page', page => void observe(page))
+    context.on('page', page => {
+      observe(page)
+      if (rootOpened !== null && page !== rootOpened) void witness.armWindow(page)
+    })
 
     const wrap = (page: Page, root: boolean): ScopedLivePage => {
       const observer = observe(page)
@@ -535,7 +589,10 @@ export async function openIsolatedLivePage(
             throw new TypeError(
               `live page waitForEvent supports 'popup' and 'close' only, got ${String(event)}`,
             )
-          return wrap(await latch.run(() => page.waitForEvent('popup', options)), false)
+          const popup = await latch.run(() => page.waitForEvent('popup', options))
+          // Armed (memoized with the context's `page` event) before the script can drive the popup.
+          await witness.armWindow(popup)
+          return wrap(popup, false)
         },
         keyboardPress: async key => {
           g.screenValue(key, 'keyboard.press')
@@ -558,10 +615,13 @@ export async function openIsolatedLivePage(
       return Object.freeze(scoped)
     }
     const rootPage = asLivePlaywrightPage(await context.newPage())
+    signal.throwIfAborted()
+    rootOpened = rootPage
     // Only the root page's main frame is the top-level document (never a popup's or an iframe's).
     bindRootDocumentPage(rootPage)
     // C-8: the host binding is installed before the first `goto` (never by a script option).
     await witness.attach(rootPage)
+    signal.throwIfAborted()
     // Before any `goto`: an unattached listener leaves every root attempt `unattested` (fail closed, reported).
     const cdp: CdpNavAttach = await navRequests
       .attach(context, rootPage)
@@ -569,6 +629,7 @@ export async function openIsolatedLivePage(
         kind: 'unavailable',
         reason: err instanceof Error ? err.message : String(err),
       }))
+    signal.throwIfAborted()
     if (cdp.kind === 'unavailable')
       storage?.event(
         req.runId,
@@ -585,6 +646,7 @@ export async function openIsolatedLivePage(
           reason: err instanceof Error ? err.message : String(err),
         }) as const,
     )
+    signal.throwIfAborted()
     if (cache.kind === 'unavailable')
       storage?.event(
         req.runId,
@@ -598,13 +660,12 @@ export async function openIsolatedLivePage(
       const ctx = context
       // A round `kovo.http` hop rotated the shared round jar: the page observes the same non-HttpOnly cookies.
       unsubscribeRound = round.onJarRotated(origin => {
-        if (!hopAssignments.has(origin)) return
-        const assignmentId = hopAssignments.get(origin)
+        if (!hopOrigins.has(origin)) return
         const cookies = host.broker.sessionCookiesForBrowser(
           {
             ...(req.persona !== null ? { persona: req.persona } : {}),
             ...(req.runId !== null ? { runId: req.runId } : {}),
-            ...(assignmentId !== undefined ? { assignmentId } : {}),
+            ...roundJarAssignmentOf(round),
             session: jarSession,
           },
           origin,
@@ -634,6 +695,7 @@ export async function openIsolatedLivePage(
     return { page: wrap(rootPage, true), navCustody: entry.custody, closed }
   } catch (error) {
     await close()
-    throw error
+    // An aborted setup surfaces the caller's abort reason, never a racing teardown's "context closed" error.
+    throw signal.aborted ? signal.reason : error
   }
 }

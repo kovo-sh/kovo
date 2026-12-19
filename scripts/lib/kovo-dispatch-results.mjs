@@ -52,7 +52,9 @@ import { runEnqueueAutofix } from './enqueue-autofix.mts'
 import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
+import { classifyNoCommits, formatNoCommitsLine, noCommitsResult } from './no-commits-outcome.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
+import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
 import { parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
 import {
@@ -125,17 +127,20 @@ const SECRET_RES = [
 const SIGNAL_RE =
   /merge-stream:|merge-batch:|first-failing-test|^\s*\|\s|error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
 const FAILED_PHASES_PREFIX = 'worker-gate: FAILED_PHASES='
+/** worker-gate.sh prints these right after FAILED_PHASES= (merge-gate-phases.mts `parseFailedPhases` reads them). */
+const COLLATERAL_PHASES_RE = /^worker-gate: (?:ABORTED|INFRA)_PHASES=/
 
 /**
  * Concise, secret-free failure excerpt of a merge run's output (signal lines first, else the tail). The
- * last `worker-gate: FAILED_PHASES=` line is always kept: `classifyMergeFailure` reads it first.
+ * last `worker-gate: FAILED_PHASES=` line and the ABORTED_PHASES= / INFRA_PHASES= lines right after it are always
+ * kept, in order: `classifyMergeFailure` reads them first.
  */
 export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
   const lines = String(text ?? '')
     .split('\n')
     .map(l => l.replace(/\s+$/, ''))
     .filter(l => l.trim())
-  const picked = lines.filter(l => SIGNAL_RE.test(l))
+  const picked = lines.filter(l => SIGNAL_RE.test(l) || COLLATERAL_PHASES_RE.test(l))
   const seen = new Set()
   const out = []
   for (const raw of (picked.length ? picked : lines).slice(-4 * maxLines)) {
@@ -147,10 +152,18 @@ export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
     seen.add(l)
     out.push(l)
   }
-  const phases = out.filter(l => l.startsWith(FAILED_PHASES_PREFIX)).at(-1)
+  const at = out.findLastIndex(l => l.startsWith(FAILED_PHASES_PREFIX))
+  let end = at + 1
+  while (at >= 0 && end < out.length && COLLATERAL_PHASES_RE.test(out[end])) end += 1
+  const phases = at < 0 ? [] : out.slice(at, end)
   const kept = out.slice(-maxLines)
-  if (phases && !kept.includes(phases)) kept.splice(0, 1, phases) // only a full window can drop it
-  return kept.join('\n')
+  // Only a full window can clip it (wholly or partly): then the whole block, in order, heads the window and the
+  // newest other lines fill the rest. Splicing just the dropped lines over the oldest kept ones could overwrite the
+  // block's own surviving tail (a window starting at its INFRA_PHASES= line).
+  if (phases.every(l => kept.includes(l))) return kept.join('\n')
+  const rest = out.filter(l => !phases.includes(l))
+  const room = Math.max(0, maxLines - phases.length)
+  return [...phases, ...(room ? rest.slice(-room) : [])].join('\n')
 }
 
 /**
@@ -177,7 +190,6 @@ const MECHANICAL = [
   ],
   ['unwired', /check-unwired/],
   ['architecture-ratchets', /check-architecture-ratchets/],
-  ['function-growth', /check-function-growth/],
   // `tsc=<state>` is the PRE_ENQUEUE_CHECK summary of a PASSING check (ok=1 ... tsc=ok), never a failure signal.
   ['tsc', /error TS\d+|\btsc\b(?!=)/],
   ['fast-test', /first-failing-test|not ok \d+|✖|tests\/\S+\.test\.(?:ts|mjs|js)/],
@@ -649,14 +661,28 @@ export async function runJobDone(argv, deps = {}) {
   if (result.exit === 0 && !syncLocalJobHead(job, headAt).ok)
     Object.assign(result, { exit: 1, detail: TARGET_REF_NOT_FF_DETAIL })
 
-  // An exit-0 implement job with no branch (remote pulled nothing back) or zero commits ahead of its base is a
-  // silent no-op: fail closed (BH43) so the merge is never skipped as "clean" and DAG dependents never unlock.
+  // An exit-0 implement job with no own content is a typed NoCommitsOutcome (no-commits-outcome.mts): only a
+  // host-verified `already-on-main` settles exit 0 (no merge: the tree is already there); the rest fail closed (BH43).
   const branchMissing =
     job.mode === 'implement' &&
     result.exit === 0 &&
     job.branch &&
     isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
-  if (branchMissing) Object.assign(result, { exit: 1, detail: 'no-commits' })
+  if (branchMissing) {
+    const ncDeps = {
+      repoRoot: ctx.repoRoot,
+      git: deps.git ?? defaultGit,
+      env,
+      inLease: fileInLease,
+    }
+    const outcome = await classifyNoCommits(
+      { ...job, promptFile: job.promptFile ?? null, lease: job.lease ?? null },
+      markers.resultText,
+      ncDeps,
+    )
+    say(formatNoCommitsLine(job.stream, outcome))
+    Object.assign(result, noCommitsResult(outcome))
+  }
 
   // Warm-farm sniper check (sniperVerify): the branch head must confirm live BEFORE R3-05 / pre-enqueue / merge.
   if (result.exit === 0 && job.mode === 'implement' && job.branch && job.sniperVerify) {
@@ -713,9 +739,11 @@ export async function runJobDone(argv, deps = {}) {
     // A conflict, tsc error, or impacted-test failure becomes a merge-failed row for --auto-repair.
     const failPre = pre => {
       if (!pre || pre.ok) return
-      // Only a recovered recheck ledgers a pass the train admits; anything else (incl. capacity-timeout) is a
-      // repairable merge-failed row: a same-head enqueue would be refused on the ledgered FAIL and dropped.
-      if (recheckFlake(pre).kind !== 'recovered') mergeFailedRow(pre)
+      // Only a recovered recheck (a ledgered pass) or a load flake (a ledgered merge-gate deferral) enqueues; anything
+      // else (incl. capacity-timeout) is a repairable merge-failed row: a same-head enqueue would be refused on the
+      // ledgered FAIL and dropped.
+      const { kind } = recheckFlake(pre)
+      if (kind !== 'recovered' && kind !== 'load-flake') mergeFailedRow(pre)
     }
     const mergeFailedRow = pre =>
       Object.assign(result, {
@@ -756,6 +784,7 @@ export async function runJobDone(argv, deps = {}) {
           break
         case 'passed':
         case 'recovered-after-flake': // a recovered recheck was reviewed like a first-try pass
+        case 'load-flake-deferred': // a wall-cap load flake was reviewed; the merge gate re-gates its tests
           failPre(both.pre)
           const memoKept = reviewMemoPreservedLine(
             job.stream,

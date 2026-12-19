@@ -27,7 +27,7 @@
  * **monotone-shrinking baseline** stored in `scripts/fixture-contamination-baseline.json`:
  *   - Fails (exit 1) if ANY new hit appears (new `(file, category, token)` or count increase).
  *   - Fails (exit 1) if ANY baselined hit was removed/reduced without pruning the baseline
- *     (`prune-fail` discipline matching `scripts/check-unwired.ts`).
+ *     (`prune-fail` discipline).
  *   - `--write-baseline` is strictly removal-only (monotone-shrinking) when a baseline already
  *     exists; it refuses to add new entries or raise existing counts.
  *

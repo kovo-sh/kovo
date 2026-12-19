@@ -14,7 +14,14 @@
  *   - `anon`     — the unauthenticated `kovo.personas` entry: ALWAYS present (`sandboxPersonaViews` appends it to
  *                  every run), so it is typed non-optional; a persona list without one fails closed.
  * Any other slot the topology cannot fill is `undefined` (so `kovo.users.admin ?? owner` reads cleanly); `all`
- * lists every user in `kovo.personas` order. Every user also drives live Playwright pages bound to its host-custodied jar
+ * lists every user in `kovo.personas` order; `disposable()` is the round's round-owned disposable account
+ * (`{ email, password }` placeholders of a fresh host-minted identity, rotated every round except a rate-limit proof's,
+ * which keeps one identity for both rounds: `prove-disposable-pool.ts`). `disposableUser` is the round's vault pool user
+(a closed-registration target's operator pre-provisioned `round_owned_disposable` persona, vault-custodied like every
+persona): a full `kovo.users` entry no other round ever holds (round 2 rotates to the next pool user, a rate-limit proof
+keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when the pool is empty or none is configured.
+ * `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for a topology the slots do not name); an
+ * unknown id fails fast with the known ids. Every user also drives live Playwright pages bound to its host-custodied jar
  * (`prove-playwright-page.ts`): `newPage(options?)`, `pages()` and `waitForEvent('page', options?)`.
  *
  * `user.loginAs(target | externalFlow)` — a fresh host sign-in, resolved as a NEW user bound to the persona the host
@@ -43,14 +50,19 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
+import type { DisposableAccount } from './prove-disposable-pool.ts'
 
 const KOVO_SYNC_USAGE =
   'await kovo.sync([() => userA.fetch(urlA, initA), () => userB.fetch(urlB, initB), ...]) -> responses in index ' +
   `order; each thunk issues exactly one request; 2..${BURST_ARM_CEILING} arms`
 
-/** One `kovo.users` entry: the persona view plus its brokered request and secret capabilities. */
-export interface SandboxUser extends SandboxPersonaView {
+/** One host-custodied jar: Web-`fetch`-shaped brokered sends as its persona (the causal slot resolver's lineage). */
+export interface SandboxJar {
   readonly fetch: (url: unknown, init?: unknown) => Promise<unknown>
+}
+
+/** One `kovo.users` entry: the persona view plus its brokered request and secret capabilities. */
+export interface SandboxUser extends SandboxPersonaView, SandboxJar {
   readonly secret: (slot: unknown) => unknown
   /** A live Playwright page as this persona; tracked and closed on round exit. */
   readonly newPage: (options?: unknown) => Promise<KovoPage>
@@ -76,6 +88,10 @@ export interface KovoUsers {
   readonly admin: SandboxUser | undefined
   readonly anon: SandboxUser
   readonly all: readonly SandboxUser[]
+  /** The round's round-owned disposable account placeholders (`prove-disposable-pool.ts`). */
+  readonly disposable: () => DisposableAccount
+  /** The round's vault pool user (`prove-disposable-pool.ts`); `undefined` when the pool is empty or unconfigured. */
+  readonly disposableUser: SandboxUser | undefined
 }
 
 export interface KovoUsersDeps {
@@ -89,6 +105,10 @@ export interface KovoUsersDeps {
   readonly pages: UserPagesPort
   /** The round's host sign-in: resolves with the view of the persona it registered (round-scoped). */
   readonly loginAs: (target: UserLoginTarget) => Promise<SandboxPersonaView>
+  /** The round's live disposable lease (`kovo.users.disposable()`). */
+  readonly disposable: () => DisposableAccount
+  /** The view of the vault pool persona the round holds (`kovo.users.disposableUser`); `undefined`: none held. */
+  readonly disposableUser: SandboxPersonaView | undefined
 }
 
 const LOGIN_AS_USAGE =
@@ -188,7 +208,31 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   }
   const users = deps.personas.map(userOf)
   const slots = userSlotsOf(users)
-  return Object.freeze({ ...slots, all: Object.freeze(users) })
+  // Never a roster entry (`all`, slots, `kovo.user(id)`): only this handle reaches the round's pool user.
+  const disposableUser = deps.disposableUser === undefined ? undefined : userOf(deps.disposableUser)
+  return Object.freeze({
+    ...slots,
+    all: Object.freeze(users),
+    disposable: () => deps.disposable(),
+    disposableUser,
+  })
+}
+
+const USER_USAGE =
+  "const user = kovo.user(kovo.personas[i].id) (a kovo.personas id, 'anonymous' included)"
+
+/** `kovo.user(id)`: the `kovo.users` entry of a `kovo.personas` id; an unknown id fails fast with the known ids. */
+export function kovoUserApi(users: KovoUsers): (id: unknown) => SandboxUser {
+  const byId = new Map(users.all.map(u => [u.id, u]))
+  return id => {
+    const user = typeof id === 'string' ? byId.get(id) : undefined
+    if (user !== undefined) return user
+    throw new ProveSandboxApiMisuseError(
+      `kovo.user: unknown persona id ${typeof id === 'string' ? JSON.stringify(id) : typeof id}; known ids: ` +
+        [...byId.keys()].join(', '),
+      USER_USAGE,
+    )
+  }
 }
 
 const syncMisuse = (problem: string, code = 'sandbox_api_misuse'): ProveSandboxApiMisuseError =>

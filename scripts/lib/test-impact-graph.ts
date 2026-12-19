@@ -38,7 +38,14 @@ function urlBarrelFolderFor(file: string): UrlBarrelFolder {
 /** Generated-bundle reads (UI build) make a test-side file opaque: the bundle depends on all of src/. */
 const GENERATED_BUNDLE_RE =
   /build\/(?:server|client)\b|npm run build|['"]run['"]\s*,\s*['"]build['"]/
-const IGNORED_TOP_DIRS = new Set(['node_modules', '.git', 'build', 'dist', '.kovo'])
+/** Top-level entries the graph never resolves into (the tree cache also tolerates their git-ignored content). */
+export const IGNORED_TOP_DIRS: ReadonlySet<string> = new Set([
+  'node_modules',
+  '.git',
+  'build',
+  'dist',
+  '.kovo',
+])
 const RESOLVE_SUFFIXES = [
   '',
   '.ts',

@@ -38,6 +38,8 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
+import { isDecimalIntKey } from './carries-token.ts'
+import { responseShowsIntKey } from './int-key-plane.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
 import type { TenantHandle } from './entity-handle.ts'
@@ -115,16 +117,6 @@ export interface ScopedAddress {
 
 const TARGET_MARK = '/object'
 const scopeMark = (i: number): string => `/scope/${i}`
-
-/** Every char an ASCII decimal digit, no leading zero: a per-role sequence value, never run-unique by itself. */
-function isDecimalIntKey(key: string): boolean {
-  if (key.length === 0 || key[0] === '0') return false
-  for (let i = 0; i < key.length; i++) {
-    const c = key.charCodeAt(i)
-    if (c < 48 || c > 57) return false
-  }
-  return true
-}
 
 /** A small positive decimal integer (<= 15 digits, no sign, no leading zero): never a run-unique baseline id alone. */
 export const isSmallIntKey = (t: unknown): t is string =>
@@ -256,25 +248,12 @@ const templateKey = (a: ScopedAddress): string =>
 export const sameAddressTemplate = (a: ScopedAddress, b: ScopedAddress): boolean =>
   templateKey(a) === templateKey(b)
 
-const isTokenChar = (code: number): boolean =>
-  (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
-
-/** `text` carries `token` bounded by non-alphanumerics on both sides. */
-function carriesToken(text: string, token: string): boolean {
-  for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
-    const prev = at === 0 ? -1 : text.charCodeAt(at - 1)
-    const next = at + token.length >= text.length ? -1 : text.charCodeAt(at + token.length)
-    if ((prev < 0 || !isTokenChar(prev)) && (next < 0 || !isTokenChar(next))) return true
-  }
-  return false
-}
-
-/** Whether a response shows an object key: a token match for a decimal key, any encoded occurrence otherwise. */
+/** Whether a response shows an object key: the int-key plane for a decimal key, any encoded occurrence otherwise. */
 export function responseShowsKey(view: BindingView, x: BindingExchange, key: string): Presence {
   const body = responseTextOf(view, x)
   if (body.kind !== 'text') return body.kind === 'absent' ? 'absent' : 'unreadable'
   const shown = isDecimalIntKey(key)
-    ? carriesToken(body.text.toLowerCase(), key)
+    ? responseShowsIntKey(body.text, key)
     : carriesCanaryBytes(body.text, key)
   return shown ? 'present' : 'absent'
 }
@@ -518,6 +497,49 @@ function responseLeaves(view: BindingView, x: BindingExchange): string[] {
   return walk.kind === 'complete' ? [...out] : []
 }
 
+/**
+ * The folded direct scalar members of every object of `x`'s complete, lossless JSON body that holds any of `oids` as a
+ * direct scalar member; `null` when the body has no complete, numeral-exact reading (fails closed).
+ */
+function recordsHolding(
+  view: BindingView,
+  x: BindingExchange,
+  oids: readonly string[],
+): (readonly string[])[] | null {
+  const body = responseTextOf(view, x)
+  if (body.kind !== 'text') return null
+  const wire = parseWireJsonText(body.text)
+  if (wire.kind !== 'unique' || wire.exactNumerals.size > 0) return null
+  const out: (readonly string[])[] = []
+  const direct = (o: Readonly<Record<string, unknown>>): string[] =>
+    Object.values(o).flatMap(v =>
+      typeof v === 'string' || typeof v === 'number' ? (foldIdentityText(String(v)) ?? []) : [],
+    )
+  const walk = walkJsonBounded(
+    wire.value,
+    leafVisitor(() => undefined, {
+      onObjectEnd: o => {
+        const leaves = direct(o)
+        if (leaves.some(v => oids.includes(v))) out.push(leaves)
+      },
+    }),
+  )
+  return walk.kind === 'complete' ? out : null
+}
+
+/** `r` serves the write's own record `oid`: >= 1 object holds it and every one carries all `minted` values. */
+function servesRecord(
+  view: BindingView,
+  r: BindingExchange,
+  oid: string,
+  minted: readonly string[],
+): boolean {
+  const holders = recordsHolding(view, r, [oid])
+  return (
+    holders !== null && holders.length > 0 && holders.every(h => minted.every(v => h.includes(v)))
+  )
+}
+
 /** The decoded path of a read the template's target slot `at` replaces (`null` = not on the template). */
 function templateTarget(
   template: readonly string[],
@@ -607,8 +629,13 @@ function deniedReadPair(
 
 /**
  * DJ-K2 (b): the 401 `d` was its template's refusal of a live session: a later prober-plane 2xx read `r` on `d`'s origin
- * and path template (the key's path slot varied) of the prober's OWN record (first sighted as the prober's own mint on
- * its write, `firstSight`), so neither a dead session nor a route on another credential explains the 401. Fails closed
+ * and path template (the key's path slot varied) of the prober's OWN record, so neither a dead session nor a route on
+ * another credential explains the 401. OWN record (`ownRecords`): its id is a leaf first sighted as the prober's own mint
+ * on its write (`firstSight`), the write's response holds its own mints in exactly one object (a second minting object,
+ * e.g. an embedded parent / template record, leaves the write's own record ambiguous: no id of that write is credited),
+ * and every object of `r` holding the id carries every value the write minted in that object: a reference leaf (a
+ * parent / template id the write also first showed) names another record, whose read lacks the minted own id, so it
+ * never proves liveness. Fails closed
  * on any same-plane non-2xx read `x` on that template not surely after `r` that is a `401` not surely before `d`, or
  * targets a prober-own record: the session / template refused the prober itself while `d` may have been answered.
  * After `r`, a `401` own-record read followed (not surely before) by a same-plane 2xx read on the template is a session
@@ -640,6 +667,13 @@ function liveOwnRead(
       })
       .map(oid => ({ m, oid }))
   })
+  const ownRecords = [...new Set(ownMints.map(o => o.m))].flatMap(m => {
+    const mints = ownMints.filter(o => o.m === m).map(o => o.oid)
+    const holders = recordsHolding(view, m, mints)
+    if (holders === null || holders.length !== 1) return []
+    const minted = mints.filter(v => holders[0]!.includes(v))
+    return minted.map(oid => ({ m, oid, minted }))
+  })
   const targetsOwn = (x: BindingExchange): boolean =>
     ownMints.some(({ m, oid }) => m.origin === x.origin && targetOf(x) === oid)
   const is401 = (x: BindingExchange): boolean =>
@@ -651,12 +685,12 @@ function liveOwnRead(
       isSuccess(statusOf(view, r)) &&
       surelyBefore(view, d, r) &&
       responseShowsKey(view, r, key) === 'absent' &&
-      ownMints.some(
-        ({ m, oid }) =>
+      ownRecords.some(
+        ({ m, oid, minted }) =>
           m.origin === r.origin &&
           surelyBefore(view, m, r) &&
           targetOf(r) === oid &&
-          responseShowsKey(view, r, oid) === 'present',
+          servesRecord(view, r, oid, minted),
       ) &&
       !ledger.some(
         x =>

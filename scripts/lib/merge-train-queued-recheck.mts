@@ -2,8 +2,7 @@
 /**
  * Queued-ticket recheck after a landing (operator decision TRAIN-RELIABILITY: d).
  *
- * Branches queued in parallel collide once a sibling lands (a duplicated helper fails check-clones, a re-sliced
- * branch conflicts), and the full gate only finds that much later. After every landing the standing consumer
+ * Branches queued in parallel collide once a sibling lands (a re-sliced branch conflicts or stops typechecking), and the full gate only finds that much later. After every landing the standing consumer
  * (merge-train-standing-consumer.mts `createPostLandingRecheck`) runs this CLI in the background, off the gate's
  * critical path. For each `queued` ticket (in-flight / landed / failed tickets are never touched), against the
  * current <base> tip:
@@ -12,14 +11,17 @@
  *      `failed` / CONFLICT_DEFERRED with the conflicted paths as reason. A mergeable ticket's tree becomes an
  *      unreferenced commit (`git commit-tree`, parent = the <base> tip).
  *   2. Static checks, ONE batch for every mergeable ticket (`batchScript`): each merged tree is materialized with
- *      `read-tree` in one worktree at the <base> tip, then its own `scripts/check-clones.ts` and
- *      `scripts/check-oxfmt-changed.mjs --files` (the files the branch touches) run. A failing check settles
- *      `failed` / STATIC_COLLISION with its output as reason, unless check-clones fails on the <base> tip too (a red
- *      base is not the branch's collision). Every check reports one base64 frame line, read back by `checkRun`.
+ *      `read-tree` in one worktree at the <base> tip, then `scripts/check-oxfmt-changed.mjs --files` (the files the
+ *      branch touches) runs. A failing check settles `failed` / STATIC_COLLISION with its output as reason. Every
+ *      check reports one base64 frame line, read back by `checkRun`.
  *   3. ONE typecheck of <base> + every mergeable queued ticket merged together, in the same batch
  *      (merge-train-claim-typecheck.mts): a red group settles the owners of its error files `failed` /
  *      STATIC_COLLISION (error files + the <base> / sibling shas they conflict with); an unmapped or shared error
- *      file, unparsable tsc output or a red <base> typecheck settles nobody (the gate decides).
+ *      file, unparsable tsc output or a red <base> typecheck settles nobody (the gate decides). A missing-module
+ *      error is owned by the ONE member deleting / renaming away the module it names.
+ *   4. After a green group typecheck, the gate's static registry on the same tree (merge-train-group-precheck.mts):
+ *      red checks attributed by the batch gate's own line-level blame; owners settle STATIC_COLLISION only once the
+ *      rest (without them) typechecks and passes those checks green. One `GROUP_PRECHECK` line + ledger row per run.
  * Batch placement (`batchPlacement`): the pool registry decides (post-job-remote-offload `isLocalNodeDisabled`).
  * With `local` enabled (or the pool off) the batch runs in a detached worktree under the kovo tmp dir
  * (`~/.cache/kovo/tmp`, never `/tmp`). With `local` disabled it runs on ONE pool node: `pool-scheduler.mjs pick
@@ -31,16 +33,19 @@
  * or a branch re-enqueued at a newer head, is left alone. The branch itself is never dropped or rewritten; the
  * failed ticket goes to the orphan repair sweep or its owner. A tooling / git / transport error or a missing result
  * frame only logs (the ticket stays queued for the real gate) and makes the CLI exit 1.
+ * Last, every queued `unverified` ticket re-runs its pre-enqueue check (merge-train-unverified-recheck.mts): pending
+ * meanwhile (never leads a claim), then `verified`, `unverified` again (no verdict), or refused on a FAIL.
  *
  * CLI: node scripts/lib/merge-train-queued-recheck.mts --repo <checkout> --base <ref> [--queue <file>]
  *   stdout: one `QUEUED_RECHECK <verdict> branch=<b> sha=<sha12> ...` line per ticket + a summary line.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
+import type { GitRunner } from './merge-batch-blame.mts'
 import { trainGitEnv } from './merge-batch-landing.mts'
 import {
   assertNever,
@@ -59,12 +64,21 @@ import {
   type RestOutcome,
   type RestRegate,
   type RestTypecheckRun,
-  restTypecheckVerdict,
   type SettledTypecheck,
   type TypecheckGroup,
 } from './merge-train-claim-typecheck.mts'
+import {
+  formatGroupPrecheck,
+  groupPrecheckRow,
+  groupStaticScript,
+  groupStaticVerdict,
+  recordGroupPrecheck,
+  restPrecheckVerdict,
+} from './merge-train-group-precheck.mts'
+import { retryPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { isGeneratedJsonOnlyConflict } from './merge-train-manifest-conflict.mts'
 import { markFailed, queuePath, readQueue } from './merge-train-queue.mjs'
+import { recheckUnverifiedTickets } from './merge-train-unverified-recheck.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import { shellQuote } from './pool-remote-run.mts'
@@ -74,6 +88,7 @@ import {
   type SchedulerSpawn,
   spawnPoolScheduler,
 } from './post-job-remote-offload.mts'
+import { runPlacedPreEnqueueCheck } from './pre-enqueue-check.mts'
 
 type Env = Record<string, string | undefined>
 type Ticket = { readonly branch: string; readonly sha: string }
@@ -96,6 +111,7 @@ type Pending = {
   readonly id: string
   readonly rev: string
   readonly files: readonly string[]
+  readonly deleted: readonly string[]
   readonly conflicted: readonly string[]
 }
 type CheckRun =
@@ -122,10 +138,12 @@ type Placement =
 
 const FRAME = 'KOVO_QUEUED_RECHECK_FRAME'
 const FRAME_RE = /^KOVO_QUEUED_RECHECK_FRAME (\S+) (\d+) ?([A-Za-z0-9+/=]*)$/
-const CLONES_ARGS = ['--experimental-strip-types', 'scripts/check-clones.ts', '--root', '.']
 const OXFMT_SCRIPT = 'scripts/check-oxfmt-changed.mjs'
-/** pool-profiles job kind of the batch: check-clones is a whole-repo TypeScript parse. */
-const RECHECK_JOB_KIND = 'tsc'
+/**
+ * pool-profiles job kind of the batch: `merge-train-check` (typecheck-sized, the train's own landing checks) is placed
+ * in the `merge-gate` workload class (pool-admission-order `workloadClassOf`), like the batch gate it pre-checks.
+ */
+const RECHECK_JOB_KIND = 'merge-train-check'
 /** spawnSync `timeout: 0` = no wall clock: the scheduler bounds its own ssh connects; a batch runs as long as a local one. */
 const NO_WALL_CLOCK = 0
 const MERGED_COMMIT_ENV = Object.freeze({
@@ -201,18 +219,25 @@ function planTicket(
       : lines(mustGit(repo, ['ls-tree', '-r', '--name-only', tree, '--', ...touched], env)).filter(
           f => want.has(f),
         )
+  const removed = [
+    'diff',
+    '--name-only',
+    '--no-renames',
+    '--diff-filter=D',
+    `${mainSha}...${t.sha}`,
+  ]
+  const deleted = lines(mustGit(repo, removed, env)).filter(f => !skip.includes(f))
   const msg = `queued recheck: ${t.branch} merged onto ${mainSha.slice(0, 12)}`
   const rev = mustGit(repo, ['commit-tree', tree, '-p', mainSha, '-m', msg], {
     ...env,
     ...MERGED_COMMIT_ENV,
   })
-  return { ticket: t, id, rev, files, conflicted: skip }
+  return { ticket: t, id, rev, files, deleted, conflicted: skip }
 }
 
 /**
  * Step 2 as ONE shell script, the same bytes on this host and on a pool node (cwd = a worktree at <base>): per pending
- * ticket `read-tree` its merged commit, check-clones, then check-oxfmt-changed (only when clones passed); the <base>
- * tip's own check-clones runs once, only after a clones failure. Each check prints
+ * ticket `read-tree` its merged commit, then check-oxfmt-changed over its touched files. Each check prints
  * `KOVO_QUEUED_RECHECK_FRAME <id>:<check> <rc> <base64 output>`; the script always exits 0. Pure. The script and
  * its per-ticket file lists never ride an exec argv string (MAX_ARG_STRLEN / E2BIG): it runs from a file
  * (`runBatchHere`, remote-exec `--cmd-file` -> ssh stdin), each list is piped into `check-oxfmt-changed --files-from -`.
@@ -223,24 +248,19 @@ function batchScript(
   jobs: readonly Pending[],
   typecheck: TypecheckStep | null,
 ): string {
-  const clones = ['"$N"', ...CLONES_ARGS.map(shellQuote)].join(' ')
   const out = [
     'set +e',
-    `M=${shellQuote(mainSha)}; N=${shellQuote(node)}; B=''`,
+    `M=${shellQuote(mainSha)}; N=${shellQuote(node)}`,
     `f() { printf '%s %s %s %s\\n' ${shellQuote(FRAME)} "$1" "$2" "$(printf '%s' "$3" | base64 | tr -d '\\n')"; }`,
     'r() { k=$1; shift; o=$("$@" 2>&1); rc=$?; f "$k" "$rc" "$o"; return "$rc"; }',
-    `b() { [ -n "$B" ] && return 0; B=1; r base:load git read-tree -u --reset "$M" && r base:clones ${clones}; }`,
   ]
   for (const j of jobs) {
     // The file list rides a pipe from the `printf` builtin (`--files-from -`): never one exec argv string (E2BIG).
     const list = `printf '%s\\n' ${j.files.map(shellQuote).join(' ')}`
     const fmt = j.files.length
-      ? `elif [ "$c" -eq 0 ]; then ${list} | r ${j.id}:fmt "$N" ${OXFMT_SCRIPT} --base "$M" --files-from -; `
-      : ''
-    out.push(
-      `if r ${j.id}:load git read-tree -u --reset ${shellQuote(j.rev)}; then r ${j.id}:clones ${clones}; c=$?; ` +
-        `if [ "$c" -eq 1 ]; then b; ${fmt}fi; fi`,
-    )
+      ? `${list} | r ${j.id}:fmt "$N" ${OXFMT_SCRIPT} --base "$M" --files-from -`
+      : ':'
+    out.push(`if r ${j.id}:load git read-tree -u --reset ${shellQuote(j.rev)}; then ${fmt}; fi`)
   }
   if (typecheck) out.push(...typecheck.script)
   out.push('exit 0')
@@ -282,26 +302,18 @@ function checkRun(
 }
 
 /** Step 3: one pending ticket's verdict from the batch's frames. */
-function staticVerdict(run: BatchRun, j: Pending, mainSha: string): Verdict {
+function staticVerdict(run: BatchRun, j: Pending): Verdict {
   if (run.kind === 'unplaced') return { kind: 'unplaced', detail: run.reason }
   const load = checkRun(run, `${j.id}:load`, [])
   if (load.kind !== 'pass') return { kind: 'error', detail: load.output }
-  const clones = checkRun(run, `${j.id}:clones`, [1])
-  if (clones.kind === 'error') return { kind: 'error', detail: clones.output }
-  if (clones.kind === 'fail') {
-    if (checkRun(run, 'base:clones', [1]).kind !== 'pass')
-      return { kind: 'skipped', detail: `check-clones fails on ${mainSha.slice(0, 12)} itself` }
-    return { kind: 'failed', status: MERGE_STATUS.STATIC_COLLISION, detail: clones.output }
-  }
-  if (j.files.length === 0)
-    return { kind: 'clean', detail: 'check-clones ok; no touched files to format-check' }
+  if (j.files.length === 0) return { kind: 'clean', detail: 'no touched files to format-check' }
   const fmt = checkRun(run, `${j.id}:fmt`, [1])
   if (fmt.kind === 'error') return { kind: 'error', detail: fmt.output }
   if (fmt.kind === 'fail')
     return { kind: 'failed', status: MERGE_STATUS.STATIC_COLLISION, detail: fmt.output }
   return {
     kind: 'clean',
-    detail: `check-clones + check-oxfmt-changed ok (${j.files.length} file(s))`,
+    detail: `check-oxfmt-changed ok (${j.files.length} file(s))`,
   }
 }
 
@@ -567,12 +579,13 @@ async function regateRest(
         kind: 'unchecked',
         reason: `fold left out ${rest.left.map(l => `${l.id} (${l.reason})`).join(',')}`,
       }
-    const step = { rev: rest.rev, script: groupTypecheckScript(rest.rev, 'rest') }
+    const statics = regate.checks.length ? groupStaticScript('rest', regate.checks) : []
+    const step = { rev: rest.rev, script: [...groupTypecheckScript(rest.rev, 'rest'), ...statics] }
     const b = await guardedBatch(repo, mainSha, env, [], step)
     if (b.kind === 'unplaced') return { kind: 'unchecked', reason: `unplaced: ${b.reason}` }
     return { kind: 'ran', read: k => b.frames.get(k) }
   }
-  const { outcome, tc } = restTypecheckVerdict(regate, await restRun())
+  const { outcome, tc } = restPrecheckVerdict(regate, await restRun())
   process.stdout.write(`${restLine(outcome, regate, tc)}\n`)
   return tc
 }
@@ -584,12 +597,23 @@ function restLine(outcome: RestOutcome, regate: RestRegate, tc: SettledTypecheck
   return `QUEUED_RECHECK_TYPECHECK_REST ${outcome.toUpperCase()} owners=${names(regate.owners)} rest=${names(regate.rest)}${why}`
 }
 
+/** merge-batch-blame `GitRunner` over this host's git (a failing call throws unless `allowFail`). */
+function blameRunner(env: Env): GitRunner {
+  return (cwd, args, opts) => {
+    const r = git(cwd, args, env)
+    if (r.status !== 0 && !opts?.allowFail)
+      throw new Error(`git ${args.join(' ')} failed (rc=${r.status}): ${r.err}`)
+    return { ok: r.status === 0, out: r.out }
+  }
+}
+
 const recheckTicket = (j: Pending): RecheckTicket => ({
   id: j.id,
   branch: j.ticket.branch,
   sha: j.ticket.sha,
   rev: j.rev,
   files: j.files,
+  deleted: j.deleted,
   conflicted: j.conflicted,
 })
 
@@ -614,6 +638,7 @@ async function recheckQueue(o: {
   let batch: BatchRun | null = null
   let group: TypecheckGroup | null = null
   let tc: SettledTypecheck = { kind: 'none', reason: 'no batch ran' }
+  let checks: 'tsc' | 'tsc+static' = 'tsc'
   const plumbing = (args: readonly string[]) =>
     git(o.repo, args, { ...o.env, ...MERGED_COMMIT_ENV })
   if (jobs.length > 0) {
@@ -622,24 +647,74 @@ async function recheckQueue(o: {
     } catch (err) {
       tc = { kind: 'error', detail: errorOf(err).detail }
     }
-    const step = group && { rev: group.rev, script: groupTypecheckScript(group.rev, 'group') }
+    const script = (rev: string) => [
+      ...groupTypecheckScript(rev, 'group'),
+      ...groupStaticScript('group', []),
+    ]
+    const step = group && { rev: group.rev, script: script(group.rev) }
     batch = await guardedBatch(o.repo, mainSha, o.env, jobs, step)
     const ran = batch
     if (tc.kind !== 'error' && ran.kind === 'ran') {
-      const v = groupTypecheckVerdict(k => ran.frames.get(k), group, mainSha)
+      const read = (k: string) => ran.frames.get(k)
+      let v = groupTypecheckVerdict(read, group, mainSha)
+      if (v.kind === 'pass' && group) {
+        const say = (line: string) => void process.stdout.write(`${line}\n`)
+        const blameGit = blameRunner(o.env)
+        const s = groupStaticVerdict(read, group, v, { git: blameGit, repo: o.repo, mainSha, say })
+        v = s.tc
+        checks = s.checks
+      }
       tc = v.kind === 'regate' ? await regateRest(o.repo, mainSha, o.env, plumbing, v) : v
     }
   }
   const counts = { clean: 0, failed: 0, skipped: 0, error: 0, unplaced: 0 }
   queued.forEach((t, i) => {
     const p = planned[i]!
-    const v = 'rev' in p ? typecheckVerdict(staticVerdict(batch!, p, mainSha), p.id, tc) : p
+    const v = 'rev' in p ? typecheckVerdict(staticVerdict(batch!, p), p.id, tc) : p
     counts[v.kind]++
     const head = `QUEUED_RECHECK ${v.kind.toUpperCase()} branch=${t.branch} sha=${t.sha.slice(0, 12)}`
     const detail = v.detail.replace(/\s*\n\s*/g, ' | ')
     process.stdout.write(`${head}${settle(t, v, mainSha, o.file)} ${detail}\n`)
   })
+  // Unverified tickets left queued re-run their pre-enqueue check (merge-train-unverified-recheck.mts).
+  const say = (line: string) => process.stdout.write(`${line}\n`)
+  const place = (stream: string) => ({ stream, postJobPool: null, say })
+  const rechecked = recheckUnverifiedTickets({
+    file: o.file,
+    mainSha,
+    say,
+    check: h =>
+      runPlacedPreEnqueueCheck(
+        { repoRoot: o.repo, branch: h.branch, sha: h.sha, skip: false },
+        place(h.stream),
+        { env: o.env },
+      ),
+    flake: (h, failed) =>
+      retryPreEnqueueFlake({ stream: h.stream, branch: h.branch, baseSha: mainSha }, failed, {
+        repoRoot: o.repo,
+        git: (cwd, args) => {
+          const r = git(cwd, args, o.env)
+          return { code: r.status ?? 1, stdout: r.out }
+        },
+        env: o.env,
+        say,
+        queueDir: dirname(o.file),
+      }),
+  })
+  if (jobs.length > 0) {
+    const row = groupPrecheckRow({
+      at: new Date().toISOString(),
+      unplacedBatch: batch?.kind === 'unplaced',
+      unplaced: counts.unplaced,
+      group,
+      tc,
+      checks,
+    })
+    process.stdout.write(`${formatGroupPrecheck(row)}\n`)
+    recordGroupPrecheck(o.file, row)
+  }
   const tally = Object.entries(counts).map(([k, n]) => `${k}=${n}`)
+  tally.push(`unverified_rechecked=${rechecked.started}`)
   const ranOn = batch === null ? 'none' : batch.kind === 'ran' ? batch.where : 'unplaced'
   const head = `queued-recheck: base=${mainSha.slice(0, 12)} queued=${queued.length} in_flight_skipped=${inFlight}`
   process.stdout.write(

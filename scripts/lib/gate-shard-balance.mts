@@ -12,9 +12,11 @@
  * shard its explicit file list (`worker-gate.sh --shard k/K --shard-files <csv>`), so shards on unequally busy
  * nodes finish together instead of the busiest node setting the gate time.
  *
- * Timings store: `<resolveKovoStatePath('gate')>/gate-test-timings.json` (`{ version: 1, files }`).
- * A missing or corrupt store is tolerated (every file then weighs the median: count balancing); files the
- * store does not know are estimated at the median of the known ones. Timings only steer placement, never
+ * Timings store: `<resolveKovoStatePath('gate')>/gate-test-timings.json` (`{ version: 1, files }`). Planners read
+ * it through `readPlacementTimings`: the checked-in seed, then this store, then the host's live EMA overlay
+ * (`fast-test-timings-live.mts`), minus deleted test files. A missing or corrupt layer is tolerated (no layer at
+ * all: every file weighs the median, count balancing); files no layer knows are estimated at the median of the
+ * known ones. Timings only steer placement, never
  * which files run: the partition is always an exact disjoint cover of the selection (checked by the caller).
  *
  * Harvest: run-fast-tests.sh prints one `GATE_FILE_MS {"tests/x.test.ts":123,...}` line per fast-test run;
@@ -27,6 +29,11 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import {
+  liveTimingsLocation,
+  readLiveTimings,
+  TIMINGS_SEED_REL,
+} from './fast-test-timings-live.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
 export const GATE_TIMINGS_FILE = 'gate-test-timings.json'
@@ -134,6 +141,25 @@ export function readGateTimings(path: string): Map<string, number> {
   return readStore(path).files
 }
 
+/**
+ * Placement timings (every shard planner's input): the checked-in seed under `repoRoot`, overlaid by the gate store
+ * at `storePath`, overlaid by this host's live EMA overlay (`fast-test-timings-live.mts`; freshest wins), restricted
+ * to test files that still exist under `repoRoot`, so a deleted test never skews the unknown-file median.
+ */
+export function readPlacementTimings(
+  storePath: string,
+  repoRoot: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Map<string, number> {
+  const out = new Map(readGateTimings(join(repoRoot, TIMINGS_SEED_REL)))
+  for (const [file, ms] of readGateTimings(storePath)) out.set(file, ms)
+  const live = liveTimingsLocation(env)
+  if (live.kind === 'enabled')
+    for (const [file, ms] of readLiveTimings(live.path).files) out.set(file, ms)
+  for (const file of out.keys()) if (!existsSync(join(repoRoot, file))) out.delete(file)
+  return out
+}
+
 /** Learned shard-1 static-phase pre-load (summed per-file ms); 0 with no sharded history or a corrupt store. */
 export function readShard1PreloadMs(path: string): number {
   return readStore(path).shard1?.preloadMs ?? 0
@@ -238,6 +264,27 @@ function packOrdered(
     shards[best].expectedMs += ms
   }
   return shards.map(s => ({ files: s.files.sort(), expectedMs: s.expectedMs }))
+}
+
+/** A large selection plans one more shard per doubling of its spreadable files beyond this many (`plannedShardCount`). */
+const PLANNED_SHARD_BASE_FILES = 32
+
+/**
+ * Provisional K of a sharded merge gate (every lane: full, graph, scripts): the pool width (held + unplaced online
+ * nodes), raised for a large selection to one shard per doubling of its spreadable files beyond
+ * PLANNED_SHARD_BASE_FILES (500 files: 4, 1,927 files: 6). A gate that starts on a narrow pool then still plans
+ * late-join slots (a node that frees or comes online attaches as the next shard) and a finer tail queue (the unheld
+ * slots' heads lead it, so held shards shed straggler work in smaller batches); every file still runs exactly once.
+ * Never above the spreadable files, never below `minNodes` or the held count.
+ */
+export function plannedShardCount(o: {
+  readonly minNodes: number
+  readonly held: number
+  readonly width: number
+  readonly spreadable: number
+}): number {
+  const scaled = Math.ceil(Math.log2(Math.max(1, o.spreadable / PLANNED_SHARD_BASE_FILES)))
+  return Math.max(o.minNodes, o.held, Math.min(Math.max(o.width, scaled), o.spreadable))
 }
 
 /** Share of the selection's predicted ms the static heads carry; the coordinator streams the rest in batches. */

@@ -26,6 +26,7 @@ import { readFileSync } from 'node:fs'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
+import type { BranchLeaseDerivation } from './merge-train-orphan-derived-lease.mts'
 
 /** The only conflicted files a gate repair may regenerate instead of escalating (generated, never hand-edited). */
 export const REGENERATED_ARTIFACTS: readonly string[] = Object.freeze([
@@ -398,8 +399,14 @@ export interface BouncedMerge {
 export interface UnclassifiedBounceInput {
   readonly stream: string
   readonly branch: string
-  /** The job's declared lease; null / empty = unleased (never repaired: the brief has no fence to cite). */
+  /**
+   * The job's declared lease; null / empty = unleased: the round's lease is then `deriveLease()` (the one shared
+   * rule, merge-train-orphan-derived-lease.mts `deriveBranchLease`), or that derivation's `unleased_branch` escalation.
+   */
   readonly lease: readonly string[] | null
+  /** `deriveBranchLease` over the branch head; called only when unleased. */
+  readonly deriveLease: () => BranchLeaseDerivation
+  readonly say: (line: string) => void
   readonly merge: BouncedMerge | null
   readonly isRedLock: boolean
   readonly touchesKernel: boolean
@@ -434,7 +441,8 @@ function bouncedGateText(
 
 /**
  * One merge bounce the mechanical classifier could not name: `bounded_repair` (one round, rendered brief) only for
- * `classifyGateFailure` `auto_repair` on a leased branch; every other shape escalates with its reason.
+ * `classifyGateFailure` `auto_repair` on a leased branch (or one whose lease derives from its diff); every other shape
+ * escalates with its reason.
  */
 export function unclassifiedBounceRepair(
   input: UnclassifiedBounceInput,
@@ -459,12 +467,12 @@ export function unclassifiedBounceRepair(
         `unexpected artifact conflict: ${decision.files.join(', ')}`,
       )
     case 'auto_repair': {
-      const lease = input.lease ?? []
-      if (lease.length === 0)
-        return escalate(
-          'unleased_branch',
-          'the job declares no lease: a bounded repair has no fence',
-        )
+      const declared = input.lease ?? []
+      const derived = declared.length > 0 ? null : input.deriveLease()
+      if (derived?.kind === 'escalate') return derived
+      const lease = derived ? derived.globs : declared
+      if (derived)
+        input.say(`merge-train: REPAIR_LEASE_DERIVED branch=${input.branch} files=${lease.length}`)
       const brief = renderBoundedRepairBrief({
         stream: input.stream,
         branch: input.branch,

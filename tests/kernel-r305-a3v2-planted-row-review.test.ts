@@ -71,6 +71,7 @@ describe('R3-05 host_planted seam invariants and fail-closed pre-anchor custody'
         },
         anon: sealed.arms.get(baseTp.anon)!,
         victimTenancy: 'cross_tenant',
+        canaryCustody: { kind: 'owner_canary_veto' },
         anchor: { kind: 'owner_readback' },
       },
       sealed.p,
@@ -103,6 +104,7 @@ describe('R3-05 host_planted seam invariants and fail-closed pre-anchor custody'
         },
         anon: sealed.arms.get(baseTp.anon)!,
         victimTenancy: 'cross_tenant',
+        canaryCustody: { kind: 'owner_canary_veto' },
         anchor: {
           kind: 'planted_row',
           row: {

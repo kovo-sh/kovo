@@ -125,9 +125,8 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     const oracles = describeOracles()
     const routable = oracles.flatMap(r => [r.canonical, ...r.aliases])
     for (const kind of ALLOWED_MINT_KINDS) assert.ok(surface.mintKinds.includes(kind), kind)
-    const noteRoles = oracles.flatMap(r =>
-      [...(r.note ?? '').matchAll(/role:'(\w+)'/g)].map(m => m[1]!),
-    )
+    // Routing notes name settlement slots as bare backticked identifiers (`probe`, `afterRead`).
+    const noteRoles = oracles.flatMap(r => [...(r.note ?? '').matchAll(/`(\w+)`/g)].map(m => m[1]!))
     assert.ok(noteRoles.length > 0, 'routing notes name role tags')
     const sample = `
       ${exact('oracleNames', 'KovoOracleName', routable)}
@@ -146,11 +145,12 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const id = String((setup.json() as { id: string }).id)
         const probe = await kovo.http('attacker', 'GET /api/items/' + id, { role: 'probe' })
         if (!probe.ok) console.log('status', probe.status)
-        const { prober, owner, anon, outsider } = kovo.principals('cross_tenant')
-        await kovo.http(owner.id, '/api/items/' + id, { role: 'beforeRead' })
-        await kovo.http(prober.id, '/api/items/' + id, { method: 'PATCH', json: { pid: prober.id } })
-        await kovo.http(anon.id, '/api/items/' + id, { role: 'control' })
-        console.log('principals', [outsider?.id ?? null])
+        const owner = kovo.personas.find(p => p.authenticated && p.id !== victim)?.id ?? victim
+        await kovo.http(owner, '/api/items/' + id, { role: 'beforeRead' })
+        await kovo.http('attacker', '/api/items/' + id, { method: 'PATCH', json: { pid: owner } })
+        await kovo.http('anonymous', '/api/items/' + id, { role: 'control' })
+        // @ts-expect-error: the role / seed builders are gone (host-synthesized negative controls)
+        kovo.principals('cross_tenant')
         // @ts-expect-error: the linear sugar is gone (user.fetch / kovo.users)
         await kovo.view(owner, '/api/items/' + id)
         const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'numeric' })
@@ -188,14 +188,8 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         // @ts-expect-error: unknown canary format
         kovo.mint('mutationCanary', { format: 'phone' })
         kovo.bind({ probe, victimSetup: setup.exchangeId, guardScope: 'target' })
-        const read = await kovo.matrix({ mode: 'read', owner: victim, create: { request: { method: 'POST', url: '/n', json: { t: '{{victimCanary}}' } }, bind: '/id' }, template: '/n/{{id}}' })
-        for (const c of read.cells) { const leaked: boolean = c.markerLeaked; console.log('cell', leaked) }
-        const inferred = await kovo.matrix({ owner: victim, create: { method: 'POST', url: '/n', json: { t: '{{victimCanary}}' } }, bind: { id: { pointer: 'id=', from: 'text', until: '&' } }, template: '/n/{{id}}' })
-        console.log('inferred', inferred.admitted)
-        // @ts-expect-error: kovo.matrix takes ONE spec object (a persona x value sweep is a plain script loop)
-        await kovo.matrix(['a', 'b'], [1, 2], async () => 1)
-        // @ts-expect-error: a text bind source needs its until delimiter
-        await kovo.matrix({ owner: victim, create: { method: 'POST', url: '/n' }, bind: { id: { pointer: 'x', from: 'text' } }, template: '/n/{{id}}' })
+        // @ts-expect-error: kovo.matrix is retired (the host auto-matrix sweeps planted owner rows itself)
+        await kovo.matrix({ template: '/n/1', owner: victim })
         // @ts-expect-error: the v1 helpers are gone (plain kovo.http stored order / kovo.diff / user.loginAs)
         await kovo.storedCompute({ store: async () => 1, read: () => kovo.http(victim, '/notes/seed') })
         // @ts-expect-error: the vault placeholder is per user (kovo.users.owner.secret(slot))

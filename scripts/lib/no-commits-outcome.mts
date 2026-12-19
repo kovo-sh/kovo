@@ -1,0 +1,366 @@
+/**
+ * Typed outcome of an exit-0 implement job whose branch carries no own content (empty-implement-branch.mts). Replaces
+ * the opaque `no-commits` collapse: job-done classifies the empty branch into ONE `NoCommitsOutcome` and surfaces its
+ * kind in the result `detail` (`already-on-main`, `blocked-lease: …`, `blocked-missing-prereq: …`,
+ * `non-repro-fp-guard: …`, `empty-unexpected: …`).
+ *
+ * Only `already_on_main` settles clean (exit 0: the DAG unlocks `dependsOn` dependents, the merge train is skipped
+ * because the tree is already on the integration branch), and only on git facts the host checks itself, never on the
+ * worker's bare claim:
+ *   - `merge_resolved_to_main`: the branch has first-parent own commits AND a first-parent merge that absorbed the
+ *     integration branch, and its tip tree equals the tree at its merge-base with that branch (a merge repair that
+ *     resolved cleanly to the integration branch's tree);
+ *   - `cited_ancestor_and_deliverable`: the worker's `ALREADY_ON_MAIN: <sha>` names a commit made after the job's
+ *     dispatch base (never the base or its history) that is an ancestor of the integration branch;
+ * and in both cases the same evidence: the landed commits (the branch's own commits, or the cited one) touch the
+ * job's lease, and the brief's `## Deliverable Check` manifest (cutover-manifest-check.mts) passes on that tree. A
+ * lease-less job or a brief without a manifest is `unverified` (exit 1): tree equality or a bare claim never settles.
+ * An unreadable brief, an invalid manifest, a failed check, or a git error is `empty_unexpected`
+ * (exit 1, fail closed). The other stop markers only name WHY the worker stopped; they stay failures.
+ */
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  evaluateDeliverableCheck,
+  formatDeliverableFailure,
+  parseDeliverableCheck,
+} from './cutover-manifest-check.mts'
+import { integrationBranch, type ImplementBranchJob } from './empty-implement-branch.mts'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { assertNever } from './merge-infra-verdict.mts'
+import { LEASE_WIDEN_PREFIX, parseLeaseWidenRequest } from './post-merge-review-p0.mts'
+
+export const ALREADY_ON_MAIN_PREFIX = 'ALREADY_ON_MAIN:'
+export const BLOCKED_MISSING_PREREQ_PREFIX = 'BLOCKED_MISSING_PREREQ:'
+export const NON_REPRO_PREFIX = 'NON_REPRO:'
+/** The result `detail` of a host-verified already-on-main settlement (exit 0; the parent skips the merge train). */
+export const ALREADY_ON_MAIN_DETAIL = 'already-on-main'
+/** Slug of the `blocked_lease` result `detail` (`blocked-lease: <paths>`). */
+export const BLOCKED_LEASE_SLUG = 'blocked-lease'
+
+export type AlreadyOnMainProof =
+  | { readonly verifiedBy: 'merge_resolved_to_main'; readonly tip: string }
+  | { readonly verifiedBy: 'cited_ancestor_and_deliverable'; readonly citedSha: string }
+
+export type NoCommitsOutcome =
+  | ({ readonly kind: 'already_on_main' } & AlreadyOnMainProof)
+  | { readonly kind: 'blocked_lease'; readonly requestedPaths: readonly string[] }
+  | { readonly kind: 'blocked_missing_prereq'; readonly missing: readonly string[] }
+  | { readonly kind: 'non_repro_or_fp_guard'; readonly summary: string }
+  | { readonly kind: 'empty_unexpected'; readonly reason: string }
+  /** An already-on-main settlement the host could not prove (no lease, no `## Deliverable Check`): exit 1. */
+  | { readonly kind: 'unverified'; readonly reason: string }
+
+type Git = (cwd: string, args: string[]) => { readonly code: number; readonly stdout: string }
+
+/** The job-ctx fields the classifier reads; `promptFile` is the brief that may declare a `## Deliverable Check`. */
+export interface NoCommitsJob extends ImplementBranchJob {
+  readonly promptFile: string | null
+  /** The stream's DAG lease globs (null = lease-less dispatch: an already-on-main claim stays unverified). */
+  readonly lease: readonly string[] | null
+}
+
+export interface NoCommitsDeps {
+  readonly repoRoot: string
+  readonly git: Git
+  readonly env: Record<string, string | undefined>
+  /** Lease glob matcher (kovo-dispatch-greening.mjs `fileInLease`). */
+  readonly inLease: (file: string, lease: readonly string[]) => boolean
+}
+
+/** Result `detail` slug of every failing outcome kind (`<slug>: <why>`): the one table producer and decoder share. */
+const FAIL_SLUG = {
+  blocked_lease: BLOCKED_LEASE_SLUG,
+  blocked_missing_prereq: 'blocked-missing-prereq',
+  non_repro_or_fp_guard: 'non-repro-fp-guard',
+  empty_unexpected: 'empty-unexpected',
+  unverified: 'unverified-already-on-main',
+} as const satisfies Record<Exclude<NoCommitsOutcome['kind'], 'already_on_main'>, string>
+
+/** The job-done `{ exit, detail }` for an outcome: exit 0 only for host-verified `already_on_main`. */
+export function noCommitsResult(o: NoCommitsOutcome): { exit: 0 | 1; detail: string } {
+  const fail = (kind: keyof typeof FAIL_SLUG, why: string) => ({
+    exit: 1 as const,
+    detail: `${FAIL_SLUG[kind]}: ${why}`,
+  })
+  switch (o.kind) {
+    case 'already_on_main':
+      return { exit: 0, detail: ALREADY_ON_MAIN_DETAIL }
+    case 'blocked_lease':
+      return fail(o.kind, o.requestedPaths.join(','))
+    case 'blocked_missing_prereq':
+      return fail(o.kind, o.missing.join(','))
+    case 'non_repro_or_fp_guard':
+      return fail(o.kind, o.summary)
+    case 'empty_unexpected':
+    case 'unverified':
+      return fail(o.kind, o.reason)
+    default:
+      return assertNever(o)
+  }
+}
+
+/**
+ * Decode a settled row's job-done `detail` (the serialized `noCommitsResult`) back to its typed outcome kind; null for a
+ * detail no NoCommitsOutcome produced. Consumers switch on the kind, never on the detail string.
+ */
+export function noCommitsKindOfDetail(detail: string | null): NoCommitsOutcome['kind'] | null {
+  if (detail === null) return null
+  if (detail === ALREADY_ON_MAIN_DETAIL) return 'already_on_main'
+  for (const [kind, slug] of Object.entries(FAIL_SLUG) as [keyof typeof FAIL_SLUG, string][])
+    if (detail.startsWith(`${slug}: `)) return kind
+  return null
+}
+
+/** One structured `NO_COMMITS_OUTCOME` dispatch-log line. */
+export function formatNoCommitsLine(stream: string, o: NoCommitsOutcome): string {
+  const r = noCommitsResult(o)
+  const proof =
+    o.kind !== 'already_on_main'
+      ? ''
+      : o.verifiedBy === 'merge_resolved_to_main'
+        ? ` verified_by=${o.verifiedBy} tip=${o.tip}`
+        : ` verified_by=${o.verifiedBy} cited=${o.citedSha}`
+  return `[kovo-dispatch] NO_COMMITS_OUTCOME job=${stream} kind=${o.kind} exit=${r.exit}${proof} detail="${r.detail}"`
+}
+
+/** Values of every `<prefix> value` line of the worker's final result (bullets and backticks tolerated). */
+function markerValues(text: string, prefix: string): string[] {
+  const out: string[] = []
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw
+      .trim()
+      .replace(/^[-*]\s+/, '')
+      .replace(/^`+/, '')
+    if (!line.startsWith(prefix)) continue
+    const value = line.slice(prefix.length).replace(/`+$/, '').trim()
+    if (value && !out.includes(value)) out.push(value)
+  }
+  return out
+}
+
+/**
+ * Classify an empty implement branch. `resultText` is the worker's untruncated final result (RESULT marker), or null.
+ * Host-verified `already_on_main` first (merge-resolved, then a cited ancestor); a claim that fails verification is
+ * `empty_unexpected`, never a softer stop reason.
+ */
+export async function classifyNoCommits(
+  job: NoCommitsJob,
+  resultText: string | null,
+  deps: NoCommitsDeps,
+): Promise<NoCommitsOutcome> {
+  const text = resultText ?? ''
+  const merged = mergeResolvedTip(job, deps)
+  if (merged.kind === 'resolved') {
+    // Tree equality alone never settles a branch with own commits: the same evidence as a cited sha.
+    const evidence = await alreadyOnMainEvidence(job, merged.tip, merged.ownFiles, deps)
+    switch (evidence.kind) {
+      case 'holds':
+        return { kind: 'already_on_main', verifiedBy: 'merge_resolved_to_main', tip: merged.tip }
+      case 'unverified':
+        return { kind: 'unverified', reason: `merge-resolved ${evidence.why}` }
+      case 'fails':
+        return { kind: 'empty_unexpected', reason: `merge-resolved ${evidence.why}` }
+      default:
+        return assertNever(evidence)
+    }
+  }
+  const cited = markerValues(text, ALREADY_ON_MAIN_PREFIX)
+  if (cited.length) return verifyCitedAncestor(job, cited, deps)
+  const lease = parseLeaseWidenRequest(text)
+  if (lease.kind === 'requested') return { kind: 'blocked_lease', requestedPaths: lease.paths }
+  const missing = markerValues(text, BLOCKED_MISSING_PREREQ_PREFIX)
+  if (missing.length) return { kind: 'blocked_missing_prereq', missing }
+  const nonRepro = markerValues(text, NON_REPRO_PREFIX)
+  if (nonRepro.length) return { kind: 'non_repro_or_fp_guard', summary: nonRepro.join('; ') }
+  return {
+    kind: 'empty_unexpected',
+    reason: `${merged.why}; no stop marker in the final result`,
+  }
+}
+
+type MergeResolved =
+  | { readonly kind: 'resolved'; readonly tip: string; readonly ownFiles: readonly string[] }
+  | { readonly kind: 'not_resolved'; readonly why: string }
+
+/** Git facts of a merge repair whose tip tree is the integration branch's tree at their merge-base. */
+function mergeResolvedTip(job: NoCommitsJob, { repoRoot, git }: NoCommitsDeps): MergeResolved {
+  const no = (why: string): MergeResolved => ({ kind: 'not_resolved', why })
+  if (!job.baseSha) return no('base-unknown')
+  const tipR = git(repoRoot, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `refs/heads/${job.branch}^{commit}`,
+  ])
+  const tip = tipR.code === 0 ? tipR.stdout.trim() : ''
+  if (!tip) return no('branch-missing')
+  const count = (args: string[]) => {
+    const r = git(repoRoot, [
+      'rev-list',
+      '--count',
+      '--first-parent',
+      ...args,
+      `${job.baseSha}..${tip}`,
+    ])
+    return r.code === 0 && /^\d+$/.test(r.stdout.trim()) ? Number(r.stdout.trim()) : null
+  }
+  const own = count(['--no-merges'])
+  const merges = count(['--merges'])
+  if (own === null || merges === null) return no('rev-list-failed')
+  if (own === 0) return no('no-own-commits')
+  if (merges === 0) return no('no-merge-repair')
+  const mb = git(repoRoot, ['merge-base', integrationBranch(job), tip])
+  if (mb.code !== 0 || !mb.stdout.trim()) return no('merge-base-failed')
+  if (git(repoRoot, ['diff', '--quiet', mb.stdout.trim(), tip]).code !== 0)
+    return no('tip-tree-differs')
+  const ownLog = git(repoRoot, [
+    'log',
+    '--first-parent',
+    '--no-merges',
+    '--name-only',
+    '--format=',
+    `${job.baseSha}..${tip}`,
+  ])
+  if (ownLog.code !== 0) return no('own-commit-files-failed')
+  return { kind: 'resolved', tip, ownFiles: [...new Set(lines(ownLog.stdout))] }
+}
+
+async function verifyCitedAncestor(
+  job: NoCommitsJob,
+  cited: readonly string[],
+  deps: NoCommitsDeps,
+): Promise<NoCommitsOutcome> {
+  const bad = (reason: string): NoCommitsOutcome => ({ kind: 'empty_unexpected', reason })
+  if (cited.length !== 1) return bad(`ambiguous ${ALREADY_ON_MAIN_PREFIX} (${cited.join(',')})`)
+  if (!job.baseSha) return bad('already-on-main claim: dispatch base unknown')
+  const claim = cited[0]!
+  if (!/^[0-9a-f]{7,64}$/i.test(claim))
+    return bad(`already-on-main claim: not a commit sha (${claim})`)
+  const { repoRoot, git } = deps
+  const sha = resolveCommit(git, repoRoot, claim)
+  if (!sha) return bad(`already-on-main claim: unknown commit ${claim}`)
+  const into = integrationBranch(job)
+  const tip = resolveCommit(git, repoRoot, into)
+  if (!tip) return bad(`already-on-main claim: integration branch ${into} unresolvable`)
+  if (git(repoRoot, ['merge-base', '--is-ancestor', sha, tip]).code !== 0)
+    return bad(`already-on-main claim: ${claim} is not an ancestor of ${into}`)
+  // The base and everything before it was on main when the job was dispatched: citing it proves nothing.
+  if (git(repoRoot, ['merge-base', '--is-ancestor', sha, job.baseSha]).code === 0)
+    return bad(`already-on-main claim: ${claim} is not a commit made after base ${job.baseSha}`)
+  const files = git(repoRoot, ['diff', '--name-only', `${sha}^1`, sha])
+  if (files.code !== 0) return bad(`already-on-main claim: diff of ${claim} failed`)
+  const evidence = await alreadyOnMainEvidence(job, tip, lines(files.stdout), deps)
+  switch (evidence.kind) {
+    case 'holds':
+      return {
+        kind: 'already_on_main',
+        verifiedBy: 'cited_ancestor_and_deliverable',
+        citedSha: sha,
+      }
+    case 'unverified':
+      return { kind: 'unverified', reason: `already-on-main claim ${claim}: ${evidence.why}` }
+    case 'fails':
+      return bad(`already-on-main claim ${claim}: ${evidence.why}`)
+    default:
+      return assertNever(evidence)
+  }
+}
+
+const lines = (text: string): string[] =>
+  text
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean)
+
+function resolveCommit(git: Git, repoRoot: string, rev: string): string {
+  const r = git(repoRoot, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    '--end-of-options',
+    `${rev}^{commit}`,
+  ])
+  return r.code === 0 ? r.stdout.trim() : ''
+}
+
+/** Host evidence for an already-on-main settlement: proven, disproven, or not provable (never ok by default). */
+type Evidence =
+  | { readonly kind: 'holds' }
+  | { readonly kind: 'fails'; readonly why: string }
+  | { readonly kind: 'unverified'; readonly why: string }
+
+/**
+ * The same evidence for both settlements: the landed commits touched the job's lease, AND the brief declares a
+ * `## Deliverable Check` that passes on `sha`. A lease-less job or a brief without a manifest is `unverified`.
+ */
+async function alreadyOnMainEvidence(
+  job: NoCommitsJob,
+  sha: string,
+  touched: readonly string[],
+  deps: NoCommitsDeps,
+): Promise<Evidence> {
+  if (!job.lease || job.lease.length === 0)
+    return { kind: 'unverified', why: 'job has no lease (lease touch unverifiable)' }
+  const lease = job.lease
+  if (!touched.some(f => deps.inLease(f, lease)))
+    return { kind: 'fails', why: `landed commits touch no leased file (${lease.join(',')})` }
+  return deliverableHolds(job, sha, deps)
+}
+
+/** The brief's declared `## Deliverable Check` holds on `sha` (absent = unverified; unreadable / invalid = fails). */
+async function deliverableHolds(
+  job: NoCommitsJob,
+  sha: string,
+  deps: NoCommitsDeps,
+): Promise<Evidence> {
+  if (!job.promptFile)
+    return { kind: 'fails', why: 'brief unknown (deliverable check unverifiable)' }
+  let brief: string
+  try {
+    brief = readFileSync(job.promptFile, 'utf8')
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code ?? err
+    return { kind: 'fails', why: `brief unreadable: ${code}` }
+  }
+  const parsed = parseDeliverableCheck(brief)
+  switch (parsed.kind) {
+    case 'absent':
+      return { kind: 'unverified', why: 'brief declares no ## Deliverable Check' }
+    case 'invalid':
+      return { kind: 'fails', why: `deliverable manifest invalid: ${parsed.errors.join('; ')}` }
+    case 'present':
+      break
+    default:
+      return assertNever(parsed)
+  }
+  const { repoRoot, git, env } = deps
+  const scratch = mkdtempSync(join(resolveKovoTmpDir(env), 'no-commits-deliverable-'))
+  const wt = join(scratch, 'wt')
+  try {
+    const add = git(repoRoot, ['worktree', 'add', '--quiet', '--detach', wt, sha])
+    if (add.code !== 0) return { kind: 'fails', why: `deliverable checkout of ${sha} failed` }
+    const failures = await evaluateDeliverableCheck(parsed.manifest, wt)
+    if (failures.length === 0) return { kind: 'holds' }
+    return {
+      kind: 'fails',
+      why: `deliverable check failed: ${failures.map(formatDeliverableFailure).join('; ')}`,
+    }
+  } finally {
+    git(repoRoot, ['worktree', 'remove', '--force', wt])
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+/** The worker-facing stop-marker contract (appended to every implement worker's pre-exit checklist). */
+export function formatStopMarkerChecklist(): string {
+  return [
+    '- Stopping with zero commits: end your final message with ONE machine-readable stop line, or the job fails as',
+    '  `empty-unexpected`. The host verifies every claim with git and never trusts it bare:',
+    `  - \`${ALREADY_ON_MAIN_PREFIX} <commit-sha>\` — the work landed on main after your dispatch base; the sha must`,
+    "    touch your lease and your brief's `## Deliverable Check` must pass on main, else the job fails closed.",
+    `  - \`${BLOCKED_MISSING_PREREQ_PREFIX} <path-or-symbol>\` — a prerequisite this brief needs does not exist yet.`,
+    `  - \`${LEASE_WIDEN_PREFIX} <repo-relative path>\` — one line per file you need beyond your lease.`,
+    `  - \`${NON_REPRO_PREFIX} <one-line summary>\` — the defect does not reproduce, or a fix would add a false positive.`,
+  ].join('\n')
+}

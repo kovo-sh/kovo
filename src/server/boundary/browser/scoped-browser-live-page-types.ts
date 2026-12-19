@@ -230,6 +230,11 @@ export interface LiveRoundPendingHop {
   readonly body: TappedBody
 }
 
+/** The round jar's broker assignment ({@link LiveRoundTap.assignment}). */
+export type LiveRoundJarAssignment =
+  | { readonly kind: 'bound'; readonly assignmentId: string }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
 /**
  * A proof round's tap on a live page lease: the round jar the lease's hops ride (`scopeRef`, the round's broker session
  * handle: explicit, never inferred), the round's host order clock, the shared round exchange ledger commit, and the
@@ -237,6 +242,13 @@ export interface LiveRoundPendingHop {
  */
 export interface LiveRoundTap {
   readonly scopeRef: string
+  /**
+   * The broker assignment the round's `kovo.http` hops and `user.loginAs` mints key the round jar under (`bound`); the
+   * jar key is `(runId, assignmentId, session)`, so a page hop on any admission (round lease or per-hop lease) rides
+   * that same jar. `unavailable` (no round broker custody): the round jar's key is unknown, so a round page fails
+   * closed rather than ride a split jar.
+   */
+  readonly assignment: LiveRoundJarAssignment
   readonly tick: () => number
   /** Commit one hop into the round ledger: its round exchange id, `null` when it has no lossless ledger row. */
   readonly commit: (hop: LiveRoundHop) => string | null

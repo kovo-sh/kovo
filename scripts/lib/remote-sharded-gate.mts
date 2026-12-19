@@ -73,7 +73,8 @@ import { type DeliverBatch, deliverGateBatch } from './gate-batch-dispatch.mts'
 import {
   medianExpectedMs,
   planDynamicShards,
-  readGateTimings,
+  plannedShardCount,
+  readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
 import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
@@ -505,6 +506,14 @@ function headlessPool(nodes: readonly PoolNode[]): PoolNode[] {
   )
 }
 
+/**
+ * Whether `n` is already held by a pick: the same node name, or a host alias of a picked node's host (two pool rows on
+ * one machine must never split a gate's shards), matching pre-enqueue-shard-run `placePreEnqueuePeers`.
+ */
+function heldBy(picked: readonly ShardNode[], n: PoolNode): boolean {
+  return picked.some(p => p.name === n.name || p.host === (n.host ?? n.name))
+}
+
 /** Fill `picked` (up to `limit`); true when the final pick waited with gate-demand tracking on (demand recorded). */
 function placeInto(
   lib: PoolLibs,
@@ -513,7 +522,6 @@ function placeInto(
   o: { track: boolean; held: number; limit: number },
 ): boolean {
   while (picked.length < Math.min(o.limit, headless.length)) {
-    const taken = new Set(picked.map(p => p.name))
     const now = Date.now()
     const tracked = o.track && o.held + picked.length < SHARD_MIN_NODES
     const { decision, lease } = lib.transactPlacement({
@@ -523,7 +531,7 @@ function placeInto(
       select: ({ lastPlacedAt, leases, inflightByNode }) =>
         lib.selectNode(
           lib.withContainerReservations(
-            headless.filter(n => !taken.has(n.name)),
+            headless.filter(n => !heldBy(picked, n)),
             leases,
             now,
           ),
@@ -536,7 +544,7 @@ function placeInto(
     const d = lib.parsePickDecision(
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
     )
-    if (d.action !== 'place' || !d.host || taken.has(d.node)) {
+    if (d.action !== 'place' || !d.host || heldBy(picked, { name: d.node, host: d.host })) {
       if (d.leaseId) releaseLease(lib, d.leaseId)
       return tracked && d.action !== 'place'
     }
@@ -587,7 +595,6 @@ function placeFloorInto(
 ): number {
   let placed = 0
   while (picked.length < o.limit) {
-    const taken = new Set(picked.map(p => p.name))
     const now = Date.now()
     const holding = [...o.heldNames, ...picked.map(p => p.name)]
     const cleanHeldShards = countCleanHeldShards(o.headless, holding, n =>
@@ -600,7 +607,7 @@ function placeFloorInto(
       select: ({ lastPlacedAt, leases, inflightByNode }) =>
         lib.selectShardFloorNode(
           lib.withContainerReservations(
-            headless.filter(n => !taken.has(n.name)),
+            headless.filter(n => !heldBy(picked, n)),
             leases,
             now,
           ),
@@ -613,7 +620,7 @@ function placeFloorInto(
     const d = lib.parsePickDecision(
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
     )
-    if (d.action !== 'place' || !d.host || taken.has(d.node)) {
+    if (d.action !== 'place' || !d.host || heldBy(picked, { name: d.node, host: d.host })) {
       if (d.leaseId) releaseLease(lib, d.leaseId)
       say(
         `merge-batch: sharded gate floor pick: none (${d.reason || d.action}); ${picked.length} shard node(s)`,
@@ -887,7 +894,7 @@ async function planSelection(
   let lists: string[][]
   let batches: string[][]
   try {
-    const timings = readGateTimings(req.timingsPath)
+    const timings = readPlacementTimings(req.timingsPath, req.repo, process.env)
     const msOf = medianExpectedMs(timings)
     const head1 = files.filter(f => pinned.has(f))
     // Shard 1 also runs static/tsc (worker-gate --shard 1/K) and every build consumer before its share.
@@ -1159,7 +1166,8 @@ export async function runShardedRemoteGate(
       if (placed.kind === 'unavailable') return unavailable(placed)
       if (placed.kind === 'local') local = placed
     }
-    // Provisional K: the pool width (held + unplaced online headless), within [SHARD_MIN_NODES, spreadable files].
+    // Provisional K: the pool width (held + unplaced online headless), scaled up for a large selection
+    // (`plannedShardCount`), within [SHARD_MIN_NODES, spreadable files].
     const held = new Set(nodes.map(n => n.name))
     const width = nodes.length + first.unplaced.filter(n => !held.has(n)).length
     // Check lane (worker-gate --shard 0/K) on the freest held node beside K = N-1 `--shard-role tests` shards.
@@ -1167,7 +1175,12 @@ export async function runShardedRemoteGate(
     if (checkLane.kind === 'dedicated') freestFirst(nodes)
     const lanes = checkLane.kind === 'dedicated' ? 1 : 0
     const spreadable = selection.files.length - (selection.buildConsumers?.length ?? 0) + lanes
-    const total = Math.max(SHARD_MIN_NODES, nodes.length, Math.min(width, spreadable))
+    const total = plannedShardCount({
+      minNodes: SHARD_MIN_NODES,
+      held: nodes.length,
+      width,
+      spreadable,
+    })
     const lateJoin = nodes.length < total
     const caps = Array.from({ length: total }, (_, i) => (nodes[i] ?? nodes[0]).capacity)
     const planned = await planWithCheckLane(checkLane, caps, selection, (c, s) =>

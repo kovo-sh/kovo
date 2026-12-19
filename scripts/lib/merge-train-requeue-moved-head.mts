@@ -25,7 +25,10 @@
  * A head that cannot be handed off is a `--status` ledger row (`<state>/dispatch-rejections.jsonl`), never silent.
  * `retry` says when it is tried again:
  *   - `next_push`: a fact of the head itself (a rewritten branch, a commit outside the ticket's lease, an invalid
- *     lease): surfaced ONCE per head (`movedHeadUnqueuedSha` on the ticket) and never retried until the head moves;
+ *     lease): surfaced ONCE per head (`movedHeadUnqueuedSha` on the ticket) and never retried until the head moves.
+ *     A rewrite the sweep's backstop finds is a foreign writer's (a worker force-push, a dispatcher's repair-round
+ *     rebase): the sweep's own repair heads hand off through `enqueueRepairHead` and are skipped while in flight, and
+ *     the train's sibling rebase merges, so it never rewrites. Every caller ledgers it like any other unqueued head;
  *   - `next_sweep_quiet`: `enqueueBranch` refused it (`ENQUEUE_REFUSED_*`: a pre-enqueue FAIL against the current main,
  *     an unreadable verdict row, the same sha in flight on a sibling, an operator park). Each of these clears with
  *     queue / main state, never with a push, so the head is retried every sweep; the refusal is reported once per
