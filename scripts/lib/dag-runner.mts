@@ -204,7 +204,8 @@ export function salvageDecision(
   if (commitsAhead === null) return { kind: 'skip', reason: 'commits-ahead-unknown' }
   if (commitsAhead <= 0) return { kind: 'skip', reason: 'no-own-commits' }
   if (f.detail === MERGE_UNSETTLED) return { kind: 'salvage', reason: 'transient-merge' }
-  if (f.detail === PREFLIGHT_INFRA_FAULT) return { kind: 'retry', reason: `transient:${PREFLIGHT_INFRA_FAULT}` }
+  if (f.detail === PREFLIGHT_INFRA_FAULT)
+    return { kind: 'retry', reason: `transient:${PREFLIGHT_INFRA_FAULT}` }
   if (f.detail === MERGE_FAILED) return { kind: 'skip', reason: 'auto-repair-owned' }
   return { kind: 'skip', reason: `not-transient:${f.detail ?? 'none'}` }
 }
