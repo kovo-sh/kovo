@@ -330,14 +330,29 @@ function ablate(c: Fixture, a: Ablation): Fixture {
 function applyPatch(c: Fixture, p: VariantPatch): Fixture {
   switch (p.kind) {
     case 'personaHeader':
-      assert.ok(c.personas.some(x => x.handle === p.handle), `${c.id}: variant names unknown persona ${p.handle}`)
-      return { ...c, personas: c.personas.map(x => (x.handle === p.handle ? { ...x, headerValue: p.headerValue } : x)) }
+      assert.ok(
+        c.personas.some(x => x.handle === p.handle),
+        `${c.id}: variant names unknown persona ${p.handle}`,
+      )
+      return {
+        ...c,
+        personas: c.personas.map(x =>
+          x.handle === p.handle ? { ...x, headerValue: p.headerValue } : x,
+        ),
+      }
     case 'hostOrder':
-      assert.deepEqual(Object.keys(p.hostOrder).sort(), Object.keys(c.tenancyPin.hostOrder).sort(), `${c.id}: re-stamp every span`)
+      assert.deepEqual(
+        Object.keys(p.hostOrder).sort(),
+        Object.keys(c.tenancyPin.hostOrder).sort(),
+        `${c.id}: re-stamp every span`,
+      )
       return { ...c, tenancyPin: { ...c.tenancyPin, hostOrder: p.hostOrder } }
     case 'exchange': {
       const { kind: _kind, id, ...patch } = p
-      assert.ok(c.exchanges.some(e => e.id === id), `${c.id}: variant patches unknown exchange ${id}`)
+      assert.ok(
+        c.exchanges.some(e => e.id === id),
+        `${c.id}: variant patches unknown exchange ${id}`,
+      )
       return { ...c, exchanges: c.exchanges.map(e => (e.id === id ? { ...e, ...patch } : e)) }
     }
     default: {
@@ -380,7 +395,10 @@ const REQUIRED_ROWS = [
 describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
   test('the r305-pgi corpus is non-empty and covers every blueprint row (incl. HTML text-node + <script> invites)', () => {
     const rows = new Set(
-      fixtures.flatMap(f => [f.pgiFalsifier.row, ...(f.pgiFalsifier.w2Variants ?? []).map(v => v.row)]),
+      fixtures.flatMap(f => [
+        f.pgiFalsifier.row,
+        ...(f.pgiFalsifier.w2Variants ?? []).map(v => v.row),
+      ]),
     )
     assert.deepEqual(
       REQUIRED_ROWS.filter(r => !rows.has(r)),
@@ -417,7 +435,11 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
           `${c.id}: signature drifted from tests/parity/pin-signatures`,
         )
       }
-      assert.equal(c.expected.confirmed, c.side === 'tp', `${c.id}: side ${c.side} contradicts expected.confirmed`)
+      assert.equal(
+        c.expected.confirmed,
+        c.side === 'tp',
+        `${c.id}: side ${c.side} contradicts expected.confirmed`,
+      )
       if (c.pgiFalsifier.rejectedBy !== undefined)
         assert.equal(
           v.rejectedBy,
@@ -445,10 +467,17 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
       const label = `${c.id} ~ ${v.row}#${i + 1}`
       test(`${label}: W2 variant is a real patch of a rejecting FP pin`, () => {
         assert.equal(c.side, 'fp', `${label}: W2 variants patch a rejecting FP pin`)
-        assert.ok(v.patches.length > 0 && v.by.length > 0 && v.why.length > 0, `${label}: undocumented W2 variant`)
+        assert.ok(
+          v.patches.length > 0 && v.by.length > 0 && v.why.length > 0,
+          `${label}: undocumented W2 variant`,
+        )
         assert.notDeepEqual(applyVariant(c, v), c, `${label}: patches change nothing`)
         // Known W0 FP gaps (W2 must reject) are documented by today's confirming verdict, never pinned as corpus cases.
-        assert.equal(v.w0Signature === 'confirmed', !v.w2Confirmed, `${label}: w0Signature must be the opposite of the W2 verdict`)
+        assert.equal(
+          v.w0Signature === 'confirmed',
+          !v.w2Confirmed,
+          `${label}: w0Signature must be the opposite of the W2 verdict`,
+        )
       })
       test(
         `${label}: W2 cutover verdict confirmed=${v.w2Confirmed}`,
