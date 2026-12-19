@@ -26,6 +26,9 @@ import { readFileSync } from 'node:fs'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
+import { isAutofixOwnedLeasePath } from './dispatch-lease-rules.mts'
+import { isKernelFencedPath } from './dispatch-lease-overrun.mts'
+import type { BranchFiles } from './kovo-dispatch-unrelated-flake.mts'
 
 /** The only conflicted files a gate repair may regenerate instead of escalating (generated, never hand-edited). */
 export const REGENERATED_ARTIFACTS: readonly string[] = Object.freeze([
@@ -398,8 +401,14 @@ export interface BouncedMerge {
 export interface UnclassifiedBounceInput {
   readonly stream: string
   readonly branch: string
-  /** The job's declared lease; null / empty = unleased (never repaired: the brief has no fence to cite). */
+  /**
+   * The job's declared lease; null / empty = unleased: the round's lease is then derived from `branchFiles`
+   * (`deriveRepairLease`), or the bounce escalates `unleased_branch`.
+   */
   readonly lease: readonly string[] | null
+  /** The branch's own changes (`git diff --name-only <merge-base(main, head)>..head`); read only when unleased. */
+  readonly branchFiles: () => BranchFiles
+  readonly say: (line: string) => void
   readonly merge: BouncedMerge | null
   readonly isRedLock: boolean
   readonly touchesKernel: boolean
@@ -433,8 +442,37 @@ function bouncedGateText(
 }
 
 /**
+ * The repair lease of an unleased branch: its own changed files, minus the train-regenerated artifacts kovo-dispatch
+ * refuses in a lease (`isAutofixOwnedLeasePath`). Escalates `unleased_branch` when the diff is unreadable or empty,
+ * or names any kernel-fenced path (a kernel repair needs a declared lease and R3-05 review, never a derived one).
+ */
+function deriveRepairLease(
+  branch: BranchFiles,
+): { readonly kind: 'derived'; readonly files: readonly string[] } | EscalateDecision {
+  if (branch.kind === 'unknown')
+    return escalate(
+      'unleased_branch',
+      'the job declares no lease and its branch diff is unreadable',
+    )
+  const kernel = branch.files.filter(isKernelFencedPath)
+  if (kernel.length > 0)
+    return escalate(
+      'unleased_branch',
+      `the job declares no lease and its branch touches kernel-fenced ${kernel.join(', ')}`,
+    )
+  const files = [...new Set(branch.files.filter(f => !isAutofixOwnedLeasePath(f)))].sort()
+  if (files.length === 0)
+    return escalate(
+      'unleased_branch',
+      'the job declares no lease and its branch diff names no leasable file',
+    )
+  return { kind: 'derived', files }
+}
+
+/**
  * One merge bounce the mechanical classifier could not name: `bounded_repair` (one round, rendered brief) only for
- * `classifyGateFailure` `auto_repair` on a leased branch; every other shape escalates with its reason.
+ * `classifyGateFailure` `auto_repair` on a leased branch (or one whose lease derives from its diff); every other shape
+ * escalates with its reason.
  */
 export function unclassifiedBounceRepair(
   input: UnclassifiedBounceInput,
@@ -459,12 +497,12 @@ export function unclassifiedBounceRepair(
         `unexpected artifact conflict: ${decision.files.join(', ')}`,
       )
     case 'auto_repair': {
-      const lease = input.lease ?? []
-      if (lease.length === 0)
-        return escalate(
-          'unleased_branch',
-          'the job declares no lease: a bounded repair has no fence',
-        )
+      const declared = input.lease ?? []
+      const derived = declared.length > 0 ? null : deriveRepairLease(input.branchFiles())
+      if (derived?.kind === 'escalate') return derived
+      const lease = derived ? derived.files : declared
+      if (derived)
+        input.say(`merge-train: REPAIR_LEASE_DERIVED branch=${input.branch} files=${lease.length}`)
       const brief = renderBoundedRepairBrief({
         stream: input.stream,
         branch: input.branch,

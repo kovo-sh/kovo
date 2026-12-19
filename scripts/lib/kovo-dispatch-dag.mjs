@@ -616,6 +616,8 @@ export async function runAutoRepair(
             stream: row.stream,
             branch: row.branch,
             lease,
+            branchFiles, // unleased: the round's lease derives from the branch diff (REPAIR_LEASE_DERIVED)
+            say,
             merge: current.merge ?? null,
             isRedLock: Boolean(hold),
             touchesKernel: kernelScope?.touchesKernel !== false, // unknown scope: R3-05 stays armed
