@@ -16,7 +16,13 @@ import {
 } from '../src/server/kernel/oracles/family-3.ts'
 
 const WALLET = '/api/v1/wallets/w_7Hk3'
-const rec = (id: string, method: string, ts: number, actorId: string | null, balance: number): HRec => ({
+const rec = (
+  id: string,
+  method: string,
+  ts: number,
+  actorId: string | null,
+  balance: number,
+): HRec => ({
   id,
   origin: 'http://127.0.0.1',
   method,
@@ -81,7 +87,10 @@ describe('conservation window: blank actor fails closed (c60-5c7226d52f)', () =>
   }
 
   test('structural delta also fails closed on a blank actor', () => {
-    const d = evaluateStateDeltaAndConservation({ ...window(null, 'member_a'), structuralOnly: true })
+    const d = evaluateStateDeltaAndConservation({
+      ...window(null, 'member_a'),
+      structuralOnly: true,
+    })
     assert.equal(d.satisfied, false)
     assert.equal(d.reason, 'baseline_and_final_actor_mismatch')
   })
