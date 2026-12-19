@@ -61,7 +61,8 @@ function runRemote(lines: readonly string[]) {
 test('ship: a coordinator PASS for the gated tree is a hit on the node', () => {
   openGateMemo(repo, sha, coordinator)!.pass(GATE_TSC_MEMO)
   const entries = remoteGateMemoEntries(repo, sha, coordinator)
-  assert.equal(entries.length, 1)
+  assert.equal(entries.length, 2, 'the PASS entry and its toolchain sidecar ship')
+  assert.equal(entries.filter(l => JSON.parse(l).kind === 'toolchain').length, 1)
   assert.equal(openGateMemo(repo, sha, node)!.hit(GATE_TSC_MEMO), false)
   runRemote(remoteGateMemoSeedLines(entries))
   assert.equal(openGateMemo(repo, sha, node)!.hit(GATE_TSC_MEMO), true)
@@ -75,10 +76,68 @@ test("pull: the node gate's new PASS rides back and hits on the coordinator; shi
   const gate = `node -e ${JSON.stringify(`import('${lib}').then(m => ${record})`)}`
   const stderr = runRemote([...seed, gate, ...remoteGateMemoPullLines()])
   const pulled = stderr.filter(l => l.startsWith(REMOTE_GATE_MEMO_MARKER))
-  assert.equal(pulled.length, 1, stderr.join('\n'))
+  assert.equal(pulled.length, 2, `the new PASS + its toolchain sidecar: ${stderr.join('\n')}`)
   assert.equal(openGateMemo(repo, sha, coordinator)!.hit(STATIC), false)
-  assert.equal(takeRemoteGateMemoLine(pulled[0]!, coordinator), 'installed')
+  for (const line of pulled) assert.equal(takeRemoteGateMemoLine(line, coordinator), 'installed')
   assert.equal(openGateMemo(repo, sha, coordinator)!.hit(STATIC), true)
+  const sidecars = readdirSync(join(coordinator.KOVO_GATE_MEMO_DIR, 'toolchains'))
+  assert.ok(sidecars.every(n => /^[0-9a-f]{64}\.json$/.test(n)), sidecars.join(','))
+})
+
+/** Run `fn`, returning the lines it wrote to stderr. */
+function stderrOf(fn: () => void): string[] {
+  const lines: string[] = []
+  const write = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    lines.push(...String(chunk).split('\n').filter(Boolean))
+    return true
+  }) as typeof process.stderr.write
+  try {
+    fn()
+  } finally {
+    process.stderr.write = write
+  }
+  return lines
+}
+
+test('cross-host toolchain sidecar: a peer PASS under another node/ts names memo_key_mismatch on the node', () => {
+  const OTHER: MemoCheck = { id: 'static:check-y:000000000000', scope: 'tree' }
+  openGateMemo(repo, sha, coordinator)!.pass(OTHER)
+  // The coordinator ran another toolchain: its entry key cannot hit on the node, only its sidecar names why.
+  const sidecar = remoteGateMemoEntries(repo, sha, coordinator)
+    .map(l => JSON.parse(l) as Record<string, unknown>)
+    .find(o => o.kind === 'toolchain' && (o.key as { kind: string }).kind === OTHER.id)!
+  const peer = JSON.stringify({ ...sidecar, node: 'v0.0.1', ts: '0.0.1' })
+  const quiet = stderrOf(() => assert.equal(openGateMemo(repo, sha, node)!.hit(OTHER), false))
+  assert.ok(!quiet.some(l => l.includes('memo_key_mismatch')), quiet.join('\n'))
+  runRemote(remoteGateMemoSeedLines([peer]))
+  const named = stderrOf(() => assert.equal(openGateMemo(repo, sha, node)!.hit(OTHER), false))
+  assert.ok(
+    named.some(l =>
+      / reason=toolchain_mismatch memo_key_mismatch=node\|ts$/.test(l) && l.includes(OTHER.id),
+    ),
+    named.join('\n'),
+  )
+})
+
+test('sidecar lines install only under their own content address; malformed sidecars are rejected', () => {
+  const sidecar = remoteGateMemoEntries(repo, sha, coordinator).find(
+    l => JSON.parse(l).kind === 'toolchain',
+  )!
+  const o = JSON.parse(sidecar) as Record<string, unknown>
+  const key = o.key as Record<string, unknown>
+  const bad = [
+    { ...o, kind: '../../escape' },
+    { ...o, key: { ...key, node: 'v1' } },
+    { ...o, key: { ...key, tree: '../../etc' } },
+    { ...o, ts: 1 },
+  ]
+  for (const b of bad)
+    assert.equal(
+      takeRemoteGateMemoLine(`${REMOTE_GATE_MEMO_MARKER}${JSON.stringify(b)}`, coordinator),
+      'malformed',
+    )
+  assert.deepEqual(remoteGateMemoSeedLines(bad.map(b => JSON.stringify(b))).slice(2, -1), [])
 })
 
 test('a malformed pulled line is rejected; any other stderr line is not a memo line', () => {

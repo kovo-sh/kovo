@@ -27,6 +27,10 @@
  *               `package-lock.json`: SHA-256 stamp `node_modules/.kovo-pool-join-lock.sha256` plus every declared
  *               root package installed. Reports `pass` or `drift` (+ reason / missing packages); drift never gates
  *               the exit code (kovo-pool-sync repairs it). An unreadable lockfile / package.json: ROOT_DEPS_UNVERIFIED.
+ *   H node pin — the running node must be the `mise.toml` pin (`scripts/lib/node-runtime-pin.mts`): pool hosts and the
+ *               train host fail closed when off it (NODE_RUNTIME_MISMATCH, pinned install present) or when the pinned
+ *               mise install is missing (NODE_RUNTIME_PIN_MISSING); only GitHub Actions (`GITHUB_ACTIONS=true`) reports
+ *               it as a non-gating `drift` warning.
  *   G git     — `git --version` must be >= GIT_MIN_VERSION (2.48.0: relative worktree paths; an older git rejects
  *               `extensions.relativeWorktrees` and bounces worktree repair / the merge gate). Failure: GIT_BELOW_FLOOR.
  *
@@ -81,6 +85,7 @@ import {
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
+import { checkNodePin, hostPinVerdict, processRuntime } from './lib/node-runtime-pin.mts'
 
 const SCHEMA = 'kovo.preflight-node-capabilities/v1'
 /** The checkout this script ships in: `worker/` deps are checked here (remote runs `cd <repo> && node scripts/...`). */
@@ -116,6 +121,8 @@ type FailCode =
   | 'WORKER_DEPS_MISSING'
   | 'ROOT_DEPS_UNVERIFIED'
   | 'GIT_BELOW_FLOOR'
+  | 'NODE_RUNTIME_MISMATCH'
+  | 'NODE_RUNTIME_PIN_MISSING'
 type Check =
   | ({ readonly status: 'pass' } & Readonly<Record<string, unknown>>)
   | ({ readonly status: 'fail'; readonly code: FailCode; readonly detail: string } & Readonly<
@@ -125,7 +132,15 @@ type Check =
   | ({ readonly status: 'drift'; readonly reason: string; readonly detail: string } & Readonly<
       Record<string, unknown>
     >)
-type CheckName = 'shared' | 'scratch' | 'browser' | 'node' | 'git' | 'workerDeps' | 'rootDeps'
+type CheckName =
+  | 'shared'
+  | 'scratch'
+  | 'browser'
+  | 'node'
+  | 'nodePin'
+  | 'git'
+  | 'workerDeps'
+  | 'rootDeps'
 interface Ctx extends Options {
   readonly tmpRoot: string
   readonly image: string
@@ -471,6 +486,25 @@ function checkGit(): Check {
   return pass(meta)
 }
 
+/** The running node against the `mise.toml` pin: fail closed off it, except a warning-only GitHub Actions runner. */
+function checkNodeRuntimePin(): Check {
+  const runtime = processRuntime()
+  const v = hostPinVerdict(checkNodePin(runtime), process.env)
+  const meta = { node: runtime.version, execPath: runtime.execPath, miseDataDir: runtime.miseDataDir }
+  switch (v.kind) {
+    case 'pinned':
+      return pass(meta)
+    case 'warn':
+      return { status: 'drift', reason: 'pin_unenforced', detail: `${v.line} (GITHUB_ACTIONS)`, ...meta }
+    case 'fail':
+      return v.reason === 'mismatch'
+        ? fail('NODE_RUNTIME_MISMATCH', `${v.line}; remediation: run under the pinned mise node`, meta)
+        : fail('NODE_RUNTIME_PIN_MISSING', `${v.line}; remediation: mise install node`, meta)
+    default:
+      return v satisfies never
+  }
+}
+
 /** Fast (one stat): the checkout's `worker/node_modules` must hold the deps `worker/bridge.ts` compiles against. */
 function checkWorkerDeps(): Check {
   const sentinel = join(CHECKOUT_ROOT, WORKER_DEPS_SENTINEL)
@@ -515,6 +549,7 @@ const THROW_CODE: Readonly<Record<CheckName, FailCode>> = {
   scratch: 'SCRATCH_SPILL_EACCES',
   browser: 'PLAYWRIGHT_LAUNCH_FAILED',
   node: 'WORKER_IMAGE_MISSING',
+  nodePin: 'NODE_RUNTIME_PIN_MISSING',
   git: 'GIT_BELOW_FLOOR',
   workerDeps: 'WORKER_DEPS_MISSING',
   rootDeps: 'ROOT_DEPS_UNVERIFIED',
@@ -581,6 +616,7 @@ async function main(argv: readonly string[]): Promise<number> {
     ? await guarded('browser', () => checkBrowser(ctx))
     : skipped('--no-browser')
   checks.node = await guarded('node', () => checkNode(ctx))
+  checks.nodePin = await guarded('nodePin', checkNodeRuntimePin)
   checks.git = await guarded('git', checkGit)
   checks.workerDeps = await guarded('workerDeps', checkWorkerDeps)
   checks.rootDeps = await guarded('rootDeps', checkRootDeps)

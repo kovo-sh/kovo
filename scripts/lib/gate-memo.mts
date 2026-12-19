@@ -18,9 +18,11 @@
  * all run the check fresh (fail closed to the real check).
  *
  * Toolchain sidecar (diagnostics only, never a hit): each PASS also writes `<dir>/toolchains/<sha256 of the key minus
- * node/ts/deps>.json` = `{ node, ts, deps, passedAt }`. An `absent` lookup whose sidecar holds a fresh PASS of the same
- * (scope, tree, [base], check) under another toolchain logs `PRE_ENQUEUE_MEMO_MISS ... reason=toolchain_mismatch
- * memo_key_mismatch=node|ts|deps` (the differing fields) instead of staying a silent miss; the check still runs.
+ * node/ts/deps>.json` = `{ kind: 'toolchain', key: <that key>, node, ts, deps, passedAt }`. An `absent` lookup whose
+ * sidecar holds a fresh PASS of the same (scope, tree, [base], check) under another toolchain logs
+ * `PRE_ENQUEUE_MEMO_MISS ... reason=toolchain_mismatch memo_key_mismatch=node|ts|deps` (the differing fields) instead of
+ * staying a silent miss; the check still runs. Sidecars ride the cross-host transport beside the entries
+ * (`memoEntriesForTree` / `installMemoEntry`), so a peer host's PASS under another toolchain is named, not silent.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -129,9 +131,9 @@ export function openGateMemo(
       ? { v: GATE_MEMO_VERSION, scope: c.scope, tree, node, ts, deps, kind: c.id }
       : { v: GATE_MEMO_VERSION, scope: c.scope, tree, base: baseSha, node, ts, deps, kind: c.id }
   const fileOf = (c: MemoCheck) => join(dir, `${sha256(JSON.stringify(keyOf(c)))}.json`)
-  const toolchainFileOf = (c: MemoCheck) => {
+  const toolchainKeyOf = (c: MemoCheck): Record<string, unknown> => {
     const { node: _n, ts: _t, deps: _d, ...rest } = keyOf(c)
-    return join(dir, TOOLCHAIN_SUBDIR, `${sha256(JSON.stringify(rest))}.json`)
+    return rest
   }
   const tag = (c: MemoCheck) =>
     `check=${c.id} scope=${c.scope} tree=${tree.slice(0, 12)}` +
@@ -142,7 +144,7 @@ export function openGateMemo(
       const why = memoMiss(fileOf(c), JSON.stringify(keyOf(c)), now())
       if (why === 'unreadable') memoLog(`PRE_ENQUEUE_MEMO_MISS ${tag(c)} reason=${why}`)
       if (why === 'absent') {
-        const fields = toolchainMismatch(toolchainFileOf(c), { node, ts, deps }, now())
+        const fields = toolchainMismatch(dir, toolchainKeyOf(c), { node, ts, deps }, now())
         if (fields.length > 0)
           memoLog(
             `PRE_ENQUEUE_MEMO_MISS ${tag(c)} reason=toolchain_mismatch memo_key_mismatch=${fields.join('|')}`,
@@ -155,7 +157,11 @@ export function openGateMemo(
       const at = now()
       const wrote =
         writeEntry(dir, keyOf(c), at, at) ??
-        writeToolchainSidecar(toolchainFileOf(c), { node, ts, deps, passedAt: at })
+        writeToolchainSidecar(
+          dir,
+          { kind: 'toolchain', key: toolchainKeyOf(c), toolchain: { node, ts, deps }, passedAt: at },
+          at,
+        )
       if (wrote !== null) memoLog(`PRE_ENQUEUE_MEMO_WRITE_FAILED ${tag(c)} error=${wrote}`)
     },
   }
@@ -178,18 +184,31 @@ function writeEntry(dir: string, key: object, passedAt: number, now: number): st
 
 type Toolchain = Readonly<Record<(typeof TOOLCHAIN_FIELDS)[number], string>>
 
+/** One toolchain sidecar: the toolchain-free key it vouches for and the toolchain of that PASS. */
+type ToolchainSidecar = {
+  readonly kind: 'toolchain'
+  readonly key: Record<string, unknown>
+  readonly toolchain: Toolchain
+  readonly passedAt: number
+}
+
+/** The sidecar file of toolchain-free key `key`: always `<dir>/toolchains/<sha256>.json` (no path from input). */
+const sidecarFile = (dir: string, key: Record<string, unknown>): string =>
+  join(dir, TOOLCHAIN_SUBDIR, `${sha256(JSON.stringify(key))}.json`)
+
+const sidecarLine = (s: ToolchainSidecar): string =>
+  JSON.stringify({ kind: s.kind, key: s.key, ...s.toolchain, passedAt: s.passedAt })
+
 /** Record the toolchain of a PASS beside it (diagnostics only); the error message, or null when written. */
-function writeToolchainSidecar(
-  file: string,
-  entry: Toolchain & { passedAt: number },
-): string | null {
+function writeToolchainSidecar(dir: string, sidecar: ToolchainSidecar, now: number): string | null {
   try {
-    const sub = join(file, '..')
+    const file = sidecarFile(dir, sidecar.key)
+    const sub = join(dir, TOOLCHAIN_SUBDIR)
     mkdirSync(sub, { recursive: true })
     const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
-    writeFileSync(tmp, `${JSON.stringify(entry)}\n`)
+    writeFileSync(tmp, `${sidecarLine(sidecar)}\n`)
     renameSync(tmp, file)
-    pruneGateMemo(sub, entry.passedAt)
+    pruneGateMemo(sub, now)
     return null
   } catch (err) {
     return (err as Error).message
@@ -197,22 +216,33 @@ function writeToolchainSidecar(
 }
 
 /**
- * The toolchain fields under which the sidecar `file` records a fresh PASS of this check on this tree, where they
- * differ from `current` (empty: no sidecar, unreadable, expired, or the same toolchain). Never makes a hit.
+ * The toolchain fields under which the sidecar of `key` records a fresh PASS of this check on this tree, where they
+ * differ from `current` (empty: no sidecar, unreadable, foreign, expired, or the same toolchain). Never makes a hit.
  */
-function toolchainMismatch(file: string, current: Toolchain, now: number): string[] {
-  let entry: Record<string, unknown>
+function toolchainMismatch(
+  dir: string,
+  key: Record<string, unknown>,
+  current: Toolchain,
+  now: number,
+): string[] {
+  let text: string
   try {
-    entry = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    text = readFileSync(sidecarFile(dir, key), 'utf8')
   } catch (err) {
     // No sidecar (never passed / pruned) is the common plain `absent`; anything else is surfaced, still a miss.
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
       memoLog(`PRE_ENQUEUE_MEMO_SIDECAR_UNREADABLE error=${JSON.stringify(String(err))}`)
     return []
   }
-  const age = typeof entry?.passedAt === 'number' ? now - entry.passedAt : -1
+  const line = parseLine(text.trim())
+  if (line?.kind !== 'toolchain') {
+    memoLog(`PRE_ENQUEUE_MEMO_SIDECAR_UNREADABLE error="malformed sidecar"`)
+    return []
+  }
+  if (JSON.stringify(line.key) !== JSON.stringify(key)) return []
+  const age = now - line.passedAt
   if (!(age >= 0 && age <= GATE_MEMO_WINDOW_MS)) return []
-  return TOOLCHAIN_FIELDS.filter(f => typeof entry[f] === 'string' && entry[f] !== current[f])
+  return TOOLCHAIN_FIELDS.filter(f => line.toolchain[f] !== current[f])
 }
 
 /** Why `file` is no fresh PASS of exactly `key` (null: a hit). */
@@ -251,10 +281,20 @@ function pruneGateMemo(dir: string, now: number): void {
 
 // --- Cross-host transport (remote-gate-memo.mts) ------------------------------------------------------------------
 
-/** A parsed, well-formed entry line: its key (with the tree it vouches for) and PASS time. */
-type MemoEntry = { readonly key: Record<string, unknown>; readonly passedAt: number }
+/** A parsed, well-formed transport line: a PASS entry (key carries the toolchain) or its toolchain sidecar. */
+type MemoLine =
+  | { readonly kind: 'entry'; readonly key: Record<string, unknown>; readonly passedAt: number }
+  | ToolchainSidecar
 
-function parseEntry(line: string): MemoEntry | null {
+/** A memo key naming a real tree and scope (`base` scope also names its base). */
+function wellFormedKey(key: unknown): key is Record<string, unknown> {
+  if (!key || typeof key !== 'object' || Array.isArray(key)) return false
+  const k = key as Record<string, unknown>
+  if (k.v !== GATE_MEMO_VERSION || typeof k.tree !== 'string' || !SHA_RE.test(k.tree)) return false
+  return k.scope === 'tree' || (k.scope === 'base' && typeof k.base === 'string')
+}
+
+function parseLine(line: string): MemoLine | null {
   let o: unknown
   try {
     o = JSON.parse(line)
@@ -262,18 +302,26 @@ function parseEntry(line: string): MemoEntry | null {
     return null
   }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null
-  const { key, passedAt } = o as { key?: unknown; passedAt?: unknown }
-  if (!key || typeof key !== 'object' || Array.isArray(key) || typeof passedAt !== 'number')
-    return null
-  const k = key as Record<string, unknown>
-  if (k.v !== GATE_MEMO_VERSION || typeof k.tree !== 'string' || !SHA_RE.test(k.tree)) return null
-  if (k.scope !== 'tree' && !(k.scope === 'base' && typeof k.base === 'string')) return null
-  return { key: k, passedAt }
+  const r = o as Record<string, unknown>
+  if (typeof r.passedAt !== 'number' || !wellFormedKey(r.key)) return null
+  if (r.kind === undefined) return { kind: 'entry', key: r.key, passedAt: r.passedAt }
+  if (r.kind !== 'toolchain') return null
+  // A sidecar key is the toolchain-free key: a toolchain field inside it could never match a lookup.
+  if (TOOLCHAIN_FIELDS.some(f => f in r.key || typeof r[f] !== 'string')) return null
+  const toolchain = { node: String(r.node), ts: String(r.ts), deps: String(r.deps) }
+  return { kind: 'toolchain', key: r.key, toolchain, passedAt: r.passedAt }
 }
 
-/** The fresh entry lines (verbatim JSON) of this host's memo that vouch for `tree`. */
-export function memoEntriesForTree(tree: string, env: Env, now: number = Date.now()): string[] {
-  const dir = gateMemoDir(env)
+/** The relative memo-dir path a transport line installs at: its own content address, never a name from input. */
+export function memoLinePath(line: string): string | null {
+  const e = parseLine(line.trim())
+  if (!e) return null
+  const name = `${sha256(JSON.stringify(e.key))}.json`
+  return e.kind === 'toolchain' ? `${TOOLCHAIN_SUBDIR}/${name}` : name
+}
+
+/** The fresh lines (verbatim JSON) in `dir` (entries, or `toolchains/` sidecars) that vouch for `tree`. */
+function freshLinesForTree(dir: string, tree: string, now: number): string[] {
   let names: string[]
   try {
     names = readdirSync(dir).filter(f => MEMO_FILE_RE.test(f))
@@ -288,20 +336,34 @@ export function memoEntriesForTree(tree: string, env: Env, now: number = Date.no
     } catch {
       continue // pruned / replaced concurrently: not shipped
     }
-    const e = parseEntry(line)
+    const e = parseLine(line)
     const age = e ? now - e.passedAt : -1
     if (e && e.key.tree === tree && age >= 0 && age <= GATE_MEMO_WINDOW_MS) out.push(line)
   }
   return out
 }
 
+/** The fresh entry lines and toolchain sidecar lines (verbatim JSON) of this host's memo that vouch for `tree`. */
+export function memoEntriesForTree(tree: string, env: Env, now: number = Date.now()): string[] {
+  const dir = gateMemoDir(env)
+  return [
+    ...freshLinesForTree(dir, tree, now),
+    ...freshLinesForTree(join(dir, TOOLCHAIN_SUBDIR), tree, now),
+  ]
+}
+
 /**
- * Install one entry line received from another host under ITS OWN content address (sha256 of its key): an entry can
- * only ever answer the exact key it carries. Returns null when installed, else the rejection reason.
+ * Install one entry or sidecar line received from another host under ITS OWN content address (sha256 of its key,
+ * sidecars under `toolchains/`): a line can only ever answer the exact key it carries, and no path component comes
+ * from the line. Returns null when installed, else the rejection reason.
  */
 export function installMemoEntry(line: string, env: Env, now: number = Date.now()): string | null {
-  const e = parseEntry(line.trim())
+  const e = parseLine(line.trim())
   if (!e) return 'malformed'
-  const wrote = writeEntry(gateMemoDir(env), e.key, e.passedAt, now)
+  const dir = gateMemoDir(env)
+  const wrote =
+    e.kind === 'toolchain'
+      ? writeToolchainSidecar(dir, e, now)
+      : writeEntry(dir, e.key, e.passedAt, now)
   return wrote === null ? null : `write_failed:${wrote}`
 }

@@ -36,6 +36,7 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import { readNodePin } from '../scripts/lib/node-runtime-pin.mts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const { REMOTE_PATH_PREFIX } = (await import(
@@ -45,7 +46,9 @@ const PREFLIGHT = join(REPO_ROOT, 'scripts/preflight-node-capabilities.ts')
 const SYNC_SH = join(REPO_ROOT, 'scripts/sync-warm-farm.sh')
 
 interface CheckRow {
-  status: 'pass' | 'fail' | 'skipped'
+  status: 'pass' | 'fail' | 'skipped' | 'drift'
+  reason?: string
+  node?: string
   code?: string
   detail?: string
   umask?: string
@@ -57,7 +60,7 @@ interface Report {
   schema: string
   ok: boolean
   codes: string[]
-  checks: Record<'shared' | 'scratch' | 'browser' | 'node' | 'git', CheckRow>
+  checks: Record<'shared' | 'scratch' | 'browser' | 'node' | 'nodePin' | 'git', CheckRow>
   cleanupError: string | null
 }
 
@@ -72,15 +75,18 @@ function runPreflight(
   args: string[],
   docker: { pathPrefix: string } | null = null,
   pathPrefix: string | null = docker?.pathPrefix ?? null,
+  extra: { env?: Record<string, string | undefined>; nodeArgs?: string[] } = {},
 ): { status: number | null; report: Report; scratch: string } {
   const scratch = tempDir(t, 'kovo-preflight-test-')
   const dockerArgs = docker ? [] : ['--no-docker']
-  const r = spawnSync(process.execPath, [PREFLIGHT, '--json', ...dockerArgs, ...args], {
+  const argv = [...(extra.nodeArgs ?? []), PREFLIGHT, '--json', ...dockerArgs, ...args]
+  const r = spawnSync(process.execPath, argv, {
     cwd: REPO_ROOT,
     env: {
       ...process.env,
       KOVO_TMPDIR: scratch,
       ...(pathPrefix ? { PATH: `${pathPrefix}:${process.env.PATH}` } : {}),
+      ...extra.env,
     },
     encoding: 'utf8',
     timeout: 20_000,
@@ -238,6 +244,41 @@ describe('preflight-node-capabilities.ts', () => {
     assert.equal(statSync(join(mount.hostDir, 'read')).mode & 0o777, 0o444)
     assert.equal(statSync(join(mount.hostDir, 'write')).mode & 0o777, 0o777)
     assert.equal(readFileSync(join(mount.hostDir, 'read'), 'utf8'), `${mount.readSecret}\n`)
+  })
+
+  test('node pin: the pinned runtime passes; off the pin a pool / train host fails closed, GitHub Actions only warns', t => {
+    const pinned = `v${readNodePin()}`
+    // The test runner itself runs the pin (gate runners select it via prefer-mise-node.sh).
+    const on = runPreflight(t, ['--no-browser'], null, null, { env: { GITHUB_ACTIONS: undefined } })
+    assert.equal(on.report.checks.nodePin.status, 'pass', JSON.stringify(on.report.checks.nodePin))
+    assert.equal(on.report.checks.nodePin.node, pinned)
+    // A real preflight process whose `process.version` is off the pin (the devbox-on-another-node drift).
+    const offPin = ['--import', 'data:text/javascript,Object.defineProperty(process,"version",{value:"v1.2.3"})']
+    const noInstall = tempDir(t, 'kovo-preflight-mise-empty-')
+    const withInstall = tempDir(t, 'kovo-preflight-mise-')
+    const bin = join(withInstall, 'installs', 'node', pinned.slice(1), 'bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nexit 0\n')
+    chmodSync(join(bin, 'node'), 0o755)
+    const run = (miseDir: string, githubActions: string | undefined) =>
+      runPreflight(t, ['--no-browser'], null, null, {
+        env: { MISE_DATA_DIR: miseDir, GITHUB_ACTIONS: githubActions },
+        nodeArgs: offPin,
+      })
+    const missing = run(noInstall, undefined)
+    assert.equal(missing.status, 1)
+    assert.deepEqual(missing.report.codes, ['NODE_RUNTIME_PIN_MISSING'])
+    assert.match(missing.report.checks.nodePin.detail ?? '', /running=v1\.2\.3 pinned=v\d+\.\d+\.\d+ /)
+    const mismatch = run(withInstall, undefined)
+    assert.equal(mismatch.status, 1)
+    assert.deepEqual(mismatch.report.codes, ['NODE_RUNTIME_MISMATCH'])
+    for (const miseDir of [noInstall, withInstall]) {
+      const ci = run(miseDir, 'true')
+      assert.equal(ci.status, 0, JSON.stringify(ci.report))
+      assert.deepEqual(ci.report.codes, [])
+      assert.equal(ci.report.checks.nodePin.status, 'drift')
+      assert.equal(ci.report.checks.nodePin.reason, 'pin_unenforced')
+    }
   })
 
   test('usage errors exit 2', () => {

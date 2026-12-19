@@ -158,6 +158,12 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     write(root, 'src/new.ts', 'export const n = 1\n')
     bypasses('untracked file')
     rmSync(join(root, 'src/new.ts'))
+    // Gate-slot scratch / telemetry outside the graph's code roots is never scanned: still a hit.
+    write(root, 'scratch/run-1/telemetry.jsonl', '{}\n')
+    write(root, 'notes.txt', 'x\n')
+    hits('untracked content outside src/ worker/ tests/ scripts/')
+    rmSync(join(root, 'scratch'), { recursive: true })
+    rmSync(join(root, 'notes.txt'))
     write(root, 'cfg.local', 'x\n')
     bypasses('git-ignored content outside node_modules')
     rmSync(join(root, 'cfg.local'))
@@ -191,6 +197,23 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     c.graph()
     assert.equal(c.builds(), committed + 1, 'a new tree is a miss')
     hits('the new tree, warm')
+  })
+
+  test('a dirty-tree bypass names its first 5 offending paths (and the count)', t => {
+    const root = gitFixture(t)
+    const c = lookups(root, cacheDir(t))
+    for (let i = 0; i < 7; i++) write(root, `tests/new-${i}.test.ts`, T(''))
+    const untracked = captureStderr(() => c.graph()).stderr
+    assert.match(
+      untracked,
+      /outcome=bypass reason=".*untracked files under graph code roots \(7\): tests\/new-0\.test\.ts, (?:tests\/new-\d\.test\.ts, ){3}tests\/new-4\.test\.ts, \.\.\."/,
+    )
+    for (let i = 0; i < 7; i++) rmSync(join(root, `tests/new-${i}.test.ts`))
+    write(root, 'src/a.ts', 'export const a = 9\n')
+    git(root, 'mv', 'src/b.ts', 'src/c.ts')
+    const dirty = captureStderr(() => c.graph()).stderr
+    assert.match(dirty, /outcome=bypass reason=".*dirty working tree \(2\): (?=.*src\/c\.ts)(?=.*src\/a\.ts)/)
+    assert.doesNotMatch(dirty, /src\/b\.ts/, 'a rename names its destination only')
   })
 
   test('a repo-guard scan with a failed derivation is never stored; a cold-cache scan (misses > 0) is', t => {
