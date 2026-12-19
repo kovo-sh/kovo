@@ -2,7 +2,8 @@
  * `--dry-run` view of the host auto-armer (`layer: verify`, C93 M2 + C105 E1): the static checklist names, per
  * declared (oracle, mode), the resolved auto-armer plan (the settlement arm its canonical route dispatches to and
  * whether the host brokers its anonymous control, via the same {@link resolveAutoArmerPlan} the live settlement runs;
- * the negative-control planner's `anon_replay` reads that very gate, so `armed` here is exactly a runtime send) and every causal arm the prove host brokers on its own around the script's `role: 'probe'`, so the author
+ * the negative-control planner's `anon_replay` reads that very gate, so `armed` here is exactly a runtime send) and
+ * every causal arm the prove host brokers on its own around the script's `role: 'probe'`, so the author
  * never hand-writes a control the host already sends. Arms derive strictly from the round's
  * {@link RoundSettlementIntent} (declared oracle + resolved mode), the same input the live brokers read; each arm's
  * premise is stated, never assumed: an arm whose premise the round lacks is simply not sent, and the kernel then names

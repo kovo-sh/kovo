@@ -44,9 +44,7 @@ import {
 import { settleCanarylessCausalRead } from '../src/server/verify/coding-prove/prove-canaryless-read-settlement.ts'
 import { settleSensitiveDisclosureCausal } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
 
-/** The declared tenancy read call whose armed anonymous-control gate the settlement's replay rides. */
-const TENANCY_READ_CALL = { oracle: 'cross_tenant_read', mode: 'read' } as const
-
+const READ_CALL = { oracle: 'cross_tenant_read' } as const
 const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }
 const CONFIRMED = 'confirmed'
@@ -197,7 +195,7 @@ async function hostDisclosure(steps: readonly Step[], spec: SensitiveDisclosureC
 async function hostCanarylessRead(steps: readonly Step[]) {
   const r = hostRound(steps)
   const probe = r.state.exchanges.find(e => e.exchangeId === 'exposure')!
-  const out = await settleCanarylessCausalRead(r.core, r.state, TENANCY_READ_CALL, probe, PREVIEW)
+  const out = await settleCanarylessCausalRead(r.core, r.state, READ_CALL, probe, PREVIEW)
   if (out.kind === 'not_applicable') return out.kind
   if (out.result.confirmed) return CONFIRMED
   // The producer miss names its leg last (`...: <reason>.`).
