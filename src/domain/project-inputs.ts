@@ -10,6 +10,8 @@ import {
   goalText,
   id,
   maxBudgetRequests,
+  maxBudgetUsd,
+  minBudgetUsd,
   maxDnsExportBytes,
   maxProjectSeeds,
   maxRpsPerOriginCeiling,
@@ -311,7 +313,7 @@ export const newRun = z.object({
   capabilityTier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).default(1),
   approvalPolicy: z.enum(approvalPolicies).default('auto_review'),
   approvedPersonaIds: z.array(id).max(32).optional(),
-  budgetUsd: z.number().min(0.1).max(500).default(defaultBudgetUsd),
+  budgetUsd: z.number().min(minBudgetUsd).max(maxBudgetUsd).default(defaultBudgetUsd),
   budgetRequests: z.number().int().min(0).max(maxBudgetRequests).default(defaultBudgetRequests),
   maxRpsPerOrigin: z
     .number()

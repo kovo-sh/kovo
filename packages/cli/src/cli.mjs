@@ -178,7 +178,7 @@ Exits 1 if any required check fails.`,
       ...DIR, ...CONN,
       origin: { type: 'string', multiple: true },
       project: str, name: str, repo: str, goal: str, tier: str,
-      'budget-usd': str, 'max-rps': str, wait: bool, 'no-wait': bool, timeout: str,
+      budget: str, 'budget-usd': str, 'max-rps': str, wait: bool, 'no-wait': bool, timeout: str,
       sarif: str, markdown: str, json: bool, 'fail-on': str,
     },
     run: cmdScan,
@@ -194,7 +194,8 @@ Options:
   --repo <url>          Source repository URL recorded as run context
   --goal <text>         Run goal (default: find and verify exploitable vulnerabilities)
   --tier <0-3>          Capability tier
-  --budget-usd <n>      LLM budget in USD
+  --budget <preset>     Spend cap: quick ($10), standard ($25, default) or deep ($50)
+  --budget-usd <n>      Custom spend cap in USD (0.1-500; not with --budget)
   --max-rps <n>         Max requests per second per origin
   --no-wait             Print the run id and return immediately
   --timeout <sec>       Overall timeout (default 3600); the run is stopped on timeout
@@ -205,7 +206,7 @@ Options:
   --url, --token        Server and session (default: saved session / KOVO_URL / KOVO_TOKEN)
 
 Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified findings >= --fail-on ·
-            1 error, timeout, auth failure, or incomplete run`,
+            1 error, timeout, auth failure, or incomplete run · 8 unknown --budget, or --budget with --budget-usd`,
   },
   runs: {
     subcommands: {
