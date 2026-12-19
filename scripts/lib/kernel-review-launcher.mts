@@ -19,7 +19,11 @@
  */
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { OPUS_CYBER_MODEL, PROXY_MODEL_MISMATCH_REASON, loadCyberEnv } from './dispatch-cyber-env.mts'
+import {
+  OPUS_CYBER_MODEL,
+  PROXY_MODEL_MISMATCH_REASON,
+  loadCyberEnv,
+} from './dispatch-cyber-env.mts'
 import { KERNEL_REVIEW_MODEL } from './kernel-review-spillover-fallback.mts'
 import { R305_PROMPT_CACHE_TTL } from './r305-review-receipt.mts'
 import { sanitizeText } from './kernel-review-verdict.mts'
@@ -60,7 +64,12 @@ export function reviewerLaunch(o: {
   // a custody pin naming another model refuses `proxy-model-mismatch` on the node, a typed Cyber outage).
   const expect = ['--expected-model', o.reviewerModel]
   if (o.reviewerRoute === undefined)
-    return { route: 'opus', program: DISPATCH_WORKER, flags: [...OPUS_FLAGS, ...expect], tail: REVIEW_ARGS }
+    return {
+      route: 'opus',
+      program: DISPATCH_WORKER,
+      flags: [...OPUS_FLAGS, ...expect],
+      tail: REVIEW_ARGS,
+    }
   if (o.reviewerRoute !== 'cyber') return `--reviewer-route must be cyber, got "${o.reviewerRoute}"`
   return {
     route: 'cyber',

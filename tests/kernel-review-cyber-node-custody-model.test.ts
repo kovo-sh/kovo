@@ -144,16 +144,33 @@ test('a pool node whose cyber custody pins another model refuses the review (pro
   assert.equal(res.transportFault, null, lines.join('\n'))
   assert.equal(res.opusOutage, 'proxy-model-mismatch', lines.join('\n'))
   assert.equal(calls.length, 0, 'no claude session ran on the mismatched model')
-  assert.ok(lines.some(l => /R305_OPUS_REVIEWER_OUTAGE .*proxy-model-mismatch reviewer=cyber/.test(l)))
+  assert.ok(
+    lines.some(l => /R305_OPUS_REVIEWER_OUTAGE .*proxy-model-mismatch reviewer=cyber/.test(l)),
+  )
   const e = classifyReviewerSessionEnd({ ...res, startedAt: T0 })
   assert.deepEqual(e, { kind: 'quota_outage', detail: 'proxy-model-mismatch' })
   // The route ladder records a Cyber outage: after an Opus safety stop the review waits (never a verdict).
   const state = mkdtempSync(join(tmpdir(), 'kovo-kr-cyber-node-state-'))
   t.after(() => rmSync(state, { recursive: true, force: true }))
   const stop = { kind: 'safety_stop', detail: 'reviewer=opus exit=42' } as const
-  recordReviewerSessionEnd({ stateDir: state, reviewId: 'k1', route: { kind: 'opus' }, end: stop, now: T0 })
-  recordReviewerSessionEnd({ stateDir: state, reviewId: 'k1', route: { kind: 'cyber' }, end: e, now: T0 + 1 })
-  assert.equal(nextKernelReviewRoute({ stateDir: state, reviewId: 'k1', now: T0 + 2 }).route.kind, 'wait')
+  recordReviewerSessionEnd({
+    stateDir: state,
+    reviewId: 'k1',
+    route: { kind: 'opus' },
+    end: stop,
+    now: T0,
+  })
+  recordReviewerSessionEnd({
+    stateDir: state,
+    reviewId: 'k1',
+    route: { kind: 'cyber' },
+    end: e,
+    now: T0 + 1,
+  })
+  assert.equal(
+    nextKernelReviewRoute({ stateDir: state, reviewId: 'k1', now: T0 + 2 }).route.kind,
+    'wait',
+  )
 })
 
 test('clean twin: a pool node whose cyber custody pins the reviewer model runs the review session', async t => {
@@ -162,5 +179,7 @@ test('clean twin: a pool node whose cyber custody pins the reviewer model runs t
   assert.equal(res.opusOutage, null, lines.join('\n'))
   assert.ok(calls.length >= 1, lines.join('\n'))
   for (const { args } of calls) assert.equal(args[args.indexOf('--model') + 1], 'claude-opus-5-5')
-  assert.ok(lines.some(l => /R305_POOL_REVIEW_SESSION role=reviewer reviewer=cyber .*code=0/.test(l)))
+  assert.ok(
+    lines.some(l => /R305_POOL_REVIEW_SESSION role=reviewer reviewer=cyber .*code=0/.test(l)),
+  )
 })
