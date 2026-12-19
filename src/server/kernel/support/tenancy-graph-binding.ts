@@ -25,9 +25,12 @@
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { hostTenantHandle, objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import type { AddressRequest } from './object-address-planes.ts'
+import type { ShareFlagPredicate } from './object-binding-audience.ts'
 import { resolveObjectBindingGraph } from './object-binding-graph.ts'
 import { selectBoundObjectLeg } from './object-binding-legs.ts'
 import type {
@@ -194,6 +197,59 @@ function factIdsByHostId(
   return out
 }
 
+/** Every sealed response header value of `ref` under the fact's recorded header names (`null`: unobservable). */
+function sealedHeaderValues(
+  view: EvidenceView,
+  ref: BindingExchange['ref'],
+  names: readonly string[] | undefined,
+): readonly string[] | null {
+  if (names === undefined) return null
+  const out: string[] = []
+  for (const name of names) {
+    const lines = view.wireHeaders(ref, 'response', name)
+    if ('kind' in lines) return null
+    out.push(...lines.map(l => view.read(l)))
+  }
+  return out
+}
+
+const sharePair = (key: string, value: string | number | boolean): string =>
+  `${typeof value}\u0000${key}\u0000${String(value)}`
+
+/**
+ * OB-W2A prep 7: the wire-attested share / grant flag projection. A JSON `(key, scalar)` pair is a share flag when an
+ * exchange the host attested as a share / grant mutation (`isShareOrGrantMutation`) sent it in its sealed request body:
+ * the flag is read from what the attested mutation wrote, never from key or value vocabulary. An attested mutation
+ * whose sealed request the view cannot read whole (absent from the ledger, a non-JSON or duplicate-key body, a walk
+ * past the ceilings) may have set any flag: every pair is flagged (fail closed).
+ */
+function attestedShareFlags(
+  exchanges: readonly TenancyCanaryExchange[],
+  rowOfFact: (factId: string) => BindingExchange | null,
+): ShareFlagPredicate {
+  const pairs = new Set<string>()
+  for (const x of exchanges) {
+    if (x.isShareOrGrantMutation !== true) continue
+    const body = rowOfFact(oracleFactId(x))?.request.body
+    if (body === null) continue
+    if (typeof body !== 'string') return () => true
+    const doc = parseWireJsonText(body)
+    if (doc.kind !== 'unique') return () => true
+    const walk = walkJsonBounded(
+      doc.value,
+      leafVisitor((value, key) => void pairs.add(sharePair(key, value))),
+    )
+    if (walk.kind !== 'complete') return () => true
+  }
+  return (key, value) => value !== null && pairs.has(sharePair(key, value))
+}
+
+/** `build`'s predicate, built on its first call only (most graph verdicts never read a share flag). */
+function lazyShareFlags(build: () => ShareFlagPredicate): ShareFlagPredicate {
+  let built: ShareFlagPredicate | null = null
+  return (key, value) => (built ??= build())(key, value)
+}
+
 /** The graph's refutation of the legacy-bound node `victimId` minted at `c.mintedFactKey`, or `null` (never a credit). */
 function graphRefutation(
   graph: EvidenceFactGraph,
@@ -223,7 +279,12 @@ function graphRefutation(
     anchorRow = rowOf(refOf(oracleFactId(c.anchor)))
   if (ledger.length !== rows.length || probeRow === null || mintRow === null || effect === null)
     return null
-  const hostIds = factIdsByHostId([...c.pending, ...(input.transcript ?? [])])
+  const pool = [...c.pending, ...(input.transcript ?? [])]
+  const hostIds = factIdsByHostId(pool)
+  const headerNamesOf = (r: BindingExchange['ref']): readonly string[] | undefined => {
+    const f = graph.exchanges.find(x => view.ref(x.exchangeId) === r)
+    return f === undefined ? undefined : Object.keys(f.responseHeaders)
+  }
   const leg = selectBoundObjectLeg({
     view,
     ledger,
@@ -241,6 +302,7 @@ function graphRefutation(
       const fact = hostIds.get(id)
       return fact === undefined || fact === null ? null : refOf(fact)
     },
+    responseHeaderValues: x => sealedHeaderValues(view, x.ref, headerNamesOf(x.ref)),
   })
   // The graph replays the legacy-bound node only: a selection of another object (a promoted container the legacy chain
   // did not bind) or a veto leaves the node at its legacy mint with no claims; the refuting code precedes every claim.
@@ -263,8 +325,9 @@ function graphRefutation(
     canary: input.victimCanary,
     anchors: replay.anchors,
     effect,
-    // Refutation polarity only: a share flag can never turn a graph rejection into a refutation.
-    isShareFlag: () => false,
+    // Refutation polarity only: a share flag can never turn a graph rejection into a refutation (the refuting code is
+    // decided before the share veto runs).
+    isShareFlag: lazyShareFlags(() => attestedShareFlags(pool, id => rowOf(refOf(id)))),
   })
   return verdict.kind === 'rejected' && GRAPH_REFUTES.has(verdict.code)
     ? { kind: 'refuted', code: verdict.code, detail: `object-binding graph: ${verdict.detail}` }

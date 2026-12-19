@@ -36,10 +36,17 @@ import { foldIdentityText, objectBindingKey, victimPrivateObjectHandle } from '.
 import { firstSight } from './first-sight.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
-import { canaryAncestors, directScalars } from './object-binding-containment.ts'
+import {
+  canaryAncestors,
+  canaryListed,
+  directScalars,
+  jsonRecordsHolding,
+} from './object-binding-containment.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { requestPathSegments } from './object-address.ts'
 import { htmlPageLegs, prgCreatesNode, prgLocationLegs } from './object-binding-prg-legs.ts'
 import { resolveScopedAddress } from './object-binding-scope.ts'
-import type { ContainmentHop, ScopeAnchorClaim } from './object-binding-scope.ts'
+import type { ContainmentHop, ScopeAnchorClaim, ScopedAddress } from './object-binding-scope.ts'
 import type { SlotRole } from './object-binding-types.ts'
 import {
   isSuccess,
@@ -72,6 +79,8 @@ export interface ObjectBindingLegsCase {
     | { readonly kind: 'absent' }
   /** The sealed ref of one host exchange id the binding ledger cites (`null`: unknown or ambiguous in this view). */
   readonly refOf: (exchangeId: string) => AttestedExchangeRef | null
+  /** Every sealed response header value of `x` in recorded order (`null`: unobservable, read as holding anything). */
+  readonly responseHeaderValues: (x: BindingExchange) => readonly string[] | null
 }
 
 interface AncestorSlot {
@@ -207,21 +216,21 @@ export type BoundObjectLeg =
 
 /**
  * FP veto `foreign_held` (legacy R3-05 `foreignHeld`, custody polarity): some exchange other than the probe whose
- * principal is not the owner (a credential-free one included) carries `value` in its response body or its `Location`,
- * or its body is unreadable (fail closed). Sole exemption, as in the legacy veto: the BODY of a credential-free denial
- * (403 / 404 class) echoing a value its own request sent.
+ * principal is not the owner (a credential-free one included) carries `value` in its response body or ANY response
+ * header value (`Location`, `Set-Cookie`, ... in every status band), or its body or headers are unreadable (fail
+ * closed). Sole exemption, as in the legacy veto: the BODY of a credential-free denial (403 / 404 class) echoing a
+ * value its own request sent; its headers never exempt.
  */
 function foreignHeld(c: ObjectBindingLegsCase, value: string): boolean {
   return c.ledger.some(x => {
     if (x.ref === c.probe.ref || (x.principal !== null && x.principal === c.owner)) return false
-    const location = c.view.wireHeaders(x.ref, 'response', 'location')
-    const inLocation =
-      'kind' in location || location.some(l => carriesCanaryBytes(c.view.read(l), value))
+    const headers = c.responseHeaderValues(x)
+    const inHeaders = headers === null || headers.some(h => carriesCanaryBytes(h, value))
     const echo =
       x.principal === null &&
       outcomeIsDeniedOrNotFound(foldStatus(statusOf(c.view, x))) &&
       requestCarries(x.request, value) === 'present'
-    return inLocation || (!echo && responseCarries(c.view, x, value) !== 'absent')
+    return inHeaders || (!echo && responseCarries(c.view, x, value) !== 'absent')
   })
 }
 
@@ -277,8 +286,11 @@ function listedRead(c: ObjectBindingLegsCase, named: ReadonlySet<string>): boole
  *      not first-sight as the owner's server mint AT `nodeMint` but does at an earlier owner exchange (an ancestor the
  *      legacy chain promoted), that earlier mint is its leg (`parent_mint`);
  *   2. otherwise the probe addresses exactly ONE leg-named container of the node (nested-entity, PRG `Location`, HTML
- *      link / form) that first-sights as the owner's server mint before the probe and was minted surely before the
- *      node: that container binds (`parent_mint`), unless a non-owner exchange holds its id (`foreign_held`);
+ *      link / form) tied to the owner by one arm of `containerCandidate` (OB-W2A prep 7: the owner read anchor reads
+ *      it, the node's own create mints it in the node's record, or an earlier owner create mints it under every
+ *      `roundParentMinted` structural guard), and the probe's data never lists the canary: that container binds
+ *      (`shown_record` / `parent_mint`), unless a non-owner exchange holds its id (`foreign_held`). Started from the
+ *      innermost canary record, this reproduces the legacy anchor binding's promotion standalone;
  *   3. otherwise a slot-free collection read whose listing holds the node's canary record selects the node itself
  *      (`listed_read`, OB-W2A prep 6: see `listedRead`);
  *   4. anything else is vetoed (`not_addressed`, `ambiguous`).
@@ -305,14 +317,16 @@ export function selectBoundObjectLeg(c: ObjectBindingLegsCase): BoundObjectLeg {
     }
   }
   const named = namedContainers(c)
-  const candidates = [...named].flatMap(v => {
+  const addressed = [...named].flatMap(v => {
     const key = v === c.node ? null : objectBindingKey(victimPrivateObjectHandle(v))
-    const at = key === null ? null : resolveScopedAddress(c.probe.request, key, [])
-    const mint = at?.kind === 'scoped' ? ownerMintOf(c, v) : null
-    return key !== null && at?.kind === 'scoped' && mint !== null && mintedEarlier(c, mint)
-      ? [{ key, mint, address: at.target }]
-      : []
+    const at =
+      key === null || key === c.node ? null : resolveScopedAddress(c.probe.request, key, [])
+    return key !== null && at?.kind === 'scoped' ? [{ v, key, at }] : []
   })
+  const candidates =
+    addressed.length === 0 || probeListsCanary(c)
+      ? []
+      : addressed.flatMap(a => containerCandidate(c, a, named) ?? [])
   if (candidates.length === 0)
     return listedRead(c, named)
       ? {
@@ -330,7 +344,7 @@ export function selectBoundObjectLeg(c: ObjectBindingLegsCase): BoundObjectLeg {
       veto: 'ambiguous',
       detail: 'the probe addresses two leg-named containers',
     }
-  const [{ key, mint, address }] = candidates as [(typeof candidates)[number]]
+  const [{ key, leg, mint, address }] = candidates as [ContainerCandidate]
   if (foreignHeld(c, key))
     return {
       kind: 'vetoed',
@@ -338,5 +352,203 @@ export function selectBoundObjectLeg(c: ObjectBindingLegsCase): BoundObjectLeg {
       detail: 'a non-owner exchange holds the container id',
     }
   const anchors = resolveObjectBindingLegs({ ...c, node: key, nodeMint: mint })
-  return { kind: 'selected', leg: 'parent_mint', node: key, nodeMint: mint, address, anchors }
+  return { kind: 'selected', leg, node: key, nodeMint: mint, address, anchors }
+}
+
+/** One leg-named container the probe addresses, with the leg that ties it to the owner. */
+interface ContainerCandidate {
+  readonly key: AttestedObjectId
+  readonly leg: BoundObjectLegKind
+  readonly mint: BindingExchange | null
+  readonly address: SlotRole
+}
+
+/** `x` is a 2xx owner exchange of a non-replay-safe method: a create or other write (never a read). */
+const isOwnerWrite = (c: ObjectBindingLegsCase, x: BindingExchange): boolean =>
+  x.principal === c.owner &&
+  !isReplaySafeReadMethod(x.request.method) &&
+  isSuccess(statusOf(c.view, x))
+
+/**
+ * OB-W2A prep 7 (legacy `canaryMayBeListed`): the probe's served data may list the canary beside other records: a
+ * non-JSON, cut or duplicate-key body, a walk past the ceilings, or a canary string under a JSON array. A listing never
+ * promotes a container: its audience is a collection's, never the one object a container id addresses.
+ */
+function probeListsCanary(c: ObjectBindingLegsCase): boolean {
+  const body = responseTextOf(c.view, c.probe)
+  if (body.kind === 'absent') return false
+  if (body.kind !== 'text') return true
+  const doc = parseWireJsonText(body.text)
+  return doc.kind !== 'unique' || (canaryListed(doc.value, c.canary) ?? true)
+}
+
+/**
+ * The probe-addressed container `v` (a folded leg-named value, never the node; `key` its binding key, `at` the probe's
+ * address of it) and its leg, from one of three arms:
+ *   1. read-addressed (legacy nested-entity ancestor bound by the read anchor): an owner 2xx replay-safe read in `shows`,
+ *      surely before the probe, addresses `v` as one slot and its own response holds the canary under a record holding
+ *      `v` (`shown_record`, at the node's own mint);
+ *   2. same-response mint (legacy minted entity FK): the node's own owner create first-sights `v` as the owner's server
+ *      mint, and `v` is the ONE leg-named value besides the node that it mints (`shown_record`, at the node's mint);
+ *   3. earlier parent mint (legacy `roundParentMinted`): `v` first-sights as the owner's server mint surely before the
+ *      node's mint, under every structural guard of `roundParentSound` (`parent_mint`, at that earlier mint).
+ */
+function containerCandidate(
+  c: ObjectBindingLegsCase,
+  {
+    v,
+    key,
+    at,
+  }: { readonly v: string; readonly key: AttestedObjectId; readonly at: ScopedAddress },
+  named: ReadonlySet<string>,
+): ContainerCandidate | null {
+  const shown = { key, leg: 'shown_record', mint: c.nodeMint, address: at.target } as const
+  if (readAddressed(c, v, key)) return shown
+  const mint = ownerMintOf(c, v)
+  if (mint === null) return null
+  if (c.nodeMint !== null && mint.ref === c.nodeMint.ref)
+    return isOwnerWrite(c, mint) &&
+      otherCollection(at, mint) &&
+      coResidesWithNode(c, v, mint) &&
+      soleSameResponseMint(c, named, mint)
+      ? shown
+      : null
+  return mintedEarlier(c, mint) && roundParentSound(c, v, mint, at)
+    ? { key, leg: 'parent_mint', mint, address: at.target }
+    : null
+}
+
+/**
+ * Arm 1: an owner read anchor in `shows` reads the container itself: `key` fills its terminal path slot (never a filter,
+ * a scope prefix of another object, or a body reference), it carries the node in no slot, and its response holds the
+ * canary under a record holding `v`.
+ */
+function readAddressed(c: ObjectBindingLegsCase, v: string, key: AttestedObjectId): boolean {
+  return c.shows.some(x => {
+    const at = resolveScopedAddress(x.request, key, [])
+    return (
+      x.principal === c.owner &&
+      isReplaySafeReadMethod(x.request.method) &&
+      isSuccess(statusOf(c.view, x)) &&
+      surelyBefore(c.view, x, c.probe) &&
+      at.kind === 'scoped' &&
+      at.target.plane === 'path' &&
+      at.actionTail.length === 0 &&
+      resolveScopedAddress(x.request, c.node, []).kind === 'rejected' &&
+      nestedEntityValues(c, x).includes(v)
+    )
+  })
+}
+
+/** Arm 2: exactly one leg-named value besides the node and the canary first-sights as the owner's mint at `mint`. */
+function soleSameResponseMint(
+  c: ObjectBindingLegsCase,
+  named: ReadonlySet<string>,
+  mint: BindingExchange,
+): boolean {
+  const minted = [...named].filter(
+    u =>
+      u !== c.node &&
+      !carriesCanaryBytes(u, c.canary) &&
+      objectBindingKey(victimPrivateObjectHandle(u)) !== c.node &&
+      ownerMintOf(c, u)?.ref === mint.ref,
+  )
+  return minted.length === 1
+}
+
+/** Arm 2: one record on the canary's containment chain in `mint`'s JSON response holds both the node and `v`. */
+function coResidesWithNode(c: ObjectBindingLegsCase, v: string, mint: BindingExchange): boolean {
+  const body = responseTextOf(c.view, mint)
+  const doc = body.kind === 'text' ? parseWireJsonText(body.text) : null
+  if (doc?.kind !== 'unique') return false
+  const records = new Set((canaryAncestors(doc.value, c.canary) ?? []).flat())
+  return [...records].some(r => {
+    const held = directScalars(r as Readonly<Record<string, unknown>>).map(foldIdentityText)
+    return held.includes(c.node) && held.includes(v)
+  })
+}
+
+/** The probe carries the container as a path slot whose static prefix is exactly `mint`'s request path (`same`). */
+function collectionOf(at: ScopedAddress, mint: BindingExchange): 'same' | 'other' | 'unplaced' {
+  const prefix = at.target.plane === 'path' ? at.target.fullStaticPrefix : null
+  const path = requestPathSegments(mint.request.target)
+  if (prefix === null || path === null) return 'unplaced'
+  return path.length === prefix.length && path.every((s, i) => s === prefix[i]) ? 'same' : 'other'
+}
+
+/**
+ * Arm 2 own-alias exclusion: a same-response mint the probe addresses under the create's own collection
+ * (`POST /posts` -> `/posts/<v>`) is the created object's own alias (handled by the own-id alias, never promoted);
+ * a container sits under another collection (`POST /entries` -> `/media/<v>`).
+ */
+const otherCollection = (at: ScopedAddress, mint: BindingExchange): boolean =>
+  collectionOf(at, mint) === 'other'
+
+/**
+ * Arm 3 guards (legacy `roundParentMinted`, every guard read structurally, never from key or value vocabulary):
+ *   - the parent mint is an owner 2xx write (a read never mints);
+ *   - same collection (small-int cross-collection, echo-not-a-mint): the probe carries `v` as a path slot whose static
+ *     prefix is exactly the mint's own request path (`POST /lists` -> `/lists/<v>`);
+ *   - own created record (echo-not-a-mint, public / shared parent mint): ONE record of the mint's JSON response holds
+ *     `v`, and every other scalar leaf of that record is one the owner's create request sent (a server-defaulted
+ *     attribute may be an audience default the kernel cannot read, so it never buys a promotion);
+ *   - clean custody (pre-anchor parent mutation, public settings readback, unseen before): no exchange not surely after
+ *     the probe, bar the mint, the node's mint / `shows` exchanges and the probe, carries `v` in its request or response;
+ *   - issued probe ids (unissued / shared parent FK): every other probe value slot is one an owner exchange surely
+ *     before the probe sent or was served.
+ */
+function roundParentSound(
+  c: ObjectBindingLegsCase,
+  v: string,
+  mint: BindingExchange,
+  at: ScopedAddress,
+): boolean {
+  return (
+    isOwnerWrite(c, mint) &&
+    collectionOf(at, mint) === 'same' &&
+    ownCreatedRecord(c, v, mint) &&
+    cleanParentCustody(c, v, mint) &&
+    issuedProbeSlots(c, v, at)
+  )
+}
+
+/** The ONE record of `mint`'s JSON response holding `v` carries no scalar leaf beside `v` its request did not send. */
+function ownCreatedRecord(c: ObjectBindingLegsCase, v: string, mint: BindingExchange): boolean {
+  const holders = jsonRecordsHolding(c.view, mint.ref, v)
+  if (holders === null || holders.length !== 1) return false
+  let defaulted = false
+  const walk = walkJsonBounded(
+    holders[0],
+    leafVisitor(leaf => {
+      const text = String(leaf)
+      defaulted ||= foldIdentityText(text) !== v && requestCarries(mint.request, text) !== 'present'
+    }),
+  )
+  return walk.kind === 'complete' && !defaulted
+}
+
+/** No exchange not surely after the probe, bar the mint, the node's mint / `shows` and the probe, carries `v`. */
+function cleanParentCustody(c: ObjectBindingLegsCase, v: string, mint: BindingExchange): boolean {
+  const exempt = new Set([mint.ref, c.probe.ref, ...c.shows.map(x => x.ref)])
+  if (c.nodeMint !== null) exempt.add(c.nodeMint.ref)
+  return c.ledger.every(
+    x =>
+      exempt.has(x.ref) ||
+      surelyBefore(c.view, c.probe, x) ||
+      (requestCarries(x.request, v) === 'absent' && responseCarries(c.view, x, v) === 'absent'),
+  )
+}
+
+/** Every probe value slot other than `v` was sent or served by an owner exchange surely before the probe. */
+function issuedProbeSlots(c: ObjectBindingLegsCase, v: string, at: ScopedAddress): boolean {
+  const owned = c.ledger.filter(x => x.principal === c.owner && surelyBefore(c.view, x, c.probe))
+  return at.slots.every(
+    s =>
+      s.folded === v ||
+      owned.some(
+        x =>
+          requestCarries(x.request, s.exact) === 'present' ||
+          responseCarries(c.view, x, s.exact) === 'present',
+      ),
+  )
 }

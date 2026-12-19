@@ -89,6 +89,24 @@ export function canaryAncestors(root: Json, canary: string): readonly (readonly 
 }
 
 /**
+ * OB-W2A prep 7: some string carrying the canary sits under a JSON array of `root` (a listing that may hold other
+ * records beside the canary's), `null` past the walk ceilings.
+ */
+export function canaryListed(root: Json, canary: string): boolean | null {
+  const stack: Array<readonly [Json, boolean, number]> = [[root, false, 0]]
+  let nodes = 0
+  while (stack.length > 0) {
+    const [value, listed, depth] = stack.pop()!
+    if ((nodes += 1) > KERNEL_JSON_WALK_MAX_NODES || depth > KERNEL_JSON_WALK_MAX_DEPTH) return null
+    if (Array.isArray(value)) for (const item of value) stack.push([item, true, depth + 1])
+    else if (value !== null && typeof value === 'object')
+      for (const v of Object.values(value)) stack.push([v, listed, depth + 1])
+    else if (listed && typeof value === 'string' && carriesCanaryBytes(value, canary)) return true
+  }
+  return false
+}
+
+/**
  * Same JSON object holds a scalar equal (folded) to `key` and a scalar carrying the canary. A numeral the double cannot
  * carry (`12345678901234567891` reads `12345678901234567000`, `1.0` reads `1`) would bind a wire-distinct id, so such a
  * document co-locates nothing (fail closed); with none, every number's `String` reading is its exact wire numeral.
@@ -120,7 +138,7 @@ export function coLocatesInOneObject(
  * Every object of `ref`'s complete, unique-key, numeral-exact JSON response holding `key` (folded) as a direct scalar
  * member; `null` on a cut / lossy / non-JSON body or a walk past the budget.
  */
-function jsonRecordsHolding(
+export function jsonRecordsHolding(
   view: BindingView,
   ref: AttestedExchangeRef,
   key: string,
