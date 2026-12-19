@@ -266,8 +266,10 @@ test('B1/B2/B3 + #607: ProjectNewRunSheet 3-card Scan Mode picker, removes Worke
   assert.match(src, /<PersonaFormModal\b/)
   assert.doesNotMatch(src, /\bregisterPersona\b/)
   assert.doesNotMatch(src, /\bparseCurlOrHeader\b/)
-  assert.match(src, /onClick=\{\(\) => onTestPersona\(persona\)\}/)
-  assert.match(src, /Verify sign-in/)
+  const accountPickerSrc = readSrc('src/components/project/AccountCombobox.tsx')
+  assert.match(src, /<AccountCombobox[\s\S]*?onTestPersona=\{onTestPersona\}/)
+  assert.match(accountPickerSrc, /onClick=\{\(\) => onTestPersona\(persona\)\}/)
+  assert.match(accountPickerSrc, /Verify sign-in/)
 })
 
 test('A9c/B6/#608: PersonaFormModal offers 3 universal login adapters, auto handles/labels, outer Header name, no canaryMarkers UI', () => {
