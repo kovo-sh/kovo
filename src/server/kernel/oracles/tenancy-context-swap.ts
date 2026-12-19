@@ -996,7 +996,6 @@ export function tenantContextSwap(w: TenantContextSwapInput): string | null {
     if (!xf || !isAnonExchange(x) || xf.operationKey !== pf.operationKey || !sameContext(w, pf, xf))
       continue
     if (isHttp2xx(xf.status) && lists(x, xf)) return 'public_route_or_anon_canary_leak'
-    // c60-4dbb02aa5b: the canonical anon refusal (credential-free, never a text-basis or write 2xx soft denial).
     const refused = isAnonReplayRefused(anonArmOf(x, xf), DENIED_OR_NOT_FOUND, lists(x, xf))
     if (refused && !isStaleGenerationEvidence(x)) denied = true
   }

@@ -5,8 +5,9 @@
  *
  *   - Wire-attested status first: `401` / `403` / non-gone `404` is a refusal on any method.
  *   - A `2xx` "semantic denial" (body code, envelope or typed error) is credited on a side-effect-free read only when
- *     nothing was served: a code-basis bare denial envelope (no data beside the error), or a GraphQL result its own
- *     response grammar marks as producing no data. Message text never refuses.
+ *     nothing was served: a code-basis typed structured denial or bare denial envelope (no data beside the error), or a
+ *     GraphQL result its own response grammar marks as producing no data; a GraphQL read that served any root (partial
+ *     data beside a sibling's field error) never refuses. Message text never refuses.
  *   - A state-changing request is refused only when the C47 commit reading ({@link mutationMayHaveCommitted}) proves
  *     nothing committed: a REST `2xx` soft denial never does, and a GraphQL `2xx` mutation does only when every root is
  *     cleanly refused (a partial-data response whose sibling root committed is no refusal: fail closed).
@@ -69,6 +70,19 @@ function bareDenialEnvelope(json: unknown): boolean {
 const gqlNoDataResult = (f: FactExchange): boolean =>
   f.transport === 'graphql' && gqlCleanlyRefused(f.responseJson, () => true)
 
+/**
+ * A GraphQL read whose (batch) result served a root: `data` (any item) is a non-object, or holds a non-`null` root
+ * besides `__typename` (partial data beside field errors). A served root is never hidden by a sibling's error.
+ */
+const gqlServedRoot = (json: unknown): boolean =>
+  (Array.isArray(json) ? json : [json]).some(item => {
+    const data: unknown =
+      item !== null && typeof item === 'object' ? (item as { data?: unknown }).data : undefined
+    if (data === undefined || data === null) return false
+    if (typeof data !== 'object' || Array.isArray(data)) return true
+    return Object.entries(data).some(([k, v]) => k !== '__typename' && v !== null)
+  })
+
 /** A state-changing request: not a read, or a read-typed method the request overrides into a write. */
 const stateChanging = (f: FactExchange): boolean => !f.isReadOperation || isMethodOverridden(f)
 
@@ -76,10 +90,11 @@ const stateChanging = (f: FactExchange): boolean => !f.isReadOperation || isMeth
 function refused(f: FactExchange): boolean {
   if (outcomeIsDeniedOrNotFound(foldStatus(f.status))) return true
   const two = isHttp2xx(f.status)
-  // A GraphQL 2xx with any served / committed root (partial data beside field errors) refuses nothing.
-  if (two && f.transport === 'graphql' && !gqlNoDataResult(f)) return false
   const write = stateChanging(f)
+  // A committed write (a GraphQL partial-data mutation whose sibling root committed included) refuses nothing.
   if (write && mutationMayHaveCommitted(f)) return false
+  // A GraphQL 2xx read that served any root refuses nothing.
+  if (!write && two && f.transport === 'graphql' && gqlServedRoot(f.responseJson)) return false
   if (!(f.semanticOutcome === 'denied' || f.semanticOutcome === 'not_found')) return false
   // C70-W1A: a non-wire refusal counts only on a structured-code basis (or the GraphQL no-data grammar), never prose.
   const code = f.semanticOutcomeBasis === 'code'
@@ -97,7 +112,8 @@ function refused(f: FactExchange): boolean {
 export function exchangeRefusal(f: FactExchange): ExchangeRefusal {
   if (!refused(f)) return 'none'
   const wire = foldStatus(f.status)
-  if (outcomeIsAuthDenial(wire)) return f.semanticOutcome === 'not_found' ? 'not_found' : 'auth_denied'
+  if (outcomeIsAuthDenial(wire))
+    return f.semanticOutcome === 'not_found' ? 'not_found' : 'auth_denied'
   return wire.kind === 'not_found' || f.semanticOutcome === 'not_found' || isNotFoundOutcome(f)
     ? 'not_found'
     : 'auth_denied'

@@ -8,7 +8,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { type OracleExchangeLike, oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import {
+  type OracleExchangeLike,
+  oracleFactId,
+} from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { tenantContextSwap } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
@@ -30,7 +33,10 @@ interface Pin {
 }
 const CASE = JSON.parse(
   readFileSync(
-    new URL('./parity/corpus/c60-refusal-context-swap-anon-text-2xx-ambient-fp.json', import.meta.url),
+    new URL(
+      './parity/corpus/c60-refusal-context-swap-anon-text-2xx-ambient-fp.json',
+      import.meta.url,
+    ),
     'utf8',
   ),
 ) as { readonly side: string; readonly canonicalRefusalPins: readonly Pin[] }

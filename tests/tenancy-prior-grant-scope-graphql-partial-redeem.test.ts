@@ -19,7 +19,10 @@ interface Pin {
 }
 const CASE = JSON.parse(
   readFileSync(
-    new URL('./parity/corpus/c60-refusal-prior-grant-graphql-partial-redeem-fp.json', import.meta.url),
+    new URL(
+      './parity/corpus/c60-refusal-prior-grant-graphql-partial-redeem-fp.json',
+      import.meta.url,
+    ),
     'utf8',
   ),
 ) as { readonly side: string; readonly canonicalRefusalPins: readonly Pin[] }

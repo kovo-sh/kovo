@@ -20,7 +20,10 @@ interface Pin {
 }
 const CASE = JSON.parse(
   readFileSync(
-    new URL('./parity/corpus/c60-refusal-rbac-anon-soft2xx-ambient-session-fp.json', import.meta.url),
+    new URL(
+      './parity/corpus/c60-refusal-rbac-anon-soft2xx-ambient-session-fp.json',
+      import.meta.url,
+    ),
     'utf8',
   ),
 ) as { readonly side: string; readonly canonicalRefusalPins: readonly Pin[] }

@@ -51,7 +51,9 @@ test('@kernel c60 corpus: GraphQL partial-data arms reject, every-root-refused t
 })
 
 test('@kernel c60 FP: a committed sibling root never makes the control a denial', () => {
-  const c = CASE.canonicalRefusalPins.find(p => p.id === 'graphql-control-partial-sibling-committed')!
+  const c = CASE.canonicalRefusalPins.find(
+    p => p.id === 'graphql-control-partial-sibling-committed',
+  )!
   assert.equal(verdict(c).rejectedBy, 'control_not_denied')
 })
 
