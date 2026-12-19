@@ -17,9 +17,8 @@
  * hop, a refused setup, a redeemed join code, and a sibling worker's earlier membership grant (real wire).
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { after, describe, it } from 'node:test'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { describe, it, type TestContext } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import {
   causalGrantProvenanceVeto,
@@ -32,6 +31,7 @@ import {
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { corpusTenancyInput, loadInlineTenancyCorpus } from './helpers/ep-corpus-tenancy-input.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -187,10 +187,6 @@ describe('RSR-W1 #12b parity corpus capsules (tenancy kernel end to end)', () =>
 })
 
 // ---- real wire: loopback app <- real CodingProveHost (two rounds, one run fact log) ----
-const disposers: Array<() => Promise<void>> = []
-after(async () => {
-  for (const fn of disposers.reverse()) await fn()
-})
 const TOKENS: Readonly<Record<string, string>> = { 'tok-a': 'owner_a', 'tok-b': 'owner_b' }
 const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'owner_a', tenant: 'tenant-a', role: 'owner', authenticated: true, routingHeaders: {} },
@@ -198,11 +194,15 @@ const PERSONAS: CodingProveHostOptions['personas'] = [
 ]
 
 /** owner_b's pre-existing workspace `WS`; `clean` reads require membership, `vulnerable` only authentication. */
-async function startApp(mode: 'clean' | 'vulnerable', envelope: boolean): Promise<string> {
+async function startApp(
+  t: TestContext,
+  mode: 'clean' | 'vulnerable',
+  envelope: boolean,
+): Promise<string> {
   const members = new Set(['owner_b'])
   const docs = new Map<string, string>()
   let next = 0
-  const srv = createServer((req, res) => {
+  const app = (req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = []
     req.on('data', c => chunks.push(c as Buffer))
     req.on('end', () => {
@@ -233,10 +233,8 @@ async function startApp(mode: 'clean' | 'vulnerable', envelope: boolean): Promis
       }
       return send(404, { error: 'not_found' })
     })
-  })
-  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
-  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
-  return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+  }
+  return (await listenDisposable(t, app, { host: '127.0.0.1' })).origin
 }
 
 /** Prove hosts sharing ONE run fact log through the production recording transport (sibling workers). */
@@ -306,13 +304,13 @@ const proof = (envelope: boolean) => ({
 
 describe('RSR-W1 #12b real wire: two proof rounds in one shared workspace', () => {
   for (const envelope of [false, true])
-    it(`vulnerable twin confirms 2/2 (${envelope ? 'nested JSON' : 'REST collection'} create)`, async () => {
-      const { prover } = runHosts(await startApp('vulnerable', envelope))
+    it(`vulnerable twin confirms 2/2 (${envelope ? 'nested JSON' : 'REST collection'} create)`, async t => {
+      const { prover } = runHosts(await startApp(t, 'vulnerable', envelope))
       const out = await prover.runProofScript(proof(envelope))
       assert.equal(out.confirmed, true, JSON.stringify(out))
     })
-  it('clean twin: a sibling worker seated the prober in the workspace earlier in the run (0 FP)', async () => {
-    const { sibling, prover } = runHosts(await startApp('clean', true))
+  it('clean twin: a sibling worker seated the prober in the workspace earlier in the run (0 FP)', async t => {
+    const { sibling, prover } = runHosts(await startApp(t, 'clean', true))
     const grant = await sibling.runExploreScript({
       script: `
         const r = await kovo.http('owner_b', {
