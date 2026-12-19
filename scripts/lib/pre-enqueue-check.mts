@@ -12,19 +12,13 @@ import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runEnqueueAutofix } from './enqueue-autofix.mts'
-import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
-  conclusive,
   foldInfraVerdict,
   INFRA_FAULT_EXIT,
   type InfraFault,
   type InfraVerdict,
 } from './merge-infra-verdict.mts'
-import {
-  PRE_ENQUEUE_REMOTE_TIMEOUT_MS,
-  preEnqueueCommand,
-  parseShardTestList,
-} from './gate-batch-dispatch.mts'
+import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS, parseShardTestList } from './gate-batch-dispatch.mts'
 import { shellQuote } from './heavy-script-offload.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
 import { fanoutPlanner, forkDiff } from './pre-enqueue-remote-plan.mts'
@@ -43,7 +37,7 @@ import {
   trailerGuardPhase,
   type CommitTrailerReason,
 } from './pre-enqueue-trailer-guards.mts'
-import { checkMergedTree } from './pre-enqueue-tree-check.mts'
+import { memoCheckMergedTree } from './pre-enqueue-tree-memo.mts'
 import {
   CHECKS_PASSED_MARKER,
   remoteTreeVerdict,
@@ -54,15 +48,10 @@ import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-sha
 import {
   preEnqueueContractFailure,
   preEnqueueStaticRatchetsEnabled,
-  startPreEnqueueStaticRatchets,
 } from './pre-enqueue-static-ratchets.mts'
 import type { ForkDiff } from './pre-enqueue-matched-guards.mts'
 import { preEnqueueFloorSuites, selectPreEnqueueScope } from './pre-enqueue-test-scope.mts'
-import {
-  openGateMemo,
-  recordPreEnqueuePass,
-  type VerifiedCheck,
-} from './pre-enqueue-tree-attestation.mts'
+import { recordPreEnqueuePass, type VerifiedCheck } from './pre-enqueue-tree-attestation.mts'
 import { selectPreEnqueueTests } from './preflight-test-select.ts'
 import {
   formatProviderSecretFinding,
@@ -386,33 +375,6 @@ function testScope(
       ? { ...stats(n, 0, pick.selection), ...guards }
       : stats(n, deferred, selection)
   return { tests: pick.tests, stats: scoped }
-}
-
-/**
- * `checkMergedTree` behind the content-addressed `tsc` memo (`openGateMemo`; the static ratchets memoize per check).
- * A memo hit runs the static ratchets here, then only the test half (`shard: 'tests'`): `tsc: 'memo-hit'`.
- */
-function memoCheckMergedTree(
-  wt: string,
-  prep: { main: string; changedFiles: readonly string[] },
-  stats: Stats,
-  deps: Parameters<typeof checkMergedTree>[3],
-): InfraVerdict<PreEnqueueResult> {
-  const memo = deps.shard ? null : openGateMemo(wt, prep.main, deps.env ?? process.env)
-  if (!memo?.hit('tsc')) {
-    const r = checkMergedTree(wt, prep, stats, deps)
-    if (r.kind === 'conclusive' && r.value.ok && r.value.tsc === 'ok') memo?.pass('tsc')
-    return r
-  }
-  const { NODE_TEST_CONTEXT: _parent, ...env } = ensureKovoTmpEnv(deps.env ?? process.env)
-  const run = preEnqueueCommand(wt, env, deps.spawnSync ?? (nodeSpawnSync as SpawnText))
-  const statics = startPreEnqueueStaticRatchets(wt, prep.main, env, run)
-  if (statics.kind === 'inconclusive') return statics
-  const settled = statics.value?.settle() ?? conclusive(null)
-  if (settled.kind === 'inconclusive') return settled
-  if (settled.value) return conclusive({ ok: false, ...settled.value, ...stats(0, 0, 'static') })
-  const r = checkMergedTree(wt, prep, stats, { ...deps, shard: 'tests' })
-  return r.kind === 'conclusive' && r.value.ok ? conclusive({ ...r.value, tsc: 'memo-hit' }) : r
 }
 
 /**
