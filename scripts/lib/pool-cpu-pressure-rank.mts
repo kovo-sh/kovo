@@ -23,7 +23,9 @@ export type CpuPressureNode = {
   readonly name: string
   readonly load1?: unknown
   readonly nproc?: unknown
-  readonly pressure?: { readonly cpu?: { readonly avg10?: unknown; readonly avg60?: unknown } | null } | null
+  readonly pressure?: {
+    readonly cpu?: { readonly avg10?: unknown; readonly avg60?: unknown } | null
+  } | null
   readonly [field: string]: unknown
 }
 

@@ -5,7 +5,8 @@
  *    stall that has left avg10 but is still in avg60, which the avg10-only headroom ceiling no longer sees;
  *  - a cool fleet: a burst of coding picks spreads evenly, the merge_checks_first node takes none, and a merge gate
  *    still goes to it first;
- *  - the real `pool-scheduler.mjs pick` process picks the cool node and logs POOL_CPU_PRESSURE_RANK.
+ *  - the real `pool-scheduler.mjs pick` process picks the cool node and logs POOL_CPU_PRESSURE_RANK (chosen first);
+ *    the penalty formula itself is pinned in tests/pool-gate-shard-spread.test.ts next to the other rank terms.
  * Hermetic: injected node rows through the real selectNode, plus a fixed probe pool (no ssh) for the process test.
  */
 import assert from 'node:assert/strict'
@@ -15,10 +16,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import {
-  cpuPressureRank,
-  formatCpuPressureRank,
-} from '../scripts/lib/pool-cpu-pressure-rank.mts'
 import { probeFixture } from './helpers/pool-probe-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -63,30 +60,13 @@ const node = (name: string, o: Record<string, unknown> = {}): Row => ({
 /** `jobs` live coding-worker leases on a node (0.5 core / 2 GiB each, fully ramped). */
 const coding = (jobs: number) => ({ cores: 0.5 * jobs, ramGb: 2 * jobs, jobs })
 
-describe('cpuPressureRank', () => {
-  it('penalty = max(sustained psi share, load oversubscription); unknown signals contribute 0', () => {
-    assert.equal(cpuPressureRank(node('a', { pressure: psi(45, 30) })).penalty, 0.45)
-    assert.equal(cpuPressureRank(node('a', { pressure: psi(10, 40) })).penalty, 0.4)
-    assert.equal(cpuPressureRank(node('a', { load1: 48, nproc: 32 })).penalty, 0.5)
-    assert.equal(cpuPressureRank(node('a', { load1: 16, nproc: 32 })).penalty, 0)
-    const bare = cpuPressureRank({ name: 'a' })
-    assert.deepEqual(bare, { node: 'a', psiCpu: null, loadPerCore: null, penalty: 0 })
-  })
-
-  it('formats one telemetry line, chosen node first, and none on an unpressured fleet', () => {
-    const nodes = [node('a', { pressure: psi(45, 40) }), node('b', { pressure: psi(6, 5) })]
-    const line = formatCpuPressureRank('coding-worker', nodes, { action: 'place', node: 'b' })
-    assert.equal(
-      line,
-      'POOL_CPU_PRESSURE_RANK job=coding-worker b:psi=6,load=0.063,penalty=0.06,chosen a:psi=45,load=0.063,penalty=0.45',
-    )
-    assert.equal(formatCpuPressureRank('coding-worker', [node('a'), node('b')], null), null)
-  })
-})
-
 describe('selectNode weighs live CPU pressure', () => {
   it('same free cores: psi 45 loses to psi 6', () => {
-    const d = selectNode([node(W(4), { pressure: psi(45, 45) }), node(W(1), { pressure: psi(6, 6) })], 'coding-worker', {})
+    const d = selectNode(
+      [node(W(4), { pressure: psi(45, 45) }), node(W(1), { pressure: psi(6, 6) })],
+      'coding-worker',
+      {},
+    )
     assert.equal(d.action, 'place')
     assert.equal(d.node, W(1))
   })
@@ -166,6 +146,8 @@ test('real process: pick places onto the cool node and logs the CPU pressure ran
   assert.equal(d.node, cool, `${out}\n${r.stderr}`)
   assert.match(
     r.stderr,
-    new RegExp(`POOL_CPU_PRESSURE_RANK job=coding-worker ${cool}:psi=6,.*,chosen ${hot}:psi=45,.*penalty=0\\.45`),
+    new RegExp(
+      `POOL_CPU_PRESSURE_RANK job=coding-worker ${cool}:psi=6,.*,chosen ${hot}:psi=45,.*penalty=0\\.45`,
+    ),
   )
 })
