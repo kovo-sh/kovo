@@ -18,9 +18,19 @@ import {
   attributeTypecheckErrors,
   tscErrorFiles,
 } from '../scripts/lib/merge-train-claim-typecheck.mts'
+import type {
+  FrameRead,
+  RecheckTicket,
+  RestRegate,
+  TypecheckGroup,
+} from '../scripts/lib/merge-train-claim-typecheck.mts'
 import {
   formatGroupPrecheck,
+  groupStaticVerdict,
   type GroupPrecheckRow,
+  readGroupPrecheckStatus,
+  recordGroupPrecheck,
+  restPrecheckVerdict,
 } from '../scripts/lib/merge-train-group-precheck.mts'
 import { workloadClassOf } from '../scripts/lib/pool-admission-order.mts'
 import { runBatchRemote } from '../scripts/lib/merge-train-queued-recheck.mts'
@@ -274,4 +284,187 @@ test('(d) the remote batch requests placement in the merge-gate class', async t 
   assert.equal(pick[0], 'pick')
   const kind = pick[pick.indexOf('--job') + 1]
   assert.equal(workloadClassOf(kind, false), 'merge-gate')
+})
+
+// --- Negative paths: every keep-everyone guard of the static ejection, and a torn ledger row -------------------------
+
+test('every member owning a static finding keeps everyone queued (no ejection)', t => {
+  const r = makeRepo(t)
+  branch(r, 'agents/ban-b', { 'src/b.ts': 'export const b = 1 // BANNED\n' })
+  branch(r, 'agents/ban-c', { 'src/c.ts': 'export const c = 1 // BANNED\n' })
+  const res = recheck(r)
+  assert.equal(res.code, 0, `${res.out}\n${res.err}`)
+  assert.equal(res.states.get('agents/ban-b')?.state, 'queued', res.out)
+  assert.equal(res.states.get('agents/ban-c')?.state, 'queued', res.out)
+  assertPrecheck(res, { outcome: 'kept', members: 2, owners: [], checks: 'tsc+static' })
+})
+
+test('a static check already red on <base> never ejects the member adding another finding', t => {
+  const r = makeRepo(t)
+  apply(r.dir, { 'src/z.ts': 'export const z = 1 // BANNED\n' })
+  r.git('add', '-A')
+  r.git('commit', '-qm', 'base already red')
+  const a = readFileSync(join(r.dir, 'src/a.ts'), 'utf8').replace('a3 = 3', 'a3 = 3 // BANNED')
+  branch(r, 'agents/ratchet', { 'src/a.ts': a })
+  branch(r, 'agents/add-b', { 'src/b.ts': 'export const b = 1\n' })
+  const res = recheck(r)
+  assert.equal(res.code, 0, `${res.out}\n${res.err}`)
+  assert.equal(res.states.get('agents/ratchet')?.state, 'queued', res.out)
+  assert.equal(res.states.get('agents/add-b')?.state, 'queued', res.out)
+  assertPrecheck(res, { outcome: 'kept', members: 2, owners: [], checks: 'tsc+static' })
+})
+
+const ticket = (id: string): RecheckTicket => ({
+  id,
+  branch: `agents/${id}`,
+  sha: id.padEnd(40, '0'),
+  rev: id.padEnd(40, '1'),
+  files: [],
+  deleted: [],
+  conflicted: [],
+})
+const frames =
+  (f: Record<string, { rc: number; output: string } | 'duplicate'>): FrameRead =>
+  key =>
+    f[key]
+const ok = (output = '') => ({ rc: 0, output })
+const noGit = () => {
+  throw new Error('attribution must not run')
+}
+const GROUP: TypecheckGroup = { rev: 'r'.repeat(40), members: [ticket('a'), ticket('b')], left: [] }
+
+test('groupStaticVerdict keeps everyone on a red run without a FAILED line or an inconclusive runner', () => {
+  const said: string[] = []
+  const o = {
+    git: noGit,
+    repo: '/nonexistent',
+    mainSha: 'm'.repeat(40),
+    say: (l: string) => said.push(l),
+  }
+  const tc = { kind: 'pass' as const, secs: 3 }
+  const verdict = (f: Record<string, { rc: number; output: string } | 'duplicate'>) =>
+    groupStaticVerdict(frames(f), GROUP, tc, o).tc
+  const noLine = verdict({
+    'static:group': { rc: 1, output: 'boom' },
+    'static:group:secs': ok('2'),
+  })
+  assert.deepEqual(noLine, {
+    kind: 'kept',
+    secs: 5,
+    reason: 'static runner failed without a FAILED: <check> line',
+  })
+  const inconclusive: Array<Record<string, { rc: number; output: string } | 'duplicate'>> = [
+    { 'static:group': { rc: 2, output: 'crash' } }, // runner exit outside pass/fail
+    { 'static:group': { rc: 137, output: '' } }, // signaled
+    { 'static:group': 'duplicate' as const },
+    {}, // no result frame
+    { 'static:group:specs': { rc: 1, output: 'registry failed' } },
+  ]
+  for (const f of inconclusive) {
+    const v = verdict(f)
+    assert.equal(v.kind, 'kept', JSON.stringify(f))
+    assert.match(v.kind === 'kept' ? v.reason : '', /^static checks inconclusive: /)
+  }
+  assert.deepEqual(groupStaticVerdict(frames({ 'static:group:absent': ok() }), GROUP, tc, o), {
+    tc,
+    checks: 'tsc',
+  })
+  assert.deepEqual(said, [])
+})
+
+test('restPrecheckVerdict ejects only when the rest passes the red checks; red / error / absent keep everyone', () => {
+  const regate: RestRegate = {
+    kind: 'regate',
+    secs: 4,
+    ejected: new Map([['a', 'note']]),
+    owners: [ticket('a')],
+    rest: [ticket('b')],
+    checks: ['fake ratchet'],
+  }
+  const tscGreen = { 'tsc:rest:load': ok(), 'tsc:rest': ok(), 'tsc:rest:secs': ok('1') }
+  const settle = (f: Record<string, { rc: number; output: string } | 'duplicate'>) =>
+    restPrecheckVerdict(regate, { kind: 'ran', read: frames({ ...tscGreen, ...f }) })
+  const green = settle({ 'static:rest': ok() })
+  assert.equal(green.outcome, 'green')
+  assert.equal(green.tc.kind, 'eject')
+  const cases: Array<
+    [Record<string, { rc: number; output: string } | 'duplicate'>, string, RegExp]
+  > = [
+    [
+      { 'static:rest': { rc: 1, output: 'FAILED: fake ratchet (exit 1)' } },
+      'red',
+      /still fails fake ratchet$/,
+    ],
+    [{ 'static:rest': { rc: 2, output: 'crash' } }, 'error', /static re-check failed: /],
+    [{ 'static:rest': 'duplicate' }, 'error', /static re-check failed: .*duplicate result frame/],
+    [{}, 'error', /static re-check failed: static:rest: no result frame/],
+    [{ 'static:rest:specs': { rc: 1, output: 'no registry check' } }, 'error', /static registry/],
+    [{ 'static:rest:absent': ok() }, 'error', /found no run-static-checks/],
+  ]
+  for (const [f, outcome, why] of cases) {
+    const v = settle(f)
+    assert.equal(v.outcome, outcome, JSON.stringify(f))
+    assert.equal(v.tc.kind, 'kept', JSON.stringify(f))
+    assert.match(v.tc.kind === 'kept' ? v.tc.reason : '', why)
+    assert.match(v.tc.kind === 'kept' ? v.tc.reason : '', /^rest without agents\/a /)
+  }
+  // A red rest typecheck keeps everyone before the static re-check is even read.
+  const tscRed = restPrecheckVerdict(regate, {
+    kind: 'ran',
+    read: frames({
+      'tsc:rest:load': ok(),
+      'tsc:rest': { rc: 2, output: 'e' },
+      'static:rest': ok(),
+    }),
+  })
+  assert.equal(tscRed.outcome, 'red')
+  assert.equal(tscRed.tc.kind, 'kept')
+})
+
+test('a torn or malformed ledger row is counted malformed and never swallows the next appended row', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-group-precheck-ledger-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const queue = join(dir, 'merge-train-queue.json')
+  const ledger = join(dir, 'group-precheck.jsonl')
+  const row = (
+    at: string,
+    outcome: GroupPrecheckRow['outcome'],
+    unplaced = 0,
+  ): GroupPrecheckRow => ({
+    at,
+    outcome,
+    members: 1,
+    owners: [],
+    checks: 'tsc',
+    secs: null,
+    unplaced,
+  })
+  const since = Date.parse('2026-01-01T00:00:00Z')
+  const now = Date.parse('2026-01-02T00:00:00Z')
+  writeFileSync(
+    ledger,
+    [
+      JSON.stringify(row('2026-01-01T01:00:00Z', 'clean')),
+      JSON.stringify({ at: '2026-01-01T01:00:00Z', outcome: 'bogus' }),
+      JSON.stringify({ at: 'not a date', outcome: 'kept' }),
+      JSON.stringify(row('2025-12-31T01:00:00Z', 'kept')), // outside the window
+      '{"at":"2026-01-01T02:00:00Z","outco', // torn trailing row (no newline)
+    ].join('\n'),
+  )
+  recordGroupPrecheck(queue, row('2026-01-01T03:00:00Z', 'unplaced', 2))
+  const s = readGroupPrecheckStatus(queue, since, now)
+  assert.equal(s.malformed, 3)
+  assert.deepEqual(s.outcomes, { clean: 1, ejected: 0, kept: 0, unplaced: 1 })
+  assert.deepEqual(s.unplacedPerHour, [
+    { hour: '2026-01-01T01', unplaced: 0 },
+    { hour: '2026-01-01T03', unplaced: 2 },
+  ])
+  assert.ok(readFileSync(ledger, 'utf8').endsWith('\n'))
+  // No ledger yet: an empty status, not an error.
+  const fresh = readGroupPrecheckStatus(join(dir, 'none', 'q.json'), since, now)
+  assert.deepEqual(fresh, {
+    unplacedPerHour: [],
+    outcomes: { clean: 0, ejected: 0, kept: 0, unplaced: 0 },
+    malformed: 0,
+  })
 })
