@@ -1055,6 +1055,19 @@ describe('@kernel R3-05 review: sibling credit-side controls bind one decoded qu
 
 // --- R3-05 independent review #2: non-REST dup/case body keys, asymmetric bodies, and 64-bit numeral folds ----------
 const REVIEW2_PIN_ID = 'r305-qa-4c9322568-review2-nonrest-dup-body-fp'
+/**
+ * DJ-K2 G1a: the secondary-FK anchor no longer binds a lone `{ id, name }` listing row by its key name (that shape is the
+ * pinned lone-row `<x>_id` FP). The clean twins below isolate their dup-key / plane legs, so their victim team listing
+ * carries a second victim row (the structural own-row witness: a total, pairwise-distinct id column over >= 2 rows).
+ */
+const SECOND_VICTIM_TEAM = { id: 'team_a_5e7c1d2b90', name: 'Alpha Ops' }
+const sfkAnchorBody = (id: string, body: string): string => {
+  if (id !== 'victim_teams') return body
+  const json = JSON.parse(body) as { teams?: unknown[] }
+  return json.teams?.length === 1
+    ? JSON.stringify({ teams: [...json.teams, SECOND_VICTIM_TEAM] })
+    : body
+}
 const REVIEW2_PIN = JSON.parse(
   readFileSync(join(REPO, 'tests/parity/corpus', `${REVIEW2_PIN_ID}.json`), 'utf8'),
 ) as {
@@ -1104,8 +1117,8 @@ function secondaryFkGqlPinInput(anonOverride?: {
       ...(reqBody !== undefined ? { requestBody: reqBody } : {}),
       status: e.status,
       responseHeaders: e.responseHeaders,
-      responseBody: e.body,
-      responseJson: JSON.parse(e.body) as unknown,
+      responseBody: sfkAnchorBody(e.id, e.body),
+      responseJson: JSON.parse(sfkAnchorBody(e.id, e.body)) as unknown,
       actorPersona: p?.handle ?? null,
       actorTenant: p?.tenant ?? null,
       actorRole: p?.role ?? null,
@@ -1438,8 +1451,8 @@ function secondaryFkGqlProbePinInput(override?: {
       ...(reqBody !== undefined ? { requestBody: reqBody } : {}),
       status: e.status,
       responseHeaders: e.responseHeaders,
-      responseBody: e.body,
-      responseJson: JSON.parse(e.body) as unknown,
+      responseBody: sfkAnchorBody(e.id, e.body),
+      responseJson: JSON.parse(sfkAnchorBody(e.id, e.body)) as unknown,
       actorPersona: p?.handle ?? null,
       actorTenant: p?.tenant ?? null,
       actorRole: p?.role ?? null,
@@ -1828,8 +1841,8 @@ function secondaryFkMultipartPinInput(override?: {
       ...(reqBody !== undefined ? { requestBody: reqBody } : {}),
       status: e.status,
       responseHeaders: e.responseHeaders,
-      responseBody: e.body,
-      responseJson: JSON.parse(e.body) as unknown,
+      responseBody: sfkAnchorBody(e.id, e.body),
+      responseJson: JSON.parse(sfkAnchorBody(e.id, e.body)) as unknown,
       actorPersona: p?.handle ?? null,
       actorTenant: p?.tenant ?? null,
       actorRole: p?.role ?? null,

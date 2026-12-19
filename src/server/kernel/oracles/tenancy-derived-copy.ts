@@ -26,13 +26,13 @@ import type { TenancyCanaryExchange, TenancyCanaryInput } from '../support/tenan
 import type { TenancyCanaryVerdict } from './tenancy-canary.ts'
 import {
   emptyEvidence,
-  findObjectById,
   isHighEntropyTenancyCanary,
   rawResponseContainsCanary,
   responseCanaryPresence,
   stripErrorSubtrees,
   targetsExactObject,
 } from './tenancy-secondary-fk.ts'
+import { findObjectById } from '../support/tenancy-record-id-keys.ts'
 import {
   buildOracleFactGraph,
   isShareOrGrantFact,

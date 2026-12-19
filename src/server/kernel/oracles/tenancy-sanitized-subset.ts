@@ -23,13 +23,12 @@ import type { TenancyCanaryExchange, TenancyCanaryInput } from '../support/tenan
 import { innermostCanaryObjectId, responseLeaf } from './tenancy-context-swap.ts'
 import { subtreeContainsCanary } from '../support/tenancy-context-helpers.ts'
 import {
-  findObjectById,
   hasEmptyQuery,
-  ID_KEY_RE,
   hasEmptyReqBody,
   hasRangeHdr,
   stripErrorSubtrees,
 } from './tenancy-secondary-fk.ts'
+import { findObjectById, ID_KEY_RE } from '../support/tenancy-record-id-keys.ts'
 import { buildOracleFactGraph } from './tenancy-visibility.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import { oracleFactId, stableJson } from '../fact-graph/oracle-fact-adapter.ts'

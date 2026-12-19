@@ -1,25 +1,28 @@
 /**
- * Host/kernel parity for baseline-id vocabulary: the host helper's `ID_KEY_RE` is the kernel's regex object (no
- * duplicate literal to drift), and host `isNamedTenant` refuses every kernel public-tenant sentinel, including
+ * Host/kernel parity for baseline-id vocabulary: the host helper reads the kernel's own record-id key predicate
+ * (`isRecordIdKey`, no duplicate literal to drift), and host `isNamedTenant` refuses every kernel public-tenant sentinel, including
  * `unauthenticated`, which the former host-local table missed.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import * as secondaryFk from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
+import { isRecordIdKey } from '../src/server/kernel/support/tenancy-record-id-keys.ts'
 import {
   PUBLIC_TENANTS,
   isNamedTenant as kernelIsNamedTenant,
 } from '../src/server/kernel/support/tenant-identity.ts'
 import {
-  ID_KEY_RE,
   baselineIdKeyKind,
   isNamedTenant,
   registerBaselineIdsFromExchange,
 } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 
-test('ID_KEY_RE is the kernel regex object', () => {
-  assert.equal(ID_KEY_RE, secondaryFk.ID_KEY_RE)
+test('host self-id keys are exactly the kernel record-id keys (plus the host-only self words)', () => {
+  for (const k of ['id', 'uuid', 'objectId', 'record_id', 'item-id', 'entityId', 'resourceid']) {
+    assert.equal(isRecordIdKey(k), true, k)
+    assert.equal(baselineIdKeyKind(k), 'self', k)
+  }
+  for (const k of ['projectId', 'name', 'owner_id']) assert.equal(isRecordIdKey(k), false, k)
   assert.equal(baselineIdKeyKind('objectId'), 'self')
 })
 

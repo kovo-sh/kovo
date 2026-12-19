@@ -1,9 +1,5 @@
 /** tenancy_canary stage: attacker-baseline attribution and same-principal peer binding (pure, moved verbatim). */
-import {
-  hasPeriodicBody,
-  rawResponseContainsCanary,
-  TENANT_MARKER_RE,
-} from './tenancy-secondary-fk.ts'
+import { hasPeriodicBody, rawResponseContainsCanary } from './tenancy-secondary-fk.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
@@ -14,6 +10,9 @@ import { hasReflectionInRequest } from '../fact-graph/predicates.ts'
 // C-BIND-2G: this stage selects nothing on its own; the tenancy-canary.ts sites that cite its picks bind them
 // through `bindEvidence`. New kernel oracle files import the binding module (evidence-binding coverage guard).
 import type { RecordedRequest } from '../support/evidence-binding.ts'
+
+const TENANT_MARKER_RE =
+  /^(?:org|org_?id|organization|organization_?id|tenant|tenant_?id|workspace|workspace_?id|account_?id|owner_?tenant)$/i
 
 // Generic record metadata (ids, timestamps, etags, hrefs, type / version tags) is never victim-private: concurrent
 // seeding gives two tenants' records identical values, so such a leaf can never attribute the served object (`okP`).

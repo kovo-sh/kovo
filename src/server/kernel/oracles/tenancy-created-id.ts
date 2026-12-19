@@ -34,10 +34,10 @@ import {
 import { exchangeNamesCreatedLocation, foldStatus } from '../support/typed-outcome.ts'
 import {
   addressesObjectForCredit,
-  ID_KEY_RE,
   stripErrorSubtrees,
   targetsExactObject,
 } from './tenancy-secondary-fk.ts'
+import { ID_KEY_RE } from '../support/tenancy-record-id-keys.ts'
 import {
   attestedScopeSwap,
   carriesFreshIdToken,

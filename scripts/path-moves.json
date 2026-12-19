@@ -510,6 +510,13 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "to": "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "split"
     }
   ]
 }

@@ -1,7 +1,7 @@
 /**
  * Structural baseline-id harvest: a collection row's id column is found by sibling-row uniqueness, not by key name
  * (`key` / `urn` / `handle` all qualify), while singleton numeric lookups and ambiguous / repeated columns stay
- * unharvested (0 FP), and single-object rows keep kernel `ID_KEY_RE` / `pk` parity.
+ * unharvested (0 FP), and single-object rows keep kernel record-id key (`isRecordIdKey`) / `pk` parity.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -70,7 +70,7 @@ test('rows with a self-identifier keep key-grammar extraction only', () => {
   )
 })
 
-test('single-object rows keep kernel ID_KEY_RE / pk parity', () => {
+test('single-object rows keep kernel record-id key / pk parity', () => {
   assert.equal(baselineIdKeyKind('pk'), 'self')
   assert.deepEqual(extractBaselineObjectIds({ pk: A, handle: B }), [A])
   assert.deepEqual(extractBaselineObjectIds({ handle: B, title: 'x' }), [])
