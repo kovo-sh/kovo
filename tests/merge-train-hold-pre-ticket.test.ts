@@ -1,0 +1,76 @@
+/**
+ * A hold set before its held branch has a ticket (scripts/lib/merge-train-hold-sweep.mts `holdVerdict`): the real
+ * `merge-train-queue.mjs hold --branch B --until-landed A` CLI records it while B has no ticket, consumer ticks keep
+ * it (never a `no_ticket` release), and once B queues it is not claimable until A lands.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { hostname, tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const QUEUE = join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')
+const q = await import(pathToFileURL(QUEUE).href)
+const hs = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-hold-sweep.mts')).href
+)
+
+const A = 'agents/target-a'
+const B = 'agents/held-b'
+const HOUR = 3_600_000
+type Entry = { branch: string; state: string }
+const facts = (nowMs: number) => ({ nowMs, tipOnMain: () => false, liveDispatcher: () => false })
+
+test('a pre-ticket hold survives sweeps and keeps B unclaimable until A lands', t => {
+  const state = mkdtempSync(join(tmpdir(), 'kovo-hold-pre-ticket-'))
+  t.after(() => rmSync(state, { recursive: true, force: true }))
+  const env = { ...process.env, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state }
+  const file = q.queuePath(env)
+  const host = { host: hostname(), ssh: 'train', repo: state } // this host is the train host
+  writeFileSync(join(state, 'merge-train-host.json'), `${JSON.stringify(host)}\n`)
+  const r = spawnSync(process.execPath, [QUEUE, 'hold', '--branch', B, '--until-landed', A], {
+    cwd: state,
+    env,
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+  const at = Date.parse(q.readQueue(file).holds[0].at)
+  const tick = (nowMs: number) =>
+    q.dequeueReadyBatch({ file, soloSlots: 4, holdFacts: facts(nowMs) }).map((e: Entry) => e.branch)
+
+  // B has no ticket: the sweep keeps the hold.
+  assert.deepEqual(hs.sweepHolds(q.readQueue(file), facts(at)), [])
+  assert.deepEqual(tick(at), [])
+  assert.equal(q.readQueue(file).holds.length, 1)
+
+  // B queues later: still held while A is not landed.
+  q.enqueueBranch({ branch: B, sha: 'b'.repeat(40) }, { file })
+  assert.deepEqual(tick(at + HOUR), [])
+  q.enqueueBranch({ branch: A, sha: 'a'.repeat(40) }, { file })
+  const claimed = q.dequeueReadyBatch({ file, soloSlots: 4, holdFacts: facts(at + HOUR) })
+  assert.deepEqual(
+    claimed.map((e: Entry) => e.branch),
+    [A],
+  )
+  assert.equal(q.markLanded(A, 'a'.repeat(40), { file }), true)
+  assert.deepEqual(tick(at + 2 * HOUR), [B])
+  assert.deepEqual(q.readQueue(file).holds, [])
+})
+
+test('a pre-ticket hold whose target never shows up still expires at 72 h', t => {
+  const state = mkdtempSync(join(tmpdir(), 'kovo-hold-pre-ticket-exp-'))
+  t.after(() => rmSync(state, { recursive: true, force: true }))
+  const file = join(state, 'merge-train-queue.json')
+  q.setHold(B, A, '', file)
+  const at = Date.parse(q.readQueue(file).holds[0].at)
+  assert.deepEqual(hs.holdVerdict(q.readQueue(file).holds[0], [], facts(at + 30 * HOUR)), {
+    kind: 'stale',
+    ageH: 30,
+  })
+  assert.deepEqual(hs.sweepHolds(q.readQueue(file), facts(at + 73 * HOUR)), [
+    `HOLD_EXPIRED branch=${B} until-landed=${A} age_h=73`,
+  ])
+})

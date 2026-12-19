@@ -38,6 +38,7 @@
 import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
 import { isUnverifiedTicket, recheckPendingFact } from './pre-enqueue-deferral.mts'
 import { claimEndedByStop } from './merge-train-claim-stop.mts'
+import { settleRequeue } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
 import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
@@ -571,6 +572,7 @@ export function reclaimDeadClaims(
     switch (infra.kind) {
       case 'verdict':
       case 'infra_retry':
+        settleRequeue(e, 'reclaimed', null, at) // the re-queue stamp every latest-enqueue reader counts from
         Object.assign(e, { state: 'queued', claimedBy: null, updatedAt: at, attempts })
         if (infra.kind === 'infra_retry') e.infraFaults = infra.infraFaults
         break

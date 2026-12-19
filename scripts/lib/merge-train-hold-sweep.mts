@@ -4,7 +4,8 @@
  * Every consumer tick (merge-train-queue.mjs `dequeueReadyBatch`, under the queue flock) settles each hold:
  *   - release (`HOLD_AUTO_RELEASED branch=… reason=…`): its `untilLanded` target has a landed ticket or, with no live
  *     ticket and no live `kovo-dispatch` declaring it, its branch tip is already on main (`until_landed`); the held branch's own ticket landed (`held_landed`),
- *     was dropped / superseded (`held_dropped`), or does not exist (`no_ticket`).
+ *     was dropped / superseded (`held_dropped`). A hold set before its held branch has a ticket (`hold --until-landed`
+ *     ahead of enqueue) is kept until its target lands or it expires, so the branch cannot land first once it queues.
  *   - stale (`HOLD_STALE branch=… age_h=…`, merge-queue-daemon `--status`): older than HOLD_STALE_MS while its target
  *     has no live (queued / in-flight) ticket and no live `kovo-dispatch` declares it.
  *   - expire (`HOLD_EXPIRED branch=… age_h=…`): a stale hold older than HOLD_EXPIRE_MS is dropped. A hold whose
@@ -24,7 +25,7 @@ const HOUR_MS = 3_600_000
 export const HOLD_STALE_MS = 24 * HOUR_MS
 export const HOLD_EXPIRE_MS = 72 * HOUR_MS
 
-export type HoldReleaseReason = 'until_landed' | 'held_landed' | 'held_dropped' | 'no_ticket'
+export type HoldReleaseReason = 'until_landed' | 'held_landed' | 'held_dropped'
 export type HoldVerdict =
   | { readonly kind: 'keep' }
   | { readonly kind: 'release'; readonly reason: HoldReleaseReason }
@@ -60,9 +61,9 @@ export function holdVerdict(
   if (!targetLive && facts.tipOnMain(h.untilLanded) && !facts.liveDispatcher(h.untilLanded))
     return { kind: 'release', reason: 'until_landed' }
   const held = entries.find(e => e.branch === h.branch)
-  if (!held) return { kind: 'release', reason: 'no_ticket' }
-  if (held.state === 'landed') return { kind: 'release', reason: 'held_landed' }
-  if (held.state === 'superseded') return { kind: 'release', reason: 'held_dropped' }
+  // No ticket yet (a pre-ticket hold): keep it until the target lands or the hold expires below.
+  if (held?.state === 'landed') return { kind: 'release', reason: 'held_landed' }
+  if (held?.state === 'superseded') return { kind: 'release', reason: 'held_dropped' }
   const ageMs = facts.nowMs - Date.parse(h.at)
   if (!(ageMs >= HOLD_STALE_MS) || targetLive || facts.liveDispatcher(h.untilLanded))
     return { kind: 'keep' }

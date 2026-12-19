@@ -466,5 +466,6 @@ test('a torn or malformed ledger row is counted malformed and never swallows the
     unplacedPerHour: [],
     outcomes: { clean: 0, ejected: 0, kept: 0, unplaced: 0 },
     malformed: 0,
+    truncatedBytes: 0,
   })
 })

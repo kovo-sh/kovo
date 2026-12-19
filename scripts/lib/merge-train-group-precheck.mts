@@ -19,8 +19,8 @@ import {
   appendFileSync,
   closeSync,
   existsSync,
+  fstatSync,
   openSync,
-  readFileSync,
   readSync,
   statSync,
 } from 'node:fs'
@@ -301,9 +301,36 @@ export interface GroupPrecheckStatus {
   readonly unplacedPerHour: ReadonlyArray<{ readonly hour: string; readonly unplaced: number }>
   readonly outcomes: Readonly<Record<PrecheckOutcome, number>>
   readonly malformed: number
+  /** Ledger bytes before the read tail when the tail does not reach back to `sinceMs` (0 = the window is whole). */
+  readonly truncatedBytes: number
 }
 
-/** Read the queue's ledger (absent = no recheck yet); an unreadable row is counted as `malformed`, never dropped silently. */
+/** `--status` reads only the ledger's tail (the ledger is append-only and grows without bound): one day of rechecks. */
+const GROUP_PRECHECK_TAIL_BYTES = 256 * 1024
+
+/** The ledger's last GROUP_PRECHECK_TAIL_BYTES as text, minus a partial first line; `skipped` = the bytes before it. */
+function readLedgerTail(file: string): { readonly text: string; readonly skipped: number } {
+  if (!existsSync(file)) return { text: '', skipped: 0 }
+  const fd = openSync(file, 'r')
+  try {
+    const size = fstatSync(fd).size
+    const start = Math.max(0, size - GROUP_PRECHECK_TAIL_BYTES)
+    const buf = Buffer.alloc(size - start)
+    readSync(fd, buf, 0, buf.length, start)
+    if (start === 0) return { text: buf.toString('utf8'), skipped: 0 }
+    const nl = buf.indexOf(0x0a) // the tail starts mid-row: drop it (cut on a byte, never mid UTF-8 char)
+    return nl < 0
+      ? { text: '', skipped: size }
+      : { text: buf.toString('utf8', nl + 1), skipped: start + nl + 1 }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * Read the tail of the queue's ledger (absent = no recheck yet); an unreadable row is counted as `malformed`, never
+ * dropped silently. A tail whose rows all fall at or after `sinceMs` may have cut the window: `truncatedBytes`.
+ */
 export function readGroupPrecheckStatus(
   queueFile: string,
   sinceMs: number,
@@ -312,8 +339,8 @@ export function readGroupPrecheckStatus(
   const outcomes: Record<PrecheckOutcome, number> = { clean: 0, ejected: 0, kept: 0, unplaced: 0 }
   const perHour = new Map<string, number>()
   let malformed = 0
-  const file = ledgerPath(queueFile)
-  const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  let beforeWindow = false
+  const { text, skipped } = readLedgerTail(ledgerPath(queueFile))
   for (const line of text.split('\n')) {
     if (!line.trim()) continue
     let row: Partial<GroupPrecheckRow>
@@ -328,13 +355,14 @@ export function readGroupPrecheckStatus(
       malformed++
       continue
     }
+    beforeWindow ||= at < sinceMs
     if (at < sinceMs || at > nowMs) continue
     outcomes[row.outcome]++
     const hour = new Date(at).toISOString().slice(0, 13)
     perHour.set(hour, (perHour.get(hour) ?? 0) + (Number(row.unplaced) || 0))
   }
   const unplacedPerHour = [...perHour].sort().map(([hour, unplaced]) => ({ hour, unplaced }))
-  return { unplacedPerHour, outcomes, malformed }
+  return { unplacedPerHour, outcomes, malformed, truncatedBytes: beforeWindow ? 0 : skipped }
 }
 
 /** `  group_precheck_24h:  unplaced/h <hour>=<n>,... outcomes clean=<n> ejected=<n> kept=<n> unplaced=<n>`. Pure. */
@@ -344,5 +372,6 @@ export function groupPrecheckStatusLine(s: GroupPrecheckStatus): string {
     .map(([k, n]) => `${k}=${n}`)
     .join(' ')
   const bad = s.malformed ? ` malformed=${s.malformed}` : ''
-  return `  group_precheck_24h:  unplaced/h ${hours} outcomes ${outcomes}${bad}`
+  const cut = s.truncatedBytes ? ` window_truncated_bytes=${s.truncatedBytes}` : ''
+  return `  group_precheck_24h:  unplaced/h ${hours} outcomes ${outcomes}${bad}${cut}`
 }
