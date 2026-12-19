@@ -84,6 +84,7 @@ const job = (base: string, promptFile: string | null): NoCommitsJob => ({
   branch: 'agents/feat',
   baseSha: base,
   promptFile,
+  lease: ['src/**'],
 })
 const deps = (f: ReturnType<typeof fixture>) => ({
   repoRoot: f.repo,
@@ -142,11 +143,10 @@ describe('no-commits outcome', () => {
     })
   })
 
-  it('(b) ALREADY_ON_MAIN passes only on an ancestor sha whose deliverable manifest holds at base', async () => {
+  it('(b) ALREADY_ON_MAIN passes only on a main commit after base whose deliverable manifest holds', async () => {
     const f = fixture()
-    const landed = commit(f.repo, 'src/d.ts', 'export const d = 4\n', 'feat: d already landed')
-    const base = landed // dispatched after the landing
-    sh(f.repo, 'branch', '-f', 'agents/feat', base)
+    const base = f.base
+    const landed = commit(f.repo, 'src/d.ts', 'export const d = 4\n', 'feat: d landed by a sibling')
     const pass = brief(f.root, {
       must_exist: [{ kind: 'export', file: 'src/d.ts', name: 'd' }],
       must_not_exist: [],
@@ -168,7 +168,7 @@ describe('no-commits outcome', () => {
     assert.equal(failed.kind, 'empty_unexpected')
     assert.match(noCommitsResult(failed).detail, /DELIVERABLE_MISSING/)
 
-    // A real commit that is NOT an ancestor of base (a side branch): fail closed.
+    // A real commit that is NOT on main (a side branch): fail closed.
     sh(f.repo, 'checkout', '-q', '-b', 'side')
     const side = commit(f.repo, 'src/x.ts', 'export const x = 0\n', 'side')
     sh(f.repo, 'checkout', '-q', 'main')
@@ -178,7 +178,7 @@ describe('no-commits outcome', () => {
       deps(f),
     )
     assert.equal(notAncestor.kind, 'empty_unexpected')
-    assert.match(noCommitsResult(notAncestor).detail, /not an ancestor/)
+    assert.match(noCommitsResult(notAncestor).detail, /not an ancestor of main/)
 
     // Bogus sha, ambiguous claims, unreadable brief: all fail closed with exit 1.
     for (const [t, pf] of [
@@ -235,8 +235,7 @@ describe('no-commits outcome', () => {
 
   it('real job-done hook: verified ALREADY_ON_MAIN settles exit 0, a bogus one fails closed', () => {
     const f = fixture()
-    const landed = commit(f.repo, 'src/d.ts', 'export const d = 4\n', 'feat: d already landed')
-    sh(f.repo, 'branch', '-f', 'agents/feat', landed)
+    const landed = commit(f.repo, 'src/d.ts', 'export const d = 4\n', 'feat: d landed by a sibling')
     const state = join(f.root, 'state')
     const resultsDir = join(f.root, 'results')
     mkdirSync(state, { recursive: true })
@@ -246,7 +245,8 @@ describe('no-commits outcome', () => {
         stream: 'feat',
         mode: 'implement',
         branch: 'agents/feat',
-        baseSha: landed,
+        baseSha: f.base,
+        lease: ['src/d.ts'],
         localWorktree: null,
         promptFile: brief(f.root, {
           must_exist: [{ kind: 'file', path: 'src/d.ts' }],

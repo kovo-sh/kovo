@@ -667,7 +667,7 @@ export async function runJobDone(argv, deps = {}) {
   if (branchMissing) {
     const ncDeps = { repoRoot: ctx.repoRoot, git: deps.git ?? defaultGit, env }
     const outcome = await classifyNoCommits(
-      { ...job, promptFile: job.promptFile ?? null },
+      { ...job, promptFile: job.promptFile ?? null, lease: job.lease ?? null },
       markers.resultText,
       ncDeps,
     )
