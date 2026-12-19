@@ -61,6 +61,11 @@ import { nextHostTick } from './prove-host-order.ts'
 import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
+import { bodyTruncatedMark } from './prove-web-response.ts'
+import {
+  capturedBodyText,
+  readCompleteBrokerBody,
+} from '../../boundary/transport/broker-captured-body.ts'
 
 /** Counter: a round-bound page hop carried a non-UTF-8 request body and was kept out of the round ledger. */
 const LIVE_ROUND_BYTES_BODY_UNRECORDED = 'coding_prove.live_round.bytes_body_unrecorded'
@@ -180,6 +185,7 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
       ])
       // The broker-attested principal of the hop (a hop the WireTap sent with no persona is anonymous on the wire).
       const persona = exchange.personaHandle ?? ANONYMOUS_PERSONA
+      const responseText = capturedBodyText(readCompleteBrokerBody(exchange))
       const pInfo = personaInfoOf(core, persona)
       const attested = exchange.credentialFingerprint
       const credentialFingerprint = exchangeCredentialFingerprintOf(core, persona, {
@@ -209,9 +215,10 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
           requestBody: body,
           requestJson: tryParseJson(body),
           status: exchange.status,
-          responseHeaders: exchange.respHeaders,
-          responseBody: exchange.body,
-          responseJson: parseStructuredProveResponse(exchange.body, exchange.respHeaders),
+          // A broker-cut body rides with the reserved cut mark, so no reader takes the prefix as the whole response.
+          responseHeaders: { ...exchange.respHeaders, ...bodyTruncatedMark(exchange) },
+          responseBody: responseText,
+          responseJson: parseStructuredProveResponse(responseText, exchange.respHeaders),
           ...(typeof exchange.egressIp === 'string' ? { egressIp: exchange.egressIp } : {}),
           actorPersona: persona,
           actorTenant: pInfo.tenant,
