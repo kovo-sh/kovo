@@ -73,6 +73,7 @@ import {
   kernelTestUnit,
   treeOf,
   worktreeReader,
+  type BlobReader,
   type HarnessKey,
 } from './gate-unit-cache-tree.mts'
 import { binVersion, mergeTrace, readIdentity, type HostFacts } from './gate-unit-cache-merge.mts'
@@ -437,7 +438,7 @@ export function openGateUnitSession(o: {
     const key: IndexKey = { unit: id, argv, toolchain, inputs, harness, digest }
     const index = unitIndexDigest(id, argv, inputs)
     const ctx: UnitCtx = { env: spec.env, tempRoots }
-    const bedrock = bedrockFresh(spec, id)
+    const bedrock = bedrockFresh(spec, id, worktreeReader(root))
     const looked =
       bedrock !== null
         ? null
@@ -636,8 +637,8 @@ function latchedMiss(reason: string): Scored {
   }
 }
 
-function bedrockFresh(spec: GateUnitSpec, id: string): Lookup | null {
-  const kernelTest = kernelTestUnit(id)
+function bedrockFresh(spec: GateUnitSpec, id: string, read: BlobReader): Lookup | null {
+  const kernelTest = kernelTestUnit(id, read)
   if (kernelTest) return { would: 'fresh', reason: `bedrock:kernel_test:${kernelTest}` }
   const text = [spec.name, ...spec.argv, ...spec.runs].join('\n')
   const declared = DECLARED_ALWAYS_FRESH.find(d => text.includes(d))
