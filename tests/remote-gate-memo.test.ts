@@ -419,7 +419,11 @@ function roleGateSandbox() {
       { cwd: local, env: { ...env, ...over }, encoding: 'utf8' },
     )
     const res = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') as Record<string, unknown>
-    return { ...r, res, transport: r.stderr.split('\n').find(l => l.includes('GATE_UNIT_TRANSPORT')) }
+    return {
+      ...r,
+      res,
+      transport: r.stderr.split('\n').find(l => l.includes('GATE_UNIT_TRANSPORT')),
+    }
   }
   return { dir, local, run, ledger: join(dir, 'data', 'gate-unit-cache', 'dispatch') }
 }
@@ -437,15 +441,23 @@ test('real process: remote-gate --gate-role ledgers the run, pulls back over ssh
   const green = box.run(RECORD_GATE)
   assert.equal(green.status, 0, green.stderr)
   assert.equal(green.res.reason, 'pass', green.stderr)
-  const run = /GATE_UNIT_TRANSPORT role=merge run=(\S+) mode=enforce shipped=0 pulled=0 rejected=\[(\S+)\]$/.exec(
-    green.transport ?? '',
-  )
+  const run =
+    /GATE_UNIT_TRANSPORT role=merge run=(\S+) mode=enforce shipped=0 pulled=0 rejected=\[(\S+)\]$/.exec(
+      green.transport ?? '',
+    )
   assert.ok(run, green.stderr)
   const reasons = run[2]!.split(',')
-  assert.equal(reasons.length, 2, 'the signed pull line was admitted (and rejected) + the forged marker')
+  assert.equal(
+    reasons.length,
+    2,
+    'the signed pull line was admitted (and rejected) + the forged marker',
+  )
   assert.ok(reasons.includes('spoofed') && reasons.some(r => r !== 'spoofed'), run[2])
   assert.match(green.stderr, /GATE_UNIT_REJECT reason=spoofed entry=pull/)
-  assert.ok(!green.stderr.includes(REMOTE_GATE_UNIT_MARKER), 'pull lines never reach the printed stderr')
+  assert.ok(
+    !green.stderr.includes(REMOTE_GATE_UNIT_MARKER),
+    'pull lines never reach the printed stderr',
+  )
   assert.deepEqual(readdirSync(box.ledger), [`${run[1]}.json`])
   assert.match(readFileSync(join(box.ledger, `${run[1]}.json`), 'utf8'), /"role":"merge"/)
 
