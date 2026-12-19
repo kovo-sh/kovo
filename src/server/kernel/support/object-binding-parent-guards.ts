@@ -234,11 +234,17 @@ function issuedBy(c: ParentGuardCase, x: BindingExchange, value: string): boolea
   )
 }
 
-/** Every probe value slot and query key other than `v` was sent or served by a current owner exchange before the probe. */
+/**
+ * Every probe value slot and query key other than `v` was sent or served by a current owner exchange before the probe.
+ * A `graphql_document` slot carries no value of its own (its inline literals are their own slots, and a document
+ * with a value outside them never lifts: `object-address-planes.ts`), so only its lifted literals must be issued.
+ */
 function issuedProbeSlots(c: ParentGuardCase, v: string, at: ScopedAddress): boolean {
   const owned = ownerIssuers(c)
   const values = [
-    ...at.slots.map(s => ({ folded: s.folded, exact: s.exact })),
+    ...at.slots.flatMap(s =>
+      s.valueType === 'graphql_document' ? [] : [{ folded: s.folded, exact: s.exact }],
+    ),
     ...at.queryKeys.map(k => ({ folded: k, exact: k })),
   ]
   return values.every(s => s.folded === v || owned.some(x => issuedBy(c, x, s.exact)))

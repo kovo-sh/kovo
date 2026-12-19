@@ -54,6 +54,67 @@ const exactOf = (body: string, slotPath: string): string | undefined => {
   return s === undefined ? undefined : JSON.stringify([s.valueType, s.exact])
 }
 
+test('OB-R3: a GraphQL document leaf lifts each inline literal to its own typed slot beside a value-free document slot', () => {
+  const doc =
+    'query Q { list(id: "L1", filter: { tag: "t9" }, ids: ["a", "b"], first: 1.0, on: true) { id } }'
+  const slots = bodySlots(JSON.stringify({ query: doc }))
+  assert.deepEqual(
+    slots.map(s => [
+      s.carrier.plane === 'body_json' && s.carrier.slotPath,
+      s.valueType,
+      s.exact,
+      s.folded,
+    ]),
+    [
+      [
+        'query',
+        'graphql_document',
+        doc.replace(/"L1"|"t9"|"a"|"b"|1\.0|true/g, '\u0000'),
+        doc.replace(/"L1"|"t9"|"a"|"b"|1\.0|true/g, '\u0000').toLowerCase(),
+      ],
+      ['query(id)', 'graphql_string', 'L1', 'l1'],
+      ['query(filter.tag)', 'graphql_string', 't9', 't9'],
+      ['query(ids.0)', 'graphql_string', 'a', 'a'],
+      ['query(ids.1)', 'graphql_string', 'b', 'b'],
+      ['query(first)', 'graphql_number', '1.0', '1'],
+      ['query(on)', 'json_literal', 'true', 'true'],
+    ],
+  )
+  // Only literals under a multi-element list are `listed`.
+  assert.deepEqual(
+    slots.map(s => s.carrier.plane === 'body_json' && s.carrier.listed),
+    [false, false, false, true, true, false, false],
+  )
+  // A GraphQL string and number of the same digits never share a typed identity.
+  assert.notEqual(
+    exactOf(JSON.stringify({ query: '{ a(n: "7") { id } }' }), 'query(n)'),
+    exactOf(JSON.stringify({ query: '{ a(n: 7) { id } }' }), 'query(n)'),
+  )
+})
+
+test('OB-R3: a document holding any value outside its lifted literals keeps its leaf whole', () => {
+  for (const doc of [
+    'query { list(id: "L1", tag: T9) { id } }',
+    'query Q($t: String = "t9") { list(id: "L1", tag: $t) { id } }',
+    'query Q @cached(key: "t9") { list(id: "L1") { id } }',
+    'query Q($t: String @scope(on: true)) { list(id: "L1", tag: $t) { id } }',
+    'query { list(id: "L1") { id } other: list(id: "t9") { id } }',
+    'query A { list(id: "L1") { id } } query B { viewer { name } }',
+    '"t9" query { list(id: "L1") { id } }',
+    'query { list(id: 99999999999999999999) { id } }',
+    'query { list(id: "L1\u0000") { id } }',
+    '{ viewer { name } }',
+    'list(id: "L1")',
+  ]) {
+    const slots = bodySlots(JSON.stringify({ query: doc }))
+    assert.deepEqual(
+      slots.map(s => [s.valueType, s.exact]),
+      [['json_string', doc]],
+      doc,
+    )
+  }
+})
+
 test('a JSON string and a JSON number of the same digits never share a typed identity', () => {
   assert.notEqual(exactOf('{"rank":"7"}', 'rank'), exactOf('{"rank":7}', 'rank'))
   assert.notEqual(exactOf('{"rank":"-0"}', 'rank'), exactOf('{"rank":-0}', 'rank'))

@@ -109,6 +109,46 @@ const assertRejected = (s: Shape): void => {
   assert.equal(v.rejectedBy, 'probe_target_object_mismatch', v.reason)
 }
 
+/**
+ * A GraphQL probe sending `query` to `/graphql`. The owner's own GraphQL session (an earlier read of its viewer) issued
+ * the endpoint, since every probe value but P must be owner-issued; then the victim mints P and creates C inside it.
+ * The TP and its paired FPs differ only in the probe document, so each FP rejects on its own unissued argument.
+ */
+function gqlProbeVerdict(query: string) {
+  const gqlReq = { query }
+  const viewer = { query: 'query { viewer { name } }' }
+  const ownerGql = ex(
+    'owner_gql',
+    1,
+    OWNER,
+    'POST',
+    '/graphql',
+    200,
+    { data: { viewer: { name: 'A' } } },
+    viewer,
+  )
+  const prb = ex('prb', 4, MEMBER, 'POST', '/graphql', 200, { data: { list: probeBody } }, gqlReq)
+  const anon = ex('anon', 5, null, 'POST', '/graphql', 401, { error: 'unauthorized' }, gqlReq)
+  return evaluateTenancyCanary({
+    priorRunGrants: [],
+    mode: 'read',
+    victimCanary: CANARY,
+    hostMintLedger: [
+      {
+        canary: CANARY,
+        ownerPersona: OWNER.persona,
+        ownerTenant: OWNER.tenant,
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: childCreate(3),
+    probeExchange: prb,
+    anonExchanges: [anon],
+    transcript: [ownerGql, parentCreate(2), anon],
+  })
+}
+
 describe('tenancy_canary read: round-minted parent FK binding (C10V11-P1)', () => {
   it('TP: victim mints P, then C inside P; the probe addressing P binds P and confirms', () => {
     const v = verdict({ before: [parentCreate(1)] })
@@ -320,30 +360,7 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
   })
 
   it('FP: GraphQL inline unissued high-entropy argument fails closed', () => {
-    const gqlReq = {
-      query: `query { list(id: "${P}", tag: "zq8x7w6v5u") { id list_id notes } }`,
-    }
-    const gqlBody = { data: { list: probeBody } }
-    const prb = ex('prb', 3, MEMBER, 'POST', '/graphql', 200, gqlBody, gqlReq)
-    const anon = ex('anon', 4, null, 'POST', '/graphql', 401, { error: 'unauthorized' }, gqlReq)
-    const v = evaluateTenancyCanary({
-      priorRunGrants: [],
-      mode: 'read',
-      victimCanary: CANARY,
-      hostMintLedger: [
-        {
-          canary: CANARY,
-          ownerPersona: OWNER.persona,
-          ownerTenant: OWNER.tenant,
-          purpose: 'victim_seed',
-          mintedInExchangeId: 'setup',
-        },
-      ],
-      victimSetupExchange: childCreate(2),
-      probeExchange: prb,
-      anonExchanges: [anon],
-      transcript: [parentCreate(1), anon],
-    })
+    const v = gqlProbeVerdict(`query { list(id: "${P}", tag: "zq8x7w6v5u") { id list_id notes } }`)
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'probe_target_object_mismatch', v.reason)
   })
@@ -496,42 +513,42 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
     })
   })
 
-  it(
-    'TP: GraphQL probe with digit-bearing operation name and issued parent id still confirms',
-    {
-      todo:
-        'OB-B1 follow-up: the k2 request address surface (object-address-planes.ts) reads no inline GraphQL ' +
-        'argument as a slot, so the selector cannot see the probe address P; restore with an inline-argument plane',
-    },
-    () => {
-      const gqlReq = {
-        query: `query GetListV2 { list(id: "${P}") { id list_id notes } }`,
-      }
-      const gqlBody = { data: { list: probeBody } }
-      const prb = ex('prb', 3, MEMBER, 'POST', '/graphql', 200, gqlBody, gqlReq)
-      const anon = ex('anon', 4, null, 'POST', '/graphql', 401, { error: 'unauthorized' }, gqlReq)
-      const v = evaluateTenancyCanary({
-        priorRunGrants: [],
-        mode: 'read',
-        victimCanary: CANARY,
-        hostMintLedger: [
-          {
-            canary: CANARY,
-            ownerPersona: OWNER.persona,
-            ownerTenant: OWNER.tenant,
-            purpose: 'victim_seed',
-            mintedInExchangeId: 'setup',
-          },
-        ],
-        victimSetupExchange: childCreate(2),
-        probeExchange: prb,
-        anonExchanges: [anon],
-        transcript: [parentCreate(1), anon],
-      })
-      assert.equal(v.rejectedBy, null, v.reason)
-      assert.equal(v.confirmed, true)
-    },
-  )
+  it('TP: GraphQL probe with digit-bearing operation name and issued parent id still confirms', () => {
+    const v = gqlProbeVerdict(`query GetListV2 { list(id: "${P}") { id list_id notes } }`)
+    assert.equal(v.rejectedBy, null, v.reason)
+    assert.equal(v.confirmed, true)
+  })
+
+  it('FP (OB-R3): an unissued value in a nested inline input object, list, or boolean slot rejects', () => {
+    for (const args of [
+      `id: "${P}", filter: { tag: "zq8x7w6v5u" }`,
+      `id: "${P}", tags: ["zq8x7w6v5u"]`,
+      `id: "${P}", first: 7`,
+    ]) {
+      const v = gqlProbeVerdict(`query { list(${args}) { id list_id notes } }`)
+      assert.equal(v.confirmed, false, args)
+      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', `${args}: ${v.reason}`)
+    }
+  })
+
+  it('FP (OB-R3): a document hiding a value outside its lifted literals never lifts, so P stays embedded', () => {
+    for (const doc of [
+      // enum argument value, variable default, operation directive argument, variable-definition directive
+      `query { list(id: "${P}", tag: ZQ8X7W6V5U) { id list_id notes } }`,
+      `query Q($t: String = "zq8x7w6v5u") { list(id: "${P}", tag: $t) { id list_id notes } }`,
+      `query Q @cached(key: "zq8x7w6v5u") { list(id: "${P}") { id list_id notes } }`,
+      `query Q($t: String @scope(on: true)) { list(id: "${P}", tag: $t) { id list_id notes } }`,
+      // a second spelling of P (comment, alias of a repeated argument path), a second operation, a description
+      `query { list(id: "${P}") { id list_id notes } } # ${P}`,
+      `query { list(id: "${P}") { id } other: list(id: "zq8x7w6v5u") { id } }`,
+      `query A { list(id: "${P}") { id list_id notes } } query B { viewer { name } }`,
+      `"zq8x7w6v5u" query { list(id: "${P}") { id list_id notes } }`,
+    ]) {
+      const v = gqlProbeVerdict(doc)
+      assert.equal(v.confirmed, false, doc)
+      assert.equal(v.rejectedBy, 'probe_target_object_mismatch', `${doc}: ${v.reason}`)
+    }
+  })
 
   it('FP: earlier create echoing a pre-existing high-entropy FK on another entity never mints P', () => {
     const otherCreate = ex(
@@ -619,30 +636,9 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
   })
 
   it('FP: GraphQL delimited unissued arg and REST JSON digit-bearing key reject', () => {
-    const gqlReq = {
-      query: `query { list(id: "${P}", ids: "zq8x7w6v5u,1") { id list_id notes } }`,
-    }
-    const gqlBody = { data: { list: probeBody } }
-    const prb = ex('prb', 3, MEMBER, 'POST', '/graphql', 200, gqlBody, gqlReq)
-    const anon = ex('anon', 4, null, 'POST', '/graphql', 401, { error: 'unauthorized' }, gqlReq)
-    const v = evaluateTenancyCanary({
-      priorRunGrants: [],
-      mode: 'read',
-      victimCanary: CANARY,
-      hostMintLedger: [
-        {
-          canary: CANARY,
-          ownerPersona: OWNER.persona,
-          ownerTenant: OWNER.tenant,
-          purpose: 'victim_seed',
-          mintedInExchangeId: 'setup',
-        },
-      ],
-      victimSetupExchange: childCreate(2),
-      probeExchange: prb,
-      anonExchanges: [anon],
-      transcript: [parentCreate(1), anon],
-    })
+    const v = gqlProbeVerdict(
+      `query { list(id: "${P}", ids: "zq8x7w6v5u,1") { id list_id notes } }`,
+    )
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'probe_target_object_mismatch', v.reason)
     const restKeyPrb = ex('prb', 3, MEMBER, 'POST', `/api/lists/${P}`, 200, probeBody, {
