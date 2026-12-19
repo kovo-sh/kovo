@@ -259,7 +259,9 @@ export const USAGE = `Usage:
       [--queue-poll-ms <n>]   park ($0, no LLM) until every <b> landed on main and (--wait-leases) no other live --dag
       run holds an active "exclusive" node overlapping a lease (plain overlaps: SOFT_LEASE_OVERLAP_HINT, never a park);
       DAG jobs may set "afterBranches": [...] to wait per node. Timeout exits 75. Per-node "targetBranch",
-      "promoteMain" override the CLI target flags (main- and cutover-bound jobs in one DAG).
+      "promoteMain" override the CLI target flags (main- and cutover-bound jobs in one DAG). DAG jobs may set
+      "requires": [{"kind":"file","path":..}|{"kind":"export","file":..,"name":..}] checked on the node's baseSha
+      before launch ($0; a miss fails the node with PREFLIGHT_MISSING_PREREQ).
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
       --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]
       [${ALLOW_PROACTIVE_CYBER_FLAG}] [--repo <dir>] [--any-room]   (latest = newest live run of this repo + room)

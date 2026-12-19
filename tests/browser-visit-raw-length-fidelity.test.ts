@@ -233,6 +233,7 @@ function fakeCdpChromium(
 ): PlaywrightBrowserLike {
   return {
     close: async () => undefined,
+    isConnected: () => true,
     newContext: async () => {
       let handler: ((route: unknown) => Promise<void> | void) | null = null
       const listeners: Array<(params: unknown) => void> = []
