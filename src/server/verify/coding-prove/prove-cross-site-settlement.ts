@@ -507,12 +507,22 @@ function settleClickjackingRound(
     count('rejected.cross_site_recording_count')
     const why = `${recorded.length} cross-site diff recording(s) in the round`
     const path = inferPathTemplate(input, state.exchanges)
-    return rejectedSettlement(path, 'cross_site_recording_count', `${CLICKJACKING_HINT} (${why})`, stage)
+    return rejectedSettlement(
+      path,
+      'cross_site_recording_count',
+      `${CLICKJACKING_HINT} (${why})`,
+      stage,
+    )
   }
   if (entry.kind === 'incomplete') {
     count(`rejected.${entry.reasonCode}`)
     const path = inferPathTemplate(input, state.exchanges)
-    return rejectedSettlement(path, entry.reasonCode, `${entry.reason}. ${CLICKJACKING_HINT}`, stage)
+    return rejectedSettlement(
+      path,
+      entry.reasonCode,
+      `${entry.reason}. ${CLICKJACKING_HINT}`,
+      stage,
+    )
   }
   const judged = judgeCrossSiteClickjacking(entry.record)
   const framedPath = judged.framedUrl === null ? null : URL.parse(judged.framedUrl)?.pathname

@@ -157,8 +157,13 @@ export function judgeCrossSiteClickjacking(
     frameSurvival:
       click !== undefined && frameId !== null
         ? session.witness.frameSurvival(frameId, click)
-        : { preClickAttachedFrameId: null, postClickAttachedFrameId: null, embedderTopLevelNavigations: 0 },
-    unauthFramedTwin: record.twin === null ? null : unauthFramedTwinOf(record.twin, record.targetOrigin),
+        : {
+            preClickAttachedFrameId: null,
+            postClickAttachedFrameId: null,
+            embedderTopLevelNavigations: 0,
+          },
+    unauthFramedTwin:
+      record.twin === null ? null : unauthFramedTwinOf(record.twin, record.targetOrigin),
   }
   const v = evaluateBrowserClickjacking(input)
   return {

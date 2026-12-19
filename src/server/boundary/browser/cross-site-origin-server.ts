@@ -593,7 +593,10 @@ export async function openCrossSiteOriginPage(deps: {
           })
       }
       await Promise.allSettled(recorderAttaches)
-      await Promise.allSettled([...recorders.map(r => r.drain(waitSignal)), witness.drain(waitSignal)])
+      await Promise.allSettled([
+        ...recorders.map(r => r.drain(waitSignal)),
+        witness.drain(waitSignal),
+      ])
     }
 
     let pageClosing: Promise<void> | null = null

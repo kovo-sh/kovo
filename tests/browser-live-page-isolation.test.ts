@@ -316,7 +316,9 @@ describe('W0-B WireTap live-page isolation foundations', () => {
     assert.deepEqual([attempts[2]!.documentSeq, attempts[2]!.activation], [1, 'unactivated'])
     // A popup's input never activates the root document.
     const popupFake = { locator: () => ({ click: async () => undefined }) } as never
-    await livePageLocators(popupFake, guardsOver(ledger, false), playwrightClick).locator('#p').click()
+    await livePageLocators(popupFake, guardsOver(ledger, false), playwrightClick)
+      .locator('#p')
+      .click()
     deny(ROOT_FRAME)
     assert.equal(attempts[3]!.activation, 'unactivated')
   })

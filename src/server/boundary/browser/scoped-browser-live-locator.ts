@@ -216,7 +216,11 @@ export function livePageLocators(
   return liveFactory(page, g, click)
 }
 
-function liveLocator(loc: Locator, g: LivePageGuards, click: LocatorClickDispatch): ScopedLiveLocator {
+function liveLocator(
+  loc: Locator,
+  g: LivePageGuards,
+  click: LocatorClickDispatch,
+): ScopedLiveLocator {
   const run = <T>(op: () => Promise<T>) => g.latch.run(op)
   const input = <T>(op: () => Promise<T>) => {
     g.activate()

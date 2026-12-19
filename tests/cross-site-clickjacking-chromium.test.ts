@@ -98,12 +98,19 @@ function grantFor(origin: string): Grant {
     sameSite: 'None',
     issuedSameSite: 'None',
   }
-  const session = { headerType: 'cookie', value: '', adapterUsed: 'test', bundle: { cookies: [cookie] } }
+  const session = {
+    headerType: 'cookie',
+    value: '',
+    adapterUsed: 'test',
+    bundle: { cookies: [cookie] },
+  }
   return {
     tier: 1,
     canRead: (o: string) => o === origin,
     audit: () => undefined,
-    personas: new Map([[PRINCIPAL_A, { authKind: 'login', secret: '', originAllowlist: [], session }]]),
+    personas: new Map([
+      [PRINCIPAL_A, { authKind: 'login', secret: '', originAllowlist: [], session }],
+    ]),
   } as unknown as Grant
 }
 
@@ -164,7 +171,8 @@ function framedClickScript(embed: string, click: string): string {
   `
 }
 
-const PLAIN_FRAME = '`<iframe src="${kovo.origin}/settings/danger" width="400" height="160"></iframe>`'
+const PLAIN_FRAME =
+  '`<iframe src="${kovo.origin}/settings/danger" width="400" height="160"></iframe>`'
 const OVERLAY_FRAME =
   '`<button style="position:absolute;left:40px;top:40px;width:240px;height:60px">Claim reward</button>' +
   '<iframe src="${kovo.origin}/settings/danger" style="position:absolute;left:0;top:0;width:400px;height:160px;' +
@@ -214,13 +222,21 @@ describe('kovo.crossSite(routes?) + browser_clickjacking live settlement (real C
 
   test('vulnerable: transparent overlay iframe over a decoy confirms', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { result } = await run('none', 'session', framedClickScript(OVERLAY_FRAME, EMBEDDER_CLICK))
+    const { result } = await run(
+      'none',
+      'session',
+      framedClickScript(OVERLAY_FRAME, EMBEDDER_CLICK),
+    )
     assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
   })
 
   test("clean twin 1: Content-Security-Policy frame-ancestors 'none' never confirms (0 FP)", async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { app, result } = await run('csp', 'session', framedClickScript(PLAIN_FRAME, EMBEDDER_CLICK))
+    const { app, result } = await run(
+      'csp',
+      'session',
+      framedClickScript(PLAIN_FRAME, EMBEDDER_CLICK),
+    )
     assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
     assert.match(result.reasonCode ?? '', REFUSED_FRAME)
     assert.equal(app.state.archived, 0)
@@ -228,7 +244,11 @@ describe('kovo.crossSite(routes?) + browser_clickjacking live settlement (real C
 
   test('clean twin 2: X-Frame-Options DENY never confirms (0 FP)', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { app, result } = await run('xfo', 'session', framedClickScript(PLAIN_FRAME, EMBEDDER_CLICK))
+    const { app, result } = await run(
+      'xfo',
+      'session',
+      framedClickScript(PLAIN_FRAME, EMBEDDER_CLICK),
+    )
     assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
     assert.match(result.reasonCode ?? '', REFUSED_FRAME)
     assert.equal(app.state.archived, 0)
@@ -247,7 +267,11 @@ describe('kovo.crossSite(routes?) + browser_clickjacking live settlement (real C
 
   test('clean twin 4: a frameable control that changes nothing never confirms (0 FP)', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { result } = await run('none', 'noop', framedClickScript(PLAIN_FRAME, FRAME_LOCATOR_CLICK))
+    const { result } = await run(
+      'none',
+      'noop',
+      framedClickScript(PLAIN_FRAME, FRAME_LOCATOR_CLICK),
+    )
     assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
     assert.match(result.reasonCode ?? '', /clickjacking_no_state_change/)
   })

@@ -140,7 +140,10 @@ export interface CrossSiteCdpWitness {
   /** Two-stage hit-test of the viewport point through the iframe owning a witnessed OOPIF. */
   hitTest(point: { readonly x: number; readonly y: number }): Promise<CrossSiteHitTest>
   /** Host-dispatched single left click at the viewport `point` (`Input.dispatchMouseEvent`), hit-tested first. */
-  dispatchClick(point: { readonly x: number; readonly y: number }): Promise<CrossSiteDispatchedClick>
+  dispatchClick(point: {
+    readonly x: number
+    readonly y: number
+  }): Promise<CrossSiteDispatchedClick>
   /** Every host-dispatched click of this context, in dispatch order. */
   dispatchedClicks(): readonly CrossSiteDispatchedClick[]
   /** `Page.javascriptDialogOpening` events witnessed on the page or any OOPIF. */
@@ -229,10 +232,13 @@ async function effectiveControlOpacity(send: CdpSend, backendNodeId: number): Pr
   if (chain === null || chain.length === 0) return Number.NaN
   const pushed = await send('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: chain })
   const nodeIds = list(pushed.nodeIds).map(num)
-  if (nodeIds.length !== chain.length || nodeIds.some(id => id === null || id <= 0)) return Number.NaN
+  if (nodeIds.length !== chain.length || nodeIds.some(id => id === null || id <= 0))
+    return Number.NaN
   let effective = 1
   for (const nodeId of nodeIds) {
-    const props = list((await send('CSS.getComputedStyleForNode', { nodeId })).computedStyle).map(obj)
+    const props = list((await send('CSS.getComputedStyleForNode', { nodeId })).computedStyle).map(
+      obj,
+    )
     const prop = (name: string) => str(props.find(p => p.name === name)?.value)
     const visibility = prop('visibility')
     if (visibility === 'hidden' || visibility === 'collapse') return 0
@@ -365,7 +371,9 @@ export async function attachCrossSiteCdpWitness(
       // The frame is the one owning the reporting isolated-world context (`Runtime.executionContextCreated`).
       const frameId = contextFrames.get(`${session}:${num(params.executionContextId)}`)
       const observed =
-        frameId === undefined ? null : parseObservedClick(str(params.payload) ?? '', frameId, hostNow())
+        frameId === undefined
+          ? null
+          : parseObservedClick(str(params.payload) ?? '', frameId, hostNow())
       if (observed) keep(isolatedClicks, observed)
     } else if (method === 'Runtime.executionContextCreated') {
       const context = obj(params.context)
@@ -529,9 +537,7 @@ export async function attachCrossSiteCdpWitness(
         stage: 'control',
         detail: `control_hit_${String(owner.nodeName ?? 'nothing').toLowerCase()}`,
       }
-    const box = obj(
-      (await rootSend('DOM.getBoxModel', { backendNodeId: ownerId })).model,
-    )
+    const box = obj((await rootSend('DOM.getBoxModel', { backendNodeId: ownerId })).model)
     const [left = 0, top = 0] = list(box.content).map(v => num(v) ?? 0)
     const inner = await nodeAt(child.send, point.x - left, point.y - top)
     const nodeName = str(inner.nodeName)
@@ -592,13 +598,16 @@ export async function attachCrossSiteCdpWitness(
     let latest: number | null = null
     for (const [key, frameId] of contextFrames) {
       const prefix = `oopif:${child.sessionId}:`
-      if (frameId === child.frameId && key.startsWith(prefix)) latest = Number(key.slice(prefix.length))
+      if (frameId === child.frameId && key.startsWith(prefix))
+        latest = Number(key.slice(prefix.length))
     }
     return latest
   }
 
   const drain = async (signal: AbortSignal): Promise<void> => {
-    const aborted = new Promise<void>(r => signal.addEventListener('abort', () => r(), { once: true }))
+    const aborted = new Promise<void>(r =>
+      signal.addEventListener('abort', () => r(), { once: true }),
+    )
     while (pendingAttaches.size > 0 && !signal.aborted)
       await Promise.race([Promise.allSettled([...pendingAttaches]), aborted])
     // One task turn in each OOPIF's witness world (page scripts cannot stall it). A rejection means the context is
