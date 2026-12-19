@@ -12,10 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  type ReviewChildArgs,
-  reviewChildArgv,
-} from '../scripts/lib/kernel-post-merge-review.mts'
+import { type ReviewChildArgs, reviewChildArgv } from '../scripts/lib/kernel-post-merge-review.mts'
 import { appendLedger, ledgerPath, readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -82,7 +79,7 @@ for (const kind of ['opus', 'cyber'] as const) {
     assert.doesNotMatch(r.stderr, /KERNEL_POST_REVIEW_INFRA|usage:/, r.stderr)
     assert.match(r.stderr, new RegExp(`R305_POST_MERGE_ERROR id=${child.id} class=review_failed`))
     const rows = readLedger(ledgerPath(f.gate)).records.filter(
-      rec => rec.reviewId === rid && rec.kind === 'review_error',
+      rec => rec.kind === 'review_error' && rec.reviewId === rid,
     )
     assert.equal(rows.length, 1, JSON.stringify(rows))
     const row = rows[0] as Record<string, unknown>

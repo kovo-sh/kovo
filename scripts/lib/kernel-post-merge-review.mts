@@ -364,7 +364,14 @@ export async function dispatchKernelPostReviews(
       const started = { kind: 'review_started' as const, ...fields, backstopSec: BACKSTOP_SEC }
       appendLedger(ledger, [{ ...started, reviewer: route }])
       const log = reviewLogPath(resolveStateDir(env), rid)
-      const childArgs = { id, pendingSha: commit, ...range, repoDir: o.repoDir, stateDir: o.stateDir, route }
+      const childArgs = {
+        id,
+        pendingSha: commit,
+        ...range,
+        repoDir: o.repoDir,
+        stateDir: o.stateDir,
+        route,
+      }
       const args = [SELF, ...reviewChildArgv(childArgs)]
       // A spawn / scope failure is reviewer infra: a replayable `transport_failed` row (the next landing re-dispatches),
       // never a throw out of the orchestrator nor a dangling `review_started`.
@@ -735,7 +742,15 @@ export interface ReviewChildArgs {
 }
 const CHILD_USAGE =
   'usage: kernel-post-merge-review.mts run --review-id <id> --pending-sha <sha> --base <sha> --head <sha> --repo-dir <dir> --state-dir <dir> [--reviewer opus|cyber]'
-const CHILD_FLAGS = ['review-id', 'pending-sha', 'base', 'head', 'repo-dir', 'state-dir', 'reviewer'] as const
+const CHILD_FLAGS = [
+  'review-id',
+  'pending-sha',
+  'base',
+  'head',
+  'repo-dir',
+  'state-dir',
+  'reviewer',
+] as const
 
 /** The child argv (after the script path) the dispatcher spawns; `parseReviewChildArgv` is its one inverse. */
 export function reviewChildArgv(a: ReviewChildArgs): string[] {
