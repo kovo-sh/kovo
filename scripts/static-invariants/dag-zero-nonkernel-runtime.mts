@@ -52,6 +52,7 @@ export const invariant: RepoInvariant = {
       [AGENT_PROMPTS]:
         "import { prepareVerifyScript } from '../../verify/verify-runner.ts'\nexport const p = prepareVerifyScript\n",
       'src/server/verify/verify-runner.ts': 'export const prepareVerifyScript = 1\n',
+      [FACADE]: 'export const x = 1\n',
     },
   },
 }
