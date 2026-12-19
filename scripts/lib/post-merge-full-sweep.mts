@@ -670,7 +670,10 @@ async function runFullSweep(
   for (;;) {
     if (!acquireSweepLock(lock)) {
       const holder = readFileTextOrNull(lock)?.trim() ?? ''
-      appendSweepRow(stateDir, sweepTarget(repo, base, stateDir) ?? '', { event: 'coalesced', holder })
+      appendSweepRow(stateDir, sweepTarget(repo, base, stateDir) ?? '', {
+        event: 'coalesced',
+        holder,
+      })
       return last === 'idle' ? 'coalesced' : last
     }
     try {

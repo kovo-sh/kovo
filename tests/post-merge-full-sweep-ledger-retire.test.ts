@@ -41,7 +41,9 @@ function fixture(t: TestContext) {
     rmSync(dir, { recursive: true, force: true })
   })
   const env: NodeJS.ProcessEnv = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_)/.test(k))),
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_)/.test(k)),
+    ),
     KOVO_STATE_DIR: stateDir,
     KOVO_GATE_STATE_DIR: stateDir,
     KOVO_TMPDIR: join(dir, 'tmp'),
@@ -129,7 +131,16 @@ test('(b) a scheduled row whose commit object is missing reads as retired and --
   assert.equal(fx.ledger().length, 2)
 
   // The runner reads the same ledger: idle, never throws.
-  const run = fx.spawn([RUNNER, 'run', '--repo', fx.repo, '--base', 'main', '--state-dir', fx.stateDir])
+  const run = fx.spawn([
+    RUNNER,
+    'run',
+    '--repo',
+    fx.repo,
+    '--base',
+    'main',
+    '--state-dir',
+    fx.stateDir,
+  ])
   assert.equal(run.status, 0, run.stderr)
   assert.match(run.stderr, /POST_MERGE_FULL_SWEEP_DONE outcome=idle/)
   assert.ok(base)
@@ -151,7 +162,16 @@ test('(c) a conclusive sweep compacts covered + retired rows and keeps every sti
     { sha: tip2, event: 'scheduled', base: 'main' },
   ])
 
-  const run = fx.spawn([RUNNER, 'run', '--repo', fx.repo, '--base', 'main', '--state-dir', fx.stateDir])
+  const run = fx.spawn([
+    RUNNER,
+    'run',
+    '--repo',
+    fx.repo,
+    '--base',
+    'main',
+    '--state-dir',
+    fx.stateDir,
+  ])
   assert.equal(run.status, 0, run.stderr)
   assert.match(run.stderr, /POST_MERGE_FULL_SWEEP_DONE outcome=passed/)
   assert.deepEqual(

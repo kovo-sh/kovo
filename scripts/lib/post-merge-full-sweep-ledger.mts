@@ -47,7 +47,10 @@ type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type RecordBody = DistOmit<SweepRecord, 'at' | 'sha'>
 /** A `scheduled` ledger row: one landing's owed full sweep. */
 export type ScheduledSweep = Extract<SweepRecord, { readonly event: 'scheduled' }>
-type ConclusiveBody = Extract<RecordBody, { readonly event: 'passed' | 'regression' | 'not_reproduced' }>
+type ConclusiveBody = Extract<
+  RecordBody,
+  { readonly event: 'passed' | 'regression' | 'not_reproduced' }
+>
 
 const ledgerOf = (stateDir: string) => join(stateDir, LEDGER_FILE)
 const rowLine = (sha: string, body: RecordBody) =>
@@ -124,7 +127,9 @@ const sayRetired = (sha: string) =>
 export function readSweepLedger(repo: string, stateDir: string): SweepRecord[] {
   const isRetirable = (rows: readonly SweepRecord[]) => {
     const retired = new Set(rows.filter(r => r.event === 'retired').map(r => r.sha))
-    const shas = new Set(rows.filter(r => r.event === 'scheduled' && !retired.has(r.sha)).map(r => r.sha))
+    const shas = new Set(
+      rows.filter(r => r.event === 'scheduled' && !retired.has(r.sha)).map(r => r.sha),
+    )
     return [...shas].filter(sha => !objectPresent(repo, sha))
   }
   const rows = readRows(stateDir)
