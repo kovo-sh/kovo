@@ -28,7 +28,10 @@ await kovo.http(b.id, c, { role: 'exposure' })`,
       ],
       ex: `kovo.bind({ params: { privilegedEntityPath: '/id', privilegedFieldPath: '/pay', exposureEntityPath: '/id', exposureFieldPath: '/pay' } })
 const ns = ['n-1', 'n-2'].map(id => '/fixture-a/notes/' + id)
-for (const n of ns) for (const [p, role] of [[a, 'privileged'], [b, 'lowBefore']]) await kovo.http(p.id, n, { role })
+for (const n of ns) {
+  await kovo.http(a.id, n, { role: 'privileged' })
+  await kovo.http(b.id, n, { role: 'lowBefore' })
+}
 for (const n of ns) await kovo.http(b.id, n + '/card', { role: 'exposure' })`,
     },
   ],

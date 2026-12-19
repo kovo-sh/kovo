@@ -14,8 +14,10 @@ export const spec: RouteRow = {
         varied: ['variedAllowed'],
         recheck: ['recheckDenied'],
       },
-      ex: `for (const role of ['baseline', 'varied', 'recheck'])
-  await kovo.http(a.id, '/fixture-a/r', { headers: role === 'varied' ? { 'X-Hop': kovo.mint('mutationCanary') } : {}, role })`,
+      ex: `const hit = (headers = {}) => kovo.http(a.id, '/fixture-a/r', { headers })
+kovo.bind({ baseline: await hit() })
+kovo.bind({ varied: await hit({ 'X-Hop': kovo.mint('mutationCanary') }) })
+kovo.bind({ recheck: await hit() })`,
     },
   ],
 }

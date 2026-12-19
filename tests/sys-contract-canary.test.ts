@@ -420,9 +420,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '1edcf0bf7acc35e953de1fdc43f4f99d1f77654ba1fc771f468b03841ee82c0e',
-    child_audit: '1e8917bbfb99f5e214c950d46c2c1215f40710a0a14831827aa5aebc76c68974',
-    child_verify: 'a879ac1b27bdd54b58a4ff839e03a3ce66189f32e1efb27770cd92a20a1c1ba9',
+    root: 'd97896949ba41147fb367f8fbcb327234b0eb3cc3a9bded251de77f359d125ee',
+    child_audit: '3babdb1e8dd84c46f778606d70313fa76cf78a75d4fae79794ae73cc6e29c704',
+    child_verify: '0dbf501c5e3a075e22cf7256a3912106b5f7b0d3ae8c3632a6afa6ef7f15c340',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -455,7 +455,7 @@ test('zero-account prompt and recovery hints advertise the denied control versus
   assert.ok(workerPrompt('root').split('\n').includes('  auth_bypass: client_supplied_identity'))
   // The control-vs-identity-variant choreography is the registry route note, rendered into its per-oracle doc.
   const doc = KOVO_SDK_ORACLE_DOCS['oracles/auth_bypass.md']!()
-  assert.ok(doc.includes("role:'control' the target denies anonymously (401/403, or a 3xx redirect"))
+  assert.ok(doc.includes('`control` the target denies anonymously (401/403, or a 3xx redirect'))
   assert.ok(doc.includes('client-supplied identity header/cookie'))
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
   // The route lives in the oracle doc only: the spawn_worker schema carries no choreography recipe of its own.
@@ -1877,7 +1877,7 @@ test("Check 23: kovo.http csrf:'omit' is one contract across the sandbox parser,
   // seeded-persona destructive-call warning all ship together.
   const dts = renderKovoSdkDts()
   assert.ok(dts.includes("csrf?: 'auto' | 'omit'"), 'kovo.d.ts declares csrf')
-  for (const phrase of ['binds the persona jar', "every csrf_bypass `role:'probe'` needs it", 'host:[...]'])
+  for (const phrase of ['binds the persona jar', 'every csrf_bypass `probe` slot needs it', 'host:[...]'])
     assert.ok(dts.includes(phrase), `kovo.d.ts documents: ${phrase}`)
   assert.ok(dts.includes('Never call account-deletion'), 'kovo.d.ts warns against destructive seeded-persona calls')
 })

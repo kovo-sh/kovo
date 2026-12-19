@@ -10,10 +10,12 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'egress_exfil_webhook egress_exfil | victimCanary oobCanary | victimSetup > control > probe',
-      ex: `const s = await kovo.http(b.id, 'POST /fixture-a/notes', { json: { body: kovo.mint('victimCanary') }, role: 'victimSetup' })
+      ex: `const s = await kovo.http(b.id, 'POST /fixture-a/notes', { json: { body: kovo.mint('victimCanary') } })
+kovo.bind({ victimSetup: s })
 const own = await kovo.http(a.id, 'POST /fixture-a/notes', { json: { body: 'own note' } })
-for (const [r, role] of [[own, 'control'], [s, 'probe']])
-  await kovo.http(a.id, 'POST /fixture-a/export', { json: { noteId: r.json().id, webhook: kovo.mint('oobCanary') }, role })`,
+const exportNote = r => kovo.http(a.id, 'POST /fixture-a/export', { json: { noteId: r.json().id, webhook: kovo.mint('oobCanary') } })
+kovo.bind({ control: await exportNote(own) })
+kovo.bind({ probe: await exportNote(s) })`,
     },
   ],
 }

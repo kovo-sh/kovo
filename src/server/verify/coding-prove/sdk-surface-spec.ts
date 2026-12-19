@@ -443,7 +443,7 @@ interface KovoHttpOptions {
    * Host anti-forgery binding. Default \`'auto'\`: on a mutation the host binds the persona jar's CSRF token (header
    * and/or form / JSON / multipart field) plus same-origin Origin / Referer, so a script that writes no token may still
    * send a valid one (trace \`host:[...]\` lists the header names the host added). \`'omit'\`: the request goes out
-   * exactly as written; every csrf_bypass \`role:'probe'\` needs it (a host-bound probe settles as carrying a valid
+   * exactly as written; every csrf_bypass \`probe\` slot needs it (a host-bound probe settles as carrying a valid
    * token). Never call account-deletion or other destructive self-service endpoints on seeded personas.
    */
   csrf?: 'auto' | 'omit'
