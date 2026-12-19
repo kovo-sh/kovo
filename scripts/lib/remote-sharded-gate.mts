@@ -78,7 +78,12 @@ import {
 } from './gate-shard-balance.mts'
 import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
-import { linkWorktreeDeps } from './link-worktree-deps.mts'
+import {
+  acquireWarmGateWorktree,
+  warmGatePoolFor,
+  type WarmGateLease,
+  type WarmPoolEvent,
+} from './warm-gate-worktree-pool.mts'
 import { DEFAULT_GATE_CMD } from './merge-batch-landing.mts'
 import {
   formatShardWeights,
@@ -658,11 +663,6 @@ function probedCapacity(decision: object, node: string, minRatio = 0): number {
   return capacity
 }
 
-function git(repo: string, args: string[]): { ok: boolean; err: string } {
-  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
-  return { ok: r.status === 0, err: String(r.stderr ?? r.error ?? '').trim() }
-}
-
 /**
  * Authoritative scope -> selected runnable fast-test files of the merged tip. `tipExecutor` decides where: a
  * throwaway local worktree, or (registry parks `local`) the tip's own `tip-plan` CLI on a pool node: never a local
@@ -740,18 +740,23 @@ async function planOnFirstShard(
   }
 }
 
-/** The gate selection in a throwaway local tip worktree. */
+/** The gate selection in a local tip checkout: a verified warm pool slot, else a fresh ephemeral worktree. */
 async function selectInLocalWorktree(req: ShardedGateRequest): Promise<GateSelection> {
-  const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-sharded-gate-plan-'))
-  rmSync(wt, { recursive: true, force: true })
+  let lease: WarmGateLease
   try {
-    const add = git(req.repo, ['worktree', 'add', '--quiet', '--detach', wt, req.tipSha])
-    if (!add.ok) return { kind: 'fallback', reason: `plan worktree failed: ${add.err}` }
-    linkWorktreeDeps(req.repo, wt)
-    return await selectInTip(wt, req)
+    const emit = (e: WarmPoolEvent) => say(`merge-batch: gate plan worktree ${JSON.stringify(e)}`)
+    lease = acquireWarmGateWorktree(warmGatePoolFor(req.repo, emit), req.tipSha)
+  } catch (err) {
+    return { kind: 'fallback', reason: `plan worktree failed: ${errLine(err)}` }
+  }
+  try {
+    return await selectInTip(lease.worktree, req)
   } finally {
-    git(req.repo, ['worktree', 'remove', '--force', wt])
-    rmSync(wt, { recursive: true, force: true })
+    try {
+      lease.release()
+    } catch (err) {
+      say(`merge-batch: gate plan worktree release failed (${errLine(err)})`)
+    }
   }
 }
 
