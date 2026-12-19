@@ -77,6 +77,7 @@ interface Knobs {
   readonly writeInNullStep?: boolean
   readonly writeInWindow?: boolean
   readonly objectReadback?: boolean
+  readonly reader?: Who
 }
 
 /** A disposable-twin REST DELETE answered by a bare `204`, read back through admin collection reads. */
@@ -84,7 +85,7 @@ function slotInput(k: Knobs = {}): IntraTenantRbacInput {
   const read = (id: string, seq: number, json: unknown) =>
     k.objectReadback
       ? ex(id, seq, 'admin', 'GET', `/api/keys/${T}`, 200, row(T, 'CI deploy key'))
-      : ex(id, seq, 'admin', 'GET', '/api/keys', 200, json)
+      : ex(id, seq, k.reader ?? 'admin', 'GET', '/api/keys', 200, json)
   const rows: Ex[] = [
     ex('mint_target', 1, 'admin', 'POST', '/api/keys', 201, row(T, 'CI deploy key')),
     ex('mint_priv', 2, 'admin', 'POST', '/api/keys', 201, row(W, 'Disposable twin key')),
@@ -187,4 +188,20 @@ test('@kernel K4 slot delta primitive: every refutation is typed', () => {
   assert.equal(code({ after: FULL }), 'slot_delta_target_still_present')
   assert.equal(code({ after: list() }), 'slot_delta_not_isolated')
   assert.equal(code({ objectReadback: true }), 'slot_delta_collection_unbound')
+})
+
+test('@kernel R3-05 P0 slot delta: a prober-only collection view (admin view may retain the row) never confirms', () => {
+  // The member's DELETE only hides the row from the member's own list; no non-prober session reads the removal.
+  const v = verdict({ reader: 'member' })
+  assert.equal(v.confirmed, false, v.reason)
+  const plain = verdict({ reader: 'member', effectKind: null })
+  assert.equal(plain.confirmed, false, plain.reason)
+  const i = slotInput({ reader: 'member' })
+  const g = buildOracleFactGraph([...(i.transcript ?? []), i.probeExchange])
+  const f = (id: string) => g.exchanges.find(x => x.exchangeId.startsWith(`${id}#`))!
+  const r = assessRowRemovalSlotDelta(g.exchanges, f('probe'), f('before'), f('after'), T, {
+    before: (a, b) => a.seq < b.seq,
+    sameObject: (a, b) => a.pathAndQuery === b.pathAndQuery,
+  })
+  assert.deepEqual(r, { kind: 'refuted', code: 'slot_delta_readback_unbound' })
 })
