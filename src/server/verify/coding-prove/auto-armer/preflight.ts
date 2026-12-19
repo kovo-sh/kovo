@@ -31,7 +31,13 @@ interface HostAutoBrokeredArm {
   readonly code: ArmDemandCode
   readonly placement: ArmPlacement
   /** The role tag the recorded exchange carries (`untagged`: an owner replay keeping no slot tag). */
-  readonly role: 'anon' | 'attackerBaseline' | 'control' | 'afterRead' | 'beforeRead|untagged'
+  readonly role:
+    | 'anon'
+    | 'attackerBaseline'
+    | 'control'
+    | 'afterRead'
+    | 'beforeRead|untagged'
+    | 'untagged'
   readonly premise: string
 }
 
@@ -119,14 +125,29 @@ const HOST_AUTO_BROKERED_ARMS: Readonly<Record<TenancyHopMode, readonly HostAuto
   ],
 }
 
-/** An RBAC round's host-brokered arm: the destructive probe's same-object anonymous control, sent before it. */
-const RBAC_DELETE_ANON_CONTROL: HostAutoBrokeredArm = {
-  code: 'delete_anon_control',
-  placement: 'pre_probe',
-  role: 'anon',
-  premise:
-    'an HTTP DELETE probe (on the isolated control jar, its foreign anti-forgery carriers stripped)',
-}
+/**
+ * An RBAC round's host-brokered arms, in host dispatch order (`prove-pre-probe-arms.ts` / `prove-rbac-twin-arms.ts`):
+ * a disposable-twin form `POST` probe's twin disposal read, then the destructive probe's same-object anonymous control.
+ */
+const RBAC_DESTRUCTIVE_ARMS: readonly HostAutoBrokeredArm[] = [
+  {
+    code: 'twin_disposal_read',
+    placement: 'pre_probe',
+    role: 'untagged',
+    premise:
+      "a REST form POST probe whose round holds a same-operation privilegedControl on a distinct target " +
+      "(the disposable twin, one path segment apart) and a later 2xx GET / HEAD beforeRead anchored on the " +
+      "probe's target segment: that beforeRead replayed on the twin",
+  },
+  {
+    code: 'delete_anon_control',
+    placement: 'pre_probe',
+    role: 'anon',
+    premise:
+      'an HTTP DELETE probe, or a disposable-twin form POST probe (as above), ' +
+      '(on the isolated control jar, its foreign anti-forgery carriers stripped)',
+  },
+]
 
 /** The host auto-brokered arms of a declared proof call (`[]`: a non-tenancy or non-hop call brokers none). */
 function hostAutoBrokeredArmsOf(
@@ -137,7 +158,7 @@ function hostAutoBrokeredArmsOf(
     case 'none':
       return []
     case 'intra_tenant_rbac':
-      return [RBAC_DELETE_ANON_CONTROL]
+      return RBAC_DESTRUCTIVE_ARMS
     case 'tenancy':
       return HOST_AUTO_BROKERED_ARMS[intent.mode]
     default:
