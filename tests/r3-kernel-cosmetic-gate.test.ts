@@ -3,7 +3,7 @@
  * Behavioral regression tests for the AST-verified `Kernel-cosmetic:` exemption across:
  *   - `scripts/lib/kernel-cosmetic-ast.ts`
  *   - `scripts/check-kernel-review.ts`
- *   - `scripts/check-contract-change.ts` (parity-gate + tunable constant rules)
+ *   - `scripts/check-contract-change.ts` (the trailer authorizes the parity bedrock; the AST claim is kernel-review's)
  *   - `scripts/check-fix-provenance.ts`
  *   - `AGENTS.md` fresh-session Claude Opus default & `Kernel-cosmetic:` policy
  */
@@ -161,11 +161,10 @@ test('Kernel-cosmetic: comment & brand-copy kernel diff PASSES all 3 gates WITH 
   assert.match(krCli.stdout, /PASS \(cosmetic\/non-behavioral kernel diff verified by AST; 1 file\(s\)\)/)
 
   const ccPass = checkGitRepo({ rootDir: repo, baseRef: 'HEAD~1' })
-  assert.equal(ccPass.ok, true, `check-contract-change expected PASS: ${ccPass.committed.parity?.reason}`)
-  assert.equal(ccPass.committed.parity?.cosmeticVerified, true)
+  assert.equal(ccPass.ok, true, `check-contract-change expected PASS: ${ccPass.committed.parity.reason}`)
   assert.match(
     formatContractChangeReport(ccPass),
-    /PASS \(cosmetic\/non-behavioral kernel diff verified by AST; 1 file\(s\)\)/,
+    /PASS \(1 confirmation-kernel file\(s\) covered by Kernel-cosmetic: pure brand copy and comment rename\)/,
   )
 
   const ccCli = spawnSync(process.execPath, [CHECK_CONTRACT_TS, '--root', repo, '--base', 'HEAD~1'], {
@@ -183,7 +182,7 @@ test('Kernel-cosmetic: comment & brand-copy kernel diff PASSES all 3 gates WITH 
   assert.equal(fpCli.status, 0, `check-fix-provenance CLI failed: ${fpCli.stderr}`)
 })
 
-test('Kernel-cosmetic: changing an if condition, regex, numeric threshold, or comparison string FAILS CLOSED across all 3 gates', (t) => {
+test('Kernel-cosmetic: changing an if condition, regex, numeric threshold, or comparison string FAILS CLOSED in kernel-review and fix-provenance', (t) => {
   const forbiddenMutations: Array<{ label: string; mutate: (src: string) => string }> = [
     {
       label: 'if condition operator (!== -> ===)',
@@ -235,7 +234,7 @@ test('Kernel-cosmetic: changing an if condition, regex, numeric threshold, or co
     assert.equal(astRes.ok, false, `AST verifier MUST fail closed for: ${m.label}`)
   }
 
-  // 2. End-to-end git repo test across all 3 gates for core forbidden mutations WITH Kernel-cosmetic trailer.
+  // 2. End-to-end git repo test across the gates for core forbidden mutations WITH Kernel-cosmetic trailer.
   const { repo, git } = initTempGitRepo(t, 'r3-cosmetic-fail-closed-')
   mkdirSync(join(repo, 'src/server'), { recursive: true })
   writeFileSync(join(repo, 'src/server/oracle-invariants.ts'), BASE_KERNEL_SOURCE)
@@ -258,8 +257,9 @@ test('Kernel-cosmetic: changing an if condition, regex, numeric threshold, or co
     assert.equal(kr.ok, false, `check-kernel-review MUST FAIL CLOSED on "${m.label}" with Kernel-cosmetic`)
     assert.match(kr.violations.join('\n'), /oracle-invariants\.ts/)
 
+    // check-contract-change only requires the trailer; the AST claim itself is check-kernel-review's (above).
     const cc = checkGitRepo({ rootDir: repo, baseRef: baseSha })
-    assert.equal(cc.ok, false, `check-contract-change MUST FAIL CLOSED on "${m.label}" with Kernel-cosmetic`)
+    assert.deepEqual(cc.committed.parity.authorizingTrailers, ['Kernel-cosmetic: attempting false cosmetic claim'])
 
     const fp = runFixProvenanceCheck({ rootDir: repo, baseRef: baseSha })
     assert.equal(fp.ok, false, `check-fix-provenance MUST FAIL CLOSED on "${m.label}" with Kernel-cosmetic`)

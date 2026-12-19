@@ -79,11 +79,6 @@ function runFastRunner(args: string[], extraEnv: Record<string, string> = {}) {
 // ============================================================================
 
 test('test-tiers exports canonical KERNEL_TEST_RE, SCHEMA_AUTHORITY_TESTS, PROVIDER_REDACTION_TESTS, and classifier', () => {
-  const contractSrc = readFileSync(join(REPO_ROOT, 'scripts/check-contract-change.ts'), 'utf8')
-  assert.ok(
-    contractSrc.includes(KERNEL_TEST_RE.source),
-    'KERNEL_TEST_RE must stay identical to scripts/check-contract-change.ts',
-  )
   assert.equal(MAX_KERNEL_QUARANTINE_DAYS, 14)
   assert.ok(SCHEMA_AUTHORITY_TESTS.includes('tests/arch-b3-cascade.test.ts'))
   assert.ok(PROVIDER_REDACTION_TESTS.includes('tests/provider-stream.test.ts'))

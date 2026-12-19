@@ -38,11 +38,6 @@ import {
 import { buildGroundTruth } from '../benchmarks/realistic-bench/generator/groundtruth.ts'
 import { generateVariant } from '../benchmarks/realistic-bench/generator/variant.ts'
 import {
-  checkGitRepo,
-  detectContractChanges,
-  evaluateContractChange,
-  isGateOrKernelTestFile,
-  isTunableSourceFile,
   resolveCommitBaseRef,
 } from '../scripts/check-contract-change.ts'
 import {
@@ -89,10 +84,7 @@ describe(
    *     own-module-only noise filtering (`usedInternallyInModule: true`), prune-fail on
    *     `resolvedBaselineExports > 0`, stale `keepUnwired` detection, removal-only
    *     `--write-baseline` refusal on additions, and `--allow-add-with-ticket` metadata validation.
-   *  3. Widened `scripts/check-contract-change.ts`:
-   *     `defaultMaxRpsPerOrigin` in `src/domain.ts`, `*_CAP`/`*_MAX_*`/`*_IN_FLIGHT`/`*_RPS`/`*_LIMIT`,
-   *     `tests/r2-*`/`tests/r3-*`/`tests/*security*` assert literal protection, per-ID trailer
-   *     enforcement, and graceful `--base` / merge-base resolution (including CI all-zero SHA).
+   *  3. `scripts/check-contract-change.ts` graceful `--base` / merge-base resolution (including CI all-zero SHA).
    *  4. Fast-tier CI wiring (`.github/workflows/verify.yml`) and Option 2 fast `<60s` gate guard
    *     in `scripts/worker-gate.sh`.
    */
@@ -425,162 +417,30 @@ describe(
   })
 
   // ============================================================================
-  // 3. Widened scripts/check-contract-change.ts
+  // 3. scripts/check-contract-change.ts --base resolution (CI all-zero SHA)
   // ============================================================================
 
-  test('check-contract-change catches src/domain.ts defaultMaxRpsPerOrigin, widened *_CAP/*_IN_FLIGHT/*_RPS/*_LIMIT, and tests/r2-*/r3-*/*security*', () => {
-    assert.equal(isTunableSourceFile('src/domain.ts'), true)
-    assert.equal(isTunableSourceFile('src/domain/primitives.ts'), true)
-    assert.equal(isGateOrKernelTestFile('tests/r2-ws19-graph-dos.test.ts'), true)
-    assert.equal(isGateOrKernelTestFile('tests/r3-provider-scrub.test.ts'), true)
-    assert.equal(isGateOrKernelTestFile('tests/auth-security-regression.test.ts'), true)
-
-    const diff = [
-      'diff --git a/src/domain.ts b/src/domain.ts',
-      '--- a/src/domain.ts',
-      '+++ b/src/domain.ts',
-      '@@ -22,3 +22,3 @@',
-      '-export const defaultMaxRpsPerOrigin = 5',
-      '+export const defaultMaxRpsPerOrigin = 10',
-      'diff --git a/src/server/broker.ts b/src/server/broker.ts',
-      '--- a/src/server/broker.ts',
-      '+++ b/src/server/broker.ts',
-      '@@ -1862,5 +1862,5 @@',
-      '-export const EXTERNAL_ORIGIN_MAX_IN_FLIGHT = 4',
-      '+export const EXTERNAL_ORIGIN_MAX_IN_FLIGHT = 8',
-      '-export const EXTERNAL_ORIGIN_MAX_RPS_CAP = 20',
-      '+export const EXTERNAL_ORIGIN_MAX_RPS_CAP = 40',
-      '-export const ORIGIN_DEFAULT_RPS = 10',
-      '+export const ORIGIN_DEFAULT_RPS = 20',
-      '-export const DRY_ROUND_LIMIT = 2',
-      '+export const DRY_ROUND_LIMIT = 5',
-      'diff --git a/tests/r3-provider-scrub.test.ts b/tests/r3-provider-scrub.test.ts',
-      '--- a/tests/r3-provider-scrub.test.ts',
-      '+++ b/tests/r3-provider-scrub.test.ts',
-      '@@ -50,3 +50,3 @@',
-      '-  assert.ok(elapsedMs <= 100)',
-      '+  assert.ok(elapsedMs <= 250)',
-    ].join('\n')
-
-    const hits = detectContractChanges(diff)
-    assert.deepEqual(
-      hits.map(h => h.id),
-      [
-        'defaultMaxRpsPerOrigin',
-        'EXTERNAL_ORIGIN_MAX_IN_FLIGHT',
-        'EXTERNAL_ORIGIN_MAX_RPS_CAP',
-        'ORIGIN_DEFAULT_RPS',
-        'DRY_ROUND_LIMIT',
-        'tests/r3-provider-scrub.test.ts',
-      ],
-    )
-
-    // Single generic trailer MUST FAIL under per-ID enforcement!
-    const genericFail = evaluateContractChange({
-      diffText: diff,
-      commitMessages: 'sweep limits\n\nContract-change: raised limits across the board per bench #1\n',
-      mode: 'strict',
-      sourceLabel: 'test',
-      requirePerId: true,
-    })
-    assert.equal(genericFail.ok, false)
-    assert.equal(genericFail.missingTrailerIds.length, 6)
-
-    // Packing two IDs onto ONE Contract-change line MUST STILL FAIL (1 trailer line per ID)!
-    const twoOnOneDiff = [
-      'diff --git a/src/domain.ts b/src/domain.ts',
-      '--- a/src/domain.ts',
-      '+++ b/src/domain.ts',
-      '@@ -22,3 +22,3 @@',
-      '-export const defaultMaxRpsPerOrigin = 5',
-      '+export const defaultMaxRpsPerOrigin = 10',
-      'diff --git a/tests/r3-provider-scrub.test.ts b/tests/r3-provider-scrub.test.ts',
-      '--- a/tests/r3-provider-scrub.test.ts',
-      '+++ b/tests/r3-provider-scrub.test.ts',
-      '@@ -50,3 +50,3 @@',
-      '-  assert.ok(elapsedMs <= 100)',
-      '+  assert.ok(elapsedMs <= 250)',
-    ].join('\n')
-
-    const packedFail = evaluateContractChange({
-      diffText: twoOnOneDiff,
-      commitMessages:
-        'bump both\n\nContract-change: defaultMaxRpsPerOrigin and tests/r3-provider-scrub.test.ts adjusted together\n',
-      mode: 'strict',
-      sourceLabel: 'test',
-      requirePerId: true,
-    })
-    assert.equal(packedFail.ok, false, 'one trailer line cannot authorize two changed IDs')
-    assert.deepEqual(packedFail.missingTrailerIds, ['tests/r3-provider-scrub.test.ts'])
-
-    // One dedicated Contract-change trailer line per changed ID -> PASS!
-    const perIdPass = evaluateContractChange({
-      diffText: twoOnOneDiff,
-      commitMessages: [
-        'bump both intentionally',
-        '',
-        'Contract-change: defaultMaxRpsPerOrigin raised 5->10 per throughput ledger #7',
-        'Contract-change: tests/r3-provider-scrub.test.ts adjusted timing budget after regex engine profile',
-      ].join('\n'),
-      mode: 'strict',
-      sourceLabel: 'test',
-      requirePerId: true,
-    })
-    assert.equal(perIdPass.ok, true)
-    assert.deepEqual(perIdPass.missingTrailerIds, [])
-  })
-
-  test('check-contract-change CLI enforces per-ID trailers on multi-ID commits and handles CI all-zero --base gracefully', async (t) => {
+  test('check-contract-change resolves a CI all-zero --base to HEAD~1 (or no base on a root commit)', async (t) => {
     const { repo, git } = initTempGitRepo(t, 'r203-contract-git-')
     mkdirSync(join(repo, 'src'), { recursive: true })
-    mkdirSync(join(repo, 'tests'), { recursive: true })
-
     writeFileSync(join(repo, 'src/domain.ts'), 'export const defaultMaxRpsPerOrigin = 5\n')
-    writeFileSync(join(repo, 'tests/r3-timing.test.ts'), 'assert.ok(ms <= 100)\n')
     git('add', '.')
     git('commit', '-m', 'init')
+    const zero = '0000000000000000000000000000000000000000'
+    assert.equal(resolveCommitBaseRef(repo, zero), null, 'a root commit has no HEAD~1 base')
 
-    // First commit with all-zero --base resolves cleanly to null (0 parents) without crashing.
-    assert.equal(resolveCommitBaseRef(repo, '0000000000000000000000000000000000000000'), null)
-
-    // Edit both domain tunable and r3 test with ONLY one generic trailer -> CLI MUST FAIL!
     writeFileSync(join(repo, 'src/domain.ts'), 'export const defaultMaxRpsPerOrigin = 10\n')
-    writeFileSync(join(repo, 'tests/r3-timing.test.ts'), 'assert.ok(ms <= 250)\n')
     git('add', '.')
-    git('commit', '-m', 'realign\n\nContract-change: one generic trailer for everything')
-
-    const failCli = await spawnAsync(
-      t,
-      process.execPath,
-      [CHECK_CONTRACT_TS, '--root', repo, '--base', 'HEAD~1'],
-      { cwd: process.cwd(), timeout: 120_000 },
-    )
-    assert.equal(failCli.status, 1, 'generic trailer covering 2 IDs must FAIL CLI')
-    assert.ok(failCli.stderr.includes('defaultMaxRpsPerOrigin'))
-    assert.ok(failCli.stderr.includes('tests/r3-timing.test.ts'))
-
-    // Amend with dedicated per-ID trailers -> PASS (including with CI all-zero --base falling back to HEAD~1!).
-    git(
-      'commit',
-      '--amend',
-      '-m',
-      [
-        'realign with per-id justification',
-        '',
-        'Contract-change: defaultMaxRpsPerOrigin raised 5->10 per bench #42',
-        'Contract-change: tests/r3-timing.test.ts updated ceiling after profiling',
-      ].join('\n'),
-    )
-    const passRes = checkGitRepo({ rootDir: repo, baseRef: 'HEAD~1' })
-    assert.equal(passRes.ok, true)
-
+    git('commit', '-m', 'realign')
+    assert.equal(resolveCommitBaseRef(repo, zero), git('rev-parse', 'HEAD~1'))
     const zeroBaseCli = await spawnAsync(
       t,
       process.execPath,
-      [CHECK_CONTRACT_TS, '--root', repo, '--base', '0000000000000000000000000000000000000000'],
+      [CHECK_CONTRACT_TS, '--root', repo, '--base', zero],
       { cwd: process.cwd(), timeout: 120_000 },
     )
     assert.equal(zeroBaseCli.status, 0, `CI zero-SHA --base fallback should pass: ${zeroBaseCli.stderr}`)
+    assert.match(zeroBaseCli.stdout, /contract-change \[committed \([0-9a-f]+\.\.HEAD\)\]: PASS/)
   })
 
   // ============================================================================

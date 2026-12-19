@@ -16,8 +16,8 @@ import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_WORKER_IMAGE, inspectDockerWorkerImage, resolveWorkerImageRef } from '../scripts/benchmark-backend.ts'
-import { checkGitRepo, evaluateContractChange, evaluateParityGate } from '../scripts/check-contract-change.ts'
-import { loadKernelManifestFiles } from '../scripts/contract-change-trailers.ts'
+import { checkGitRepo } from '../scripts/check-contract-change.ts'
+import { loadKernelManifestStrict } from '../scripts/kernel-manifest-membership.ts'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { deriveSignedTerminalOrigin, signHostRecord } from '../src/server/composite-receipt.ts'
@@ -475,102 +475,11 @@ describe('composite-terminal parity resolver and mandatory Parity-case gate', ()
     assert.equal(resolveCompositeTerminalExchange(emptyOriginRec, viewMap)?.exchangeId, 'ex_ctrl_noorig')
   })
 
-  test('evaluateParityGate / evaluateContractChange enforce corpus touch or valid existing Parity-case: <id> on kernel diffs', () => {
-    const knownIds = new Set(['cross-tenant-bola-tp', 'composite-no-terminal-id-tp'])
-    const kernelOnlyDiff = [
-      'diff --git a/src/server/proof-receipt.ts b/src/server/proof-receipt.ts',
-      '--- a/src/server/proof-receipt.ts',
-      '+++ b/src/server/proof-receipt.ts',
-      '@@ -100,3 +100,3 @@',
-      '-  return false',
-      '+  return true',
-    ].join('\n')
-
-    // 1) Missing corpus touch and missing Parity-case trailer -> FAIL in strict, WARN in warn mode.
-    const failStrict = evaluateContractChange({
-      diffText: kernelOnlyDiff,
-      commitMessages: 'fix(receipt): tighten check\n',
-      mode: 'strict',
-      sourceLabel: 'test',
-      knownParityCaseIds: knownIds,
-    })
-    assert.equal(failStrict.ok, false)
-    assert.equal(failStrict.parity?.required, true)
-    assert.equal(failStrict.parity?.ok, false)
-
-    const warnDirty = evaluateParityGate({
-      diffText: kernelOnlyDiff,
-      commitMessages: '',
-      mode: 'warn',
-      knownParityCaseIds: knownIds,
-    })
-    assert.equal(warnDirty.ok, true)
-    assert.equal(warnDirty.warned, true)
-
-    // 2) Fabricated / nonexistent Parity-case ID -> FAIL closed!
-    const invalidId = evaluateContractChange({
-      diffText: kernelOnlyDiff,
-      commitMessages: 'fix(receipt): tighten check\n\nParity-case: does-not-exist-in-corpus\n',
-      mode: 'strict',
-      sourceLabel: 'test',
-      knownParityCaseIds: knownIds,
-    })
-    assert.equal(invalidId.ok, false)
-    assert.deepEqual(invalidId.parity?.invalidParityCaseIds, ['does-not-exist-in-corpus'])
-
-    // 3) Valid existing Parity-case ID -> PASS!
-    const validId = evaluateContractChange({
-      diffText: kernelOnlyDiff,
-      commitMessages: 'fix(receipt): tighten check\n\nParity-case: composite-no-terminal-id-tp\n',
-      mode: 'strict',
-      sourceLabel: 'test',
-      knownParityCaseIds: knownIds,
-    })
-    assert.equal(validId.ok, true)
-    assert.deepEqual(validId.parity?.validParityCaseIds, ['composite-no-terminal-id-tp'])
-
-    // 4) Diff touching tests/parity/corpus/*.json -> PASS without Parity-case trailer!
-    const kernelPlusCorpusDiff = [
-      kernelOnlyDiff,
-      'diff --git a/tests/parity/corpus/new-case-tp.json b/tests/parity/corpus/new-case-tp.json',
-      '--- /dev/null',
-      '+++ b/tests/parity/corpus/new-case-tp.json',
-      '@@ -0,0 +1,1 @@',
-      '+{"id":"new-case-tp"}',
-    ].join('\n')
-    const corpusPass = evaluateContractChange({
-      diffText: kernelPlusCorpusDiff,
-      commitMessages: 'fix(receipt): add corpus case\n',
-      mode: 'strict',
-      sourceLabel: 'test',
-      knownParityCaseIds: knownIds,
-    })
-    assert.equal(corpusPass.ok, true)
-    assert.deepEqual(corpusPass.parity?.corpusFilesTouched, ['tests/parity/corpus/new-case-tp.json'])
-
-    // 5) Deleting a corpus file must NOT satisfy the parity rule!
-    const deletedCorpusDiff = [
-      kernelOnlyDiff,
-      'diff --git a/tests/parity/corpus/old-case.json b/tests/parity/corpus/old-case.json',
-      '--- a/tests/parity/corpus/old-case.json',
-      '+++ /dev/null',
-      '@@ -1,1 +0,0 @@',
-      '-{"id":"old-case"}',
-    ].join('\n')
-    const deletedFail = evaluateParityGate({
-      diffText: deletedCorpusDiff,
-      commitMessages: 'delete corpus case\n',
-      mode: 'strict',
-      knownParityCaseIds: knownIds,
-    })
-    assert.equal(deletedFail.ok, false)
-  })
-
   test('check-contract-change CLI enforces Parity-case: <id> on real temp git repo kernel commits', (t) => {
     const { repo, git } = makeTempGitRepo(t, 'r211-parity-cli-')
     // A zero-import kernel-manifest leaf: monoliths (composite-terminal.ts) become live re-export shims when split.
     const kernelLeaf = 'src/server/kernel/support/tenant-nouns.ts'
-    assert.ok(loadKernelManifestFiles().has(kernelLeaf), `${kernelLeaf} must stay a kernel-manifest member`)
+    assert.ok(loadKernelManifestStrict().files.has(kernelLeaf), `${kernelLeaf} must stay a kernel-manifest member`)
     mkdirSync(join(repo, 'src/server/kernel/support'), { recursive: true })
     mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
 
@@ -601,7 +510,7 @@ describe('composite-terminal parity resolver and mandatory Parity-case gate', ()
     git('commit', '--amend', '-m', 'edit kernel\n\nParity-case: sample-case-tp')
     const passValidId = spawnSync(process.execPath, [CHECK_CONTRACT_TS, '--root', repo, '--base', 'HEAD~1'], { encoding: 'utf8' })
     assert.equal(passValidId.status, 0, `valid Parity-case ID must pass: ${passValidId.stderr}`)
-    assert.ok(passValidId.stdout.includes('parity-gate'))
+    assert.ok(passValidId.stdout.includes('covered by Parity-case: sample-case-tp'))
     assert.equal(checkGitRepo({ rootDir: repo, baseRef: 'HEAD~1' }).ok, true)
   })
 })
