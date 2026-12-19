@@ -9,7 +9,9 @@
  * graph proof that the prober is the owner or minted the object id itself (`owner_is_probe_principal`, a refuted
  * lattice code) rejects the claim. Every other graph verdict (bound, or a leg that lacks evidence) leaves the legacy
  * verdict untouched, so the graph never buys recall. Baseline ids (no wire mint) and credential-free probes (no prober
- * principal) carry no node the graph can refute.
+ * principal) carry no node the graph can refute. OB-W2A: the node's scope-anchor claims come from host custody
+ * (`resolveObjectBindingLegs`: nested-entity, PRG / HTML, earlier parent mint and binding-ledger containment legs); the
+ * graph verifies them, and its refuting code is decided before any anchor is read.
  *
  * k2 module: every k3 oracle primitive it reads (the canary's anchor binding, `tenancy-created-id.ts`'s own-ID alias,
  * `tenancy-location-id.ts`'s transcript seal) arrives through the required `VictimNodePort`, so no oracle edge enters
@@ -24,6 +26,7 @@ import { hostTenantHandle, objectBindingKey, victimPrivateObjectHandle } from '.
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import type { AddressRequest } from './object-address-planes.ts'
 import { resolveObjectBindingGraph } from './object-binding-graph.ts'
+import { resolveObjectBindingLegs } from './object-binding-legs.ts'
 import type {
   BindingExchange,
   EffectClaim,
@@ -128,7 +131,7 @@ export function victimNodeBinding<A extends BoundNode>(
   const refuted =
     isBaseline || unauth || bind.id === null
       ? null
-      : graphRefutation(graph, input, c.mintedFactKey, bind.id, port.seal)
+      : graphRefutation(graph, input, c, bind.id, port.seal)
   return refuted ?? { kind: 'bound', ...bind }
 }
 
@@ -175,14 +178,28 @@ function effectClaim(
   }
 }
 
-/** The graph's refutation of the legacy-bound node `victimId` minted at `mintKey`, or `null` (never a credit). */
+/** The fact id of each host exchange id the binding ledger may cite (`null`: two facts share it, ambiguous). */
+function factIdsByHostId(
+  exchanges: readonly TenancyCanaryExchange[],
+): ReadonlyMap<string, string | null> {
+  const out = new Map<string, string | null>()
+  for (const x of exchanges) {
+    const id = oracleFactId(x)
+    const had = out.get(x.exchangeId)
+    out.set(x.exchangeId, had === undefined || had === id ? id : null)
+  }
+  return out
+}
+
+/** The graph's refutation of the legacy-bound node `victimId` minted at `c.mintedFactKey`, or `null` (never a credit). */
 function graphRefutation(
   graph: EvidenceFactGraph,
   input: TenancyCanaryInput,
-  mintKey: string,
+  c: VictimNodeCase,
   victimId: string,
   seal: TranscriptSealPort,
 ): VictimNodeRefutation | null {
+  const mintKey = c.mintedFactKey
   const view = seal.sealFactTranscript(graph.exchanges.map(f => ({ ...f, status: f.status ?? 0 })))
   const mint = graph.exchangesById.get(mintKey)
   const mintedId = objectBindingKey(victimPrivateObjectHandle(victimId))
@@ -197,17 +214,40 @@ function graphRefutation(
   const probe = refOf(oracleFactId(input.probeExchange)),
     mintRef = refOf(mintKey)
   const effect = effectClaim(input, x => (x === undefined ? null : refOf(oracleFactId(x))))
-  if (ledger.length !== rows.length || probe === null || mintRef === null || effect === null)
+  const rowOf = (r: BindingExchange['ref'] | null) => ledger.find(x => x.ref === r) ?? null
+  const probeRow = rowOf(probe),
+    mintRow = rowOf(mintRef),
+    anchorRow = rowOf(refOf(oracleFactId(c.anchor)))
+  if (ledger.length !== rows.length || probeRow === null || mintRow === null || effect === null)
     return null
+  const hostIds = factIdsByHostId([...c.pending, ...(input.transcript ?? [])])
+  const anchors = resolveObjectBindingLegs({
+    view,
+    ledger,
+    probe: probeRow,
+    owner,
+    node: mintedId,
+    nodeMint: mintRow,
+    shows: anchorRow === null || anchorRow === mintRow ? [mintRow] : [anchorRow, mintRow],
+    canary: input.victimCanary,
+    bindingLedger:
+      input.bindingLedger === undefined
+        ? { kind: 'absent' }
+        : { kind: 'sealed', ledger: input.bindingLedger },
+    refOf: id => {
+      const fact = hostIds.get(id)
+      return fact === undefined || fact === null ? null : refOf(fact)
+    },
+  })
   const verdict = resolveObjectBindingGraph({
     view,
     ledger,
-    probe,
+    probe: probeRow.ref,
     owner,
     // The graph never reads a wire-created node's slot role; the id is the legacy-bound victim id.
-    origin: { kind: 'wire_created', mintRef, slot: { plane: 'body_json', slotPath: '' }, mintedId },
+    origin: { kind: 'wire_created', mintRef: mintRow.ref, slot: { plane: 'body_json', slotPath: '' }, mintedId },
     canary: input.victimCanary,
-    anchors: [],
+    anchors,
     effect,
     // Refutation polarity only: a share flag can never turn a graph rejection into a refutation.
     isShareFlag: () => false,

@@ -19,12 +19,15 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import {
+  dbPlantedObjectHandle,
   hostTenantHandle,
   objectBindingKey,
   victimPrivateObjectHandle,
 } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { resolveObjectBindingGraph } from '../src/server/kernel/support/object-binding-graph.ts'
+import { resolveObjectBindingLegs } from '../src/server/kernel/support/object-binding-legs.ts'
+import type { ScopeAnchorClaim } from '../src/server/kernel/support/object-binding-scope.ts'
 import type {
   BindingExchange,
   ColumnName,
@@ -124,8 +127,15 @@ function headersOf(a: SealedArm): Record<string, string> {
   }
 }
 
-/** Seals the pin's arms in array order (one host stamp pair each) and resolves its probe against the graph. */
-function graphVerdict(c: ShadowCase, pin: GraphPin): ObjectBindingVerdict {
+interface SealedPin {
+  readonly view: ReturnType<typeof sealLiveEvidenceView>
+  readonly ledger: readonly BindingExchange[]
+  readonly ref: (id: string) => AttestedExchangeRef
+  readonly owner: string
+}
+
+/** Seals the pin's arms in array order (one host stamp pair each). */
+function sealPin(c: ShadowCase, pin: GraphPin): SealedPin {
   const personas = new Map(c.objectGraphPersonas.map(p => [p.principal, p]))
   const arms: SealedArm[] = pin.arms.map(a => {
     const who = a.who === null ? null : personas.get(a.who)
@@ -198,14 +208,24 @@ function graphVerdict(c: ShadowCase, pin: GraphPin): ObjectBindingVerdict {
   const ownerArm = o.kind === 'wire_created' ? o.mint : o.ownerReadback
   const owner = arms.find(a => a.id === ownerArm)?.who
   assert.ok(owner, `${c.id} / ${pin.id}: owner of ${ownerArm}`)
+  return { view, ledger, ref, owner: owner.principal }
+}
+
+/** Resolves the pin's probe against the graph with `anchors` (the pinned claims, or the host-derived legs). */
+function graphVerdict(
+  c: ShadowCase,
+  pin: GraphPin,
+  anchors: readonly ScopeAnchorClaim[] = pin.anchors,
+): ObjectBindingVerdict {
+  const { view, ledger, ref, owner } = sealPin(c, pin)
   return resolveObjectBindingGraph({
     view,
     ledger,
     probe: ref(pin.probe),
-    owner: owner.principal,
-    origin: originOf(o, ref),
+    owner,
+    origin: originOf(pin.origin, ref),
     canary: c.objectGraphCanary,
-    anchors: pin.anchors,
+    anchors,
     effect: effectOf(pin, ref),
     isShareFlag:
       pin.shareFlag === 'visibility_public'
@@ -246,6 +266,32 @@ function effectOf(pin: GraphPin, ref: (id: string) => AttestedExchangeRef): Effe
   return e.kind === 'delete'
     ? { kind: 'delete', ownerBefore: ref(e.ownerBefore), ownerAfter: ref(e.ownerAfter) }
     : { kind: 'write', mutationCanary: e.mutationCanary, ownerAfter: ref(e.ownerAfter) }
+}
+
+/** The pin's scope-anchor claims as `resolveObjectBindingLegs` derives them from host custody alone (OB-W2A). */
+function derivedAnchors(c: ShadowCase, pin: GraphPin): readonly ScopeAnchorClaim[] {
+  const { view, ledger, ref, owner } = sealPin(c, pin)
+  const row = (id: string): BindingExchange => ledger.find(x => x.ref === ref(id))!
+  const o = pin.origin
+  const node = objectBindingKey(
+    o.kind === 'db_planted_exclusive'
+      ? dbPlantedObjectHandle(o.row.pk)
+      : victimPrivateObjectHandle(o.kind === 'wire_created' ? o.mintedId : c.objectGraphCanary),
+  )
+  if (node === null || o.kind === 'unattested_read_seed') return []
+  const nodeMint = o.kind === 'wire_created' ? row(o.mint) : null
+  return resolveObjectBindingLegs({
+    view,
+    ledger,
+    probe: row(pin.probe),
+    owner,
+    node,
+    nodeMint,
+    shows: [row(o.kind === 'wire_created' ? o.mint : o.ownerReadback)],
+    canary: c.objectGraphCanary,
+    bindingLedger: { kind: 'absent' },
+    refOf: id => (pin.arms.some(a => a.id === id) ? ref(id) : null),
+  })
 }
 
 /** The verdict's comparable signature: `bound:<effect>` or `rejected:<code>`. */
@@ -339,4 +385,40 @@ test('shadow parity: the legacy path still rejects every shadow case (0 pin diff
     assert.equal(c.expected.confirmed, false, `${c.id}: legacy verdict`)
     assert.ok(signatures.has(c.id), `${c.id}: legacy rejecter signature is pinned`)
   }
+})
+
+interface DerivedRow {
+  readonly row: ShadowRow
+  readonly derived: readonly ScopeAnchorClaim[]
+  readonly graph: string
+}
+const derivedRows: readonly DerivedRow[] = rows.map(row => {
+  const c = shadow.find(s => s.id === row.caseId)!
+  const derived = derivedAnchors(c, row.pin)
+  return { row, derived, graph: signatureOf(graphVerdict(c, row.pin, derived)) }
+})
+const fmtDerived = (d: DerivedRow): string =>
+  `${fmt(d.row)}; derived ${JSON.stringify(d.derived)} -> graph ${d.graph}`
+
+test('OB-W2A derived legs: host-derived scope anchors bind 0 clean twins (strict 0.0% FP)', () => {
+  const falsePositives = derivedRows.filter(d => d.row.pin.side === 'fp' && d.graph.startsWith('bound:'))
+  assert.deepEqual(falsePositives.map(fmtDerived), [])
+})
+
+test('OB-W2A derived legs: every TP pin keeps its pinned verdict on host-derived scope anchors', () => {
+  const tp = derivedRows.filter(d => d.row.pin.side === 'tp')
+  assert.ok(tp.length > 0, 'the shadow corpus pins no TP twin')
+  const lost = tp.filter(d => d.graph !== pinnedSignatureOf(d.row.pin))
+  assert.deepEqual(lost.map(fmtDerived), [])
+})
+
+test('OB-W2A derived legs: every pinned parent_scope anchor of a TP pin is re-derived from host custody', () => {
+  const missing = derivedRows
+    .filter(d => d.row.pin.side === 'tp')
+    .flatMap(d =>
+      d.row.pin.anchors
+        .filter(a => !d.derived.some(x => x.kind === 'parent_scope' && x.value.toLowerCase() === a.value.toLowerCase()))
+        .map(a => `${fmtDerived(d)}: pinned ${a.value} not derived`),
+    )
+  assert.deepEqual(missing, [])
 })
