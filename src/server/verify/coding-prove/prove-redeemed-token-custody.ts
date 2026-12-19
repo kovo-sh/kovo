@@ -14,7 +14,8 @@
  * A missing / non-string leaf, a persona-authenticated or non-`2xx` exchange, an exchange carrying another role's tag
  * (host handshake hops, Chromium-sent cross-site requests, other bound slots) and an `afterEach` cleanup request (it
  * rides a post-verdict sub-round, never the round transcript) register nothing (fail closed: the probe then rides only
- * the transport's other admission channels).
+ * the transport's other admission channels). A malformed `credentialPath`, or a bound redemption arm with none
+ * declared, registers nothing and is counted (`path_malformed` / `path_absent`), never skipped silently.
  */
 import { createHash } from 'node:crypto'
 import type { RedeemedTokenRegistration } from '../../boundary/transport/broker-redeemed-tokens.ts'
@@ -65,16 +66,35 @@ export interface RedeemedTokenRound {
   readonly exchanges: readonly RecordedProveExchange[]
 }
 
-/** The declared `credentialPath` (`'/a/b'`, `'a.b'` or `['a', 'b']`), or `null` when absent / malformed. */
-function credentialPathOf(bindings: ProveRoundBindings): readonly string[] | null {
+/** The round's declared `credentialPath` (`'/a/b'`, `'a.b'` or `['a', 'b']`) via the one `parseProveJsonPath` grammar. */
+type CredentialPath =
+  | { readonly kind: 'declared'; readonly path: readonly string[] }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'malformed'; readonly raw: string }
+
+function credentialPathOf(bindings: ProveRoundBindings): CredentialPath {
   const raw = effectiveProveArgs(bindings)['credentialPath']
-  if (typeof raw !== 'string' && !Array.isArray(raw)) return null
+  if (raw === undefined) return { kind: 'absent' }
+  const malformed = { kind: 'malformed', raw: JSON.stringify(raw) ?? String(raw) } as const
+  if (typeof raw !== 'string' && !Array.isArray(raw)) return malformed
   try {
-    return parseProveJsonPath(raw as string | readonly string[])
+    return { kind: 'declared', path: parseProveJsonPath(raw as string | readonly string[]) }
   } catch (err) {
     if (!(err instanceof TypeError)) throw err
-    return null
+    return malformed
   }
+}
+
+/** Count `name` once per round and `key` (the registration is re-run at every commit and bind). */
+function countOnce(
+  done: Set<string>,
+  key: string,
+  name: string,
+  count: (name: string, delta?: number) => void,
+): void {
+  if (done.has(key)) return
+  done.add(key)
+  count(name)
 }
 
 /** The minted credential of one bound redemption arm, or `null` (fail closed). */
@@ -91,17 +111,38 @@ function mintedCredentialOf(ex: RecordedProveExchange, path: readonly string[]):
  * Register the minted credential of every redemption candidate the round committed and this function has not read yet
  * under the declared `credentialPath` (module doc); idempotent per `(credentialPath, exchange)`. `count` receives the
  * host counters
- * (`coding_prove.redeemed_token.{registered,refused,unavailable}`).
+ * (`coding_prove.redeemed_token.{registered,refused,unavailable,path_malformed,path_absent}`).
  */
 export function registerRoundRedeemedTokens(
   port: ProveRedeemedTokenPort,
   round: RedeemedTokenRound,
   count: (name: string, delta?: number) => void,
 ): void {
-  const path = credentialPathOf(round.bindings)
-  if (path === null) return
+  const declared = credentialPathOf(round.bindings)
   const done = REGISTERED.get(round.bindings) ?? new Set<string>()
   REGISTERED.set(round.bindings, done)
+  switch (declared.kind) {
+    case 'declared':
+      break
+    case 'malformed':
+      // Settlement refuses the same value as `param_malformed`; the custody side names it instead of going silent.
+      countOnce(
+        done,
+        `\0malformed\0${declared.raw}`,
+        'coding_prove.redeemed_token.path_malformed',
+        count,
+      )
+      return
+    case 'absent':
+      // Any round without a path is not a redemption round, unless it bound a redemption arm: then the missing
+      // `credentialPath` is why its Bearer probe stays `forbidden_header`.
+      if (round.exchanges.some(ex => ex.roleTag !== undefined && REDEMPTION_ROLES.has(ex.roleTag)))
+        countOnce(done, '\0absent', 'coding_prove.redeemed_token.path_absent', count)
+      return
+    default:
+      assertNever(declared, 'CredentialPath')
+  }
+  const path = declared.path
   const pathKey = JSON.stringify(path)
   for (const ex of round.exchanges) {
     if (ex.roleTag !== undefined && !REDEMPTION_ROLES.has(ex.roleTag)) continue
