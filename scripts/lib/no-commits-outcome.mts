@@ -33,6 +33,13 @@ export const BLOCKED_MISSING_PREREQ_PREFIX = 'BLOCKED_MISSING_PREREQ:'
 export const NON_REPRO_PREFIX = 'NON_REPRO:'
 /** The result `detail` of a host-verified already-on-main settlement (exit 0; the parent skips the merge train). */
 export const ALREADY_ON_MAIN_DETAIL = 'already-on-main'
+/** Slug of the `blocked_lease` result `detail` (`blocked-lease: <paths>`); the lease-widen retry keys on it. */
+export const BLOCKED_LEASE_SLUG = 'blocked-lease'
+
+/** True when a job-done `detail` is the `blocked_lease` outcome produced by `noCommitsResult`. */
+export function isBlockedLeaseDetail(detail: string | null): boolean {
+  return detail !== null && detail.startsWith(`${BLOCKED_LEASE_SLUG}: `)
+}
 
 export type AlreadyOnMainProof =
   | { readonly verifiedBy: 'merge_resolved_to_main'; readonly tip: string }
@@ -65,7 +72,7 @@ export function noCommitsResult(o: NoCommitsOutcome): { exit: 0 | 1; detail: str
     case 'already_on_main':
       return { exit: 0, detail: ALREADY_ON_MAIN_DETAIL }
     case 'blocked_lease':
-      return fail('blocked-lease', o.requestedPaths.join(','))
+      return fail(BLOCKED_LEASE_SLUG, o.requestedPaths.join(','))
     case 'blocked_missing_prereq':
       return fail('blocked-missing-prereq', o.missing.join(','))
     case 'non_repro_or_fp_guard':
