@@ -83,6 +83,7 @@ import { readFastLaneWait } from './merge-train-fast-lane-wait.mts'
 import * as drumLane from './merge-train-drum.mts'
 import * as ringFence from './proof-gt-ringfence.mts'
 import * as op from './merge-train-operator.mts'
+import { hostHoldFacts, sweepHolds } from './merge-train-hold-sweep.mts'
 import * as size from './merge-train-batch-size.mts'
 import { markClaimsStopped, recordClaimStopsOnSignal } from './merge-train-claim-stop.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
@@ -542,6 +543,7 @@ export function enqueueBranch(
  * Unverified tickets (pre-enqueue-deferral.mts): a lead claims alone, others stay queued, and while one gates under a
  * live claim only an emergency critical-lane claim proceeds (it gates on main); every other claim is held
  * (`CLAIM_HELD reason=unverified_in_flight`, merge-train-critical-scope.mts `unverifiedHold`): nothing stacks on it.
+ * `holdFacts`: the git / dispatcher facts dead operator holds are swept with (null: host facts, cwd repo).
  * A ticket whose check re-runs (`recheck_pending`, merge-train-unverified-recheck.mts) is left queued while its owner
  * lives, so the verified tickets behind it are claimed and batched (`recheckPendingHold`).
  */
@@ -556,11 +558,15 @@ export function dequeueReadyBatch({
     false
   ),
   admit = () => true,
+  holdFacts = /** @type {import('./merge-train-hold-sweep.mts').HoldFacts | null} */ (null),
 } = {}) {
   return withQueue(file, q => {
     const at = new Date().toISOString()
     for (const line of size.reclaimDeadClaims(q.entries, pidAlive, at)) log(line)
     for (const line of dropSupersededP0Tickets(q.entries, env, at)) log(line) // closed P0 fix-forwards
+    // Dead / expired operator holds (merge-train-hold-sweep.mts): HOLD_AUTO_RELEASED / HOLD_EXPIRED
+    for (const line of sweepHolds(q, holdFacts ?? hostHoldFacts(process.cwd(), env, now())))
+      log(line)
     const hold = unverifiedHold(size.unverifiedInFlight(q.entries, pidAlive), criticalOnly)
     if (hold.kind === 'unverified_in_flight') {
       log(

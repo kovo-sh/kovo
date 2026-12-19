@@ -85,6 +85,7 @@ import { startAutoReplay } from './lib/post-merge-review.mts'
 import { collectFlakyStatus, flakyStatusLines } from './lib/flaky-test-ledger.mts'
 import { landingPushIncidentStatusLine, readLandingPushIncident } from './lib/merge-batch-push-incident.mts'
 import { heldBranches } from './lib/merge-train-operator.mts'
+import { hostHoldFacts, staleHoldLines } from './lib/merge-train-hold-sweep.mts'
 import { collectTrainStall, defaultFastLaneDeps, parseFastLaneBranches, runFastLane, trainStallLine } from './lib/merge-train-stall.mts'
 import { fastLaneWaitStatusLine, readFastLaneWait } from './lib/merge-train-fast-lane-wait.mts'
 import { criticalLaneStatusLines, readCriticalLaneRecord } from './lib/merge-train-critical-lane.mts'
@@ -964,6 +965,7 @@ export function collectStatus(opts) {
     fastLaneWait: readFastLaneWait(p.dir), // a live --fast-lane waiting for the running batch (consumers yield)
     lastClaim: queueDoc.lastClaim ?? null, // the last claim's lane + oldest-normal rider (merge-train-priority.mts)
     docsLane: openDocsLaneTickets(entries), // docs-only tickets on the fast lane (merge-batch-docs-lane.mts)
+    staleHolds: staleHoldLines(queueDoc, hostHoldFacts(opts.repo, process.env, Date.now())), // HOLD_STALE
     silentFailureCount: silent.silentFailureCount + stall.silentCount,
     firstE2l: firstEnqueueToLand(entries, Date.now() - FIRST_E2L_WINDOW_MS, Date.now()), // merge-train-first-enqueue.mts
   }
@@ -1004,6 +1006,7 @@ function printStatus(s) {
   if (lastClaim) lines.push(lastClaim)
   const docsLane = docsLaneStatusLine(s.docsLane)
   if (docsLane) lines.push(docsLane)
+  lines.push(...s.staleHolds.map((l) => `  ${l}`))
   process.stdout.write(`${lines.join('\n')}\n`)
 }
 
