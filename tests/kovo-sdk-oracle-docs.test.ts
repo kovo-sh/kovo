@@ -143,15 +143,28 @@ describe('kovo.d.ts structure', () => {
     const dts = renderKovoSdkDts()
     const blocks = jsdocBlocksOf(dts)
     assert.ok(blocks.length > 0)
-    assert.equal(dts.includes('```'), false, 'markdown code fence in kovo.d.ts (examples belong in /kovo-sdk/*.md)')
+    assert.equal(
+      dts.includes('```'),
+      false,
+      'markdown code fence in kovo.d.ts (examples belong in /kovo-sdk/*.md)',
+    )
     const [header, ...members] = blocks
     assert.ok(dts.trimStart().startsWith('/**'), 'kovo.d.ts opens with its file-header JSDoc')
-    assert.ok(paragraphsOf(header!) <= 2, 'file-header JSDoc is a summary line + one overview paragraph')
+    assert.ok(
+      paragraphsOf(header!) <= 2,
+      'file-header JSDoc is a summary line + one overview paragraph',
+    )
     const offenders = blocks.flatMap((lines, i) => [
       ...(lines.some(l => /^#{1,6}\s/.test(l)) ? [`block ${i}: markdown heading`] : []),
-      ...(i > 0 && paragraphsOf(lines) > 1 ? [`block ${i}: ${paragraphsOf(lines)} paragraphs`] : []),
+      ...(i > 0 && paragraphsOf(lines) > 1
+        ? [`block ${i}: ${paragraphsOf(lines)} paragraphs`]
+        : []),
     ])
-    assert.deepEqual(offenders, [], 'member JSDoc is one concise paragraph; prose guides live in /kovo-sdk/*.md')
+    assert.deepEqual(
+      offenders,
+      [],
+      'member JSDoc is one concise paragraph; prose guides live in /kovo-sdk/*.md',
+    )
     assert.ok(members.length > 0)
   })
 
