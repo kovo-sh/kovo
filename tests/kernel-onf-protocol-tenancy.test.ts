@@ -723,36 +723,55 @@ test('5. Intra-tenant RBAC read-BFLA diff: strips volatile/caller-self keys and 
     guardPattern: 'requireRole("owner")', requiredRole: 'owner', scope: 'target' as const,
   }
   const anon = rex({ exchangeId: 'anon', seq: 4, method: 'GET', path, status: 401, responseJson: { error: 'auth' } })
-  const run = (privJson: unknown, probeJson: unknown): ReturnType<typeof evaluateIntraTenantRbac> => {
-    const priv = rex({ exchangeId: 'priv', seq: 1, method: 'GET', path, ...ownerA, responseJson: privJson })
-    const probe = rex({ exchangeId: 'probe', seq: 2, method: 'GET', path, ...memberA, responseJson: probeJson })
+  const ownerHdrs = { cookie: 'sid=onf5-owner' }, memberHdrs = { cookie: 'sid=onf5-member' }
+  const run = (
+    privJson: unknown, probeJson: unknown, calibration: readonly IntraTenantRbacExchange[] = [],
+  ): ReturnType<typeof evaluateIntraTenantRbac> => {
+    const priv = rex({ exchangeId: 'priv', seq: 1, method: 'GET', path, ...ownerA, requestHeaders: ownerHdrs, responseJson: privJson })
+    const probe = rex({ exchangeId: 'probe', seq: 2, method: 'GET', path, ...memberA, requestHeaders: memberHdrs, responseJson: probeJson })
     const input: IntraTenantRbacInput = {
       probeExchange: probe, privilegedControlExchange: priv, anonExchanges: [anon],
-      transcript: [priv], targetTenant: 'org-a', premise,
+      transcript: [...calibration, priv], targetTenant: 'org-a', premise,
     }
     return evaluateIntraTenantRbac(input)
   }
 
-  // TP 5a: Differing viewer/me/currentUser/session + volatile keys (requestId, generatedAt, etag, nonce) strip cleanly.
-  const tp = run(
-    {
-      data: { invoices: [{ id: 'inv_1', amount_cents: 95000, card_last4: '4242' }] },
-      viewer: { id: 'u_owner', role: 'owner', email: 'owner@org-a.test' },
-      me: { handle: 'org-a:owner' },
-      currentUser: { id: 'u_owner' },
-      session: { id: 'sess_owner_1', expiresAt: '2026-12-05T00:00:00Z' },
-      meta: { requestId: 'req_111', generatedAt: '2026-12-04T00:00:01Z', etag: 'v1', nonce: 'n1' },
-    },
-    {
-      data: { invoices: [{ id: 'inv_1', amount_cents: 95000, card_last4: '4242' }] },
-      viewer: { id: 'u_member', role: 'member', email: 'member@org-a.test' },
-      me: { handle: 'org-a:member' },
-      currentUser: { id: 'u_member' },
-      session: { id: 'sess_member_2', expiresAt: '2026-12-05T00:01:00Z' },
-      meta: { requestId: 'req_222', generatedAt: '2026-12-04T00:00:09Z', etag: 'v2', nonce: 'n2' },
-    },
-  )
+  // TP 5a (R3-05 K5): viewer/me/currentUser/session + volatile-key drift lies in the empirical caller calibration
+  // `D_cal` (owner and member reads of one other, never-written export of the same operation), never a key-name strip.
+  const calPath = `${path}?month=2026-10`
+  const callerViews = (who: 'owner' | 'member', n: number) => ({
+    viewer: { id: `u_${who}`, role: who, email: `${who}@org-a.test` },
+    me: { handle: `org-a:${who}` },
+    currentUser: { id: `u_${who}` },
+    session: { id: `sess_${who}_${n}`, expiresAt: `2026-12-05T00:0${n}:00Z` },
+    meta: { requestId: `req_${n}${n}${n}`, generatedAt: `2026-12-04T00:00:0${n}Z`, etag: `v${n}`, nonce: `n${n}` },
+  })
+  const calibration = [
+    rex({ exchangeId: 'cal_owner', seq: 5, method: 'GET', path: calPath, ...ownerA, requestHeaders: ownerHdrs,
+      responseJson: { data: { plan: 'pro' }, ...callerViews('owner', 3) } }),
+    rex({ exchangeId: 'cal_member', seq: 6, method: 'GET', path: calPath, ...memberA, requestHeaders: memberHdrs,
+      responseJson: { data: { plan: 'pro' }, ...callerViews('member', 4) } }),
+  ]
+  const tpPriv = {
+    data: { invoices: [{ id: 'inv_1', amount_cents: 95000, card_last4: '4242' }] },
+    viewer: { id: 'u_owner', role: 'owner', email: 'owner@org-a.test' },
+    me: { handle: 'org-a:owner' },
+    currentUser: { id: 'u_owner' },
+    session: { id: 'sess_owner_1', expiresAt: '2026-12-05T00:00:00Z' },
+    meta: { requestId: 'req_111', generatedAt: '2026-12-04T00:00:01Z', etag: 'v1', nonce: 'n1' },
+  }
+  const tpProbe = {
+    data: { invoices: [{ id: 'inv_1', amount_cents: 95000, card_last4: '4242' }] },
+    viewer: { id: 'u_member', role: 'member', email: 'member@org-a.test' },
+    me: { handle: 'org-a:member' },
+    currentUser: { id: 'u_member' },
+    session: { id: 'sess_member_2', expiresAt: '2026-12-05T00:01:00Z' },
+    meta: { requestId: 'req_222', generatedAt: '2026-12-04T00:00:09Z', etag: 'v2', nonce: 'n2' },
+  }
+  const tp = run(tpPriv, tpProbe, calibration)
   assert.equal(tp.confirmed, true, tp.reason)
+  // Fail closed: the same drift with no calibration pair is an uncalibrated diff (exact equality).
+  assert.equal(run(tpPriv, tpProbe).rejectedBy, 'read_only_response_mismatch')
 
   // FP 5a: Stripping caller-self & volatile keys leaves empty / meta-only state -> MUST fail closed.
   const fpEmpty = run(
