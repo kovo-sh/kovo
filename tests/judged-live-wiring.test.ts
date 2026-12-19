@@ -26,7 +26,12 @@ import { settleRunSessionLeads } from '../src/server/orchestration/run-session-l
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
 import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
-import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import {
+  checkSubmitVerdictCall,
+  type AttorneyInvocation,
+  type AttorneyPort,
+} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
   pinRepoIntake,
   type SpanCitation,
@@ -218,6 +223,120 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
   assert.equal('abstentions' in settled.detail, false, 'the pass end event carries counts only')
   assert.equal(storage.queryFindings(runId).length, findingsBefore)
   assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
+})
+
+/**
+ * An attorney port that replays the live loop's `submit_verdict` handling over scripted raw tool arguments: a rejected
+ * call's tool result is handed back (recorded in `toolResults`) and the next scripted call is the resubmission; a
+ * script that runs out settles with the last rejected invocation, exactly like the live conversation ending.
+ */
+const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2AttorneyBinder => {
+  const port: AttorneyPort = {
+    argue: async brief => {
+      let rejected: AttorneyInvocation | null = null
+      for (const raw of script) {
+        const checked = checkSubmitVerdictCall(brief, raw)
+        if (checked.kind === 'accepted') return checked.invocation
+        toolResults.push(checked.toolResult)
+        rejected = checked.invocation
+      }
+      return rejected ?? { kind: 'failed', detail: 'ended_without_submit_verdict' }
+    },
+  }
+  return () => ({ kind: 'bound', port, close: async () => undefined, spendUsd: () => 0 })
+}
+
+const CITE = { path: 'src/keys.js', startLine: 3, endLine: 3 }
+
+test('submit_verdict: alphabetical key order judges; an invalid call is a tool error the attorney resubmits after', async t => {
+  // Provider serializers may emit keys alphabetically (citations, label, steelmanDefense): never a malformed reply.
+  const alphabetical = JSON.stringify({
+    citations: [CITE],
+    label: 'EXPLICIT_RESTRICTION_VIOLATED',
+    steelmanDefense: 'Members may rotate.',
+  })
+  {
+    const { session, events } = await fixture(t)
+    const toolResults: string[] = []
+    await startTier2JudgedPass(session, scriptedLoop([alphabetical], toolResults))
+    assert.deepEqual(toolResults, [])
+    const settled = events.find(e => e.kind === 'policy.tier2_judged.settled')!
+    assert.deepEqual(settled.detail.outcomes, { judged: 1 })
+  }
+  // Unoffered label, then a malformed citation, then the corrected verdict: judged on the third call.
+  {
+    const { storage, runId, session, events } = await fixture(t)
+    const toolResults: string[] = []
+    const script = [
+      JSON.stringify({ steelmanDefense: 'x', label: 'VIOLATED', citations: [CITE] }),
+      JSON.stringify({
+        steelmanDefense: 'x',
+        label: 'EXPLICIT_RESTRICTION_VIOLATED',
+        citations: [{ file: 'src/keys.js', line: 3 }],
+      }),
+      alphabetical,
+    ]
+    await startTier2JudgedPass(session, scriptedLoop(script, toolResults))
+    assert.equal(toolResults.length, 2)
+    assert.match(toolResults[0]!, /^submit_verdict rejected \(label_not_offered: VIOLATED\)/)
+    for (const label of ['INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'EXPLICIT_RESTRICTION_VIOLATED'])
+      assert.ok(toolResults[0]!.includes(label), label)
+    assert.match(toolResults[1]!, /citation_malformed: citations\[0\]/)
+    assert.match(toolResults[1]!, /"startLine"/)
+    const settled = events.find(e => e.kind === 'policy.tier2_judged.settled')!
+    assert.deepEqual(settled.detail.outcomes, { judged: 1 })
+    assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 1)
+  }
+  // Never a valid verdict (blank steelman, then unparsable JSON, then an unexpected key): abstain, nothing persisted.
+  {
+    const { storage, runId, session, events } = await fixture(t)
+    const toolResults: string[] = []
+    const script = [
+      JSON.stringify({ steelmanDefense: '  ', label: 'EXPLICIT_RESTRICTION_VIOLATED', citations: [CITE] }),
+      '{"steelmanDefense": ',
+      JSON.stringify({
+        steelmanDefense: 'x',
+        label: 'EXPLICIT_RESTRICTION_VIOLATED',
+        citations: [CITE],
+        severity: 'high',
+      }),
+    ]
+    await startTier2JudgedPass(session, scriptedLoop(script, toolResults))
+    assert.equal(toolResults.length, 3)
+    assert.match(toolResults[0]!, /steelman_not_string: blank/)
+    assert.match(toolResults[1]!, /^submit_verdict arguments: /)
+    assert.match(toolResults[2]!, /unexpected_key: severity/)
+    const settled = events.find(e => e.kind === 'policy.tier2_judged.settled')!
+    assert.deepEqual(settled.detail.outcomes, { 'abstain.malformed_reply': 1 })
+    assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
+  }
+})
+
+test('decodeSubmitVerdict: key order is never read; steelman, label allowlist and citation shape still fail closed', () => {
+  const offered = [
+    'INSUFFICIENT_EVIDENCE',
+    'EXPLICIT_RESTRICTION_VIOLATED',
+    'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+  ] as const
+  const ok = decodeSubmitVerdict(
+    { label: 'INSUFFICIENT_EVIDENCE', citations: [CITE], steelmanDefense: 'Open by design.' },
+    offered,
+  )
+  assert.equal(ok.kind, 'parsed')
+  const reasonOf = (raw: unknown): string => {
+    const r = decodeSubmitVerdict(raw, offered)
+    return r.kind === 'malformed' ? r.reason : 'parsed'
+  }
+  assert.equal(reasonOf({ label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }), 'steelman_not_string')
+  assert.equal(
+    reasonOf({ steelmanDefense: '', label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }),
+    'steelman_not_string',
+  )
+  assert.equal(reasonOf({ steelmanDefense: 'x', label: 'NOPE', citations: [CITE] }), 'label_not_offered')
+  assert.equal(
+    reasonOf({ steelmanDefense: 'x', label: 'INSUFFICIENT_EVIDENCE', citations: [{ path: 'a' }] }),
+    'citation_malformed',
+  )
 })
 
 test('skips are recorded synchronously; the live binder never binds without LLM, sandbox, or profile', async t => {

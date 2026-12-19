@@ -51,6 +51,7 @@ import { resolveTier2JudgedBudget, resolveTier2JudgedWallMs } from '../run-safet
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { KisExchangeReader } from '../store.ts'
 import {
+  checkSubmitVerdictCall,
   runTier2JudgedPass,
   type AttorneyBrief,
   type AttorneyInvocation,
@@ -526,6 +527,8 @@ export const bindLiveAttorney: Tier2AttorneyBinder = input => {
       ]
       const conversationId = `tier2-attorney.${brief.leadId}`
       let wrapUpNoticed = false
+      // The last rejected `submit_verdict`: settles the lead (`malformed_reply`) if no valid verdict follows.
+      let rejected: AttorneyInvocation | null = null
       for (let turn = 0; ; turn++) {
         const notice = wrapUpNoticed
           ? null
@@ -551,22 +554,20 @@ export const bindLiveAttorney: Tier2AttorneyBinder = input => {
           ...(res.reasoning ? { reasoning: res.reasoning } : {}),
         })
         if (res.toolCalls.length === 0)
-          return { kind: 'failed', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` }
+          return rejected ?? { kind: 'failed', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` }
         for (const call of res.toolCalls) {
+          let content: string
           if (call.function.name === SUBMIT_VERDICT_TOOL_NAME) {
-            try {
-              return { kind: 'submitted', args: JSON.parse(call.function.arguments) as unknown }
-            } catch (err) {
-              return {
-                kind: 'failed',
-                detail: `submit_verdict arguments: ${(err as Error).message}`,
-              }
-            }
-          }
-          const content =
-            call.function.name === ATTORNEY_BASH_PI_TOOL.name
-              ? await runAttorneyBash(workspace.sandbox, call.function.arguments)
-              : `unknown tool ${call.function.name}: use bash or ${SUBMIT_VERDICT_TOOL_NAME}`
+            // A rejected verdict is the tool result (the model resubmits); only a valid one ends the conversation.
+            const checked = checkSubmitVerdictCall(brief, call.function.arguments)
+            if (checked.kind === 'accepted') return checked.invocation
+            rejected = checked.invocation
+            content = checked.toolResult
+          } else
+            content =
+              call.function.name === ATTORNEY_BASH_PI_TOOL.name
+                ? await runAttorneyBash(workspace.sandbox, call.function.arguments)
+                : `unknown tool ${call.function.name}: use bash or ${SUBMIT_VERDICT_TOOL_NAME}`
           messages.push({ role: 'tool', tool_call_id: call.id, content })
         }
       }

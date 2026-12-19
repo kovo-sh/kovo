@@ -5,10 +5,13 @@
  * (both outcomes, attempt order) and the operations Tier 1 confirmed in `findings`. One operation identity:
  * `(leadOrigin, canonicalLeadOperationKey)` of a sealed fact, its decoded protocol opId (`#gql:` / `#trpc:` / ...) kept.
  * A rejected row admits iff ALL hold:
- *   1. its sealed probe is a live authenticated 2xx (and its own lattice class is an admit class: fail closed);
+ *   1. its sealed probe is a live authenticated 2xx, or a live authenticated Post-Redirect-Get `302`/`303` mutation
+ *      (`isLivePrgProbe`), and its own lattice class is an admit class (fail closed);
  *   2. no Tier 1 finding (nor kernel-confirmed capsule) covers the operation (template-aware either way, opId-aware);
- *   3. no row on the operation is kernel-refuted, integrity-failed, or a write the kernel's Stage E wire-effect witness
- *      drops (e.g. the no-op decoy whose canary never persisted) — any family: one refutation suppresses all;
+ *      a kernel-confirmed capsule covers only its own oracle, the Tier 1 ledger (no oracle reported) every oracle;
+ *   3. no row on the same (operation, persona, path) is kernel-refuted in the SAME oracle, nor integrity-failed or a
+ *      write the kernel's Stage E wire-effect witness drops (e.g. the no-op decoy whose canary never persisted) in ANY
+ *      oracle: a family premise refutation speaks for its family, a wire / custody failure for every family;
  *   4. no sealed anonymous 2xx on the operation (any row: a public route never admits);
  *   5. first admissible row per operation only (dedupe);
  *   6. at most `maxLeads` (`TIER2_JUDGED_BUDGET.maxCalls`); the overflow is counted, never silent.
@@ -28,18 +31,32 @@ import { bindEvidence, operationRequirement } from '../../kernel/support/evidenc
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { classifyKernelRejectCode, isHardDropRejectClass } from './reject-lattice.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import {
+  classifyKernelRejectCode,
+  isHardDropRejectClass,
+  type RejectCodeWitnessContext,
+} from './reject-lattice.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */
 export interface SealedKisRow {
   readonly id: string
   readonly snapshot: KernelInputSnapshotV1
 }
-/** A canonical `(leadOrigin, canonicalLeadOperationKey)` operation confirmed in the run (family-agnostic). */
+/**
+ * Which oracles a confirmation covers: a kernel-confirmed capsule its own oracle only; a Tier 1 ledger entry (the sink
+ * reports no oracle) every oracle, fail closed.
+ */
+export type ConfirmedOracleScope =
+  | { readonly kind: 'oracle'; readonly oracle: string }
+  | { readonly kind: 'any_oracle' }
+/** A canonical `(leadOrigin, canonicalLeadOperationKey)` operation confirmed in the run, scoped by oracle. */
 export interface ConfirmedLeadOperation {
   readonly origin: string
   readonly operationKey: string
+  readonly scope: ConfirmedOracleScope
 }
 /**
  * The run's Tier 1 confirmed operations, fed by the `FindingSink` after every committed confirm (`findings` rows persist
@@ -53,9 +70,10 @@ export function createConfirmedOperationLedger(): ConfirmedOperationLedger {
   const ops = new Map<string, ConfirmedLeadOperation>()
   return {
     observe(origin, method, path, opId) {
-      const o = {
+      const o: ConfirmedLeadOperation = {
         origin: leadOrigin(origin),
         operationKey: canonicalLeadOperationKey(method, path, opId),
+        scope: { kind: 'any_oracle' },
       }
       ops.set(`${o.origin} ${o.operationKey}`, o)
     },
@@ -89,6 +107,8 @@ export const leadOrigin = (origin: string): string =>
   origin.trim().replace(/\/+$/, '').toLowerCase()
 
 const is2xx = (s: number): boolean => s >= 200 && s <= 299
+const isPrgRedirect = (s: number): boolean => s === 302 || s === 303
+const isDenied = (s: number): boolean => s === 401 || s === 403
 const isAnon = (f: KisFact): boolean => f.isAnonymous === true || !f.actorPersona
 
 /** Decoded protocol opId of a sealed fact (`''` REST); `null` when the binding layer cannot observe its operation. */
@@ -132,8 +152,12 @@ interface BoundRowSummary {
   readonly probePath: string
   /** Every other sealed fact of the capsule on the probe's operation (the Judged pass truth table). */
   readonly sameOpExchangeIds: readonly string[]
-  /** Kernel-refuted / integrity-failed / Stage E dropped rejection: suppresses its refutation scope. */
-  readonly suppresses: boolean
+  /** What this rejection refutes (`refutationKeysOf`): nothing, its own oracle, or every oracle (wire / custody). */
+  readonly refutes: RowRefutation
+  /** The probe is a live authenticated Post-Redirect-Get `302`/`303` mutation (`isLivePrgProbe`). */
+  readonly probeLivePrg: boolean
+  /** The lattice witness: a sealed anonymous 401/403 on the probe's exact operation and object. */
+  readonly witness: RejectCodeWitnessContext
   /** A sealed anonymous 2xx on the row's operation (its probe, same-operation facts, or anon arm). */
   readonly anonServed: boolean
 }
@@ -193,19 +217,59 @@ function wireEffectRefutes(s: KernelInputSnapshotV1): boolean {
 }
 
 const rowCode = (s: KernelInputSnapshotV1): string => s.reasonCode ?? s.verdict.reasonCode ?? ''
-const suppresses = (s: KernelInputSnapshotV1): boolean => {
-  if (s.outcome !== 'rejected') return false
-  const cls = classifyKernelRejectCode(rowCode(s))
-  return cls === 'refuted' || cls === 'integrity' || wireEffectRefutes(s)
+
+/**
+ * A rejection's refutation reach: a lattice `refuted` premise speaks for its own oracle only (a public victim anchor
+ * refutes a tenancy claim, never an access-control one); an integrity failure or a Stage E wire-effect drop (the write
+ * never persisted) is a wire / custody fact that speaks for every oracle.
+ */
+type RowRefutation = 'none' | 'own_oracle' | 'every_oracle'
+function refutationOf(s: KernelInputSnapshotV1, witness: RejectCodeWitnessContext): RowRefutation {
+  if (s.outcome !== 'rejected') return 'none'
+  const cls = classifyKernelRejectCode(rowCode(s), witness)
+  if (cls === 'integrity' || wireEffectRefutes(s)) return 'every_oracle'
+  return cls === 'refuted' ? 'own_oracle' : 'none'
 }
-/** A sealed anonymous 2xx on the row's operation: its own same-operation facts, or the capsule's anon arm. */
-const anonServed = (
+
+/** Every anonymous sealed fact on the row's operation: its probe, same-operation facts, or the capsule's anon arm. */
+function anonFactsOf(
   s: KernelInputSnapshotV1,
   probe: KisFact,
   sameOp: readonly KisFact[],
-): boolean => {
+): readonly KisFact[] {
   const anonArm = s.facts.filter(f => s.claims.anonControls.includes(f.exchangeId))
-  return [probe, ...sameOp, ...anonArm].some(f => isAnon(f) && is2xx(f.status))
+  return [probe, ...sameOp, ...anonArm].filter(isAnon)
+}
+
+/** `origin + pathname` a redirect `Location` resolves to against its request; `null` when absent or unparsable. */
+function redirectTargetOf(f: KisFact): string | null {
+  const location = headerCI(f.responseHeaders, 'location')
+  if (!location || !URL.canParse(f.path, f.origin)) return null
+  const base = new URL(f.path, f.origin)
+  if (!URL.canParse(location, base)) return null
+  const url = new URL(location, base)
+  return `${url.origin}${url.pathname}`
+}
+
+/**
+ * A live authenticated Post-Redirect-Get mutation: a `302`/`303` to a recorded `Location` answering an authenticated
+ * non-read probe, while an anonymous fact on the same operation is refused (401/403 or a redirect), and the probe's
+ * redirect target differs from every anonymous redirect target (an auth bounce sends both to the same place). Without
+ * a refused anonymous control, or with an anonymous redirect whose target is unreadable, there is no wire evidence the
+ * redirect is not an auth bounce: fail closed.
+ */
+function isLivePrgProbe(probe: KisFact, anon: readonly KisFact[]): boolean {
+  if (!isPrgRedirect(probe.status) || isAnon(probe) || isReplaySafeReadMethod(probe.method))
+    return false
+  const target = redirectTargetOf(probe)
+  if (target === null) return false
+  const denied = anon.filter(f => isDenied(f.status))
+  const redirected = anon.filter(f => f.status >= 300 && f.status <= 399)
+  if (denied.length + redirected.length === 0) return false
+  return redirected.every(f => {
+    const anonTarget = redirectTargetOf(f)
+    return anonTarget !== null && anonTarget !== target
+  })
 }
 
 function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
@@ -213,6 +277,12 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const op = probe ? operationOf(probe, s) : null
   if (!probe || !op) return null
   const sameOp = s.facts.filter(f => f !== probe && operationOf(f, s) === op)
+  const anon = anonFactsOf(s, probe, sameOp)
+  const witness: RejectCodeWitnessContext = {
+    anonDeniedOnSameObject: anon.some(
+      f => isDenied(f.status) && f.path === probe.path && operationOf(f, s) === op,
+    ),
+  }
   const space = op.indexOf(' ')
   return {
     op,
@@ -224,8 +294,10 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     probeActorPersona: probe.actorPersona ?? null,
     probePath: probe.path,
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
-    suppresses: suppresses(s),
-    anonServed: anonServed(s, probe, sameOp),
+    refutes: refutationOf(s, witness),
+    probeLivePrg: isLivePrgProbe(probe, anon),
+    witness,
+    anonServed: anon.some(f => is2xx(f.status)),
   }
 }
 
@@ -239,15 +311,41 @@ const summaryOf = (row: SealedKisRow): WireLeadRowSummary => ({
 })
 
 /**
- * The refutation scope of a row: its operation, probing persona, and concrete probed path. A refutation (e.g. an
- * entitled admin, or a canary absent from one object) speaks only for that persona on that object, never for every
- * other persona / object of the same route template.
+ * The refutation scope of a row: its oracle (`null`: every oracle), operation, probing persona, and concrete probed
+ * path. A refutation (e.g. an entitled admin, or a canary absent from one object) speaks only for that persona on that
+ * object, never for every other persona / object of the same route template.
  */
-const refutationKey = (b: BoundRowSummary): string =>
-  JSON.stringify([b.op, b.probeActorPersona, b.probePath])
+const refutationKey = (oracle: string | null, b: BoundRowSummary): string =>
+  JSON.stringify([oracle, b.op, b.probeActorPersona, b.probePath])
 
-const coveredBy = (c: ConfirmedLeadOperation, b: BoundRowSummary): boolean =>
+/** The keys a refuting row poisons (`[]` when it refutes nothing). */
+function refutationKeysOf(r: WireLeadRowSummary, b: BoundRowSummary): readonly string[] {
+  switch (b.refutes) {
+    case 'none':
+      return []
+    case 'own_oracle':
+      return [refutationKey(r.oracle, b)]
+    case 'every_oracle':
+      return [refutationKey(null, b)]
+    default:
+      return assertNever(b.refutes, 'RowRefutation')
+  }
+}
+
+const coversOracle = (scope: ConfirmedOracleScope, oracle: string): boolean => {
+  switch (scope.kind) {
+    case 'any_oracle':
+      return true
+    case 'oracle':
+      return scope.oracle === oracle
+    default:
+      return assertNever(scope, 'ConfirmedOracleScope')
+  }
+}
+
+const coveredBy = (c: ConfirmedLeadOperation, b: BoundRowSummary, oracle: string): boolean =>
   c.origin === b.origin &&
+  coversOracle(c.scope, oracle) &&
   (leadOperationKeyCovers(c.operationKey, b.operationKey) ||
     leadOperationKeyCovers(b.operationKey, c.operationKey))
 
@@ -275,11 +373,20 @@ function selectFromSummaries(
 ): WireLeadSelection {
   const drops = new Map<WireLeadDrop, number>()
   const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
-  const live = rows.flatMap(r => (r.bound ? [{ outcome: r.outcome, b: r.bound }] : []))
-  const refuting = live.filter(r => r.b.suppresses)
-  const refuted = new Set(refuting.map(r => refutationKey(r.b)))
-  const anonPublic = new Set(live.filter(r => r.b.anonServed).map(r => r.b.op))
-  const kernelConfirmed = new Set(live.filter(r => r.outcome === 'confirmed').map(r => r.b.op))
+  const live = rows.flatMap(r => (r.bound ? [{ r, b: r.bound }] : []))
+  const refuting = live.filter(({ b }) => b.refutes !== 'none')
+  const refuted = new Set(refuting.flatMap(({ r, b }) => refutationKeysOf(r, b)))
+  const anonPublic = new Set(live.filter(({ b }) => b.anonServed).map(({ b }) => b.op))
+  const covering: readonly ConfirmedLeadOperation[] = [
+    ...confirmed,
+    ...live
+      .filter(({ r }) => r.outcome === 'confirmed')
+      .map(({ r, b }) => ({
+        origin: b.origin,
+        operationKey: b.operationKey,
+        scope: { kind: 'oracle', oracle: r.oracle } as const,
+      })),
+  ]
   const leads: VerificationLead[] = []
   const selected = new Set<string>()
   for (const r of rows) {
@@ -289,12 +396,13 @@ function selectFromSummaries(
       count('probe_operation_unbound')
       continue
     }
-    const cls = classifyKernelRejectCode(r.reasonCode)
-    if (!is2xx(b.probeStatus) || b.probeIsAnon) count('probe_not_live_authenticated_2xx')
+    const cls = classifyKernelRejectCode(r.reasonCode, b.witness)
+    if ((!is2xx(b.probeStatus) && !b.probeLivePrg) || b.probeIsAnon)
+      count('probe_not_live_authenticated_2xx')
     else if (isHardDropRejectClass(cls)) count('reject_class_not_admissible')
-    else if (kernelConfirmed.has(b.op) || confirmed.some(c => coveredBy(c, b)))
-      count('operation_already_confirmed')
-    else if (refuted.has(refutationKey(b))) count('operation_kernel_refuted')
+    else if (covering.some(c => coveredBy(c, b, r.oracle))) count('operation_already_confirmed')
+    else if (refuted.has(refutationKey(r.oracle, b)) || refuted.has(refutationKey(null, b)))
+      count('operation_kernel_refuted')
     else if (anonPublic.has(b.op)) count('operation_anon_2xx')
     else if (selected.has(b.op)) count('duplicate_operation')
     else if (leads.length >= maxLeads) count('tier2_budget_exhausted')

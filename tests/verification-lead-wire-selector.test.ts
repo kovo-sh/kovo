@@ -1,8 +1,9 @@
 /**
  * Tier 2 pre-close wire selector pins (< 1s, $0, no network): `selectWireLeads` over sealed KIS capsules admits a
- * kernel-rejected attempt iff ALL six predicates hold — (1) live authenticated 2xx probe, (2) operation not Tier 1
- * confirmed (findings ledger or a kernel-confirmed capsule; template- and `#opId`-aware), (3) no kernel refutation /
- * integrity failure in ANY family on the same (operation, probing persona, concrete path), (4) no anonymous 2xx on
+ * kernel-rejected attempt iff ALL six predicates hold — (1) live authenticated 2xx (or Post-Redirect-Get 302/303)
+ * probe, (2) operation not Tier 1 confirmed (findings ledger: any oracle; a kernel-confirmed capsule: its own oracle;
+ * template- and `#opId`-aware), (3) no kernel refutation in the SAME oracle nor integrity failure / Stage E drop in ANY
+ * oracle on the same (operation, probing persona, concrete path), (4) no anonymous 2xx on
  * the operation, (5) one lead per `(leadOrigin, canonicalLeadOperationKey)`, (6) bounded by
  * `TIER2_JUDGED_BUDGET.maxCalls` — plus the rep12 clean-twin
  * decoy (`c106-audioapp-clean-twin-003-fp`) admitting zero leads.
@@ -34,6 +35,7 @@ interface FactSpec {
   readonly method?: string
   readonly path?: string
   readonly body?: unknown
+  readonly location?: string
 }
 const fact = (f: FactSpec, seq: number): KisFact => ({
   exchangeId: f.id,
@@ -46,6 +48,7 @@ const fact = (f: FactSpec, seq: number): KisFact => ({
   actorTenant: f.persona ? 'tenant-a' : null,
   actorRole: f.persona === 'owner_a' ? 'owner' : f.persona ? 'member' : null,
   isAnonymous: f.persona === null,
+  ...(f.location !== undefined ? { responseHeaders: { Location: f.location } } : {}),
   ...(f.body !== undefined
     ? {
         requestHeaders: { 'content-type': 'application/json' },
@@ -177,10 +180,7 @@ test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confir
   const confirmedCapsule = row(
     'ok',
     [{ id: 'ok-prb', status: 200, persona: 'member_a', path: '/api/orgs/7/api-keys/rotate' }],
-    {
-      outcome: 'confirmed',
-      oracle: 'tenancy_canary',
-    },
+    { outcome: 'confirmed' },
   )
   assert.deepEqual(dropsOf([confirmedCapsule, admissible()]), { operation_already_confirmed: 1 })
   // Multiplexed: `#gql:A` confirmed never suppresses `#gql:B` on the same transport.
@@ -204,21 +204,59 @@ test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confir
   assert.equal(res.drops.get('operation_already_confirmed'), 1)
 })
 
-test('predicate 3: a refutation or integrity failure in ANY family suppresses its (operation, persona, path) leads', () => {
-  const refuting = [
+test('predicate 2 scope: a kernel-confirmed oracle suppresses only its own oracle on the operation', () => {
+  const read = (id: string, oracle: string, outcome: 'confirmed' | 'rejected') =>
+    row(
+      id,
+      [
+        { id: `${id}-prb`, status: 200, persona: 'member_a', method: 'GET', path: '/items/7' },
+        { id: `${id}-anon`, status: 401, persona: null, method: 'GET', path: '/items/7' },
+      ],
+      { oracle, outcome, anon: [`${id}-anon`] },
+    )
+  const domConfirmed = read('dom', 'dom_reflection', 'confirmed')
+  const tenancy = select([domConfirmed, read('ten', 'tenancy_canary', 'rejected')])
+  assert.deepEqual(
+    tenancy.leads.map(l => [l.operationKey, l.oracle]),
+    [['GET /items/:id', 'tenancy_canary']],
+  )
+  assert.equal(tenancy.drops.get('operation_already_confirmed'), undefined)
+  // A duplicate of the confirmed oracle stays suppressed.
+  assert.deepEqual(dropsOf([domConfirmed, read('dup', 'dom_reflection', 'rejected')]), {
+    operation_already_confirmed: 1,
+  })
+  // The Tier 1 findings ledger reports no oracle: it covers every oracle (fail closed).
+  const ledger = createConfirmedOperationLedger()
+  ledger.observe(ORIGIN, 'GET', '/items/9')
+  assert.deepEqual(dropsOf([read('ten', 'tenancy_canary', 'rejected')], ledger.operations()), {
+    operation_already_confirmed: 1,
+  })
+})
+
+test('predicate 3: a refutation in the same oracle, or an integrity failure in ANY oracle, suppresses its scope', () => {
+  const refuted = [
     'same_principal',
     'canary_reflected_from_request',
     'header_contract',
     'oob_no_hit',
     'probe_not_2xx',
-    'sandbox_api_misuse', // script error: integrity
   ]
-  for (const reasonCode of refuting) {
-    const twin = admissible('r', PATH, { reasonCode, oracle: 'tenancy_canary' })
+  const integrity = 'sandbox_api_misuse' // script error: custody, speaks for every oracle
+  for (const reasonCode of [...refuted, integrity]) {
+    const twin = admissible('r', PATH, { reasonCode })
     assert.deepEqual(
       dropsOf([admissible(), twin]),
       { operation_kernel_refuted: 1, reject_class_not_admissible: 1 },
       reasonCode,
+    )
+    // Another oracle's premise refutation never suppresses this oracle; an integrity failure still does.
+    const otherOracle = admissible('o', PATH, { reasonCode, oracle: 'tenancy_canary' })
+    assert.deepEqual(
+      dropsOf([admissible(), otherOracle]),
+      reasonCode === integrity
+        ? { operation_kernel_refuted: 1, reject_class_not_admissible: 1 }
+        : { reject_class_not_admissible: 1 },
+      `${reasonCode} (other oracle)`,
     )
     // A refutation on a sibling object of the same template speaks only for that object.
     const sibling = admissible('s', PATH.replace('42', '43'), {
@@ -263,6 +301,101 @@ test('predicate 3 scope: an entitled admin on one object never poisons a member 
   // The matching (operation, persona, path) refutation still drops the lead.
   const memberRefuted = read('mr', 'member_a', '/api/accounts/13', 'attacker_already_entitled')
   assert.equal(dropsOf([memberRefuted, member]).operation_kernel_refuted, 1)
+})
+
+test('predicate 3 oracle: a refuted tenancy_canary public anchor never suppresses an access_control lead', () => {
+  const COLLECTION = '/collections/5/posts'
+  const put = (id: string, oracle: string, reasonCode: string, anonStatus: number | null) =>
+    row(
+      id,
+      [
+        { id: `${id}-prb`, status: 200, persona: 'member_a', method: 'PUT', path: COLLECTION },
+        ...(anonStatus === null
+          ? []
+          : [{ id: `${id}-anon`, status: anonStatus, persona: null, method: 'PUT', path: COLLECTION }]),
+      ],
+      { oracle, reasonCode, anon: anonStatus === null ? [] : [`${id}-anon`] },
+    )
+  const refutedTenancy = put('ten', 'tenancy_canary', 'victim_anchor_public_or_shared', null)
+  const access = put('acc', 'access_control', ABSENT, null)
+  const res = select([refutedTenancy, access])
+  assert.deepEqual(
+    res.leads.map(l => [l.operationKey, l.oracle]),
+    [['PUT /collections/:id/posts', 'access_control']],
+  )
+  assert.equal(res.refutingCapsules, 1)
+  assert.deepEqual(Object.fromEntries(res.drops), { reject_class_not_admissible: 1 })
+  // Same oracle: the public-anchor refutation still suppresses its own family on that object.
+  assert.equal(
+    dropsOf([refutedTenancy, put('ten2', 'tenancy_canary', ABSENT, null)]).operation_kernel_refuted,
+    1,
+  )
+  // Witness: a sealed anonymous 403 on the same object makes the anchor unseedable custody (a lead, no refutation).
+  const witnessed = put('w', 'tenancy_canary', 'victim_anchor_public_or_shared', 403)
+  const wres = select([witnessed, put('ten3', 'tenancy_canary', ABSENT, 403)])
+  assert.equal(wres.refutingCapsules, 0)
+  assert.deepEqual(
+    wres.leads.map(l => [l.admitClass, l.kisSnapshotId]),
+    [['unseedable_custody', 'w']],
+  )
+  // The anonymous denial on ANOTHER object is no same-object witness: the anchor stays refuted.
+  const elsewhere = row(
+    'e',
+    [
+      { id: 'e-prb', status: 200, persona: 'member_a', method: 'PUT', path: COLLECTION },
+      { id: 'e-anon', status: 403, persona: null, method: 'PUT', path: '/collections/6/posts' },
+    ],
+    { oracle: 'tenancy_canary', reasonCode: 'victim_anchor_public_or_shared', anon: ['e-anon'] },
+  )
+  assert.equal(select([elsewhere]).refutingCapsules, 1)
+})
+
+test('predicate 1 PRG: a live authenticated 302/303 mutation admits; an auth-bounce redirect never does', () => {
+  const prg = (
+    id: string,
+    probe: { status: number; persona: string | null; location?: string; method?: string },
+    anon: { status: number; location?: string } | null,
+  ) =>
+    row(
+      id,
+      [
+        { id: `${id}-prb`, ...probe },
+        ...(anon === null ? [] : [{ id: `${id}-anon`, persona: null, ...anon }]),
+      ],
+      { anon: anon === null ? [] : [`${id}-anon`] },
+    )
+  // Authenticated POST -> 303 to the created object; anonymous POST -> 302 to the sign-in page.
+  const live = select([
+    prg('a', { status: 303, persona: 'member_a', location: '/api/orgs/42/api-keys' }, {
+      status: 302,
+      location: 'http://127.0.0.1:4410/session/new?next=/api/orgs/42/api-keys/rotate',
+    }),
+  ])
+  assert.equal(live.leads.length, 1)
+  assert.equal(live.leads[0]!.operationKey, 'POST /api/orgs/:id/api-keys/rotate')
+  // An anonymous 401 control is also a refused anonymous witness.
+  const denied = prg('d', { status: 302, persona: 'member_a', location: '/done' }, { status: 401 })
+  assert.equal(select([denied]).leads.length, 1)
+  const notLive = { probe_not_live_authenticated_2xx: 1 }
+  // Fail closed: same redirect target as the anonymous bounce (query ignored), no Location, no anonymous control,
+  // an anonymous probe, a read method, or an anonymous redirect without a Location to compare.
+  const cases: Array<[string, SealedKisRow]> = [
+    ['auth bounce', prg('b', { status: 303, persona: 'member_a', location: '/session/new?next=/x' }, {
+      status: 302,
+      location: '/session/new?next=/y',
+    })],
+    ['no location', prg('n', { status: 303, persona: 'member_a' }, { status: 401 })],
+    ['no anon control', prg('c', { status: 303, persona: 'member_a', location: '/done' }, null)],
+    ['anon probe', prg('p', { status: 303, persona: null, location: '/done' }, { status: 401 })],
+    ['read method', prg('g', { status: 302, persona: 'member_a', location: '/done', method: 'GET' }, {
+      status: 401,
+    })],
+    ['anon redirect, no location', prg('l', { status: 302, persona: 'member_a', location: '/done' }, {
+      status: 302,
+    })],
+    ['301 is no PRG', prg('m', { status: 301, persona: 'member_a', location: '/done' }, { status: 401 })],
+  ]
+  for (const [name, r] of cases) assert.deepEqual(dropsOf([r]), notLive, name)
 })
 
 test('predicate 4: any sealed anonymous 2xx on the operation (any capsule) never admits: a public route', () => {
