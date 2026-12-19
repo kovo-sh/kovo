@@ -34,10 +34,6 @@ export type ReviewResult =
       /** This attempt's independent approval-gate failures (redblue `approval_gates`), for the next attempt. */
       readonly gateFailures: readonly string[]
     }
-/** A verdict a reviewer session reached (the only kind that records auth health and the route's session end). */
-export type ReviewerVerdict = Exclude<ReviewResult, { kind: 'error' }> & {
-  readonly source: { readonly kind: 'reviewer' }
-}
 
 /**
  * The host's own rejection: a property fuzz case red at landed commit `head` on pool node `where` is a host-attested

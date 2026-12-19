@@ -124,7 +124,6 @@ import { KERNEL_REVIEW_MODEL } from './kernel-review-spillover-fallback.mts'
 import {
   type ErrorClass,
   type ReviewResult,
-  type ReviewerVerdict,
   hostFuzzRejection,
 } from './kernel-post-merge-review-result.mts'
 import {
@@ -558,13 +557,13 @@ async function reviewOnce(o: ChildOptions): Promise<ReviewResult> {
 async function recordReviewerVerdict(
   o: Omit<ChildOptions, 'priorGateFailures'>,
   rid: string,
-  result: ReviewerVerdict,
+  status: 'approved' | 'exhausted',
+  startedAt: number,
 ): Promise<void> {
   const stateDir = resolveStateDir(o.env)
   const healthy = { kind: 'model', reviewId: rid, now: nowIso() } as const
   if (recordReviewerHealthy(stateDir, healthy, o.say) === 'recovered') await drainAfterRecovery(o)
-  const status = result.kind === 'approved' ? 'approved' : 'exhausted'
-  const end = { kind: 'verdict', status, startedAt: result.source.startedAt } as const
+  const end = { kind: 'verdict', status, startedAt } as const
   const note = recordReviewerSessionEnd({
     stateDir,
     reviewId: o.id,
@@ -649,7 +648,9 @@ async function runKernelPostMergeReview(
   try {
     const result = await reviewOnce({ ...o, priorGateFailures: started?.priorGateFailures ?? [] })
     if (result.kind === 'error') return error(result.reason, result.errorClass, result.gateFailures)
-    if (result.source.kind === 'reviewer') await recordReviewerVerdict(o, rid, result)
+    const status = result.kind === 'approved' ? 'approved' : 'exhausted'
+    const source = result.source
+    if (source.kind === 'reviewer') await recordReviewerVerdict(o, rid, status, source.startedAt)
     else
       say(
         'R305_POST_MERGE_HOST_VERDICT',
