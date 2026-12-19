@@ -63,7 +63,8 @@ function credentialPathOf(bindings: ProveRoundBindings): readonly string[] | nul
 
 /** The minted credential of one bound redemption arm, or `null` (fail closed). */
 function mintedCredentialOf(ex: RecordedProveExchange, path: readonly string[]): string | null {
-  if (!isUnauthenticatedPersonaId(ex.actorPersona) || ex.status < 200 || ex.status >= 300) return null
+  if (!isUnauthenticatedPersonaId(ex.actorPersona) || ex.status < 200 || ex.status >= 300)
+    return null
   const leaf = readPath(ex.responseJson, path)
   return leaf.found && typeof leaf.value === 'string' && leaf.value.trim().length > 0
     ? leaf.value.trim()

@@ -47,7 +47,9 @@ export const SHARED_IMMUTABLE_ACCOUNT: AccountCustody = Object.freeze({ kind: 's
 export const UNBOUND_DECLARED_ACCOUNT: AccountCustody = Object.freeze({ kind: 'unbound_declared' })
 
 /** The on-wire `round_owned_rotatable` account of a hop holding no host custody (`unboundRequestAccountCustody`). */
-export function roundOwnedRotatableAccount(sharedPrincipal: SharedPrincipalAddress): AccountCustody {
+export function roundOwnedRotatableAccount(
+  sharedPrincipal: SharedPrincipalAddress,
+): AccountCustody {
   return Object.freeze({ kind: 'round_owned_rotatable', sharedPrincipal })
 }
 

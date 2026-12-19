@@ -52,7 +52,10 @@ import { runScopeKey } from './broker-jar-scope.ts'
 import type { WebsocketTransport } from './broker-ws.ts'
 import { BrokerWireAuthCustody } from './wire-auth-atoms.ts'
 import { RedeemedTokenAllowlist } from './broker-redeemed-tokens.ts'
-import { RetiredCredentialDigests, runCustodyExclusionDigests } from './broker-retired-credentials.ts'
+import {
+  RetiredCredentialDigests,
+  runCustodyExclusionDigests,
+} from './broker-retired-credentials.ts'
 import { WsConversationCustody } from './broker-ws-plane1-custody.ts'
 import { RunWireEventLogs } from '../../host-wire-event-log.ts'
 import type { BrokerOptions, Grant, RequestBroker, Transport } from './broker.ts'
@@ -661,7 +664,10 @@ export abstract class BrokerRecordingBase {
 
   /** Run custody exclusion digests (`broker-retired-credentials.ts`): registered, principal, generations, retired. */
   protected runCustodyDigests(runKey: string): Set<string> {
-    const live = [...this.getRegisteredSecrets(runKey), ...this.isolatedSessions.generationCustody(runKey)]
+    const live = [
+      ...this.getRegisteredSecrets(runKey),
+      ...this.isolatedSessions.generationCustody(runKey),
+    ]
     return runCustodyExclusionDigests(runKey, live, this.retiredCredentials)
   }
 

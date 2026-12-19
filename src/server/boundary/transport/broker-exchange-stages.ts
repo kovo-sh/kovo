@@ -416,7 +416,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     carriesPersona: boolean,
   ): AccountCustody {
     if (carriesPersona) return SHARED_IMMUTABLE_ACCOUNT
-    const shared = this.authCustody.selfPrincipals.sharedPrincipalAddressedBy(this.resolveScopeRunKey(req, grant), s.url.pathname)
+    const shared = this.authCustody.selfPrincipals.sharedPrincipalAddressedBy(
+      this.resolveScopeRunKey(req, grant),
+      s.url.pathname,
+    )
     return unboundRequestAccountCustody(request, this.hopHostCustody(s, req, grant), shared)
   }
 
