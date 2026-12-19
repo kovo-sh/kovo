@@ -575,7 +575,9 @@ export async function openCrossSiteOriginPage(deps: {
           .evaluate(() => new Promise<void>(r => setTimeout(r, 0)))
           .catch((err: unknown) => {
             const expected =
-              rootPage.isClosed() || isPlaywrightTargetClosed(err) || rootPage.url() !== urlBeforeFlush
+              rootPage.isClosed() ||
+              isPlaywrightTargetClosed(err) ||
+              rootPage.url() !== urlBeforeFlush
             if (!expected) process.emitWarning(`cross-site drain flush warning: ${String(err)}`)
           })
       }
