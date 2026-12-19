@@ -10,6 +10,7 @@
  *   - refused `owner_fk_foreign`: a loan in bob's org, and a task whose walk reaches bob's project.
  */
 import assert from 'node:assert/strict'
+import { ADOPTION_PARTIAL_EXIT_CODE } from '../scripts/lib/db-plant-adopt.mts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -70,12 +71,13 @@ const ownerOnlyLoan = {
   markerCol: 'note',
   pk: '700',
   fkParents: [{ fkCol: 'org_id', parentTable: 'orgs', parentPkCol: 'id', parentPk: '1' }],
+  ownerFkWalk: 'owned',
 }
 
 describe('kovo-db-plant --adopt-markers: direct owner FK beside an unresolved principal FK (real process)', () => {
   test('carol unresolved: an owner-FK row with a non-owner creator refuses owner_fk_unproven', async t => {
     const { res, report, alice, adopted } = await adopt(t)
-    assert.equal(res.status, 1, res.stdout)
+    assert.equal(res.status, ADOPTION_PARTIAL_EXIT_CODE, res.stdout)
     assert.equal(report.adoption['rowsAdopted'], 1, res.stdout)
     assert.deepEqual(report.adoption['refusalsByTableReason'], {
       owner_fk_foreign: { loans: 1, tasks: 1 },

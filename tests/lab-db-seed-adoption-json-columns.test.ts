@@ -76,7 +76,7 @@ describe('kovo-db-plant --adopt-markers over JSON columns (real process, sqlite)
       [
         { plaintext: M.nested, table: 'documents', pkCol: 'id', markerCol: 'data', pk: '8101' },
         { plaintext: M.array, table: 'profiles', pkCol: 'id', markerCol: 'settings', pk: '8201' },
-      ].map(r => ({ ...r, fkParents: aliceFk })),
+      ].map(r => ({ ...r, fkParents: aliceFk, ownerFkWalk: 'owned' })),
     )
   })
 

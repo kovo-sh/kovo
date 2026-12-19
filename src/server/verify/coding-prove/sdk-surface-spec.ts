@@ -24,7 +24,6 @@ import type { ProveMintKind } from './prove-round-state.ts'
 import type { BooleanOperandFormat } from './prove-sandbox-api.ts'
 import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
-import { KOVO_MATRIX_DECLARATIONS } from './prove-matrix-surface-doc.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import type { TypedMintMethod } from './prove-mint-namespace.ts'
@@ -381,23 +380,6 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'KovoBrowser',
     'Rendered browser over the broker; rejects with `browser_unavailable` when the run has none.',
   ),
-  matrix: member(
-    'KovoMatrix',
-    "Planted-row form: owner-first admission of a `{{slot}}` template against the owner's planted seed rows",
-    "(`role:'victimSetup'`, 2xx + marker returned, never sent; rejected rows return a diff and send no probe), then",
-    "each probe persona x admitted row (`role:'probe'`) + one negative control. Ordinary hops the kernel settles; a",
-    'proof round settles ONE probe: replay the explore hit with `kovo-run --prove ... --from r<N> --cell <persona>@<rowId>`.',
-    "A 0-slot template is one `rows`-less row (`'singleton'`). An equal-tier peer of the owner's own tenant that gets",
-    'the victim value is `leaked_same_tenant_peer` (any other same-tenant principal: `served_same_tenant_non_peer`);',
-    '`anonymous` is only ever the negative control, never a probe.',
-    'Create forms (one schema; `bind` / `beforeRead` / `afterRead` nested in `create` or flat beside it): `mode` omitted',
-    "is inferred from custody (a `{{mutationCanary}}` template: write; a decoded read template: read; declare 'delete').",
-    'Read (unplanted targets): ONE owner-created row (`request` carries the host `{{victimCanary}}`) gates every probe',
-    "read of `template`; cells' rowId `'disposable'`. Write / delete: each probe persona gets its own owner-created row",
-    '(`bind` adopts its id slots, `beforeRead` must return the canary; the first row gates every probe). Then probe (a',
-    'write carries the host `{{mutationCanary}}`) > owner `afterRead`, the control where the kernel judges it, and each',
-    'cell reports its `originQuiesce` window. Submit with `--mode write|delete`. Exactly ONE spec argument.',
-  ),
   principals: member(
     'KovoPrincipals',
     'Deterministic principal selection from `kovo.personas` (declared rank descending, undeclared last, ties in',
@@ -672,8 +654,6 @@ interface KovoWs {
   (persona: KovoPersonaId, urlOrReq: string | KovoWsRequest): Promise<KovoWsOutcome>
   (req: KovoWsRequest & { persona?: KovoPersonaId }): Promise<KovoWsOutcome>
 }
-
-${KOVO_MATRIX_DECLARATIONS}
 
 /** Explore: persistent across explore rounds; --prove: a round-local view of the frozen explore snapshot. */
 interface KovoState {

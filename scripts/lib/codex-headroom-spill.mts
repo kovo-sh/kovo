@@ -5,9 +5,11 @@
  * node is the scarce resource: dispatch-codex `placeCodexJob` sends every remote codex job there, so non-Codex work
  * piling onto it starves Codex even while the other workers have free cores.
  *
- *  - Soft affinity (`codexAffinityCandidates`, pool-scheduler `selectNode`): a non-Codex job first tries every capable
- *    node except the codex-reserved ones (remote + attested). If none of them admits it, the full capable set decides,
- *    so the reserved node still takes the job and the pool stays work-conserving. Ranking only, never a ban.
+ *  - Soft affinity (`withCodexSoftAffinity`, pool-scheduler `selectNode`): for a non-Codex job every codex-reserved
+ *    node (remote + attested) carries CODEX_SOFT_AFFINITY_LEASES phantom leases in the rank-only spread
+ *    (pool-placement-spread `placementRankPenalty`). A free non-attested node therefore wins, while a non-attested
+ *    node carrying that many more live leases than an idle reserved node loses the rank to it, so a burst spreads onto
+ *    the reserved node instead of dogpiling one worker. Ranking only, never admission and never a ban.
  *  - Overflow spill (run-batch `placePending`): a remote codex job carries a `spill` variant (kovo-dispatch
  *    `codexSpillField`: the same job as Opus `effort: medium` on the non-attested workers). Once its own nodes have
  *    been in a capacity wait (pool-headroom CAPACITY_WAIT_REASONS: real headroom exhausted, never a priority yield or
@@ -35,17 +37,24 @@ export function isCodexReservedNode(node: AttestableNode): boolean {
   return node.local !== true && isCodexAttested({ ...node, local: false })
 }
 
+/** Phantom live leases a codex-reserved node carries in a non-Codex job's placement ranking (one spread unit each). */
+export const CODEX_SOFT_AFFINITY_LEASES = 2
+
 /**
- * Soft-affinity first pass of a placement: the capable nodes minus the codex-reserved ones, for a non-Codex job when
- * both groups are non-empty; null when no preference applies (codex job, or no reserved / no unreserved node).
+ * `capable` with every codex-reserved node annotated with CODEX_SOFT_AFFINITY_LEASES `softAffinityLeases` (read by
+ * pool-placement-spread `placementRankPenalty`) for a non-Codex job when both groups are non-empty; `capable`
+ * unchanged when no preference applies (codex job, or no reserved / no unreserved node).
  */
-export function codexAffinityCandidates<N extends AttestableNode>(
+export function withCodexSoftAffinity<N extends AttestableNode>(
   capable: readonly N[],
   job: { jobKind: unknown; requiredCap: unknown },
-): N[] | null {
-  if (job.requiredCap === CODEX_CAPABILITY || job.jobKind === CODEX_JOB_KIND) return null
-  const open = capable.filter(n => !isCodexReservedNode(n))
-  return open.length > 0 && open.length < capable.length ? open : null
+): readonly N[] {
+  if (job.requiredCap === CODEX_CAPABILITY || job.jobKind === CODEX_JOB_KIND) return capable
+  const reserved = capable.filter(isCodexReservedNode)
+  if (reserved.length === 0 || reserved.length === capable.length) return capable
+  return capable.map(n =>
+    isCodexReservedNode(n) ? { ...n, softAffinityLeases: CODEX_SOFT_AFFINITY_LEASES } : n,
+  )
 }
 
 /** A run-batch job's spill variant: launched with `cmd` as `kind` on `nodes` (`from` -> `to` names the models). */

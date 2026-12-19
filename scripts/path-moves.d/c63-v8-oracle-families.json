@@ -42,7 +42,6 @@
         "UniversalPrimitiveDecision",
         "isMaskedReadPayload",
         "distinctSurfaceCount",
-        "authDeniedStatus",
         "StateDeltaConservationInput",
         "evaluateJsonPathNumber",
         "evaluateQuantityInvariant",

@@ -8,7 +8,6 @@
  *   per proof round, `RoundState.exchanges`), so R2 re-derives and re-dispatches its own arms and never cites an R1 arm
  *   exchange. An adopted exchange that is not on the round's own transcript fails closed (`foreign_round_exchange`).
  */
-import { assertNever } from '../../run-status.ts'
 import type { AnyCausalArm, ArmPlan } from './prove-arm-plan.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 
@@ -96,18 +95,4 @@ async function adoptedOutcome<A extends AnyCausalArm>(
   }
   plan.onCounter(`coding_prove.causal_arm.${arm.code}.adopted`)
   return { kind: 'adopted', arm, exchange }
-}
-
-/** The recorded exchange of an outcome; a failed arm rethrows its send error (callers that require the arm). */
-export function requiredArmExchange(outcome: SandwichArmOutcome): RecordedRoundExchange {
-  switch (outcome.kind) {
-    case 'dispatched':
-    case 'adopted':
-      return outcome.exchange
-    case 'failed':
-      if (outcome.error instanceof Error) throw outcome.error
-      throw new Error(`causal arm ${outcome.arm.code} failed: ${outcome.reason}`)
-    default:
-      return assertNever(outcome, 'SandwichArmOutcome')
-  }
 }

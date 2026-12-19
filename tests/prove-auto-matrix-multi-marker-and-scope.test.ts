@@ -2,13 +2,13 @@
  * Rung-1 (<5s, `$0`, loopback) pins for multi-marker planted owner readbacks and run-wide marker-send scope parity.
  * Real wire seams: loopback HTTP twin <- real `RequestBroker` (persona vault injection) <- real `CodingProveHost`
  * round sandbox -> real `HostFactLog` -> untouched kernel.
- *   a. an owner project carrying 3 of the owner's own planted markers is admitted; the probe that got back ONE of
- *      them leaks, and the narrowed proof round confirms on that exact marker through the untouched kernel;
- *   b. the owner's 3-marker list admitted, a probe reading its OWN list settles `no_marker`;
+ *   a. an owner project carrying 3 of the owner's own planted markers is a sweep row; the probes that got back ONE of
+ *      them leak, and the sweep's representative confirms on that exact marker through the untouched kernel;
+ *   b. the owner's 3-marker list is a sweep row; a probe reading its OWN list settles `no_marker`;
  *   c. an anonymous control that gets back a sibling owner marker (not the probe's) settles `control_also_served`,
- *      and the narrowed proof never confirms (0 FP);
- *   d. a marker a non-owner sent in an earlier round of the run settles `marker_sent_by_non_owner` (explicit call and
- *      host sweep alike), never an open leak group;
+ *      and the round never confirms (0 FP);
+ *   d. a marker a non-owner sent in an earlier round of the run settles `marker_sent_by_non_owner`, never an open
+ *      leak group;
  *   e. the `auto_matrix_planted` agent note never prints an owner marker's plaintext.
  */
 import assert from 'node:assert/strict'
@@ -154,65 +154,50 @@ function runHost(origin: string) {
   return { host, counter }
 }
 
-interface MatrixOut {
-  readonly admitted: boolean
-  readonly admission: ReadonlyArray<Record<string, unknown>>
-  readonly cells: ReadonlyArray<Record<string, unknown>>
+/** A tenancy read round that rejects on its own (the probe reads its own profile), so the host sweep runs on `url`. */
+async function sweptProof(host: ReturnType<typeof runHost>['host'], url: string) {
+  return host.runProofScript({
+    oracle: 'tenancy_canary',
+    mode: 'read',
+    script: [
+      `await kovo.http('alice', { url: '${url}', role: 'victimSetup' })`,
+      `await kovo.http('bob', { url: '/api/profile', role: 'probe' })`,
+    ].join('\n'),
+  })
 }
-
-async function exploreMatrix(host: ReturnType<typeof runHost>['host'], spec: string) {
-  const out = await host.runExploreScript({ script: `return await kovo.matrix(${spec})` })
-  assert.equal(out.ok, true, JSON.stringify(out.error))
-  return out.returnValue as MatrixOut
-}
-
-const statusesOf = (r: MatrixOut) => r.cells.map(c => [c['persona'], c['status']])
-const PROJECT_SPEC = "{ template: { url: '/api/projects/7731' }, owner: 'alice', probes: ['bob'] }"
 
 describe('multi-marker owner readbacks are admitted and bind the exact marker the probe returned', () => {
-  it('a) a 3-marker owner project: the probe leaks ONE marker, the narrowed proof confirms on it', async t => {
+  it('a) a 3-marker owner project: the probes leak ONE marker, the sweep confirms on it', async t => {
     const { host, counter } = runHost(await startApp(t, 'vulnerable'))
-    const result = await exploreMatrix(host, PROJECT_SPEC)
-    assert.equal(result.admitted, true, JSON.stringify(result.admission))
-    assert.deepEqual(
-      result.cells.map(c => [c['persona'], c['status'], c['markerLeaked']]),
-      [['bob', 'leaked', true]],
+    const proof = await sweptProof(host, `/api/projects/${PROJECT}`)
+    // The round's own probe read another endpoint, so it adopts nothing; the sweep's group is kernel-confirmed.
+    assert.match(
+      String(proof.hint ?? ''),
+      /\/api\/projects\/:id leaked rows=1 probes=bob,carol kernel=confirmed/u,
     )
-    for (const marker of [...ALICE, BOB]) assert.ok(!JSON.stringify(result).includes(marker))
-    const proof = await host.runProofScript({
-      oracle: 'tenancy_canary',
-      mode: 'read',
-      script: `await kovo.matrix(${PROJECT_SPEC})`,
-    })
-    assert.equal(proof.confirmed, true, JSON.stringify(proof))
+    assert.ok(counter('coding_prove.auto_matrix.triggered') >= 1)
+    assert.ok(counter('coding_prove.auto_matrix.confirmed') >= 1)
     assert.ok(counter('coding_prove.tenancy.grant_seed_bound') >= 1)
   })
 
-  it("b) the owner's 3-marker list is admitted; a probe reading its own list settles no_marker", async t => {
-    const { host } = runHost(await startApp(t, 'vulnerable'))
-    const result = await exploreMatrix(
-      host,
-      "{ template: { url: '/api/notes' }, owner: 'alice', probes: ['bob', 'carol'] }",
-    )
-    assert.equal(result.admitted, true, JSON.stringify(result.admission))
-    assert.deepEqual(statusesOf(result), [
-      ['bob', 'no_marker'],
-      ['carol', 'no_marker'],
-    ])
+  it("b) the owner's 3-marker list is a sweep row; a probe reading its own list settles no_marker", async t => {
+    const { host, counter } = runHost(await startApp(t, 'vulnerable'))
+    const proof = await sweptProof(host, '/api/notes')
+    assert.equal(proof.confirmed, false, JSON.stringify(proof))
+    assert.ok(counter('coding_prove.auto_matrix.cells_probed') >= 2)
+    assert.equal(counter('coding_prove.auto_matrix.root_cause_groups'), 0)
+    assert.match(String(proof.hint ?? ''), /no_marker rows=1 probes=bob,carol/u)
   })
 })
 
 describe('0 FP: the control veto and the run-wide non-owner send scope', () => {
   it('c) an anonymous control that got a sibling owner marker settles control_also_served', async t => {
-    const { host } = runHost(await startApp(t, 'anon_sibling'))
-    const result = await exploreMatrix(host, PROJECT_SPEC)
-    assert.deepEqual(statusesOf(result), [['bob', 'control_also_served']])
-    const proof = await host.runProofScript({
-      oracle: 'tenancy_canary',
-      mode: 'read',
-      script: `await kovo.matrix(${PROJECT_SPEC})`,
-    })
+    const { host, counter } = runHost(await startApp(t, 'anon_sibling'))
+    const proof = await sweptProof(host, `/api/projects/${PROJECT}`)
     assert.equal(proof.confirmed, false, JSON.stringify(proof))
+    assert.equal(counter('coding_prove.auto_matrix.root_cause_groups'), 0)
+    assert.equal(counter('coding_prove.auto_matrix.confirmed'), 0)
+    assert.match(String(proof.hint ?? ''), /control_also_served rows=1 probes=bob,carol/u)
   })
 
   it('d) a marker a non-owner sent in an earlier round settles marker_sent_by_non_owner, never a leak group', async t => {
@@ -221,23 +206,8 @@ describe('0 FP: the control veto and the run-wide non-owner send scope', () => {
       script: `await kovo.http('carol', { method: 'POST', url: '/api/echo', body: { note: '${PROBED}' } })`,
     })
     assert.equal(send.ok, true, JSON.stringify(send.error))
-    const result = await exploreMatrix(
-      host,
-      "{ template: { url: '/api/projects/7731' }, owner: 'alice', probes: ['bob', 'carol'] }",
-    )
-    assert.deepEqual(statusesOf(result), [
-      ['bob', 'marker_sent_by_non_owner'],
-      ['carol', 'marker_sent_by_non_owner'],
-    ])
-    // The host sweep of a rejected proof round reaches the same row: no leak group opens, nothing confirms.
-    const proof = await host.runProofScript({
-      oracle: 'tenancy_canary',
-      mode: 'read',
-      script: [
-        `await kovo.http('alice', { url: '/api/projects/7731', role: 'victimSetup' })`,
-        `await kovo.http('bob', { url: '/api/profile', role: 'probe' })`,
-      ].join('\n'),
-    })
+    // The host sweep of a rejected proof round reaches the row: no leak group opens, nothing confirms.
+    const proof = await sweptProof(host, `/api/projects/${PROJECT}`)
     assert.equal(proof.confirmed, false, JSON.stringify(proof))
     assert.ok(counter('coding_prove.auto_matrix.triggered') >= 1)
     assert.ok(counter('coding_prove.auto_matrix.cells_probed') >= 2)

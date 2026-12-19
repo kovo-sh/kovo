@@ -24,6 +24,7 @@ export function custodySeedRowsOf(markers: readonly string[]): PersonaPlantedRow
     markerCol: 'marker',
     pk: custodyPkOf(plaintext),
     fkParents: [],
+    ownerFkWalk: 'owned',
   }))
 }
 

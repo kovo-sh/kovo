@@ -2,9 +2,10 @@
  * Cross-principal `browser_exec` render-settlement sweep (`layer: verify`, C94 M1).
  *
  * After a host-observed planting write by `writer`, the host re-renders every wire-observed read template of the round
- * (`decodeProtocolRequest(...).isReadOperation` over the recorded exchanges) as a DIFFERENT configured persona
- * (`principal_b`), so a stored payload rendered on a page the script never visited still reaches settlement as a
- * writer / viewer-separated navigation. The sweep owns a fresh, isolated state: it never reads or writes the manual
+ * (`decodeProtocolRequest(...).isReadOperation` over the recorded exchanges) as a configured persona that is a DIFFERENT
+ * principal (`principal_b`: a distinct `principalId` sharing no credential fingerprint with the writer), so a stored
+ * payload rendered on a page the script never visited still reaches settlement as a writer / viewer-separated
+ * navigation. The sweep owns a fresh, isolated state: it never reads or writes the manual
  * round's tagged navigations (`browserAttestations`), so it cannot create or resolve a `probe` / `control` ambiguity.
  *
  * Safety is enforced on the wire, per request: the port consults `guard` for every request a sweep visit issues and
@@ -41,6 +42,12 @@ import {
   findHandlePlantingWrites,
 } from './prove-browser-planting-write.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
+import {
+  browserPrincipalOf,
+  distinctPrincipals,
+  type BrowserCredentialOf,
+  type BrowserPrincipal,
+} from './prove-browser-principal.ts'
 
 /** One request a sweep visit issued, as the WireTap saw it (before it reached the target); `setCookie` = its response. */
 export type RenderSweepWireEvent = BrowserWireGuardEvent
@@ -215,9 +222,14 @@ function readTemplates(exchanges: readonly RecordedProveExchange[]): RecordedPro
 const isZeroParameter = (e: RecordedProveExchange): boolean =>
   !normalizePathTemplate(e.path).split('/').includes(':id') && Object.keys(e.query).length === 0
 
-/** First configured persona other than the writer (deterministic). */
-const principalBOf = (writer: string, personas: readonly string[]): string | null =>
-  personas.find(p => p !== writer) ?? null
+/**
+ * First configured persona that is a DIFFERENT principal than the writer (deterministic): a distinct `principalId` and
+ * no shared host credential fingerprint, so a second label riding the writer's own credential is never `principal_b`.
+ */
+const principalBOf = (writer: BrowserPrincipal, host: RenderSweepHost): string | null =>
+  host.personas.find(p =>
+    distinctPrincipals(writer, browserPrincipalOf(p, host.credentialOf, null)),
+  ) ?? null
 
 type VisitSettlement =
   | { readonly kind: 'rendered'; readonly render: SweptRender }
@@ -269,6 +281,8 @@ export interface RenderSweepHost {
   readonly exchanges: readonly RecordedProveExchange[]
   /** Configured persona handles the round may drive. */
   readonly personas: readonly string[]
+  /** A persona's host credential identity: principal distinctness is decided on it, never on the label alone. */
+  readonly credentialOf: BrowserCredentialOf
   readonly port: RenderSweepBrowserPort
   readonly budget: RenderSweepBudget
   /** The round's host-minted `browserExecNonce` plaintext every sweep visit arms. */
@@ -284,7 +298,7 @@ export async function capturePrewriteTwins(
   host: RenderSweepHost,
   writer: string,
 ): Promise<PrewriteTwinSet | null> {
-  const principalB = principalBOf(writer, host.personas)
+  const principalB = principalBOf(browserPrincipalOf(writer, host.credentialOf, null), host)
   if (principalB === null) return null
   const fetchedBy = (persona: string, url: string) =>
     host.exchanges.some(e => e.actorPersona === persona && isAccepted(e) && urlOf(e) === url)
@@ -333,7 +347,7 @@ export function failedManualNavigationUrls(
 }
 
 /**
- * Re-render every wire-observed read template as `principal_b !== writer` after the write, pairing each with its
+ * Re-render every wire-observed read template as a `principal_b` distinct from the writer's principal after the write, pairing each with its
  * pre-write clean twin when one was captured (same document `finalUrl` required). A template a manual navigation of
  * the round already loaded non-2xx (`failedManualUrls`, from `failedManualNavigationUrls`) is not re-rendered.
  */
@@ -351,7 +365,13 @@ export async function sweepCrossPrincipalRenders(
   ).find(w => w.exchange.exchangeId === write.exchangeId)
   if (planted === undefined) return { kind: 'write_not_observed' }
   const writer = planted.exchange.actorPersona
-  const principalB = principalBOf(writer, host.personas)
+  // The writer's identity includes the credential its write rode on the wire (never the label alone).
+  const writerPrincipal = browserPrincipalOf(
+    writer,
+    host.credentialOf,
+    planted.exchange.credentialFingerprint,
+  )
+  const principalB = principalBOf(writerPrincipal, host)
   if (principalB === null) return { kind: 'no_distinct_principal' }
   // A PRG write binds only a distinct-principal render (its commit witness; a self-render may be a validation flash).
   if (bindPlantingWriteViewer(planted, principalB, host.emitCounter).kind !== 'bound') {

@@ -14,6 +14,7 @@ import { INVALID_PRIVILEGED_CONTROL_CARD } from './invalid-privileged-control.ts
 import { OBJECT_BINDING_GAP_CARD } from './object-binding-gap.ts'
 import { PRIVATE_READ_CUSTODY_GAP_CARD } from './private-read-custody-gap.ts'
 import { PROTOCOL_CUSTODY_GAP_CARD } from './protocol-custody-gap.ts'
+import { PUBLIC_VETO_CARD } from './public-veto.ts'
 import { READBACK_SHAPE_DIFF_CARD } from './readback-shape-diff.ts'
 import {
   type KovoSdkRejectCodeCard,
@@ -22,6 +23,7 @@ import {
 } from './reject-code-card.ts'
 import { ROLE_PREMISE_GAP_CARD } from './role-premise-gap.ts'
 import { ROLE_SLOT_GAP_CARD } from './role-slot-gap.ts'
+import { SEED_CUSTODY_FACT_CARD } from './seed-custody-fact.ts'
 import { SLOT_DELTA_READBACK_CARD } from './slot-delta-readback.ts'
 import { SMALL_INT_FK_UNPROVEN_CARD } from './small-int-fk-unproven.ts'
 import { TENANCY_TOPOLOGY_GAP_CARD } from './tenancy-topology-gap.ts'
@@ -39,6 +41,8 @@ const CARDS: { readonly [K in WitnessCardKind]: KovoSdkErrorCard<K> } = {
   field_scope_claim_gap: FIELD_SCOPE_CLAIM_GAP_CARD,
   causal_transition_gap: CAUSAL_TRANSITION_GAP_CARD,
   private_read_custody_gap: PRIVATE_READ_CUSTODY_GAP_CARD,
+  public_veto: PUBLIC_VETO_CARD,
+  seed_custody_fact: SEED_CUSTODY_FACT_CARD,
 }
 
 const REJECT_CODE_CARDS: { readonly [K in RejectCodeCardKind]: KovoSdkRejectCodeCard<K> } = {

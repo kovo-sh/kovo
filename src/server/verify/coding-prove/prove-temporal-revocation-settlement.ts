@@ -125,7 +125,11 @@ export function settleTemporalSameSurface(
   }
   // C104a W1: a vault-scrubbed request plane can collapse two distinct credentials into one placeholder; the broker's
   // HMAC atom custody re-separates them, so a scrubbed round reaches the kernel only when it proves the bindings agree.
-  const custodyGap = scrubbedPlaneCustodyGap(arms, LOGIN_REPEAT, id => factLog.getExchange(id))
+  const custodyGap = scrubbedPlaneCustodyGap(
+    arms,
+    { sibling: LOGIN_REPEAT, loginPair: FRESH_LOGIN_ROLES },
+    id => factLog.getExchange(id),
+  )
   if (custodyGap !== null) return reject(custodyGap.code, custodyGap.hint)
   const arm = (role: TemporalRole): RecordedRoundExchange => arms.get(role)!
   const sealed = (role: TemporalRole) => sealRoundExchange(core, state, arm(role))

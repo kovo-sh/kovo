@@ -40,7 +40,9 @@
  * so keys the app mints for fresh records never repeat short warmup tokens (`telemetry.sequencesBumped`, per-database
  * `sequenceFloor` with typed per-counter skips). `--adopt-markers <file.json>` (`scripts/lib/db-plant-adopt.mts`) also
  * attests PRE-EXISTING seed rows holding operator-named markers (`runLabSeedAdoption`: the live lab DB must prove the
- * row, its marker column and its owner persona) into the owners' `plantedRows`; any refused marker exits 1.
+ * row, its marker column and its owner persona) into the owners' `plantedRows`; when no marker is adopted, any refused
+ * or unchecked marker exits 1, and a PARTIAL adoption (some markers adopted and written, others refused / unchecked)
+ * exits 3 (`ADOPTION_PARTIAL_EXIT_CODE`), never 0 (full success) or 2 (usage / crash).
  */
 import { createHash } from 'node:crypto'
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -81,7 +83,8 @@ import { tryParseJson } from '../src/server/verify/coding-prove/prove-handle-sub
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { norm } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 import {
-  adoptionFailed,
+  ADOPTION_PARTIAL_EXIT_CODE,
+  adoptionSettlementOf,
   adoptionReport,
   mergeRowMaps,
   readAdoptMarkers,
@@ -647,11 +650,16 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
       console.log(`  whoami ${w.handle}: ${w.kind === 'failed' ? `failed:${w.reason}` : w.kind}`)
   if (!opts.json && adoption !== null)
     console.log(`MATRIX-WIRE: a  seed adoption ${JSON.stringify(adoptionReport(adoption))}`)
-  if (adoption !== null && adoptionFailed(adoption)) {
+  const adopt = adoption === null ? null : adoptionSettlementOf(adoption)
+  if (adopt !== null && adopt.kind !== 'complete') {
+    const partial =
+      adopt.kind === 'partial'
+        ? ` (partial: ${adopt.adopted} adopted, ${adopt.notAdopted} not)`
+        : ''
     process.stderr.write(
-      'kovo-db-plant: --adopt-markers: not every marker was attested by the lab DB\n',
+      `kovo-db-plant: --adopt-markers: not every marker was attested by the lab DB${partial}\n`,
     )
-    return 1
+    return adopt.kind === 'partial' ? ADOPTION_PARTIAL_EXIT_CODE : 1
   }
   // An expected plant that skipped / planted 0 rows fails closed with the `infra_db_plant_skipped` token, exit 1.
   const settled =

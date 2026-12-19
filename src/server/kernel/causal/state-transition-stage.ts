@@ -1,12 +1,12 @@
 /**
  * PGT-D: the causal evaluator's small-domain state-transition effect stage (`layer: kernel`; pure, sync, zero-I/O,
  * zero-LLM, zero-regex, zero-wordlist). It runs the custody bar of `./state-transition-types.ts` (picked by the owner
- * reads' `TransitionReadBinding`), the value layer (`./delta-witness.ts` / `./linked-existence.ts` /
+ * reads' `TransitionReadBinding`), the value layer (`./transition-value.ts` / `./linked-existence.ts` /
  * `./rehome-collection-value.ts`), then both write
  * controls. Gap 2A W1 (Move 5): the effect is judged first, so a witnessed PRG write (`302` / `303`) is accepted
  * through its follow-up `GET` (`mintPrgAcceptance`) and a bounce that changed nothing stays `no_transition`.
  */
-import { evaluateObligationTree } from '../primitives/obligation-core.ts'
+import { all, evaluateObligationTree, need } from '../primitives/obligation-core.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -14,20 +14,23 @@ import {
   type FactEvidenceProjection,
   type ProbeAcceptanceMode,
 } from '../support/typed-outcome.ts'
-import { evaluateSmallDomainTransition, htmlFormBindingMiss } from './delta-witness.ts'
+import {
+  evaluateSmallDomainTransition,
+  htmlFormBindingMiss,
+  type SmallDomainOwnerRead,
+} from './transition-value.ts'
 import { dischargeNegControl, mintPrgAcceptance } from './neg-control.ts'
 import { judgeLinkedExistence } from './linked-existence.ts'
 import { judgeRehomeMove } from './rehome-collection-value.ts'
 import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
 import { ownerRead } from './sealed-owner-read.ts'
 import {
-  decodedWrite,
   originEntityCustody,
-  postOwnerReads,
   probeIntent,
-  probeSubmission,
+  ROUND_REQUEST,
   type SmallDomainTransitionEffect,
 } from './evaluator-helpers.ts'
+import type { ProbeSubmission } from './small-domain-diff.ts'
 import {
   boundaryMiss,
   fail,
@@ -140,4 +143,51 @@ export function smallDomainStage(
   )
   if (!outsider.ok) return boundaryMiss(outsider.reject)
   return entity.slotted ? { entropyBits: 0, acceptance } : miss('entity_slot_unbound')
+}
+
+/**
+ * Gap 2A W1: the probe's request line (origin, method, target, headers; its body binds only through `probeIntent`) and
+ * its attested actor identity (`canonicalActor`; anonymous: none).
+ */
+function probeSubmission(probe: CustodyArm): ProbeSubmission {
+  const actor = probe.fact.isAnonymous ? null : probe.fact.canonicalActor
+  const { origin, method, pathAndQuery, requestHeaders } = probe.fact
+  return Object.freeze({
+    origin,
+    method: method.trim().toUpperCase(),
+    pathAndQuery,
+    requestHeaders,
+    actorIds: Object.freeze(actor === null ? [] : [actor]),
+  })
+}
+
+const POST_READ = all(
+  need({ kind: 'before', a: 'readback', b: 'later' }, 'unbound'),
+  need({ kind: 'same', a: 'readback', b: 'later', axis: ROUND_REQUEST }, 'unbound'),
+)
+
+/**
+ * Gap 2A W1 (`after === after'`): every sealed read of the readback's exact request (origin, object, operation,
+ * principal, header plane) strictly after it in host order, folded like the readback (veto only: none is required).
+ */
+function postOwnerReads(
+  p: FactEvidenceProjection,
+  readback: CustodyArm,
+): readonly SmallDomainOwnerRead[] {
+  const later = p.facts.flatMap(fact => {
+    const arm = p.arm(fact)
+    if (arm === null || arm === readback) return []
+    const arms = { readback: readback.fact.exchangeId, later: fact.exchangeId }
+    return evaluateObligationTree(POST_READ, p.view, { arms, groups: {} }).ok ? [arm] : []
+  })
+  return later.map(arm => ownerRead(p, arm))
+}
+
+/**
+ * The probe is a decoded write (a repeated key is contradicted). Its served substantive `2xx` is already credited by
+ * the boundary stage's `dischargeNegControl` (a `204` or `3xx` write never discharges a control, so never confirms).
+ */
+function decodedWrite(p: FactEvidenceProjection, probe: CustodyArm): boolean {
+  const op = p.view.decodedOperation(probe.ref)
+  return op.ok && !op.value.isReadOperation
 }

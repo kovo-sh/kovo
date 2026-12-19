@@ -7,8 +7,7 @@
  * its ONE two-round proof path, never a second settlement:
  *
  * - host (`withExploreAutoMatrixRows`): the sweep's own row admission (`explorePlantedRowsOf`: one or more owner
- *   markers in the response, none echoed in the request, `GET` only, rows an explicit `kovo.matrix` call reached are
- *   left to its `[matrix-hit]` cells), deduplicated run-wide by `GET <origin><path template>`; rows past the round's
+ *   markers in the response, none echoed in the request, `GET` only), deduplicated run-wide by `GET <origin><path template>`; rows past the round's
  *   request allowance (`AUTO_MATRIX_ROUND_MAX_REQUESTS`, the sweep's worst-case row estimate) stay `deferred` and unswept;
  * - seam (`settleExploreAutoMatrix`): one host-authored `tenancy_canary` read proof per pending row (the owner readback
  *   only). Each round's own settlement rejects (no probe), the proof-round auto-matrix sweeps every other persona plus

@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { evaluateSmallDomainTransition } from '../src/server/kernel/causal/delta-witness.ts'
+import { evaluateSmallDomainTransition } from '../src/server/kernel/causal/transition-value.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import type { SmallDomainTransitionEffect } from '../src/server/kernel/causal/evaluator-helpers.ts'
 import { mapTargetArms, targetLinkArms } from '../src/server/kernel/causal/linked-existence.ts'

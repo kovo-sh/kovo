@@ -15,8 +15,10 @@ import { settle as auth_state_machine_settle } from './auth-state-machine.settle
 import { settle as egress_exfil_settle } from './egress-exfil.settle.ts'
 import { settle as file_boundary_settle } from './file-boundary.settle.ts'
 import { settle as header_contract_settle } from './header-contract.settle.ts'
+import { settle as intra_tenant_rbac_settle } from './intra-tenant-rbac.settle.ts'
 import { settle as missing_authentication_settle } from './missing-authentication.settle.ts'
 import { settle as signed_url_upload_policy_settle } from './signed-url-upload-policy.settle.ts'
+import { settle as tenancy_settle } from './tenancy.settle.ts'
 
 const SETTLEMENTS = {}
 type Settlements = OracleModuleSettlementIndex<OracleModuleId>
@@ -30,8 +32,10 @@ const ROUTE_SETTLEMENTS = {
   egress_exfil: egress_exfil_settle,
   file_boundary: file_boundary_settle,
   header_contract: header_contract_settle,
+  intra_tenant_rbac: intra_tenant_rbac_settle,
   missing_authentication: missing_authentication_settle,
   signed_url_upload_policy: signed_url_upload_policy_settle,
+  tenancy: tenancy_settle,
 } satisfies RouteSettlementIndex
 
 /** Every settlement arm a flat route settlement `oracles/<name>.settle.ts` claims. */

@@ -12,6 +12,7 @@
  *   - refused `owner_fk_unproven`: a task under a third org no persona holds, an FK-less row.
  */
 import assert from 'node:assert/strict'
+import { ADOPTION_PARTIAL_EXIT_CODE } from '../scripts/lib/db-plant-adopt.mts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -66,6 +67,7 @@ const row = (table: string, pk: string, plaintext: string) => ({
   markerCol: 'body',
   pk,
   fkParents: [],
+  ownerFkWalk: 'owned',
 })
 
 describe('kovo-db-plant --adopt-markers multi-hop FK ownership walk (real process)', () => {
@@ -76,7 +78,7 @@ describe('kovo-db-plant --adopt-markers multi-hop FK ownership walk (real proces
       SEED_SQL,
       Object.values(M).map(plaintext => ({ persona: 'alice', plaintext })),
     )
-    assert.equal(res.status, 1, res.stdout)
+    assert.equal(res.status, ADOPTION_PARTIAL_EXIT_CODE, res.stdout)
     assert.equal(report.adoption['rowsAdopted'], 3, res.stdout)
     assert.deepEqual(report.adoption['refusalsByReason'], {
       owner_fk_foreign: 3,

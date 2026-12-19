@@ -22,7 +22,7 @@ import { describe, test } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
-import { uniqueProbeValueLeaf } from '../src/server/kernel/causal/delta-witness.ts'
+import { uniqueProbeValueLeaf } from '../src/server/kernel/causal/transition-value.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { mapTargetArms } from '../src/server/kernel/causal/linked-existence.ts'
 import {
@@ -436,6 +436,7 @@ const ROW: PersonaPlantedRow = {
   markerCol: 'body',
   pk: String(HOST_PK),
   fkParents: [{ fkCol: 'user_id', parentTable: 'users', parentPkCol: 'id', parentPk: '5101' }],
+  ownerFkWalk: 'owned',
 }
 
 interface HostTwin {

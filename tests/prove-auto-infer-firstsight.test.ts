@@ -155,7 +155,7 @@ describe('firstSight auto-binding (pure)', () => {
     assert.equal(reanchored.status === 'bound' && reanchored.anchorExchangeId, 'read')
   })
 
-  it('host-recorded adopted bindings (kovo.matrix bind) keep precedence over the inferred binding', () => {
+  it('host-recorded adopted bindings (adoptRecordedValue) keep precedence over the inferred binding', () => {
     const explicit = [{ value: 'x-1', exchangeId: 'read', pointer: '/id' }]
     assert.equal(settlementAdoptedBindings(explicit, infer([ownerCreate(), probeOf()])), explicit)
     const none: FirstSightInference = { status: 'none', reason: 'no_probe' }

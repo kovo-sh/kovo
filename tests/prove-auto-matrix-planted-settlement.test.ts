@@ -302,7 +302,8 @@ describe('c) missing_host_victim_canary on a planted run names the existing plan
       hint,
     )
     for (const marker of MARKERS) assert.ok(!hint.includes(marker), 'no owner marker plaintext')
-    assert.ok(hint.includes('form=kovo.matrix({ template: { url }, owner })'), hint)
+    assert.ok(hint.includes('form=await owner.fetch(url) (kovo.users;'), hint)
+    assert.ok(!hint.includes('kovo.matrix'), 'the retired member is never suggested')
     assert.ok(!hint.includes('planted_owners=dave') && !hint.includes('; bob '), 'owners only')
   })
 

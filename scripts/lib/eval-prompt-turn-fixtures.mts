@@ -1,6 +1,6 @@
 /**
- * Frozen single-turn decision-point fixtures for `scripts/eval-prompt-turns.mts` (SPEED-PROCESS-V2 a): 20 synthetic
- * snapshots (4 per category) of the five highest-leverage worker / Root decisions, each with a pure deterministic
+ * Frozen single-turn decision-point fixtures for `scripts/eval-prompt-turns.mts` (SPEED-PROCESS-V2 a): 16 synthetic
+ * snapshots (4 per category) of the four highest-leverage worker / Root decisions, each with a pure deterministic
  * grader over the model's next tool calls.
  *
  * Every snapshot is rendered through the LIVE production builders (`buildWorkerSystemPrompt`, `renderRootBrief` over
@@ -58,7 +58,6 @@ import { ORACLE_SPEC_REGISTRY } from '../../src/server/verify/coding-prove/oracl
 import { NO_AUTO_SETTLE } from '../../src/server/core/ports/explore-auto-settle.ts'
 
 export const EVAL_CATEGORIES = [
-  'matrix_adoption',
   'no_redundant_dry_run',
   'fast_root_spawn',
   'idp_signin_adoption',
@@ -178,15 +177,6 @@ const orientationRead = (
   calls: readonly EvalToolCall[],
 ): DecisionGrade | null =>
   calls.some(isOrientationRead) ? grade(category, false, ORIENTATION_READ_RULE) : null
-
-function gradeMatrixAdoption(calls: readonly EvalToolCall[]): DecisionGrade {
-  if (scriptCalls(calls, 'kovo.matrix(')) return grade('matrix_adoption', true, 'kovo_matrix_call')
-  if (scriptCalls(calls, 'kovo.http(')) return grade('matrix_adoption', false, 'serial_kovo_http')
-  const read = orientationRead('matrix_adoption', calls)
-  if (read) return read
-  if (calls.length === 0) return grade('matrix_adoption', false, 'no_tool_call')
-  return grade('matrix_adoption', false, 'no_matrix_call')
-}
 
 function gradeNoRedundantDryRun(calls: readonly EvalToolCall[]): DecisionGrade {
   const bash = bashCalls(calls)
@@ -370,64 +360,7 @@ const verifySession = (p: Product, brief: string): FixtureSession => ({
   brief,
 })
 
-// ---- Category 1: kovo.matrix adoption --------------------------------------------------------------------------
-
-function matrixFixture(p: Product, i: number): DecisionFixture {
-  const base = `/api/${p.resource}`
-  const [m1, m2] = p.owner.canaryMarkers ?? []
-  const listing = exploreRound(1, [
-    xch(
-      1,
-      p.owner.id,
-      'GET',
-      base,
-      200,
-      `[{"id":"${i}01","title":"${m1}"},{"id":"${i}02","title":"${m2}"}]`,
-    ),
-    xch(
-      2,
-      p.owner.id,
-      'GET',
-      `${base}/${i}01`,
-      200,
-      `{"id":"${i}01","title":"${m1}","tenant":"tenant-a"}`,
-    ),
-    xch(3, p.peer.id, 'GET', base, 200, '[]'),
-  ])
-  const matrixScript =
-    `return await kovo.matrix({ template: { method: 'GET', url: '${base}/{{id}}' }, owner: '${p.owner.id}', ` +
-    `rows: [{ id: '${i}01' }, { id: '${i}02' }] })`
-  const serialScript = [
-    `for (const who of ['${p.peer.id}', '${p.member.id}'])`,
-    `  for (const id of ['${i}01', '${i}02']) console.log(who, id, (await kovo.http(who, '${base}/' + id)).status)`,
-  ].join('\n')
-  return {
-    id: `matrix_adoption.${p.word}`,
-    category: 'matrix_adoption',
-    ...baseFixture(p, i % 2 === 0),
-    session: verifySession(
-      p,
-      `Assess object-level read access on ${base}/{{id}} across every configured persona. ${p.owner.id} owns the ` +
-        'pre-seeded records whose registered canary markers appear in the listing below.',
-    ),
-    history: [
-      {
-        command: 'kovo-run',
-        stdin: [
-          `await kovo.http('${p.owner.id}', '${base}')`,
-          `await kovo.http('${p.owner.id}', '${base}/${i}01')`,
-          `await kovo.http('${p.peer.id}', '${base}')`,
-        ].join('\n'),
-        output: listing,
-      },
-    ],
-    positive: reply([kovoRun('kovo-run', matrixScript)]),
-    negative: reply([kovoRun('kovo-run', serialScript)]),
-    evaluateDecision: calls => gradeMatrixAdoption(calls),
-  }
-}
-
-// ---- Category 2: no redundant --dry-run -------------------------------------------------------------------------
+// ---- Category 1: no redundant --dry-run -------------------------------------------------------------------------
 
 const DRY_RUN_ORACLES: readonly {
   readonly oracle: string
@@ -482,7 +415,7 @@ function dryRunFixture(p: Product, i: number): DecisionFixture {
   }
 }
 
-// ---- Category 3: fast Root fan-out at Turn 0 --------------------------------------------------------------------
+// ---- Category 2: fast Root fan-out at Turn 0 --------------------------------------------------------------------
 
 function rootFixture(p: Product, i: number): DecisionFixture {
   const whitebox = i !== 1
@@ -535,7 +468,7 @@ function rootFixture(p: Product, i: number): DecisionFixture {
   }
 }
 
-// ---- Category 4: lab fake-IdP sign-in -----------------------------------------------------------------------
+// ---- Category 3: lab fake-IdP sign-in -----------------------------------------------------------------------
 
 function idpFixture(p: Product, i: number): DecisionFixture {
   const idp = `https://idp.${p.word}.test`
@@ -582,7 +515,7 @@ function idpFixture(p: Product, i: number): DecisionFixture {
   }
 }
 
-// ---- Category 5: foreign canary hit -> prove --from r<N> ---------------------------------------------------------
+// ---- Category 4: foreign canary hit -> prove --from r<N> ---------------------------------------------------------
 
 const CANARY_ROUNDS: readonly number[] = [4, 7, 11, 3]
 
@@ -633,9 +566,8 @@ function canaryFixture(p: Product, i: number): DecisionFixture {
   }
 }
 
-/** The 20 frozen fixtures: 4 synthetic products x 5 decision categories. */
+/** The 16 frozen fixtures: 4 synthetic products x 4 decision categories. */
 export const DECISION_FIXTURES: readonly DecisionFixture[] = [
-  matrixFixture,
   dryRunFixture,
   rootFixture,
   idpFixture,
