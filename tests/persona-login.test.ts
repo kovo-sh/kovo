@@ -544,3 +544,127 @@ test('browser_session login fails closed when the login page renders no credenti
   assert.deepEqual(clicked, [])
   assert.equal(readdirSync(join(dir, 'credentials')).filter(f => f.endsWith('.session')).length, 0)
 })
+
+/**
+ * Fake login page whose rendered inputs are exact selector strings, so a declared field resolves only through its
+ * exact `input[name="..."]` selector and an undeclared one only through the structural affordance catalog.
+ */
+function declaredFieldBrowser(rendered: ReadonlySet<string>) {
+  const filled: string[] = []
+  let submitted = false
+  const browser: PlaywrightFormBrowserLike = {
+    newContext: async () => ({
+      route: async () => undefined,
+      newPage: async () => ({
+        goto: async () => undefined,
+        waitForTimeout: async () => undefined,
+        waitForLoadState: async () => undefined,
+        url: () => (submitted ? `${targetOrigin}/dashboard` : `${targetOrigin}/login`),
+        frames: () => [{ url: () => `${targetOrigin}/login` }],
+        evaluate: async () => ({ captcha: false, mfa: false }) as never,
+        locator: (selector: string) => {
+          const present = !submitted && rendered.has(selector)
+          return {
+            count: async () => (present ? 1 : 0),
+            first() { return this },
+            fill: async (v: string) => { filled.push(`${selector}=${v}`) },
+            click: async () => { if (selector === 'button[type="submit"]') submitted = true },
+          }
+        },
+        close: async () => undefined,
+      }),
+      cookies: async () => [{ name: 'sid', value: 'declared_field_cookie_1234567890abcd', domain: 'app.northstar.example' }],
+      close: async () => undefined,
+    }),
+    close: async () => undefined,
+  }
+  return { browser, filled, isSubmitted: () => submitted }
+}
+
+async function declaredFieldLogin(
+  t: { after(fn: () => void): void },
+  fields: { emailField?: string; passwordField?: string },
+  rendered: ReadonlySet<string>,
+) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-declared-field-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'Declared Field Login',
+    seeds: [targetOrigin],
+    environment: 'public',
+  })
+  const persona = createProjectPersona(storage, {
+    requestId: randomUUID(),
+    projectId,
+    handle: 'declared_field',
+    roleLabel: 'Declared Field',
+    originAllowlist: [targetOrigin],
+    authKind: 'login',
+    loginConfig: { adapter: 'browser_session', email: 'declared@northstar.example', loginUrl: `${targetOrigin}/login`, ...fields },
+    secret: 'DeclaredPassword!7',
+    canaryMarkers: [],
+  })
+  const fake = declaredFieldBrowser(rendered)
+  const manager = new PersonaAuthManager({ launchBrowser: async () => fake.browser, resolveHost: async () => [publicAddr.address] })
+  return { ...fake, dir, run: () => manager.authenticatePersona(storage, projectId, persona.id) }
+}
+
+const AFFORDANCE_IDENTIFIER =
+  'input[autocomplete~="username"], input[autocomplete~="email"], input[type="email"], input[name="identifier"], ' +
+  'input[name*="email" i], input[name*="user" i]'
+const AFFORDANCE_PASSWORD = 'input[type="password"]'
+const SUBMIT = 'button[type="submit"]'
+
+test('browser_session login fills a declared emailField by exact bracketed name the affordance catalog misses', async t => {
+  // `<input autocomplete="login" type="text" name="person[login_identity]">` matches no identifier affordance.
+  const login = await declaredFieldLogin(
+    t,
+    { emailField: 'person[login_identity]' },
+    new Set(['input[name="person[login_identity]"]', AFFORDANCE_PASSWORD, SUBMIT]),
+  )
+  const res = await login.run()
+  assert.equal(res.adapterUsed, 'browser_session')
+  assert.deepEqual(login.filled, [
+    'input[name="person[login_identity]"]=declared@northstar.example',
+    `${AFFORDANCE_PASSWORD}=DeclaredPassword!7`,
+  ])
+  assert.equal(login.isSubmitted(), true)
+})
+
+test('browser_session login fills a declared passwordField by exact name', async t => {
+  const login = await declaredFieldLogin(
+    t,
+    { passwordField: 'credentials[pass_phrase]' },
+    new Set([AFFORDANCE_IDENTIFIER, 'input[name="credentials[pass_phrase]"]', SUBMIT]),
+  )
+  await login.run()
+  assert.deepEqual(login.filled, [
+    `${AFFORDANCE_IDENTIFIER}=declared@northstar.example`,
+    'input[name="credentials[pass_phrase]"]=DeclaredPassword!7',
+  ])
+  assert.equal(login.isSubmitted(), true)
+})
+
+test('browser_session login fails closed when a declared emailField or passwordField is absent', async t => {
+  const rendered = new Set([AFFORDANCE_IDENTIFIER, AFFORDANCE_PASSWORD, SUBMIT])
+  for (const [fields, label, name] of [
+    [{ emailField: 'account[handle]' }, 'emailField', 'account[handle]'],
+    [{ passwordField: 'account[secret]' }, 'passwordField', 'account[secret]'],
+  ] as const) {
+    const login = await declaredFieldLogin(t, fields, rendered)
+    await assert.rejects(
+      login.run(),
+      err =>
+        err instanceof PersonaAuthError &&
+        err.code === 'AUTH_FAILED' &&
+        err.message.includes(`Declared login ${label} "${name}" was not found`),
+    )
+    // The declared field never falls back to the catalog: no password is filled and nothing is submitted.
+    assert.ok(!login.filled.some(entry => entry.endsWith('=DeclaredPassword!7')), label)
+    assert.equal(login.isSubmitted(), false, label)
+    assert.equal(readdirSync(join(login.dir, 'credentials')).filter(f => f.endsWith('.session')).length, 0)
+  }
+})
