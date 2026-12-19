@@ -9,7 +9,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -43,7 +50,10 @@ function checkout(t: { after(fn: () => void): void }, tests: Record<string, 'pas
     writeFileSync(join(dir, rel), body)
   }
   const ok = (line: string) => `console.log(${JSON.stringify(line)})\n`
-  for (const rel of ['scripts/worker-self-check.sh', 'scripts/lib/self-check-failed-files-reporter.mts']) {
+  for (const rel of [
+    'scripts/worker-self-check.sh',
+    'scripts/lib/self-check-failed-files-reporter.mts',
+  ]) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true })
     copyFileSync(join(ROOT, rel), join(dir, rel))
   }
@@ -64,8 +74,19 @@ function checkout(t: { after(fn: () => void): void }, tests: Record<string, 'pas
   put('scripts/check-zero-contention-registries.ts', ok('zero-contention: PASS'))
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' })
   git('init', '-q', '-b', 'main')
-  git('-c', 'user.email=t@example.test', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base')
-  for (const [rel, kind] of Object.entries(tests)) put(rel, kind === 'pass' ? pass(rel) : failing(rel))
+  git(
+    '-c',
+    'user.email=t@example.test',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'base',
+  )
+  for (const [rel, kind] of Object.entries(tests))
+    put(rel, kind === 'pass' ? pass(rel) : failing(rel))
   return dir
 }
 
@@ -126,15 +147,29 @@ test('the self-check selection adds every scoped pre-enqueue suite unbudgeted; F
     tests: ['tests/a.test.ts', 'tests/b.test.ts', 'tests/sweep-part-1.test.ts'],
     selection: 'scoped: closure',
   })
-  assert.deepEqual(scoped.selectedTests, ['tests/a.test.ts', 'tests/b.test.ts', 'tests/sweep-part-1.test.ts'])
-  assert.deepEqual(scoped.deferredTests, ['tests/z.test.ts'], 'only suites the enqueue check skips stay deferred')
-  const skipped = withPreEnqueueTests({ ...preflight, mode: 'skip', selectedTests: [], deferredTests: [] }, {
-    tests: ['tests/p.test.ts'],
-    selection: 'scoped: guard',
-  })
+  assert.deepEqual(scoped.selectedTests, [
+    'tests/a.test.ts',
+    'tests/b.test.ts',
+    'tests/sweep-part-1.test.ts',
+  ])
+  assert.deepEqual(
+    scoped.deferredTests,
+    ['tests/z.test.ts'],
+    'only suites the enqueue check skips stay deferred',
+  )
+  const skipped = withPreEnqueueTests(
+    { ...preflight, mode: 'skip', selectedTests: [], deferredTests: [] },
+    {
+      tests: ['tests/p.test.ts'],
+      selection: 'scoped: guard',
+    },
+  )
   assert.equal(skipped.mode, 'scoped')
   assert.deepEqual(skipped.selectedTests, ['tests/p.test.ts'])
-  const full = withPreEnqueueTests(preflight, { tests: ['tests/every.test.ts'], selection: 'full: hub' })
+  const full = withPreEnqueueTests(preflight, {
+    tests: ['tests/every.test.ts'],
+    selection: 'full: hub',
+  })
   assert.deepEqual(full, preflight)
 })
 
@@ -193,7 +228,10 @@ test('a failing shard drains the queue: its in-flight sibling finishes (never ca
         await delay(headMs)
         if (fails) return 1
         for (let n = 1; ; n++) {
-          appendFileSync(s.logPath, `[gate-batch] WANT ${s.token} ${n} /wt/.kovo/gate-batches/${s.token}\n`)
+          appendFileSync(
+            s.logPath,
+            `[gate-batch] WANT ${s.token} ${n} /wt/.kovo/gate-batches/${s.token}\n`,
+          )
           if ((await next(s.token, n)) === null) return 1 // its head failed: it still exits after END
           appendFileSync(s.logPath, `[gate-batch] DONE ${s.token} ${n}\n`)
         }
@@ -226,11 +264,18 @@ test('a failing shard drains the queue: its in-flight sibling finishes (never ca
     assert.deepEqual(cancelled, [], 'no sibling shard was cancelled')
     assert.equal(out.settled.length, 2)
     assert.deepEqual(answers, [`${streamToken('gd', 2)}/1=END`], 'the drained queue answers END')
-    assert.deepEqual(out.pending, ['tests/c.test.ts', 'tests/d.test.ts'], 'no batch handed after the failure')
+    assert.deepEqual(
+      out.pending,
+      ['tests/c.test.ts', 'tests/d.test.ts'],
+      'no batch handed after the failure',
+    )
     const failures = out.settled.flatMap(s =>
       s.result.kind === 'conclusive' && !s.result.value.ok ? [s.result.value] : [],
     )
-    assert.deepEqual(mergeShardFailures(failures)?.failedFiles, ['tests/a.test.ts', 'tests/b.test.ts'])
+    assert.deepEqual(mergeShardFailures(failures)?.failedFiles, [
+      'tests/a.test.ts',
+      'tests/b.test.ts',
+    ])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
