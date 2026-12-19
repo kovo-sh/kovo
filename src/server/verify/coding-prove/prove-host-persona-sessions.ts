@@ -52,13 +52,20 @@ export interface HostPersonaSession {
 
 /**
  * One host persona id's slot: `pending` = a round reserved the id synchronously before its handshake's first wire hop
- * (a concurrent same-id handshake fails with zero hops; nothing rides as it yet), `registered` = its live session.
+ * (a concurrent same-id handshake fails with zero hops; nothing rides as it yet), `registered` = its live session,
+ * `tombstone` = the round that registered it ended: the id is never sendable again (every host path fails closed
+ * instead of reaching the transport as an unknown static persona); only a later round's fresh sign-in re-occupies it.
+ * A tombstone holds no round state, jar or secret.
  */
 export type HostPersonaSlot =
   | { readonly kind: 'pending'; readonly owner: RoundState }
   | ({ readonly kind: 'registered' } & HostPersonaSession)
+  | { readonly kind: 'tombstone' }
 
-/** Persona id -> host slot (entries dropped at round end with their persona record, so bounded by live rounds). */
+/**
+ * Persona id -> host slot. A live slot is dropped (pending) or tombstoned (registered) at its round's end with its
+ * persona record; tombstones are run-scoped (one bare marker per host sign-in, disposed with the run core).
+ */
 export type HostPersonaSessions = Map<string, HostPersonaSlot>
 
 type ProveSend = CodingProveHostOptions['send']
@@ -88,8 +95,8 @@ function maskSecrets(text: string, secrets: ReadonlySet<string>): string {
 }
 
 /**
- * A persona another live round signed in: rounds run concurrently on one run-scoped host, so its jar is torn down by
- * that round's cleanup. This round never lists, resolves or sends as it.
+ * A persona another live round signed in (rounds run concurrently on one run-scoped host, so its jar is torn down by
+ * that round's cleanup), or a tombstone of an ended round. This round never lists, resolves or sends as it.
  */
 export function isForeignRoundPersona(
   sessions: HostPersonaSessions,
@@ -97,7 +104,8 @@ export function isForeignRoundPersona(
   persona: string,
 ): boolean {
   const session = sessions.get(persona)
-  return session !== undefined && session.owner !== round
+  if (session === undefined) return false
+  return session.kind === 'tombstone' || session.owner !== round
 }
 
 /** The run persona registry as one round sees it: every configured persona plus the round's own host sign-ins. */
@@ -153,6 +161,9 @@ export function hostPersonaSessionSend(send: ProveSend, sessions: HostPersonaSes
     if (session === undefined) return send(persona, req, signal, custody)
     if (session.kind === 'pending') {
       throw new Error(`host persona ${persona} is still signing in: nothing rides as it yet`)
+    }
+    if (session.kind === 'tombstone') {
+      throw new Error(`host persona ${persona} ended with its round: it is never sendable again`)
     }
     if (session.rides.kind === 'vault_persona') {
       const hop = { ...req, session: session.jarKey }

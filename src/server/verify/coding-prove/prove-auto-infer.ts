@@ -527,9 +527,20 @@ const hopLine = (round: readonly RecordedProveExchange[], i: number): string =>
   `${round[i]!.method.toUpperCase()} ${learnedPathTemplate(round, i)} -> ${round[i]!.status}`
 
 /**
- * The normalized binding shape both rounds must share byte for byte: status + reason, owner principal, source and probe
- * hops (index, method, route template with the bound id folded to `:id`), planes and slot — never the id value or
- * `seq`s, so an owner's freshly minted per-round object compares equal.
+ * The `(tenantRef, roleLabel)` slot a hop's principal fills: a fresh host sign-in of one persona (a new `<id>#g<n>`
+ * generation every round) fills the same slot in both rounds. A tenant-unattributed principal has no slot to fold into,
+ * so it keeps its persona id (fail closed: never merged with another unattributed principal).
+ */
+const principalSlotOf = (
+  e: Pick<RecordedProveExchange, 'actorPersona' | 'actorTenant' | 'actorRole'>,
+): readonly (string | null)[] =>
+  e.actorTenant === null ? ['persona', e.actorPersona] : ['slot', e.actorTenant, e.actorRole]
+
+/**
+ * The normalized binding shape both rounds must share byte for byte: status + reason, owner principal slot, source and
+ * probe hops (index, method, route template with the bound id folded to `:id`), planes, slot and probe principal slot —
+ * never the id value, `seq`s or a round-owned persona id, so an owner's freshly minted per-round object (or a fresh
+ * per-round sign-in generation of the same tenant + role) compares equal.
  */
 export function firstSightBindingShape(round: SettledRoundView): string {
   const { inferred, precedence } = round.firstSight
@@ -540,10 +551,12 @@ export function firstSightBindingShape(round: SettledRoundView): string {
   const probeAt = exchanges.findIndex(e => e.roleTag === 'probe')
   const hop = (i: number) =>
     i < 0 ? null : [exchanges[i]!.method.toUpperCase(), learnedPathTemplate(exchanges, i)]
+  const source = exchanges[sourceAt]
+  const probe = exchanges[probeAt]
   return JSON.stringify([
     precedence,
     inferred.status,
-    inferred.ownerPrincipal,
+    source === undefined ? ['persona', inferred.ownerPrincipal] : principalSlotOf(source),
     inferred.sourcePlane,
     inferred.probeSlot,
     sourceAt,
@@ -552,7 +565,7 @@ export function firstSightBindingShape(round: SettledRoundView): string {
     hop(anchorAt),
     probeAt,
     hop(probeAt),
-    exchanges[probeAt]?.actorPersona ?? null,
+    probe === undefined ? null : principalSlotOf(probe),
   ])
 }
 
