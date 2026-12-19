@@ -1724,13 +1724,15 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const yielded = open.length === 0 && behind
     ? { action: 'wait', reason: PRIORITY_YIELD_REASON, behind, bestHeadroom: null, bestNode: null, rejected: [] }
     : null
-  // DEVEX-FRICTION-FIX b: live gate cores stay reserved only while a merge gate waits (lib/pool-gate-reserve-demand.mts).
+  // PREENQUEUE-GATE-RESERVE a: a pre-enqueue check (`yieldsGateNodes`) borrows live gate cores only while no merge gate
+  // waits; every other class keeps the reservation (lib/pool-gate-reserve-demand.mts).
   const workloadClass = prof.workloadClass ?? 'worker'
+  const yieldsGateNodes = prof.yieldsGateNodes === true
   let reserveIdleLine = null
   const select = ({ lastPlacedAt, leases, gateDemand }) => {
     seen = leases
     if (yielded) return yielded
-    const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, gateDemand, env })
+    const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, yieldsGateNodes, gateDemand, env })
     reserveIdleLine = view.line
     return selectNode(withContainerReservations(open, leases, now), job, view.inflight,
       { lastPlacedAt, requiredCap, gateDemand, ...floor })
