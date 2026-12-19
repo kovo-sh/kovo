@@ -16,8 +16,8 @@
  * check run, never a failed gate.
  *
  * Gate unit cache (Slice 2, `gate-unit-cache-store.mts`), for a remote gate dispatched with a role:
- *   ship:  `remoteGateUnitSeedLines` exports `KOVO_GATE_UNIT_CACHE=<mode>` (`dispatchedGateUnitMode`: `enforce` by
- *          default, `shadow` when the coordinator runs with `shadow` / `off`) + the run's producer, sets the run's
+ *   ship:  `remoteGateUnitSeedLines` exports `KOVO_GATE_UNIT_CACHE=<mode>` (`dispatchedGateUnitMode`: the
+ *          coordinator's own `shadow` / `enforce`; its default `off` ships no transport at all) + the run's producer, sets the run's
  *          per-dispatch nonce as an UNEXPORTED shell variable (the gate's units never see it: their stdin is
  *          /dev/null and their env holds exported vars only), writes the coordinator's signed records into the node's
  *          replica (`<store>/<index>/<digest>.json`, tmp + rename) and stamps `$REMOTE_TMP/gate-unit.since`.

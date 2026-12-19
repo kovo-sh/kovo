@@ -253,7 +253,11 @@ let n = 0
 /** A fresh coordinator: its own data (custody) and cache (store) dirs, outside `repo`. */
 function coordinator() {
   const dir = join(storeScratch, `coord-${n++}`)
-  const env = { KOVO_GATE_UNIT_CACHE: 'enforce', KOVO_DATA_DIR: join(dir, 'data'), KOVO_CACHE_DIR: join(dir, 'cache') }
+  const env = {
+    KOVO_GATE_UNIT_CACHE: 'enforce',
+    KOVO_DATA_DIR: join(dir, 'data'),
+    KOVO_CACHE_DIR: join(dir, 'cache'),
+  }
   const lines: string[] = []
   const store = openCoordinatorStore({ env, repoDir: repo, log: l => lines.push(l) })
   return { env, lines, store }
@@ -352,7 +356,11 @@ test('key custody: mode 0600 outside the repo; a widened key or a key dir inside
     () => openCoordinatorStore({ env: c.env, repoDir: repo, log: () => {} }),
     /must be 0600/,
   )
-  const inside = { KOVO_GATE_UNIT_CACHE: 'enforce', KOVO_DATA_DIR: join(repo, '.data'), KOVO_CACHE_DIR: join(storeScratch, 'x') }
+  const inside = {
+    KOVO_GATE_UNIT_CACHE: 'enforce',
+    KOVO_DATA_DIR: join(repo, '.data'),
+    KOVO_CACHE_DIR: join(storeScratch, 'x'),
+  }
   assert.throws(
     () => openCoordinatorStore({ env: inside, repoDir: repo, log: () => {} }),
     /inside the repo/,
