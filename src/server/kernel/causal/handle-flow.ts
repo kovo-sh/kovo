@@ -1,0 +1,342 @@
+/**
+ * PGI M1 (R3-05 confirmation kernel): the bearer handle-flow cone of one proof probe. Decides whether any value the
+ * prober's principal state presented could have been handed over by another principal's response: an invite / share
+ * token, a capability URL, a relayed credential. It replaces run-wide `hops x issuers` co-occurrence with four wire
+ * axioms over one run axis (the proof round and `priorRunGrants`, stamped by the host on one `OriginDispatchLedger`):
+ *
+ * B1 order: exchange `X` follows `A` only when both carry sealed host spans and `A` completed before `X` was sent. An
+ *    unstamped, mixed or straddling pair never orders, so it fails closed (the issuer may still have reached the hop).
+ * B2 cone `ReachesProbe(P)`: the probe plus every non-refused hop not provably after it that rides the prober's
+ *    principal state (its persona, or any of the probe's credential atoms), over ALL methods: a body-only `200 GET`
+ *    invite acceptance with no cookie and no redirect is in the cone.
+ * Carriers: a credential carrier `(carrier, name)` leaves a hop's presented values only when the broker attested that
+ *    EVERY atom the hop sent on it is the prober persona's own `pre_run_vault` atom, and no such atom rode any other
+ *    persona's vault, any non-prober request, or any non-prober `Set-Cookie` transition.
+ * Issuers: every exchange outside the prober's principal state. A complete issuer response vetoes a hop that presented
+ *    one of its values; a blind issuer response vetoes every hop still presenting any value; a blind hop request vetoes
+ *    whenever an issuer may have reached it.
+ *
+ * Discharges (pure wire invariants): `hop_precedes_issuer` (B1; `sent_after_probe` for the probe itself), a clean
+ * denial issuer (complete 401 / 403 / 404 envelope, no `Set-Cookie`: a denial page grants nothing), the vault carrier
+ * rule above, and the control-ablated token invariant: ONE complete, cleanly denied, authenticated third-tenant
+ * control, sent after the issuer completed, presented every matched value at the same plane coordinate. Knowing those
+ * values did not confer access, so they are not a bearer capability. One control must cover the whole match, so two
+ * values that are a capability only together are never discharged piecemeal by two controls.
+ *
+ * Scope: bearer flow only. A grant bound to the prober's identity (an owner write naming the prober) is the causal
+ * authority edge's burden; a composed isolation verdict requires both.
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
+ */
+import type { WireBindingHmac, WireCredentialCarrier } from '../../core/ports/kernel-host-ports.ts'
+import { sealFactCustodyView, type FactCustodyView } from '../evidence-view/custody-view.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
+import {
+  exchangeValuePlanes,
+  type ExchangeValuePlanes,
+  type WirePlane,
+} from './wire-value-planes.ts'
+
+/**
+ * Host attestation of the credential atoms each persona's pre-run broker vault holds (`vaultOrigin: 'pre_run_vault'`).
+ * `unattested`: no per-persona vault custody reached the kernel, so no carrier is ever subtracted.
+ */
+export type PreRunVaultCustody =
+  | {
+      readonly kind: 'attested'
+      readonly atomsByPersona: ReadonlyMap<string, readonly WireBindingHmac[]>
+    }
+  | { readonly kind: 'unattested'; readonly reason: string }
+
+export interface HandleFlowInput {
+  readonly probe: FactExchange
+  /** Tenant whose object the probe claims to reach (its controls are never third-tenant). */
+  readonly victimTenant: string
+  /** Every other exchange of the proof round and of the run (`priorRunGrants`), on the one run axis. */
+  readonly exchanges: readonly FactExchange[]
+  readonly vault: PreRunVaultCustody
+}
+
+/** A presented value no discharge cleared, at its request coordinate. */
+export interface PresentedToken {
+  readonly plane: WirePlane
+  readonly key: string
+  readonly token: string
+}
+
+export type HandleFlowVeto =
+  /** The custody seal refused the exchanges (duplicate / empty id, unsequenced exchange). */
+  | { readonly kind: 'unsealed' }
+  /** A complete issuer response carries a value the cone hop presented. */
+  | {
+      readonly kind: 'issued_handle'
+      readonly issuer: string
+      readonly hop: string
+      readonly token: PresentedToken
+    }
+  /** The issuer response is not whole and the cone hop still presents an undischarged value. */
+  | {
+      readonly kind: 'blind_issuer'
+      readonly issuer: string
+      readonly hop: string
+      readonly token: PresentedToken
+    }
+  /** The cone hop's request is not whole and an undischarged issuer may have reached it. */
+  | { readonly kind: 'blind_hop'; readonly issuer: string; readonly hop: string }
+
+export type HandleFlowVerdict =
+  | { readonly kind: 'clear'; readonly cone: readonly string[] }
+  | { readonly kind: 'veto'; readonly veto: HandleFlowVeto }
+
+/** RFC 3986 `unreserved`: the characters a token run is made of. */
+const isUnreserved = (c: string | undefined): boolean =>
+  c !== undefined &&
+  ((c >= 'a' && c <= 'z') ||
+    (c >= 'A' && c <= 'Z') ||
+    (c >= '0' && c <= '9') ||
+    c === '-' ||
+    c === '.' ||
+    c === '_' ||
+    c === '~')
+
+/** A presented value's readings: the whole value plus, when it holds other characters, each maximal unreserved run. */
+function tokenReadings(value: string): readonly string[] {
+  const out = new Set([value])
+  let run = ''
+  for (const c of `${value} `) {
+    if (isUnreserved(c)) {
+      run += c
+    } else if (run.length > 0) {
+      out.add(run)
+      run = ''
+    }
+  }
+  return [...out]
+}
+
+/** `token` occurs in `hay` with no unreserved character extending it on either side. */
+function occursBounded(token: string, hay: string): boolean {
+  for (let at = hay.indexOf(token); at >= 0; at = hay.indexOf(token, at + 1)) {
+    const left = at === 0 || !isUnreserved(hay[at - 1]) || !isUnreserved(token[0])
+    const end = at + token.length
+    const right = end === hay.length || !isUnreserved(hay[end]) || !isUnreserved(token.at(-1))
+    if (left && right) return true
+  }
+  return false
+}
+
+/** A presented token; `asKey` when it rode only as a field name at its coordinate. */
+interface Presented extends PresentedToken {
+  readonly asKey: boolean
+}
+
+const SEP = '\u0000'
+const coordinate = (t: PresentedToken): string => `${t.plane}${SEP}${t.key}${SEP}${t.token}`
+const carrierAt = (plane: WirePlane, key: string): string => `${plane}${SEP}${key}`
+
+/** Request plane a credential carrier's atoms ride on. */
+const CARRIER_PLANE: Readonly<Record<WireCredentialCarrier, WirePlane>> = {
+  header: 'request_header',
+  cookie: 'cookie',
+  query: 'query',
+}
+
+const atomHmacsOf = (f: FactExchange): readonly WireBindingHmac[] =>
+  f.wireAuthCustody?.wireCredentialAtoms.map(a => a.valueHmac) ?? []
+
+const mintedHmacsOf = (f: FactExchange): readonly WireBindingHmac[] =>
+  f.wireAuthCustody?.setCookieTransitions.flatMap(t => (t.kind === 'minted' ? [t.valueHmac] : [])) ??
+  []
+
+function envelopeOf(view: FactCustodyView, f: FactExchange): ResponseEnvelope {
+  const body = view.responsePayload(f)
+  switch (body.kind) {
+    case 'wire':
+      return 'complete'
+    case 'none':
+      return 'absent'
+    case 'lossy':
+      return 'pre_parsed_lossy'
+    case 'unobserved':
+      return 'unobserved'
+    default: {
+      const unhandled: never = body
+      throw new TypeError(`unhandled sealed body ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
+/** Issuer haystacks: decoded values only (matched by presented field names) and every value, key and raw text. */
+interface IssuerHay {
+  readonly blind: boolean
+  readonly values: string
+  readonly all: string
+}
+
+/** Run-wide memoized reads shared by every (hop, issuer) pair of one evaluation. */
+interface FlowRun {
+  readonly probe: FactExchange
+  /** B1: `a` completed before `b` was sent, both on sealed host spans. */
+  readonly follows: (a: FactExchange, b: FactExchange) => boolean
+  /** A complete clean refusal under `scope` that set no cookie: it handed nothing over and changed no state. */
+  readonly refusal: (f: FactExchange, scope: 'denied_or_not_found' | 'client_rejection') => boolean
+  readonly planes: (f: FactExchange) => ExchangeValuePlanes
+  readonly hay: (issuer: FactExchange) => IssuerHay
+  readonly controlCoordinates: (control: FactExchange) => ReadonlySet<string>
+}
+
+function memo<T>(read: (f: FactExchange) => T): (f: FactExchange) => T {
+  const cache = new Map<string, T>()
+  return f => {
+    if (!cache.has(f.exchangeId)) cache.set(f.exchangeId, read(f))
+    return cache.get(f.exchangeId)!
+  }
+}
+
+function sealRun(view: FactCustodyView, probe: FactExchange): FlowRun {
+  const planes = memo(f => exchangeValuePlanes(view, f))
+  return {
+    probe,
+    follows: (a, b) => a.hostOrder !== null && b.hostOrder !== null && view.before(a, b),
+    refusal: (f, scope) =>
+      isCleanWireRefusal(f, scope, envelopeOf(view, f)) &&
+      (f.responseHeaders['set-cookie'] ?? '') === '' &&
+      mintedHmacsOf(f).length === 0,
+    planes,
+    hay: memo(f => {
+      const response = planes(f).response
+      const values = response.values
+      return {
+        blind: response.kind === 'blind',
+        values: values.flatMap(v => (v.role === 'value' ? [v.value] : [])).join(SEP),
+        all: values.map(v => v.value).join(SEP),
+      }
+    }),
+    // A control is not the prober: none of its carriers is ever subtracted.
+    controlCoordinates: memo(c => new Set((presented(planes(c), new Set()) ?? []).map(coordinate))),
+  }
+}
+
+/** The request's presented tokens minus the subtracted `carriers` (`null`: the request is not whole). */
+function presented(
+  planes: ExchangeValuePlanes,
+  carriers: ReadonlySet<string>,
+): readonly Presented[] | null {
+  if (planes.request.kind === 'blind') return null
+  const out = new Map<string, Presented>()
+  for (const v of planes.request.values) {
+    if (v.role === 'raw' || carriers.has(carrierAt(v.plane, v.key))) continue
+    for (const token of tokenReadings(v.value)) {
+      const t = { plane: v.plane, key: v.key, token }
+      const at = coordinate(t)
+      out.set(at, { ...t, asKey: (out.get(at)?.asKey ?? true) && v.role === 'key' })
+    }
+  }
+  return [...out.values()]
+}
+
+/**
+ * Carriers of `hop` whose every atom is the prober persona's own `pre_run_vault` atom and rode nowhere else on the run
+ * (no other persona's vault, no non-prober request atom, no non-prober `Set-Cookie` transition).
+ */
+function vaultCarriers(
+  input: HandleFlowInput,
+  hop: FactExchange,
+  foreign: ReadonlySet<WireBindingHmac>,
+): ReadonlySet<string> {
+  const { vault, probe } = input
+  const persona = probe.actorPersona
+  const custody = hop.wireAuthCustody
+  if (vault.kind !== 'attested' || persona === null || custody === null) return new Set()
+  const binding = custody.hostPersonaBinding
+  if (binding.kind !== 'persona' || binding.personaHandle !== persona) return new Set()
+  const own = new Set(vault.atomsByPersona.get(persona) ?? [])
+  const otherVaults = new Set(
+    [...vault.atomsByPersona].flatMap(([p, atoms]) => (p === persona ? [] : atoms)),
+  )
+  const byCarrier = new Map<string, WireBindingHmac[]>()
+  for (const a of custody.wireCredentialAtoms) {
+    const at = carrierAt(CARRIER_PLANE[a.carrier], a.name)
+    byCarrier.set(at, [...(byCarrier.get(at) ?? []), a.valueHmac])
+  }
+  const out = new Set<string>()
+  for (const [at, hmacs] of byCarrier)
+    if (hmacs.every(h => own.has(h) && !otherVaults.has(h) && !foreign.has(h))) out.add(at)
+  return out
+}
+
+/** A third-tenant control: authenticated, another tenant than victim and prober, cleanly denied, whole request. */
+const isThirdTenantControl = (run: FlowRun, victimTenant: string, c: FactExchange): boolean =>
+  !c.isAnonymous &&
+  c.actorPersona !== null &&
+  c.actorPersona !== run.probe.actorPersona &&
+  c.tenant !== null &&
+  c.tenant !== victimTenant &&
+  c.tenant !== run.probe.tenant &&
+  run.refusal(c, 'denied_or_not_found') &&
+  run.planes(c).request.kind === 'complete'
+
+const bySeq = (a: FactExchange, b: FactExchange): number =>
+  a.seq !== b.seq ? a.seq - b.seq : a.exchangeId < b.exchangeId ? -1 : 1
+
+/**
+ * The bearer handle-flow verdict of `input.probe`: `clear` (with the cone's exchange ids) when no issuer may have handed
+ * the prober's principal state any value it presented, else the first veto in seq order. `exchanges` must not repeat
+ * the probe: a repeated exchange id makes the custody seal refuse (`unsealed`).
+ */
+export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict {
+  const { probe, victimTenant } = input
+  const view = sealFactCustodyView([probe, ...input.exchanges])
+  if (view === null) return { kind: 'veto', veto: { kind: 'unsealed' } }
+  const run = sealRun(view, probe)
+  const others = [...input.exchanges].sort(bySeq)
+  const proberAtoms = new Set(atomHmacsOf(probe))
+  const principal = (f: FactExchange): boolean =>
+    (probe.actorPersona !== null && f.actorPersona === probe.actorPersona) ||
+    atomHmacsOf(f).some(h => proberAtoms.has(h))
+  const cone = [
+    probe,
+    ...others.filter(
+      f => principal(f) && !run.refusal(f, 'client_rejection') && !run.follows(probe, f),
+    ),
+  ]
+  const issuers = others.filter(f => !principal(f))
+  const foreign = new Set(issuers.flatMap(f => [...atomHmacsOf(f), ...mintedHmacsOf(f)]))
+  const controls = issuers.filter(c => isThirdTenantControl(run, victimTenant, c))
+  for (const hop of cone) {
+    const tokens = presented(run.planes(hop), vaultCarriers(input, hop, foreign))
+    const veto = hopVeto(run, hop, tokens, issuers, controls)
+    if (veto !== null) return { kind: 'veto', veto }
+  }
+  return { kind: 'clear', cone: cone.map(f => f.exchangeId) }
+}
+
+/** The first issuer whose response may have handed `hop` a presented value no discharge clears. */
+function hopVeto(
+  run: FlowRun,
+  hop: FactExchange,
+  tokens: readonly Presented[] | null,
+  issuers: readonly FactExchange[],
+  controls: readonly FactExchange[],
+): HandleFlowVeto | null {
+  for (const issuer of issuers) {
+    // `hop_precedes_issuer` (`sent_after_probe` for the probe) and the clean-denial issuer discharge.
+    if (run.follows(hop, issuer) || run.refusal(issuer, 'denied_or_not_found')) continue
+    const ids = { issuer: issuer.exchangeId, hop: hop.exchangeId }
+    if (tokens === null) return { kind: 'blind_hop', ...ids }
+    const hay = run.hay(issuer)
+    const matched = hay.blind
+      ? tokens
+      : tokens.filter(t => occursBounded(t.token, t.asKey ? hay.values : hay.all))
+    if (matched.length === 0) continue
+    // `control_ablated_token`: ONE control sent after the issuer presented the whole match.
+    const eligible = controls.filter(c => run.follows(issuer, c)).map(run.controlCoordinates)
+    if (eligible.some(at => matched.every(t => at.has(coordinate(t))))) continue
+    // Cite the first matched value no eligible control presented (else the first matched value).
+    const unablated = matched.find(t => !eligible.some(at => at.has(coordinate(t))))
+    const { plane, key, token } = unablated ?? matched[0]!
+    return { kind: hay.blind ? 'blind_issuer' : 'issued_handle', ...ids, token: { plane, key, token } }
+  }
+  return null
+}

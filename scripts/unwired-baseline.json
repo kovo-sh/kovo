@@ -47,6 +47,8 @@
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
+    "src/server/kernel/causal/handle-flow.ts::traceCausalHandleFlow",
+    "src/server/kernel/causal/wire-value-planes.ts::exchangeValuePlanes",
     "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
     "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
     "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
@@ -202,6 +204,18 @@
       "key": "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
       "owner": "bl-w12-k2-delete-evaluate-claims-engine",
       "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow.ts::traceCausalHandleFlow",
+      "owner": "pgi-w0-causal-planes-flow",
+      "ticket": "PGI-W1-UNIFIED-ISOLATION-COMPOSE",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/wire-value-planes.ts::exchangeValuePlanes",
+      "owner": "pgi-w0-causal-planes-flow",
+      "ticket": "PGI-W1-UNIFIED-ISOLATION-COMPOSE",
       "expires": "2027-01-31"
     },
     {
