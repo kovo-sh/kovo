@@ -1,9 +1,8 @@
 // Resumable onboarding. The state file contains progress only. A Windows sign-in staged for reboot is DPAPI-encrypted.
 import { rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
-import { createInterface } from 'node:readline/promises'
 import { resolve } from 'node:path'
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { JOB_STARTING } from './background-job.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -21,7 +20,7 @@ import { startImagePrefetch } from './image-prefetch.mjs'
 import { creditWarning, recheckModelCredit, testModelProfile, withCreditWarning } from './model-credit.mjs'
 import { hostPreflightContext, preflight } from './preflight.mjs'
 import { mintPairingLink, resolveHome } from './rpc.mjs'
-import { runWindowsPowerShell, runtimeCommandContext } from './runtime/index.mjs'
+import { runtimeCommandContext } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import {
   advance,
@@ -40,12 +39,13 @@ import {
 import { acquireSetupLock, activeSetupRun } from './setup-lock.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps, runtimeFlag, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
+import { onboardingCommand } from './setup-envelope.mjs'
+import { ask, bootId, openBrowser, presentDashboard } from './setup-host.mjs'
 import { restartStatusWithSignIn, settleSkippedSignIn } from './signin-failure.mjs'
 import {
   handleRestart,
   labSource,
   notifyStopped,
-  presentWindowsDashboard,
   restartChoices,
   setupSurface,
   waitingRestartSignIn,
@@ -65,7 +65,6 @@ import {
   normalizeRemediation,
   remediation,
   runtimeOutcome,
-  withJsonFlag,
 } from './setup-recovery.mjs'
 import {
   emitRunning,
@@ -103,116 +102,7 @@ const progress = {
 /** @typedef {keyof typeof AGENT_EXIT_CODES} Status */
 /** @typedef {import('./setup-state.mjs').SetupApp} SetupApp */
 
-/** The same one-line wire envelope is used by the package and the server CLI. */
-function emitOnboarding(
-  ctx,
-  flags,
-  command,
-  started,
-  status,
-  message,
-  data = {},
-  fixes = [],
-  warnings = [],
-) {
-  const exitCode = AGENT_EXIT_CODES[status]
-  if (flags.json) {
-    return emitAgentEnvelope(
-      {
-        schemaVersion: AGENT_SCHEMA_VERSION,
-        command,
-        status,
-        exitCode,
-        data: { ...data, message },
-        warnings,
-        // An agent that called with --json runs the next command the same way.
-        remediation: fixes.map(({ text, command }) => ({
-          code: 'next_step',
-          message: text,
-          command: withJsonFlag(command),
-        })),
-        telemetry: {
-          durationMs: Math.max(0, Math.floor(ctx.now() - started)),
-          runId: data.runId ?? null,
-        },
-      },
-      { write: ctx.write },
-    )
-  }
-  const print = status === 'ok' ? ctx.out : ctx.err
-  print(message)
-  for (const item of fixes) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
-  return exitCode
-}
-
-/** Run onboarding command handlers through the same error and JSON envelope policy. */
-export async function onboardingCommand(ctx, flags, command, run) {
-  const started = ctx.now()
-  const emit = (...args) => emitOnboarding(ctx, flags, command, started, ...args)
-  try {
-    return await run(emit)
-  } catch (error) {
-    const status = error?.exitCode === 8 ? 'usage' : error?.exitCode === 4 ? 'env_missing' : 'error'
-    const hint = error?.hint
-    return emit(
-      status,
-      redactText(error?.message ?? error),
-      {},
-      hint
-        ? [remediation(redactText(hint), hint === 'kovo setup --reset --json' ? hint : null)]
-        : [],
-    )
-  }
-}
-
-async function ask(question) {
-  const rl = createInterface({ input: process.stdin, output: process.stderr })
-  const abort = new AbortController()
-  rl.once('close', () => abort.abort())
-  try {
-    return (await rl.question(question, { signal: abort.signal })).trim()
-  } catch (error) {
-    if (error.name === 'AbortError' || error.code === 'ERR_USE_AFTER_CLOSE') return ''
-    throw error
-  } finally {
-    rl.close()
-  }
-}
-
-async function openBrowser(ctx, url) {
-  if (ctx.platform === 'win32') {
-    const result = await windows.openDashboard(runtimeCommandContext(ctx), url)
-    if (result.kind === 'opened') return
-    throw new Error('Windows could not open the default browser.')
-  }
-  const result = await ctx.runner(ctx.platform === 'darwin' ? 'open' : 'xdg-open', [url], {
-    env: ctx.env,
-  })
-  if (result.code !== 0) throw new Error('Could not open the default browser.')
-}
-
-async function presentDashboard(ctx, home, url, restartChoice, deps) {
-  if (ctx.platform === 'win32') return presentWindowsDashboard(ctx, deps, url, restartChoice)
-  // A direct OS launcher open is a user-typed navigation (`Sec-Fetch-Site: none`), which every server image accepts.
-  // Accepted trade-off: the single-use URL sits on the launcher argv for about a second; it is never printed.
-  const link = new URL(url)
-  if (link.protocol !== 'http:' && link.protocol !== 'https:')
-    throw new CliError('Invalid dashboard sign-in link.')
-  await openBrowser(ctx, link.href)
-  return true
-}
-
-/**
- * Windows' boot counter (incremented once per boot, readable without admin). Unlike `LastBootUpTime`, which is
- * derived from the wall clock and moves when the clock is changed, it changes only when Windows actually restarts.
- */
-const BOOT_ID_KEY = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters'
-async function bootId(ctx) {
-  const res = await runWindowsPowerShell(ctx, `(Get-ItemProperty -LiteralPath '${BOOT_ID_KEY}' -Name BootId).BootId`)
-  if (res.code !== 0 || !/^\d+$/.test(res.stdout.trim()))
-    throw new CliError('Could not read the Windows boot id.')
-  return `boot-${res.stdout.trim()}`
-}
+export { onboardingCommand } from './setup-envelope.mjs'
 
 function explicitApp(flags) {
   const choices = [
