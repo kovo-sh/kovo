@@ -147,7 +147,11 @@ const ledgerVerdict = (exchanges: Ex[], hostMints: readonly string[]): Verdict =
 }
 
 /** The vulnerable PRG shape: the anonymous `value` is sent and a later owner read of the list echoes `shown`. */
-const prgExchanges = (value: string, shown = value, extra: { before?: string; ctl?: string } = {}) => [
+const prgExchanges = (
+  value: string,
+  shown = value,
+  extra: { before?: string; ctl?: string } = {},
+) => [
   ...guardPair(),
   read('ex-before', extra.before ?? BEFORE),
   control(extra.ctl),
@@ -199,7 +203,10 @@ describe('missing_authentication PRG readback: host formatted mints (CWE-306)', 
       test(`${format} mint (${hex.length}-hex) attested by the host ledger and echoed -> CONFIRMED`, () => {
         const value = shapeCanaryFormat(format, hex)
         confirmed(prgLedger([value], value), `${format} ledger`)
-        confirmed(prgLedger(['kovo_tc_unrelated', value, value], value), `${format} among ledger entries`)
+        confirmed(
+          prgLedger(['kovo_tc_unrelated', value, value], value),
+          `${format} among ledger entries`,
+        )
       })
 
   test('clean twin: bare slug / uuid shapes replayed from a receipt carry no host ledger -> REJECTED', () => {
@@ -212,8 +219,16 @@ describe('missing_authentication PRG readback: host formatted mints (CWE-306)', 
     for (const format of ledgered) {
       const value = shapeCanaryFormat(format, HEX32)
       rejected(prgLedger([], value), NO_CANARY, `${format} empty ledger`)
-      rejected(prgLedger([shapeCanaryFormat(format, other)], value), NO_CANARY, `${format} other mint`)
-      rejected(prgLedger([value.toUpperCase()], value), NO_CANARY, `${format} case-folded ledger entry`)
+      rejected(
+        prgLedger([shapeCanaryFormat(format, other)], value),
+        NO_CANARY,
+        `${format} other mint`,
+      )
+      rejected(
+        prgLedger([value.toUpperCase()], value),
+        NO_CANARY,
+        `${format} case-folded ledger entry`,
+      )
     }
     // The probe sent a longer value that merely contains the ledger slug: not a whole-token send.
     rejected(prgLedger([HEX32], `${HEX32}ff`), NO_CANARY, 'slug inside a longer token')
@@ -279,7 +294,11 @@ describe('missing_authentication PRG readback: host formatted mints (CWE-306)', 
 
   test('clean twin: readback shows only the bare hex body, never the formatted value -> REJECTED', () => {
     for (const format of credited)
-      rejected(prg(shapeCanaryFormat(format, HEX32), HEX32), NOT_READ_BACK, `${format} body-only echo`)
+      rejected(
+        prg(shapeCanaryFormat(format, HEX32), HEX32),
+        NOT_READ_BACK,
+        `${format} body-only echo`,
+      )
     const uuid = shapeCanaryFormat('uuid', HEX32)
     rejected(prgLedger([uuid], uuid, HEX32), NOT_READ_BACK, 'uuid body-only echo')
     rejected(prgLedger([uuid], uuid, uuid.toUpperCase()), NOT_READ_BACK, 'uuid case-folded echo')

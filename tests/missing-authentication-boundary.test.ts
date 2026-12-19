@@ -453,6 +453,7 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
         ] as never,
         controlId: 'c',
         probeId: 'p',
+        hostMints: [],
       })
     assert.equal(run({}).confirmed, true, run({}).reason)
     const login = step('l', 'setup', 200, '{"token":"minted-session-9f8e7d6c"}', {

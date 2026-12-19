@@ -592,7 +592,9 @@ export function assessMissingAuthenticationDifferential(
     if (!probeShape || !controlShape || !structureContained(controlShape, probeShape))
       return probeDenied('skeleton')
     const minted = mintedResourceKey(input.entries, control, probe)
-    const readback = minted ? null : anonCanaryReadback(input.entries, probe, authed2xx(anon), input.hostMints)
+    const readback = minted
+      ? null
+      : anonCanaryReadback(input.entries, probe, authed2xx(anon), input.hostMints)
     if (minted) persisted = { label: `distinct "${minted}"`, evidence: { mintedIdKey: minted } }
     else if (readback)
       persisted = {
