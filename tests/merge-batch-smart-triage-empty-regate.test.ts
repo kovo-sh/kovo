@@ -2,7 +2,8 @@
  * SMART-TRIAGE empty re-gate: after the triage model ejects a culprit, the rest can compose to an EMPTY group (every
  * rest member conflicts on base, the train's regen setup faults, or the rest is a NOOP). test() then returns a bare
  * `{ group: [], pass: false }` with no `outcome`; its members are already settled. The run must finish with those
- * verdicts (culprit GATE_FAILED, rest CONFLICT_DEFERRED) instead of dying in settleFail on `res.outcome.kind`.
+ * verdicts (rest CONFLICT_DEFERRED, culprit GATE_FAILED on its own solo gate) instead of dying in settleFail on
+ * `res.outcome.kind`.
  * Hermetic: real temp git repo + real runMergeBatch; injected fake model + fake gate. No network, no real LLM.
  */
 import { test } from 'node:test'
@@ -111,7 +112,12 @@ test('an empty smart-triage re-gate (rest conflicts on base) settles instead of 
   }
   type Row = { branch: string; status: string }
   const status = (b: string) => s.results.find((r: Row) => r.branch === b)?.status
-  assert.deepEqual(gated, [['culprit', 'rest']], 'the empty re-gate never reaches the gate')
+  // The empty rest re-gate never reaches the gate; the culprit then gates on its own (a verdict from a gate it rode).
+  assert.deepEqual(
+    gated,
+    [['culprit', 'rest'], ['culprit']],
+    'the empty rest re-gate never reaches the gate',
+  )
   assert.deepEqual(s.merged, [])
   assert.equal(status('culprit'), 'GATE_FAILED')
   assert.equal(status('rest'), 'CONFLICT_DEFERRED')
