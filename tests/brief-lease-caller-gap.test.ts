@@ -3,6 +3,10 @@
  * direct callers sit outside the brief lease (especially kernel / parity files) are reported before dispatch; a lease
  * covering every caller stays quiet. Hermetic: a throwaway git repo + a temp symbol-map cache; the CLI case spawns
  * the real script with HOME pointed at a temp dir (<5s, zero LLM / network).
+ *
+ * Also the sibling Deliverable Check gates (DESIGN-JAM-META-V2 option b): a `production_caller` rule fails closed when
+ * the export is referenced only from tests, and a brief whose heading cites a `DESIGN-JAM-<ID>: <option>` authority
+ * must carry (and pass) its manifest even on a non-cutover slug (`check-cutover-manifest.mts` real process).
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -12,6 +16,12 @@ import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { scanLeaseCallerGaps } from '../scripts/lib/brief-lease-caller-gap.mts'
+import {
+  deliverableCheckRequirement,
+  evaluateDeliverableCheck,
+  parseDeliverableCheck,
+  validateMustExistRules,
+} from '../scripts/lib/cutover-manifest-check.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const greening = pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-greening.mjs')).href
@@ -155,5 +165,131 @@ describe('check-worker-brief CLI (real process)', () => {
     const r = run(['src/**'], '--strict-callers')
     assert.equal(r.status, 0, r.stderr)
     assert.doesNotMatch(r.stderr, /LEASE_CALLER_GAP/)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------
+// `production_caller` + Design-Jam Deliverable Check enforcement
+// ---------------------------------------------------------------------------------------------
+
+const EXPORTER = 'export function mintWidget(): number {\n  return 1\n}\nexport type WidgetT = { a: 1 }\n'
+const PC_RULE = { kind: 'production_caller', file: 'src/widget.ts', export: 'mintWidget' }
+const JAM_HEAD = '# Stream: feat-widget (`DESIGN-JAM-WIDGET: a` — widget)'
+
+function writeTree(files: Record<string, string>): string {
+  const dir = tmp()
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true })
+    writeFileSync(join(dir, rel), text)
+  }
+  return dir
+}
+
+function manifestBrief(rules: unknown[], heading = '# Stream: feat-widget'): string {
+  const json = JSON.stringify({ must_exist: rules })
+  return `${heading}\n\n## Goal\nship it\n\n## Deliverable Check\n\n\`\`\`json\n${json}\n\`\`\`\n`
+}
+
+async function evalRules(dir: string, rules: unknown[]) {
+  const parsed = parseDeliverableCheck(manifestBrief(rules))
+  if (parsed.kind !== 'present') throw new Error(`manifest not present: ${JSON.stringify(parsed)}`)
+  return evaluateDeliverableCheck(parsed.manifest, dir)
+}
+
+describe('Deliverable Check production_caller rule', () => {
+  it('passes on static, .js-specifier, table and destructured dynamic-import callers in src/', async () => {
+    const callers = [
+      "import { mintWidget as mint } from '../widget.ts'\nexport const x = mint()\n",
+      "import { mintWidget } from '../widget.js'\nexport const table = { mintWidget }\n",
+      "export async function go() {\n  const { mintWidget: m } = await import('../widget.ts')\n  return m()\n}\n",
+      "import * as w from '../widget'\nexport const y = w.mintWidget()\n",
+    ]
+    for (const caller of callers) {
+      const dir = writeTree({ 'src/widget.ts': EXPORTER, 'src/app/run.ts': caller })
+      assert.deepEqual(await evalRules(dir, [PC_RULE]), [], caller)
+    }
+  })
+
+  it('fails closed naming the gap when only tests reference the export', async () => {
+    const dir = writeTree({
+      'src/widget.ts': EXPORTER,
+      'src/other.ts': 'export const y = 2\n',
+      'src/widget.test.ts': "import { mintWidget } from './widget.ts'\nmintWidget()\n",
+      'tests/widget.test.ts': "import { mintWidget } from '../src/widget.ts'\nmintWidget()\n",
+    })
+    const [f, ...rest] = await evalRules(dir, [PC_RULE])
+    assert.deepEqual(rest, [])
+    assert.equal(f?.code, 'DELIVERABLE_MISSING')
+    assert.match(f!.detail, /no production caller: 0 of 1 non-test src\/\*\*\/\*\.ts files/)
+    assert.match(f!.detail, /only test callers: src\/widget\.test\.ts:2/)
+  })
+
+  it('fails on import-only, type-only and unexported symbols', async () => {
+    const dir = writeTree({
+      'src/widget.ts': EXPORTER,
+      'src/a.ts': "import { mintWidget } from './widget.ts'\nexport const z = 1\n",
+      'src/b.ts': "import type { WidgetT } from './widget.ts'\nexport const w: WidgetT = { a: 1 }\n",
+    })
+    assert.match((await evalRules(dir, [PC_RULE]))[0]!.detail, /no production caller/)
+    assert.match((await evalRules(dir, [{ ...PC_RULE, export: 'WidgetT' }]))[0]!.detail, /no production caller/)
+    const unexported = writeTree({
+      'src/widget.ts': 'function mintWidget() {}\nmintWidget()\n',
+      'src/a.ts': "import { mintWidget } from './widget.ts'\nmintWidget()\n",
+    })
+    assert.equal((await evalRules(unexported, [PC_RULE]))[0]?.detail, 'src/widget.ts does not export mintWidget')
+  })
+
+  it('honours callerGlob; schema stays strict and DAG `requires` never accepts the kind', async () => {
+    const dir = writeTree({
+      'scripts/lib/w.mts': EXPORTER,
+      'scripts/run.mts': "import { mintWidget } from './lib/w.mts'\nmintWidget()\n",
+    })
+    const rule = { ...PC_RULE, file: 'scripts/lib/w.mts', callerGlob: 'scripts/**/*.mts' }
+    assert.deepEqual(await evalRules(dir, [rule]), [])
+    assert.match((await evalRules(dir, [{ ...rule, callerGlob: 'src/**/*.ts' }]))[0]!.detail, /matched 0 non-test/)
+    assert.equal(parseDeliverableCheck(manifestBrief([{ ...PC_RULE, export: 'a-b', extra: 1 }])).kind, 'invalid')
+    assert.equal(validateMustExistRules([PC_RULE], 'requires').length, 1)
+  })
+})
+
+describe('Design-Jam Deliverable Check enforcement', () => {
+  it('requires a block for cutover slugs and Design-Jam headings; legacy briefs stay optional', () => {
+    assert.equal(deliverableCheckRequirement({ stream: 'feat-widget', brief: JAM_HEAD }).kind, 'required')
+    assert.equal(deliverableCheckRequirement({ stream: 'app-cutover-r2', brief: '' }).kind, 'required')
+    const prose = '# Stream: feat-widget\n\nmentions `DESIGN-JAM-WIDGET: a` in prose only'
+    assert.equal(deliverableCheckRequirement({ stream: 'feat-widget', brief: prose }).kind, 'optional')
+  })
+
+  it('check-cutover-manifest (real process) fails a jam brief missing its block or dropping a deliverable', () => {
+    const dir = writeTree({
+      'src/widget.ts': EXPORTER,
+      'absent.md': `${JAM_HEAD}\n\n## Goal\nship it\n`,
+      'dropped.md': manifestBrief([PC_RULE, { kind: 'file', path: 'src/dropped.ts' }], JAM_HEAD),
+    })
+    const cli = (b: string) =>
+      spawnSync(
+        process.execPath,
+        [join(REPO_ROOT, 'scripts/check-cutover-manifest.mts'), '--brief', join(dir, b), '--repo', dir, '--stream', 'feat-widget'],
+        { encoding: 'utf8', timeout: 30_000 },
+      )
+    const absent = cli('absent.md')
+    assert.equal(absent.status, 1, absent.stderr)
+    assert.match(absent.stderr, /Design-Jam stream \(`DESIGN-JAM-WIDGET: a`\) requires a "## Deliverable Check"/)
+    const dropped = cli('dropped.md')
+    assert.equal(dropped.status, 1, dropped.stderr)
+    assert.match(dropped.stderr, /DELIVERABLE_MISSING production_caller of mintWidget/)
+    assert.match(dropped.stderr, /DELIVERABLE_MISSING file src\/dropped\.ts/)
+  })
+
+  it('check-worker-brief (real process) rejects a jam brief without a Deliverable Check', () => {
+    const file = join(tmp(), 'brief.md')
+    writeFileSync(file, `${JAM_HEAD}\n\n## Goal\nship it\n`)
+    const r = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/check-worker-brief.mjs'), file], {
+      encoding: 'utf8',
+      env: { ...process.env, HOME: tmp() },
+      timeout: 30_000,
+    })
+    assert.equal(r.status, 1, r.stderr)
+    assert.match(`${r.stdout}${r.stderr}`, /\[deliverable-check-required\]/)
   })
 })

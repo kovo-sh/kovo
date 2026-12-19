@@ -61,10 +61,18 @@ function specifierResolvesTo(importer: string, spec: string, target: string): bo
 type Bindings = { readonly locals: Set<string>; readonly namespaces: Set<string>; direct: number }
 
 /** Bindings of `rule.export` from `rule.file` that `sf` (at repo path `rel`) imports. */
-function importBindings(api: TsApi, unwrap: Unwrap, sf: ts.SourceFile, rel: string, rule: ProductionCallerRule): Bindings {
+function importBindings(
+  api: TsApi,
+  unwrap: Unwrap,
+  sf: ts.SourceFile,
+  rel: string,
+  rule: ProductionCallerRule,
+): Bindings {
   const b: Bindings = { locals: new Set(), namespaces: new Set(), direct: 0 }
   const resolves = (lit: ts.Expression | undefined): boolean =>
-    lit !== undefined && api.isStringLiteralLike(lit) && specifierResolvesTo(rel, lit.text, rule.file)
+    lit !== undefined &&
+    api.isStringLiteralLike(lit) &&
+    specifierResolvesTo(rel, lit.text, rule.file)
   const visit = (node: ts.Node): void => {
     if (api.isImportDeclaration(node)) {
       const clause = node.importClause
@@ -74,37 +82,62 @@ function importBindings(api: TsApi, unwrap: Unwrap, sf: ts.SourceFile, rel: stri
       if (nb && api.isNamespaceImport(nb)) b.namespaces.add(nb.name.text)
       else if (nb)
         for (const el of nb.elements)
-          if (!el.isTypeOnly && (el.propertyName ?? el.name).text === rule.export) b.locals.add(el.name.text)
+          if (!el.isTypeOnly && (el.propertyName ?? el.name).text === rule.export)
+            b.locals.add(el.name.text)
       return
     }
-    if (api.isCallExpression(node) && node.expression.kind === api.SyntaxKind.ImportKeyword && resolves(node.arguments[0]))
-      bindDynamicImport(api, unwrap, node, rule, b)
+    // `(await import(x)).export` (direct reference) or `const ... = await import(x)` (bindings).
+    if (api.isPropertyAccessExpression(node) && node.name.text === rule.export) {
+      if (isResolvedImportCall(api, unwrap, node.expression, resolves)) b.direct += 1
+    } else if (api.isVariableDeclaration(node) && node.initializer) {
+      if (isResolvedImportCall(api, unwrap, node.initializer, resolves))
+        bindDynamicImport(api, node.name, rule, b)
+    }
     api.forEachChild(node, visit)
   }
   visit(sf)
   return b
 }
 
-/** `(await import(x)).export`, `const { export: y } = await import(x)` or `const ns = await import(x)`. */
-function bindDynamicImport(api: TsApi, unwrap: Unwrap, call: ts.CallExpression, rule: ProductionCallerRule, b: Bindings): void {
-  let outer: ts.Node = call
-  while (api.isAwaitExpression(outer.parent) || api.isParenthesizedExpression(outer.parent)) outer = outer.parent
-  const p = outer.parent
-  if (api.isPropertyAccessExpression(p) && unwrap(p.expression) === call && p.name.text === rule.export) {
-    b.direct += 1
-    return
-  }
-  if (!api.isVariableDeclaration(p)) return
-  if (api.isIdentifier(p.name)) b.namespaces.add(p.name.text)
-  else if (api.isObjectBindingPattern(p.name))
-    for (const el of p.name.elements) {
+/** `e` is `import(x)` / `await import(x)` (wrappers peeled) whose specifier resolves to the rule's file. */
+function isResolvedImportCall(
+  api: TsApi,
+  unwrap: Unwrap,
+  e: ts.Expression,
+  resolves: (lit: ts.Expression | undefined) => boolean,
+): boolean {
+  const outer = unwrap(e)
+  const call = api.isAwaitExpression(outer) ? unwrap(outer.expression) : outer
+  return (
+    api.isCallExpression(call) &&
+    call.expression.kind === api.SyntaxKind.ImportKeyword &&
+    resolves(call.arguments[0])
+  )
+}
+
+/** `const { export: y } = await import(x)` binds `y`; `const ns = await import(x)` binds namespace `ns`. */
+function bindDynamicImport(
+  api: TsApi,
+  name: ts.BindingName,
+  rule: ProductionCallerRule,
+  b: Bindings,
+): void {
+  if (api.isIdentifier(name)) b.namespaces.add(name.text)
+  else if (api.isObjectBindingPattern(name))
+    for (const el of name.elements) {
       const key = el.propertyName ?? el.name
-      if (api.isIdentifier(key) && key.text === rule.export && api.isIdentifier(el.name)) b.locals.add(el.name.text)
+      if (api.isIdentifier(key) && key.text === rule.export && api.isIdentifier(el.name))
+        b.locals.add(el.name.text)
     }
 }
 
 /** 1-based line of the first value-position reference to a binding, or null. */
-function firstReference(api: TsApi, sf: ts.SourceFile, b: Bindings, exportName: string): number | null {
+function firstReference(
+  api: TsApi,
+  sf: ts.SourceFile,
+  b: Bindings,
+  exportName: string,
+): number | null {
   let hit: ts.Node | null = null
   const isValueRef = (id: ts.Identifier): boolean => {
     const p = id.parent
@@ -130,20 +163,36 @@ function firstReference(api: TsApi, sf: ts.SourceFile, b: Bindings, exportName: 
 }
 
 /** Scan every source file `rule.callerGlob` matches in `repo` for production (and test-only) callers. */
-export function findProductionCallers(api: TsApi, unwrap: Unwrap, repo: string, rule: ProductionCallerRule): ProductionCallerSearch {
+export function findProductionCallers(
+  api: TsApi,
+  unwrap: Unwrap,
+  repo: string,
+  rule: ProductionCallerRule,
+): ProductionCallerSearch {
   const files = globSync(rule.callerGlob, {
     cwd: repo,
     exclude: (p: string) => /(?:^|[/\\])(?:node_modules|\.git)$/.test(String(p)),
   })
     .map(f => f.split(sep).join('/'))
-    .filter(f => f !== rule.file && SOURCE_EXT.test(f) && existsSync(join(repo, f)) && statSync(join(repo, f)).isFile())
+    .filter(
+      f =>
+        f !== rule.file &&
+        SOURCE_EXT.test(f) &&
+        existsSync(join(repo, f)) &&
+        statSync(join(repo, f)).isFile(),
+    )
     .sort()
   const prod = files.filter(f => !isTestPath(f))
   if (prod.length === 0) return { kind: 'no-files' }
   const callers: string[] = []
   const testOnlyCallers: string[] = []
   for (const rel of files) {
-    const sf = api.createSourceFile(rel, readFileSync(join(repo, rel), 'utf8'), api.ScriptTarget.Latest, true)
+    const sf = api.createSourceFile(
+      rel,
+      readFileSync(join(repo, rel), 'utf8'),
+      api.ScriptTarget.Latest,
+      true,
+    )
     const b = importBindings(api, unwrap, sf, rel, rule)
     if (b.direct === 0 && b.locals.size === 0 && b.namespaces.size === 0) continue
     const line = b.direct > 0 ? 0 : firstReference(api, sf, b, rule.export)

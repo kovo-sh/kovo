@@ -267,14 +267,16 @@ export function parseDeliverableCheck(text: string): DeliverableParse {
   const errors = validateDeliverableManifest(value)
   if (errors.length) return { kind: 'invalid', line, errors }
   const v = value as {
-    must_exist?: (MustExistRule | (Omit<ProductionCallerRule, 'callerGlob'> & { callerGlob?: string }))[]
+    must_exist?: (
+      | MustExistRule
+      | (Omit<ProductionCallerRule, 'callerGlob'> & { callerGlob?: string })
+    )[]
     must_not_exist?: MustNotExistRule[]
   }
-  const mustExist = (v.must_exist ?? []).map(
-    (r): ManifestMustExistRule =>
-      r.kind === 'production_caller'
-        ? { ...r, callerGlob: r.callerGlob ?? DEFAULT_PRODUCTION_CALLER_GLOB }
-        : r,
+  const mustExist = (v.must_exist ?? []).map((r): ManifestMustExistRule =>
+    r.kind === 'production_caller'
+      ? { ...r, callerGlob: r.callerGlob ?? DEFAULT_PRODUCTION_CALLER_GLOB }
+      : r,
   )
   return {
     kind: 'present',
@@ -575,8 +577,7 @@ function failureSink(failures: DeliverableFailure[]) {
     code: DeliverableFailureCode,
     rule: ManifestMustExistRule | MustNotExistRule,
     detail: string,
-  ) =>
-    void failures.push({ code, rule: describeDeliverableRule(rule), detail })
+  ) => void failures.push({ code, rule: describeDeliverableRule(rule), detail })
 }
 
 /** `must_exist` failures (`DELIVERABLE_MISSING`) of `rules` read from `snapshot` (TypeScript AST). */
