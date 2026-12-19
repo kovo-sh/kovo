@@ -31,6 +31,8 @@ import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import { verifyCitedSpans } from './span-attestor.ts'
 import {
   decodeSubmitVerdict,
+  SUBMIT_VERDICT_TOOL_NAME,
+  submitVerdictRejectionText,
   submitVerdictTool,
   type SubmitVerdictToolSchema,
 } from './submit-verdict.ts'
@@ -50,12 +52,52 @@ export interface AttorneyBrief {
   readonly system: string
   readonly caseFile: string
   readonly verdictTool: SubmitVerdictToolSchema
+  /** The label permutation `verdictTool` offers (the decoder's allowlist). */
+  readonly labels: LabelPermutation
 }
 
 /** One attorney conversation's end: the raw `submit_verdict` arguments, or the exact failure. */
 export type AttorneyInvocation =
   | { readonly kind: 'submitted'; readonly args: unknown }
   | { readonly kind: 'failed'; readonly detail: string }
+
+/**
+ * One `submit_verdict` tool call checked inside an attorney conversation with the SAME decoder `judge` settles with:
+ * `accepted` ends the conversation; `rejected` carries the tool-result text naming the invalid field (the model may
+ * resubmit within the pass's existing wall) and the invocation the conversation settles with if it never does.
+ */
+export type SubmitVerdictCall =
+  | { readonly kind: 'accepted'; readonly invocation: AttorneyInvocation }
+  | {
+      readonly kind: 'rejected'
+      readonly toolResult: string
+      readonly invocation: AttorneyInvocation
+    }
+
+export function checkSubmitVerdictCall(
+  brief: AttorneyBrief,
+  rawArguments: string,
+): SubmitVerdictCall {
+  let args: unknown
+  try {
+    args = JSON.parse(rawArguments)
+  } catch (err) {
+    const detail = `${SUBMIT_VERDICT_TOOL_NAME} arguments: ${(err as Error).message}`
+    return {
+      kind: 'rejected',
+      toolResult: `${detail}. Send the arguments as one JSON object and call ${SUBMIT_VERDICT_TOOL_NAME} again.`,
+      invocation: { kind: 'failed', detail },
+    }
+  }
+  const parse = decodeSubmitVerdict(args, brief.labels)
+  return parse.kind === 'parsed'
+    ? { kind: 'accepted', invocation: { kind: 'submitted', args } }
+    : {
+        kind: 'rejected',
+        toolResult: submitVerdictRejectionText(parse, brief.labels),
+        invocation: { kind: 'submitted', args },
+      }
+}
 
 /** The injected attorney: every `argue` call is one fresh, isolated conversation. */
 export interface AttorneyPort {
@@ -112,7 +154,6 @@ type PreparedLead =
       readonly kind: 'briefed'
       readonly lead: StoredVerificationLead
       readonly brief: AttorneyBrief
-      readonly labels: LabelPermutation
     }
   | { readonly kind: 'suspected'; readonly lead: StoredVerificationLead }
 
@@ -128,8 +169,9 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
       system: DEFENSE_ATTORNEY_SYSTEM_PROMPT,
       caseFile: projectDefenseCaseFile(doc),
       verdictTool: submitVerdictTool(labels),
+      labels,
     }
-    return { kind: 'briefed', lead, brief, labels }
+    return { kind: 'briefed', lead, brief }
   })
 }
 
@@ -147,7 +189,7 @@ async function judge(
   let outcome: AttorneyOutcome
   if (invocation.kind === 'failed') outcome = { kind: 'failed', detail: invocation.detail }
   else {
-    const parse = decodeSubmitVerdict(invocation.args, p.labels)
+    const parse = decodeSubmitVerdict(invocation.args, p.brief.labels)
     outcome =
       parse.kind === 'malformed'
         ? { kind: 'malformed', parse }

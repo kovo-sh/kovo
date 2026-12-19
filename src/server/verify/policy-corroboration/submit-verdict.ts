@@ -6,9 +6,13 @@
  * repo-relative `path` and a 1-based inclusive `startLine..endLine`; the host resolves it at the run's pinned intake
  * commit (`span-attestor.ts`), so no hash echo is ever asked of the model.
  *
- * `decodeSubmitVerdict` is the fail-closed decoder of the raw tool arguments: unknown keys, a label before the
- * steelman, an unoffered label, or a malformed citation reject the call (settled `abstain` / `malformed_reply`).
+ * `decodeSubmitVerdict` is the fail-closed decoder of the raw tool arguments: unknown keys, a missing or blank
+ * steelman, an unoffered label, or a malformed citation reject the call. JSON key order is never read: provider
+ * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
+ * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
+ * that ends without a valid verdict settles `abstain` / `malformed_reply`.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import type { SpanCitation } from './span-attestor.ts'
 import type {
   DefenseAttorneyLabel,
@@ -84,13 +88,11 @@ export function decodeSubmitVerdict(
   const keys = Object.keys(raw)
   const extra = keys.find(k => !ARG_KEYS.includes(k))
   if (extra !== undefined) return { kind: 'malformed', reason: 'unexpected_key', detail: extra }
-  const steelAt = keys.indexOf('steelmanDefense'),
-    labelAt = keys.indexOf('label')
-  if (steelAt < 0 || labelAt < 0 || labelAt < steelAt)
-    return { kind: 'malformed', reason: 'label_before_steelman', detail: keys.join(',') }
   const { steelmanDefense, label, citations } = raw
   if (typeof steelmanDefense !== 'string')
     return { kind: 'malformed', reason: 'steelman_not_string', detail: typeof steelmanDefense }
+  if (steelmanDefense.trim() === '')
+    return { kind: 'malformed', reason: 'steelman_not_string', detail: 'blank' }
   const chosen: DefenseAttorneyLabel | undefined = offered.find(l => l === label)
   if (chosen === undefined)
     return { kind: 'malformed', reason: 'label_not_offered', detail: String(label) }
@@ -104,4 +106,34 @@ export function decodeSubmitVerdict(
     parsed.push(cite)
   }
   return { kind: 'parsed', reply: { steelmanDefense, label: chosen, citations: parsed } }
+}
+
+/**
+ * The tool-result text for a rejected `submit_verdict` call: the exact invalid field and what it accepts, so the model
+ * can correct it and call `submit_verdict` again (the verdict rules themselves are unchanged).
+ */
+export function submitVerdictRejectionText(
+  parse: Extract<ParsedDefenseAttorneyReply, { kind: 'malformed' }>,
+  offered: LabelPermutation,
+): string {
+  const head = `${SUBMIT_VERDICT_TOOL_NAME} rejected (${parse.reason}: ${parse.detail}):`
+  const tail = `Fix it and call ${SUBMIT_VERDICT_TOOL_NAME} again.`
+  const citation =
+    'each citation is {"path": "<repo-relative path>", "startLine": <int >= 1>, "endLine": <int >= 1>}'
+  switch (parse.reason) {
+    case 'not_an_object':
+    case 'unexpected_key':
+    case 'label_before_steelman':
+      return `${head} arguments are exactly one object with keys ${ARG_KEYS.join(', ')}. ${tail}`
+    case 'steelman_not_string':
+      return `${head} steelmanDefense must be a non-empty string arguing the strongest defense. ${tail}`
+    case 'label_not_offered':
+      return `${head} label must be exactly one of ${offered.join(', ')}. ${tail}`
+    case 'citations_not_array':
+      return `${head} citations must be an array; ${citation}. ${tail}`
+    case 'citation_malformed':
+      return `${head} ${parse.detail} is invalid; ${citation} and no other keys. ${tail}`
+    default:
+      return assertNever(parse.reason, 'MalformedReplyReason')
+  }
 }
