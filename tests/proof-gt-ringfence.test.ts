@@ -169,14 +169,21 @@ test('merge-train claim order p0_fp > proof_gt > background (real enqueue CLI)',
   })
   const claim = () =>
     (q.dequeueReadyBatch({ file, soloSlots: 8, env }) as { branch: string }[]).map(c => c.branch)
-  // The P0 batch carries the oldest normal/high ticket as its one rider (NORMAL-LANE-STARVE: a), then fills its
-  // spare slots with `high` tickets only: proof_gt rides it, capped background never does.
+  // The P0 batch carries the oldest normal/high ticket as its one rider (NORMAL-LANE-STARVE: a), then its `high`
+  // tickets (proof_gt), then fills the remaining spare slots with `normal` tickets (E2L-NORMAL-STARVE a): capped
+  // background rides last, never ahead of proof_gt.
   assert.deepEqual(
     claim(),
-    ['agents/fix-p0-zz', 'agents/qa-old', 'agents/pgt-feature'],
-    'p0_fp, its oldest-normal rider, then proof_gt',
+    [
+      'agents/fix-p0-zz',
+      'agents/qa-old',
+      'agents/pgt-feature',
+      'agents/bh-hunt',
+      'agents/docs-high',
+    ],
+    'p0_fp, its oldest-normal rider, then proof_gt, then background last',
   )
-  assert.deepEqual(claim().sort(), ['agents/bh-hunt', 'agents/docs-high'], 'background last')
+  assert.deepEqual(claim(), [])
 })
 
 const gate0 = (provable0fp: number, totalFindings: number, appCount: number) =>

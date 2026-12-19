@@ -62,15 +62,15 @@ test('E2L-BACKLOG a: the high lead fills its spare slots higher lane first, olde
   assert.deepEqual(claim(), [])
 })
 
-test('critical outranks high (highs ride its spare slots), and normal follows', t => {
+test('critical outranks high; highs then normals fill its spare slots', t => {
   const { enqueue, dequeue } = queueFile(t)
   enqueue('agents/h0', 0, 'high')
   enqueue('agents/n0', 1)
   enqueue('agents/c0', 2, 'critical')
   enqueue('agents/h1', 3, 'high')
-  // ACCELERATE-WAVE2: b: the critical is claimed first; enqueued highs piggyback, normals never do.
-  assert.deepEqual(dequeue(), ['agents/c0', 'agents/h0', 'agents/h1'])
-  assert.deepEqual(dequeue(), ['agents/n0'])
+  // E2L-NORMAL-STARVE a: the critical is claimed first; highs ride its spare slots, then normals fill the rest.
+  assert.deepEqual(dequeue(), ['agents/c0', 'agents/h0', 'agents/h1', 'agents/n0'])
+  assert.deepEqual(dequeue(), [])
 })
 
 test('a steady stream of high tickets never starves an older low ticket', t => {

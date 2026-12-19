@@ -460,12 +460,13 @@ test('merge-train age boost: a P3 ticket waiting 40m outranks a fresh P2; aged t
     ],
     '600',
   )
-  // P0-RECALL-PREEMPT: a: the aged P3 reaches the P0 lane (never above it) but never rides in a true P0 batch;
-  // ACCELERATE-WAVE2: b: the P1 (its own priority) fills the P0 batch's spare slot.
+  // P0-RECALL-PREEMPT: a: the aged P3 reaches the P0 lane (never above it) but never leads or displaces a true P0
+  // batch's members; ACCELERATE-WAVE2: b: the P1 (its own priority) fills the P0 batch's first spare slot;
+  // E2L-NORMAL-STARVE a: the P3 (its own priority `low`) only fills a slot left after them.
   assert.deepEqual(
-    capped(),
+    capped(2),
     ['agents/cut', 'agents/fix'],
-    'a true P0 batch holds only P0s + enqueued P1s',
+    'a true P0 batch holds its P0s + enqueued P1s ahead of any aged ticket',
   )
   assert.deepEqual(capped(), ['agents/bg'])
 })

@@ -174,14 +174,17 @@ describe('pass-rate-sized merge-train batches', () => {
     }
   })
 
-  test('a ready critical ticket takes the claim whatever p says; the oldest normal rides it', t => {
+  test('a ready critical ticket takes the claim whatever p says; the oldest normals fill its spare slots', t => {
     const file = queueFile(t, [
       ...history(10, 0),
       ...Array.from({ length: 5 }, (_, i) => queued(i)),
       queued(9, 'critical'),
     ])
-    assert.deepEqual(dequeue(file).branches, [queued(9).branch, queued(0).branch])
-    assert.equal(dequeue(file).branches.length, 4, 'the normal lane then claims its batch')
+    assert.deepEqual(
+      dequeue(file).branches,
+      [9, 0, 1, 2, 3, 4].map(i => queued(i).branch),
+    )
+    assert.deepEqual(dequeue(file).branches, [], 'no normal ticket waits behind the critical claim')
   })
 
   test('per-lane p: critical samples at p = 0.25 bound a critical claim to 1; normal p = 1 keeps normal batches large', t => {
