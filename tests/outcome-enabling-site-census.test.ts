@@ -210,6 +210,7 @@ const PINNED_CALL_SITES: Counts = {
   'src/server/kernel/oracles/temporal-revocation.ts::redirectTarget::foldOutcome': 1,
   'src/server/kernel/support/anti-abuse-envelope.ts::typedEnvelopeDenial::decodeProtocolResponse': 1,
   'src/server/kernel/support/anti-abuse-readback-control.ts::credentialDenial::decodeProtocolResponse': 1,
+  'src/server/kernel/support/canonical-refusal.ts::loginBounce::decodeProtocolResponse': 1,
   'src/server/kernel/support/typed-outcome.ts::classifyRedirect::decodeProtocolResponse': 1,
   'src/server/kernel/support/typed-outcome.ts::exchangeIsPostRedirectGet::foldOutcome': 1,
   'src/server/kernel/support/typed-outcome.ts::exchangeNamesCreatedLocation::foldOutcome': 1,

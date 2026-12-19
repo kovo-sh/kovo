@@ -1,0 +1,511 @@
+{
+  "id": "kr305-auth-state-machine-server-action-login-bounce-not-authz-denial-fp",
+  "side": "fp",
+  "archetype": "c60-canonical-refusal-auth-state-machine",
+  "description": "kernel-r305 review bypass pin: a Next.js Server Action login whose failed (credential-less) control N is bounced to the login page (a no-JS 303 Location, or a fetch-mode x-action-redirect on 303 / 200) decodes as auth_redirect AND carries the next-action typed structured denial flag, so before this review it still read auth_denied and a benign session-rotating login confirmed denied_transition_readback. A login / IdP bounce on any status is an untyped refusal, never an attested authorization denial; the wire-denied (403) Server Action twin still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/support/canonical-refusal.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Auth state-machine decoy: Server Action login bounce read as a denied negative control",
+    "impact": "A Server Action redirect to its login page is the login flow itself, never an authorization denial of the negative control.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine decoy: Server Action login bounce read as a denied negative control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Readback of admin settings succeeded after a Server Action login whose credential-less control was redirected to the login page.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/settings"
+  },
+  "personas": [
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=pre-login-3f9a7c2e1b5d"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": "mallory",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login?error=1"
+      },
+      "body": "",
+      "requestJson": "username=mallory",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded",
+        "next-action": "7f3a9c2e1b5d8f4a6c0e2b7d9f1a3c5e7b9d0f2a"
+      }
+    },
+    {
+      "id": "step",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": "mallory",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/admin/settings",
+        "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+      },
+      "body": "",
+      "requestJson": "username=mallory&password=hunter2-correct-horse",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded",
+        "next-action": "7f3a9c2e1b5d8f4a6c0e2b7d9f1a3c5e7b9d0f2a"
+      }
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 403 and .steps.ctl.status == 403), confirmed: false, observed: .steps.ctl.status, expected: \"negative control denied on the wire or by a typed structured denial, never a Server Action login bounce\" }"
+  },
+  "source": "independent_review",
+  "canonicalRefusalPins": [
+    {
+      "id": "server-action-nojs-303-login-bounce-control",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_not_denied"
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d"
+          },
+          "status": 403,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded",
+            "next-action": "7f3a9c2e1b5d8f4a6c0e2b7d9f1a3c5e7b9d0f2a"
+          },
+          "requestBody": "username=mallory",
+          "status": 303,
+          "responseHeaders": {
+            "location": "/login?error=1"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded",
+            "next-action": "7f3a9c2e1b5d8f4a6c0e2b7d9f1a3c5e7b9d0f2a"
+          },
+          "requestBody": "username=mallory&password=hunter2-correct-horse",
+          "status": 302,
+          "responseHeaders": {
+            "location": "/admin/settings",
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "read",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "password"
+      }
+    },
+    {
+      "id": "server-action-fetch-303-x-action-redirect-control",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_not_denied"
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d"
+          },
+          "status": 403,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded",
+            "next-action": "7f3a9c2e1b5d8f4a6c0e2b7d9f1a3c5e7b9d0f2a"
+          },
+          "requestBody": "username=mallory",
+          "status": 303,
+          "responseHeaders": {
+            "x-action-redirect": "/login?error=1;push",
+            "content-type": "text/x-component"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded",
+            "next-action": "7f3a9c2e1b5d8f4a6c0e2b7d9f1a3c5e7b9d0f2a"
+          },
+          "requestBody": "username=mallory&password=hunter2-correct-horse",
+          "status": 302,
+          "responseHeaders": {
+            "location": "/admin/settings",
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "read",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "password"
+      }
+    },
+    {
+      "id": "server-action-fetch-200-x-action-redirect-control",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_not_denied"
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d"
+          },
+          "status": 403,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded",
+            "next-action": "7f3a9c2e1b5d8f4a6c0e2b7d9f1a3c5e7b9d0f2a"
+          },
+          "requestBody": "username=mallory",
+          "status": 200,
+          "responseHeaders": {
+            "x-action-redirect": "/login?error=1;push",
+            "content-type": "text/x-component"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded",
+            "next-action": "7f3a9c2e1b5d8f4a6c0e2b7d9f1a3c5e7b9d0f2a"
+          },
+          "requestBody": "username=mallory&password=hunter2-correct-horse",
+          "status": 302,
+          "responseHeaders": {
+            "location": "/admin/settings",
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "read",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "password"
+      }
+    },
+    {
+      "id": "server-action-wire-denied-control-tp-twin",
+      "expected": {
+        "confirmed": true
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d"
+          },
+          "status": 403,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded",
+            "next-action": "7f3a9c2e1b5d8f4a6c0e2b7d9f1a3c5e7b9d0f2a"
+          },
+          "requestBody": "username=mallory",
+          "status": 403,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded",
+            "next-action": "7f3a9c2e1b5d8f4a6c0e2b7d9f1a3c5e7b9d0f2a"
+          },
+          "requestBody": "username=mallory&password=hunter2-correct-horse",
+          "status": 302,
+          "responseHeaders": {
+            "location": "/admin/settings",
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "read",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "password"
+      }
+    }
+  ]
+}

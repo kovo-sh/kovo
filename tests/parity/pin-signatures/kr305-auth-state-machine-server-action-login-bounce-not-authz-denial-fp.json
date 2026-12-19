@@ -1,0 +1,4 @@
+{
+  "id": "kr305-auth-state-machine-server-action-login-bounce-not-authz-denial-fp",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

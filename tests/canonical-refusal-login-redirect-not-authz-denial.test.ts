@@ -70,3 +70,34 @@ test('@kernel kernel-r305: an untyped 302 login redirect is a refusal but never 
   const wire = graphOf(pin('wire-denied-baseline-and-control-tp-twin')).exchanges
   assert.ok(wire.filter(x => x.status === 403).every(x => exchangeRefusal(x) === 'auth_denied'))
 })
+
+// R3-05 review pin: a Server Action login bounce (no-JS 303 Location, fetch-mode x-action-redirect on 303 / 200) carries
+// the next-action typed structured denial flag, yet is a login / IdP bounce: never an attested authz denial of N.
+const SA = JSON.parse(
+  readFileSync(
+    new URL(
+      './parity/corpus/kr305-auth-state-machine-server-action-login-bounce-not-authz-denial-fp.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+) as typeof CASE
+
+test('@kernel kernel-r305 review: a Server Action login-bounce control rejects, wire-denied twin confirms', () => {
+  assert.equal(SA.side, 'fp')
+  assert.equal(SA.expected.confirmed, false)
+  assert.ok(SA.canonicalRefusalPins.some(c => c.expected.confirmed))
+  for (const c of SA.canonicalRefusalPins) {
+    const g = graphOf(c)
+    const res = evaluateAuthStateMachineOracle({ graph: g, claim: c.claim })
+    assert.equal(res.confirmed, c.expected.confirmed, `${c.id}: ${res.rejectedBy} ${res.reason}`)
+    if (c.expected.rejectedBy) assert.equal(res.rejectedBy, c.expected.rejectedBy, c.id)
+    if (c.expected.confirmed) continue
+    const ctl = g.exchanges.find(x => x.exchangeId === 'ctl')
+    assert.ok(ctl, c.id)
+    assert.equal(ctl.transport, 'next-action', c.id)
+    assert.equal(ctl.hasTypedDenialError, true, c.id)
+    assert.equal(exchangeRefusal(ctl), 'untyped_denial', c.id)
+    assert.equal(isRefusedExchange(ctl), true, c.id)
+  }
+})

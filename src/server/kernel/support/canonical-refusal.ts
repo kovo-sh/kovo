@@ -12,11 +12,12 @@
  *     nothing committed: a REST `2xx` soft denial never does, and a GraphQL `2xx` mutation does only when every root is
  *     cleanly refused (a partial-data response whose sibling root committed is no refusal: fail closed).
  *   - A non-`2xx`, non-wire-denial status refuses only on a code-basis (never text) denied / not-found reading; a denied
- *     one without a typed structured denial error (a login / IdP redirect) reads `untyped_denial`, never `auth_denied`.
+ *     one without a typed structured denial error reads `untyped_denial`, never `auth_denied`, and so does a login / IdP
+ *     bounce on any status (a Server Action redirect to its login page included, typed flag or not).
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import { ENVELOPE_SLOT_FOLD } from '../../protocol/operation-ir.ts'
+import { decodeProtocolResponse, ENVELOPE_SLOT_FOLD } from '../../protocol/operation-ir.ts'
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { gqlCleanlyRefused } from '../fact-graph/bounded-json-walk.ts'
 import {
@@ -113,6 +114,17 @@ function refused(f: FactExchange): boolean {
 }
 
 /**
+ * A login / IdP bounce under the ONE protocol codec (`auth_redirect` on any status: a `3xx` `Location` or a Server Action
+ * `x-action-redirect`), decoded from the wire status and request / response headers alone (the bounce lives there; no
+ * body read). A typed structured denial flag never lifts it to an attested authorization denial.
+ */
+const loginBounce = (f: FactExchange): boolean =>
+  decodeProtocolResponse(
+    { origin: f.origin, method: f.method, path: f.pathAndQuery, headers: f.requestHeaders },
+    { status: f.status ?? 0, headers: f.responseHeaders },
+  ).denialReason === 'auth_redirect'
+
+/**
  * The canonical refusal reading of one exchange (see module doc). A refusal reads `not_found` when the wire status or
  * the attested semantic outcome is not-found; a non-`2xx` denial without a typed structured denial error reads
  * `untyped_denial`; else `auth_denied`.
@@ -124,7 +136,9 @@ export function exchangeRefusal(f: FactExchange): ExchangeRefusal {
     return f.semanticOutcome === 'not_found' ? 'not_found' : 'auth_denied'
   if (wire.kind === 'not_found' || f.semanticOutcome === 'not_found' || isNotFoundOutcome(f))
     return 'not_found'
-  // kernel-r305 P0: a code-basis `auth_redirect` 3xx carries no typed denial error; it is never an attested authz denial.
+  // kernel-r305 P0: a login / IdP bounce (a REST `3xx`, or a Server Action redirect whose codec flags it typed, `2xx`
+  // or `3xx`) is never an attested authz denial; nor is any other non-`2xx` code-basis denial without a typed error.
+  if (loginBounce(f)) return 'untyped_denial'
   return isHttp2xx(f.status) || f.hasTypedDenialError ? 'auth_denied' : 'untyped_denial'
 }
 
