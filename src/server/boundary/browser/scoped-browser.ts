@@ -98,6 +98,8 @@ export interface BrowserSeedCookie {
   secure?: boolean
   httpOnly?: boolean
   sameSite?: 'Strict' | 'Lax' | 'None'
+  /** CHIPS `Partitioned` cookie: never seeded into a Mode 2 cross-site context (`crossSiteSeedCookies`). */
+  partitioned?: boolean
   expires?: number
 }
 

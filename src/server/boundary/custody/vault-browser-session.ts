@@ -122,6 +122,7 @@ export function normalizePlaywrightStorageState(input: unknown): PlaywrightStora
         httpOnly: c.httpOnly === true,
         secure: c.secure === true,
         sameSite,
+        ...(typeof c.partitionKey === 'string' || c.partitioned === true ? { partitioned: true } : {}),
       })
     }
   }
@@ -363,6 +364,7 @@ export function buildSessionFromBrowserBundle(
       ...(c.httpOnly ? { httpOnly: true } : {}),
       ...(c.secure ? { secure: true } : {}),
       ...(c.sameSite ? { sameSite: c.sameSite } : {}),
+      ...(c.partitioned === true ? { partitioned: true } : {}),
       ...(expiresMs ? { expires: expiresMs } : {}),
     })
   }
