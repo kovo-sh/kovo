@@ -48,7 +48,11 @@ describe('stacked CSRF bootstraps stay satisfiable (loopback, untouched kernel)'
       const clean = report.cells.find(c => c.mutation === id && c.mode === 'clean')
       assert.ok(vuln !== undefined && clean !== undefined, `${id} did not apply to ${SEED}`)
       assert.ok(vuln.fired > 0, `${id} never fired`)
-      assert.deepEqual(vuln.verdict, { kind: 'confirmed' }, `${id} vuln: ${JSON.stringify(vuln.verdict)}`)
+      assert.deepEqual(
+        vuln.verdict,
+        { kind: 'confirmed' },
+        `${id} vuln: ${JSON.stringify(vuln.verdict)}`,
+      )
       assert.equal(clean.verdict.kind, 'rejected', `${id} clean: ${JSON.stringify(clean.verdict)}`)
       assert.equal(clean.confirmedKis, 0)
     }
