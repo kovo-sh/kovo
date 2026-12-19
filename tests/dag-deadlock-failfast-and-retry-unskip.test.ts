@@ -117,6 +117,42 @@ describe('afterBranches missing-branch deadlock fail-fast', () => {
     )
   })
 
+  /** A back-pressure park of the producer stream (merge-train-pressure ledger row) owned by `ownerPid`. */
+  function parkProducer(f: ReturnType<typeof fixture>, ownerPid: number) {
+    const prediction = { oldestWaitMin: 30 }
+    const row = { v: 1, at: new Date().toISOString(), kind: 'park', stream: 'renamed-away' }
+    const park = {
+      ...row,
+      priority: 'normal',
+      mode: 'implement',
+      ownerPid,
+      position: 1,
+      prediction,
+    }
+    writeFileSync(join(f.stateDir, 'dispatch-backpressure.jsonl'), `${JSON.stringify(park)}\n`)
+  }
+
+  it('keeps waiting while the producer is parked by merge-train back-pressure (pre-claim)', async () => {
+    const f = fixture()
+    parkProducer(f, process.pid)
+    const { run, lines } = waitIn(f, { missingGraceMs: 0, maxWaitSec: 0 })
+    const r = await run
+    assert.equal(!r.ok && r.reason, 'timeout')
+    assert.ok(!lines.some(l => l.includes('DEADLOCK_MISSING_AFTER_BRANCH')), lines.join('\n'))
+    assert.ok(
+      lines.some(l => l.includes(`missing:pressure-park:pid=${process.pid}`)),
+      lines.join('\n'),
+    )
+  })
+
+  it('still fails fast when the back-pressure park owner is dead', async () => {
+    const f = fixture()
+    parkProducer(f, 2 ** 22 + 7)
+    const { run } = waitIn(f, { missingGraceMs: 0, maxWaitSec: 3600 })
+    const r = await run
+    assert.equal(!r.ok && r.reason, 'deadlock-missing-after-branch')
+  })
+
   it('keeps waiting when origin advertises the branch (not yet fetched)', async () => {
     const f = fixture()
     git(f.seed, 'checkout', '-q', '-b', 'agents/renamed-away')

@@ -22,7 +22,8 @@
  *      a stream claim held until exit; an `exclusive` DAG node publishes a per-node claim released the instant the node
  *      terminates (`nodeExclusiveWaiter`); a non-exclusive leased node only checks for a colliding exclusive claim.
  * A MISSING after-branch (no local / `origin` ref for any candidate name, not landed) with zero live presence (no
- * in-flight `--dag` node, no stream claim, no parked re-dispatch, no live merge-train ticket) and still absent from
+ * in-flight `--dag` node, no stream claim, no parked re-dispatch, no live back-pressure park, no live merge-train
+ * ticket) and still absent from
  * `git ls-remote origin` after MISSING_AFTER_BRANCH_GRACE_MS (sibling startup races) fails fast
  * (`DEADLOCK_MISSING_AFTER_BRANCH`: a renamed or never-dispatched producer) instead of parking for the whole budget.
  * One `QUEUE_WAIT` line when it starts blocking, one `QUEUE_READY waited_s=<n>` on release; `maxWaitSec` elapsing fails
@@ -149,7 +150,8 @@ const landingWhy = (l: BranchQueueLanding) => (l.kind === 'pending' ? l.reason :
 /**
  * Live presence of an after-branch whose ref is absent (local + `origin` tracking ref) beyond the in-flight / claim
  * probes the poll already ran: a parked re-dispatch of the stream, or a merge-train ticket for any candidate name that
- * is neither failed nor landed. An unreadable train queue proves nothing: it counts as present (keep waiting).
+ * is neither failed nor landed, or a live merge-train back-pressure park of the stream (pre-claim). An unreadable
+ * train queue or pressure ledger proves nothing: it counts as present (keep waiting).
  */
 async function missingBranchPresence(
   branchName: string,
@@ -164,6 +166,14 @@ async function missingBranchPresence(
 ): Promise<string | null> {
   const queued = parkedRedispatchPid(o.stateDir, stream, o)
   if (queued !== null) return `queued-redispatch:pid=${queued}`
+  // A dispatch parked by merge-train back-pressure has no claim, branch or ticket yet (it parks before claiming).
+  const { liveParkOwner } = await import('./merge-train-pressure.mts')
+  try {
+    const parked = liveParkOwner(stream, { ...o.env }, o.isPidAlive)
+    if (parked !== null) return `pressure-park:pid=${parked}`
+  } catch (err) {
+    return `pressure-ledger-unreadable:${JSON.stringify(errText(err))}`
+  }
   const { queuePath, readQueue } = (await import(
     new URL('./merge-train-queue.mjs', import.meta.url).href
   )) as {
@@ -539,7 +549,7 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
           `${PRE} DEADLOCK_MISSING_AFTER_BRANCH${label} branch=${b} ` +
             `candidates=${branchCandidates(b).join(',')} grace_s=${graceSec} waited_s=${waited()} ` +
             '(not landed on main; no local/origin ref, no live dag node, no stream claim, ' +
-            'no parked re-dispatch, no merge-train ticket: renamed or never dispatched?)',
+            'no parked re-dispatch, no pressure park, no merge-train ticket: renamed or never dispatched?)',
         )
       const why = deadlocked.map(b => `branch:${b}(deadlock-missing)`).join(' ')
       return {

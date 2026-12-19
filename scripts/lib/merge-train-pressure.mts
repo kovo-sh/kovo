@@ -469,6 +469,23 @@ export function abandon(stream: string, ownerPid: number, env: Env): Abandoned {
   )
 }
 
+/**
+ * The live dispatcher pid holding `stream` parked (or released, admission not yet consumed) under back-pressure, else
+ * null. Read-only (no ledger lock, no reconcile write): a single-job dispatch parks here BEFORE it takes the stream
+ * claim or cuts the branch, so this is the after-branch wait's only witness that the producer is alive. Throws on an
+ * unreadable ledger (the caller fails closed: keep waiting).
+ */
+export function liveParkOwner(
+  stream: string,
+  env: Env,
+  isPidAlive: (pid: number) => boolean,
+): number | null {
+  const cur = replayLedger(paths(env).ledger).streams.get(stream)
+  if (cur === undefined) return null
+  const owner = cur.kind === 'parked' ? cur.row.ownerPid : cur.ownerPid
+  return isPidAlive(owner) ? owner : null
+}
+
 /** The `status` subcommand payload (read-only preview): `parked` is the parked-run list the liveness watchdog reads. */
 export async function status(env: Env) {
   const p = paths(env)
