@@ -3,7 +3,7 @@
  * Async post-merge R3-05 kernel review (`DECISION: R305-POST-MERGE-POLICY: a`): closes the `Post-review: pending <id>`
  * obligations that kovo-dispatch kernel merges land with (kernel-async-post-review.mts), with the SAME bar as the
  * synchronous lane: an independent fresh-session `claude-opus-5-5` reviewer reads the raw landed diff + oracle spec
- * and must author a rejecting FP bypass corpus case (`scripts/kernel-redblue-loop.mjs`, one round, no author fixes).
+ * and must author a rejecting FP bypass corpus case (`scripts/kernel-review-loop.mjs`, one round, no author fixes).
  * R305-OPUS-ONLY (kernel-review-route.mts): each dispatch takes ONE route: Opus; Opus Cyber once this review's Opus
  * session safety-stopped (exit 42) or Opus has a typed quota outage; else `wait` (`deferred_reviewer_route`, no row;
  * the hourly Opus / Cyber probe re-opens a tier). No Gemini reviewer runs. The `review_started` row carries the route
@@ -29,7 +29,7 @@
  *     recut onto fresh main (settle `recutCloserOnMain`), then the branch is enqueued on the merge train
  *     (`merge-train-queue.mjs enqueue`) and `review_done { verdict: R305_APPROVED }` is ledgered;
  *   - REJECTED (final-round reject with >= 1 P0 the host repro gate did not mark unverified, or a failing pool fuzz
- *     case at M, typed `blocking_fp_regression`; redblue-log `settleLoopVerdict`): one P0 `finding` per distinct
+ *     case at M, typed `blocking_fp_regression`; loop-log `settleLoopVerdict`): one P0 `finding` per distinct
  *     sanitized finding (redblue `sanitizeFinding`: zero raw probe strings) under its content-addressed id
  *     (post-merge-p0-id.mts `kernelP0Id`: review id + file/line/edge/proof), `review_done { verdict: R305_REJECTED }` and
  *     a terminal `findings_filed` row, all in ONE ledger write; then a `POST_MERGE_P0` line and one `p0` / `interrupt`
@@ -38,7 +38,7 @@
  *     range is never re-dispatched (a child started for one anyway skips, `range_settled`), not even once its
  *     fix-forwards close every P0: re-reviewing `M^1..M` at M cannot see a fix-forward, so a re-run only re-rolls the
  *     reviewer over unfixed code. Its `Post-review: pending` id stays open (release cuts stay
- *     blocked) until a `Closes-post-review: <id>` + `Reviewed-by:` closer lands, i.e. `kernel-redblue-loop.mjs
+ *     blocked) until a `Closes-post-review: <id>` + `Reviewed-by:` closer lands, i.e. `kernel-review-loop.mjs
  *     --review-id <id>` approving a worktree at a main tip that carries the fix-forwards;
  *   - ADVISORY (final-round P1-only: `pre_existing_monotone` / `hardening_advisory` / repro-unverified):
  *     `review_done { verdict: R305_ADVISORY }` + an id-less `findings_filed` (settled once, never re-run) and one
@@ -54,7 +54,7 @@
  * The child runs in the standing consumer unit's env with its reviewer CLI resolved first (kernel-post-review-preflight.mts):
  * a missing CLI / unloaded unit is a `preflight_fault` outcome, never a `review_started` row or a review attempt.
  * Host load (devbox load-125 P0, DEVBOX-LOAD: a): this host runs no gate and no reviewer session (fuzz, preflight
- * and the reviewer's dispatch-worker session are pool-placed: redblue-pool-preflight.mts,
+ * and the reviewer's dispatch-worker session are pool-placed: kernel-review-pool-preflight.mts,
  * kernel-post-review-pool-session.mts; a placement / transport fault is `review_error { transport_failed }`, never a
  * local run); settled review worktrees are pruned once the loop returns. Every review run starts at once
  * (`DECISION: REVIEW-LIMIT-2`, no host run slot): its heavy steps are admitted by pool-scheduler node headroom (`admissionFloor`), never by a fixed count here.
@@ -99,7 +99,7 @@ import {
   readLoopVerdict,
   readRedblueAttemptLog,
   settleLoopVerdict,
-} from './post-merge-review-redblue-log.mts'
+} from './post-merge-review-loop-log.mts'
 import {
   readReviewerHealth,
   recordReviewerAuthOutage,
@@ -449,7 +449,7 @@ function runRedblue(o: ChildOptions, wt: string, logDir: string) {
 async function reviewOnce(o: ChildOptions): Promise<ReviewResult> {
   const stamp = Math.floor(Date.now() / 1000)
   const rbLib = (await import(
-    pathToFileURL(join(SCRIPTS_DIR, 'kernel-redblue-loop.mjs')).href
+    pathToFileURL(join(SCRIPTS_DIR, 'kernel-review-loop.mjs')).href
   )) as RedblueLib
   const suite = rbLib.DEFAULT_FUZZ_TEST
   const fuzz = await runPoolFuzz({

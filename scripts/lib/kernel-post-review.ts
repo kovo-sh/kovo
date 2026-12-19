@@ -1,6 +1,6 @@
 /**
  * Kernel review-lane trailer + post-review primitives (R3-05), shared by `scripts/check-kernel-review.ts` (merge-time
- * gate and the `--fail-on-pending` backlog scan) and `scripts/kernel-redblue-loop.mjs` (the async closer).
+ * gate and the `--fail-on-pending` backlog scan) and `scripts/kernel-review-loop.mjs` (the async closer).
  *
  * One trailer grammar: every review-lane trailer (`Reviewed-by:`, `Author-model:`, `Expedited-kernel-fix:`,
  * `Post-review:`, `Closes-post-review:`, and the `Kernel-cosmetic:` / `Kernel-move:` inputs) is read ONLY from git

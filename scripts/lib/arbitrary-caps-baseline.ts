@@ -6,6 +6,8 @@
  * (`scripts/lib/ratchet-base-compare.ts` loads the base baseline) like every other count.
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { EMPTY_MOVE_LEDGER, evaluateAliasedCountBaseline } from './path-aliases.ts'
+import type { PathMoveLedger } from './path-aliases.ts'
 
 export type ArbitraryCapRule =
   | 'ARBITRARY-SLICE'
@@ -125,6 +127,7 @@ const isBootstrap = (b: ArbitraryCapBaseline, file: string, rule: ArbitraryCapRu
 export function compareBaselineToBase(
   base: ArbitraryCapBaseline,
   candidate: ArbitraryCapBaseline,
+  ledger: PathMoveLedger = EMPTY_MOVE_LEDGER,
 ): string[] {
   const raised = ratchetedScopes(base)
     .filter(s => !ratchetedScopes(candidate).includes(s))
@@ -139,12 +142,17 @@ export function compareBaselineToBase(
       .filter(e => !ratchetedScriptExts(candidate).includes(e))
       .map(e => `scripts extension .${e} dropped`),
   )
-  for (const file of Object.keys(candidate.files).sort()) {
-    for (const rule of ARBITRARY_CAP_RULES) {
-      const cur = candidate.files[file]?.[rule] ?? 0
-      const allowed = base.files[file]?.[rule] ?? 0
-      if (cur > allowed && !isBootstrap(base, file, rule))
-        raised.push(`${file} ${rule} ${allowed} -> ${cur}`)
+  // Conserved mass per ledger-linked group: a recorded move (scripts/path-moves.d) carries its allowance.
+  const column = (b: ArbitraryCapBaseline, rule: ArbitraryCapRule): Record<string, number> =>
+    Object.fromEntries(Object.entries(b.files).map(([file, counts]) => [file, counts[rule] ?? 0]))
+  for (const rule of ARBITRARY_CAP_RULES) {
+    for (const v of evaluateAliasedCountBaseline(
+      column(candidate, rule),
+      column(base, rule),
+      ledger,
+    )) {
+      if (Object.keys(v.files).every(file => isBootstrap(base, file, rule))) continue
+      raised.push(`${v.group.join(' + ')} ${rule} ${v.allowed} -> ${v.actual}`)
     }
   }
   return raised

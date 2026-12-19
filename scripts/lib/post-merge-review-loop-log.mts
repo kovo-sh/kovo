@@ -1,15 +1,15 @@
 /**
  * Readers of one async kernel post-merge review's redblue loop log dir (kernel-post-merge-review.mts `reviewOnce`;
- * the loop is `scripts/kernel-redblue-loop.mjs`, one round). The loop's own typed JSONL events (`loop.jsonl`) are the
+ * the loop is `scripts/kernel-review-loop.mjs`, one round). The loop's own typed JSONL events (`loop.jsonl`) are the
  * authority: its exit / stdout fold every reviewer failure into `status=error exit=1`.
  */
 import { join } from 'node:path'
 import { readFileTextOrNull } from './file-lock.mts'
 import { isReviewerAuthFailure } from './post-merge-review-health.mts'
-import type { FindingProvenance, ParsedVerdict, RedblueFinding } from './redblue-verdict.mts'
+import type { FindingProvenance, ParsedVerdict, RedblueFinding } from './kernel-review-verdict.mts'
 
 export type { RedblueFinding }
-/** The loop's own verdict parser output (`kernel-redblue-loop.mjs` `parseVerdict`, redblue-verdict.mts). */
+/** The loop's own verdict parser output (`kernel-review-loop.mjs` `parseVerdict`, kernel-review-verdict.mts). */
 export type LoopVerdict = ParsedVerdict | null
 export interface RedblueLib {
   parseVerdict: (src: { verdictFileText: string; stdoutText: string }) => LoopVerdict

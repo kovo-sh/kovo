@@ -1,6 +1,6 @@
 /**
  * Every guarded merge-infra module (scripts/lib/merge-train-*, post-merge-p0-*, ratchet-base-compare*,
- * redblue-repro-gate* as `.mts` / `.ts`) runs git only through scripts/lib/merge-infra-git.mts (`trainGit`,
+ * kernel-review-repro-gate* as `.mts` / `.ts`) runs git only through scripts/lib/merge-infra-git.mts (`trainGit`,
  * `gitVerdict`, `gitOut`, `gitStepFault`, `blobAt`): a typed `exited | fault` run where only the exit codes git
  * documents as a verdict for that command are read as one. A raw `spawnSync('git', …)` / `execFileSync('git', …)` /
  * `spawn('git', …)` in a merge-train module is the bug class of four QA bug hunts in a row: any non-zero exit (missing
@@ -17,7 +17,7 @@ const PREFIXES: readonly string[] = [
   'merge-train-',
   'post-merge-p0-',
   'ratchet-base-compare',
-  'redblue-repro-gate',
+  'kernel-review-repro-gate',
 ]
 const EXTS: readonly string[] = ['.mts', '.ts']
 
@@ -82,7 +82,7 @@ const VIOLATING = [
 export const invariant: RepoInvariant = {
   id: 'merge-train-raw-git',
   description:
-    'scripts/lib/{merge-train-,post-merge-p0-,ratchet-base-compare,redblue-repro-gate}* run git only through scripts/lib/merge-infra-git.mts (no raw spawnSync / execFileSync / spawn of git)',
+    'scripts/lib/{merge-train-,post-merge-p0-,ratchet-base-compare,kernel-review-repro-gate}* run git only through scripts/lib/merge-infra-git.mts (no raw spawnSync / execFileSync / spawn of git)',
   check(ctx) {
     const out: string[] = []
     for (const file of guarded(ctx)) {

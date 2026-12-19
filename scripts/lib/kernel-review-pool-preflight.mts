@@ -1,5 +1,5 @@
 /**
- * Pool-placed approval preflight of the kernel red-blue loop (`scripts/kernel-redblue-loop.mjs` `verifyApproval`;
+ * Pool-placed approval preflight of the kernel red-blue loop (`scripts/kernel-review-loop.mjs` `verifyApproval`;
  * devbox load-125 P0): `bash scripts/worker-gate.sh --preflight` (static shards + fast suite + typecheck) runs on ONE
  * pool node at the review worktree's HEAD, never on the host that drives the review. Placement is the gate's own
  * (post-land-pool-verifier `poolRemoteRun`: `pick --job worker-gate --exclude-node local`, the pick's lease held across

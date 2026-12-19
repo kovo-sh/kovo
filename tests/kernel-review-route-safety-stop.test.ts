@@ -28,7 +28,7 @@ import { ledgerPath } from '../scripts/lib/post-merge-review-ledger.mts'
 import { schedulerPool } from '../scripts/lib/post-land-pool-verifier.mts'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const LOOP = join(ROOT, 'scripts', 'kernel-redblue-loop.mjs')
+const LOOP = join(ROOT, 'scripts', 'kernel-review-loop.mjs')
 const FAKE_POOL = join(ROOT, 'tests', 'helpers', 'fake-pool-scheduler.mts')
 const T0 = Date.parse('2026-12-19T18:00:00.000Z')
 const stateDir = (t: TestContext) => {

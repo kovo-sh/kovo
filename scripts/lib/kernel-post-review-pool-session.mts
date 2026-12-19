@@ -28,7 +28,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SESSION_FRAME } from './kernel-post-review-node-session.mts'
 import { CYBER_ENV_MISSING_REASON } from './dispatch-cyber-env.mts'
-import type { SessionLaunch } from './kernel-redblue-reviewer-launch.mts'
+import type { SessionLaunch } from './kernel-review-launcher.mts'
 import { REVIEWER_SAFETY_STOP_EXIT, parseOpusQuotaOutage } from './kernel-review-route.mts'
 import { REMOTE_PATH_PREFIX } from './kovo-paths.mts'
 import {
@@ -46,14 +46,14 @@ import {
   OUTPUT_TAIL_BYTES,
   type RunEnded,
   type RunProcessResult,
-} from './redblue-dispatch-process.mts'
+} from './kernel-review-dispatch-process.mts'
 
 const LIB_DIR = dirname(fileURLToPath(import.meta.url))
-const LOOP = pathToFileURL(join(dirname(LIB_DIR), 'kernel-redblue-loop.mjs')).href
+const LOOP = pathToFileURL(join(dirname(LIB_DIR), 'kernel-review-loop.mjs')).href
 /** Shipped to the node: the driver and the runner modules it imports (relative `./` imports, one flat dir). */
 const SHIPPED = [
   'kernel-post-review-node-session.mts',
-  'redblue-dispatch-process.mts',
+  'kernel-review-dispatch-process.mts',
   'merge-infra-verdict.mts',
 ]
 const ENDED: readonly RunEnded[] = ['close', 'exit', 'timeout', 'done_file', 'spawn_error']
@@ -61,7 +61,7 @@ const isEnded = (x: unknown): x is RunEnded => ENDED.some(e => e === x)
 const shellQuote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
 const isJs = (bin: string): boolean => /\.(?:m?js|ts|mts)$/.test(bin)
 
-/** One session the redblue loop starts (`kernel-redblue-loop.mjs` `runDispatch`, kernel-redblue-reviewer-launch.mts). */
+/** One session the redblue loop starts (`kernel-review-loop.mjs` `runDispatch`, kernel-review-launcher.mts). */
 interface RedblueDispatchSpec {
   readonly command: string
   readonly prefix: readonly string[]

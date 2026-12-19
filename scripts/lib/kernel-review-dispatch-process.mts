@@ -1,5 +1,5 @@
 /**
- * Child-process runner + orphan reaper for `scripts/kernel-redblue-loop.mjs`.
+ * Child-process runner + orphan reaper for `scripts/kernel-review-loop.mjs`.
  *
  * Incident (2026-12-16): 12 kernel post-reviews were orphaned after 4h because a reviewer wrote its verdict file but
  * the dispatch never closed its pipes. A detached `gate-daemon-server.mts` (ppid 1) held them open, and the loop waited

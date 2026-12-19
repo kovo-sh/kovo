@@ -1,5 +1,5 @@
 /**
- * Reviewer verdict contract of the kernel red-blue loop (`scripts/kernel-redblue-loop.mjs`): sanitization (zero raw
+ * Reviewer verdict contract of the kernel red-blue loop (`scripts/kernel-review-loop.mjs`): sanitization (zero raw
  * probe strings cross from reviewer to author or stdout), the typed finding taxonomy, and the verdict parser.
  *
  * Taxonomy (R305-FLOOD-HOLISTIC-FIX): every finding carries a `classification`; its `severity` is a pure function of
@@ -34,7 +34,7 @@ const SEVERITY: Readonly<Record<FindingClassification, FindingSeverity>> = {
   hardening_advisory: 'P1',
 }
 
-/** Where a finding's classification comes from, and what the host repro gate (redblue-repro-gate.mts) attested. */
+/** Where a finding's classification comes from, and what the host repro gate (kernel-review-repro-gate.mts) attested. */
 export type FindingProvenance =
   | { readonly kind: 'legacy_unclassified' }
   | { readonly kind: 'reviewer_typed' }

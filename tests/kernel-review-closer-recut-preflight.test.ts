@@ -1,7 +1,7 @@
 /**
- * R3-05 post-merge closer preflight runs on what lands (lib/redblue-closer-preflight.mts): the landing commit M
+ * R3-05 post-merge closer preflight runs on what lands (lib/kernel-review-closer-preflight.mts): the landing commit M
  * predates a main tooling fix (its `scripts/worker-gate.sh` is red), main has the fix. The real
- * `scripts/kernel-redblue-loop.mjs` process with `--recut-from M` runs the pool preflight (fake pool scheduler:
+ * `scripts/kernel-review-loop.mjs` process with `--recut-from M` runs the pool preflight (fake pool scheduler:
  * `git archive <--base-ref>` + the gate command) at the reviewer's `M..HEAD` replayed onto main, so the fix governs it;
  * the reviewer still works at M (its worktree and the closer branch stay on M). Without `--recut-from`, the same
  * closer is preflighted at stale M and is not approved.
@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const LOOP = join(ROOT, 'scripts', 'kernel-redblue-loop.mjs')
+const LOOP = join(ROOT, 'scripts', 'kernel-review-loop.mjs')
 const FAKE_POOL = join(ROOT, 'tests', 'helpers', 'fake-pool-scheduler.mts')
 const RID = 'k1-closer-recut-r2'
 const BYPASS = `${RID}-fp`

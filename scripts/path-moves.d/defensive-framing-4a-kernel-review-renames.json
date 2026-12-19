@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "moves": [
+    { "from": "scripts/kernel-redblue-loop.mjs", "to": "scripts/kernel-review-loop.mjs", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "scripts/lib/kernel-redblue-reviewer-launch.mts", "to": "scripts/lib/kernel-review-launcher.mts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "scripts/lib/post-merge-review-redblue-log.mts", "to": "scripts/lib/post-merge-review-loop-log.mts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "scripts/lib/redblue-closer-preflight.mts", "to": "scripts/lib/kernel-review-closer-preflight.mts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "scripts/lib/redblue-dispatch-process.mts", "to": "scripts/lib/kernel-review-dispatch-process.mts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "scripts/lib/redblue-pool-preflight.mts", "to": "scripts/lib/kernel-review-pool-preflight.mts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "scripts/lib/redblue-repro-gate.mts", "to": "scripts/lib/kernel-review-repro-gate.mts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "scripts/lib/redblue-verdict.mts", "to": "scripts/lib/kernel-review-verdict.mts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "tests/kernel-redblue-closer-recut-preflight.test.ts", "to": "tests/kernel-review-closer-recut-preflight.test.ts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" }
+  ]
+}
