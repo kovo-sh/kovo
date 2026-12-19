@@ -206,6 +206,8 @@ describe('(b) object-binding-audience: a rounded id numeral never co-locates the
       tenant: hostTenantHandle(a.who === 'owner' ? 'org-a' : 'org-b'),
       roleTier: { kind: 'host_attested', tier: 'member' } as const,
       origin: ORIGIN,
+      generation: 'current' as const,
+      responseHeaderValues: null,
       request: {
         method: a.method,
         target: a.target,

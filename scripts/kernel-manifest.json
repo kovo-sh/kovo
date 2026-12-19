@@ -305,6 +305,8 @@
     "src/server/kernel/support/object-binding-graph.ts",
     "src/server/kernel/support/object-binding-id-plane.ts",
     "src/server/kernel/support/object-binding-legs.ts",
+    "src/server/kernel/support/object-binding-parent-guards.ts",
+    "src/server/kernel/support/object-binding-prg-arms.ts",
     "src/server/kernel/support/object-binding-prg-legs.ts",
     "src/server/kernel/support/object-binding-scope.ts",
     "src/server/kernel/support/object-binding-types.ts",
@@ -5014,6 +5016,26 @@
     },
     {
       "file": "src/server/kernel/support/object-binding-legs.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/object-binding-parent-guards.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/object-binding-prg-arms.ts",
       "reasons": [
         "call_graph_reachable"
       ],
