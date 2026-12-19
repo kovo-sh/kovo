@@ -4,7 +4,10 @@
  *  - `planNegControls` (pure, deterministic): a settlement path's typed request -> its ordered control arms, through the
  *    family planners (`oracles/tenancy/neg-controls.obligation.ts` for tenancy canary / handle squat / secondary FK,
  *    `auto-armer/families/auth-and-controls.ts` for the shared anonymous replay arm, `prove-redirect-benign-twin.ts`
- *    for an HTTP open-redirect variant's benign `'/'` twin);
+ *    for an HTTP open-redirect variant's benign `'/'` twin). A settlement's own same-operation anonymous replay
+ *    (`anon_replay`) is planned only off its declared call's armed gate (`hostAnonControlGateOf`, the gate the
+ *    resolved auto-armer plan and the dry run advertise): a declined call plans no arm, so nothing is ever sent that
+ *    the plan does not arm;
  *  - `armNegControls`: sends the arms strictly in plan order (each one awaited before the next, so the plan order IS
  *    the host order the kernel reads), over an exhaustive arm switch.
  *
@@ -15,6 +18,7 @@
  */
 import { assertNever } from '../../run-status.ts'
 import { anonReplayArm, armAnonReplayControl } from './auto-armer/families/auth-and-controls.ts'
+import { hostAnonControlGateOf, type AnonControlCall } from './auto-armer/plan.ts'
 import {
   planTenancyNegControls,
   type TenancyNegControlRequest,
@@ -65,6 +69,16 @@ export type NegControlRequest =
       readonly variant: RecordedProveExchange
       readonly canaryOrigin: string
     }
+  | {
+      /**
+       * A settlement's same-operation anonymous replay of `probe` under `plan` (placement + kept secrets), planned only
+       * when the declared `call`'s anonymous-control gate is armed.
+       */
+      readonly family: 'anon_replay'
+      readonly call: AnonControlCall
+      readonly probe: RecordedProveExchange
+      readonly plan: AnonControlPlan
+    }
 
 export type NegControlFamily = NegControlRequest['family']
 
@@ -85,6 +99,10 @@ export function planNegControls(req: NegControlRequest): readonly NegControlArm[
           canaryOrigin: req.canaryOrigin,
         }),
       ]
+    case 'anon_replay':
+      return hostAnonControlGateOf(req.call).kind === 'armed'
+        ? [anonReplayArm(req.probe, req.plan)]
+        : []
     default:
       return assertNever(req)
   }
@@ -145,4 +163,18 @@ export function armPlannedNegControls(
   req: NegControlRequest,
 ): Promise<void> {
   return armNegControls(negControlPortsOf(core, state), req.family, planNegControls(req))
+}
+
+/**
+ * A settlement's same-operation anonymous replay of `probe` through the planner (`anon_replay`): sent under `plan` only
+ * when `call`'s anonymous-control gate is armed (the gate its resolved auto-armer plan carries); else no arm.
+ */
+export function armPlannedAnonReplay(
+  core: ProveHostCore,
+  state: RoundState,
+  call: AnonControlCall,
+  probe: RecordedProveExchange,
+  plan: AnonControlPlan = ANY_ANON_CONTROL,
+): Promise<void> {
+  return armPlannedNegControls(core, state, { family: 'anon_replay', call, probe, plan })
 }

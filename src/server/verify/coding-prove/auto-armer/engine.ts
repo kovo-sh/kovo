@@ -2,7 +2,9 @@
  * Auto-armer engine (`layer: verify`): the one settlement dispatch of a resolved {@link AutoArmerPlan} over an
  * exhaustive arm table (a missing arm is a compile error; no inner canonical-name branch), the host-control
  * origin-down resend under its registered budget, and the post-verdict sub-round host automation runs on (Harness
- * Design Law #2 phase order: the settled transcript is never appended to after its verdict).
+ * Design Law #2 phase order: the settled transcript is never appended to after its verdict). A dispatched plan's
+ * `anonControl` gate is honored at the one send site: every settlement's host anonymous replay asks the
+ * negative-control planner (`armPlannedAnonReplay`), which plans the arm only off the same armed gate.
  */
 import { HOST_CONTROL_ORIGIN_DOWN_RESENDS } from '../../../core/budgets/run-safety-budgets-workload.ts'
 import { assertNever } from '../../../run-status.ts'

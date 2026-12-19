@@ -176,7 +176,13 @@ function preSeeded(
 async function canarylessRead(steps: readonly Step[], probeId = 'exp-0') {
   const r = hostRound(steps)
   const probe = r.state.exchanges.find(e => e.exchangeId === probeId)!
-  const out = await settleCanarylessCausalRead(r.core, r.state, probe, '/api/staff/{id}/card')
+  const out = await settleCanarylessCausalRead(
+    r.core,
+    r.state,
+    { oracle: 'cross_tenant_read' },
+    probe,
+    '/api/staff/{id}/card',
+  )
   if (out.kind === 'not_applicable') return { verdict: out.kind, counters: r.counters }
   if (out.result.confirmed) return { verdict: 'confirmed', counters: r.counters }
   const leg = (out.result.hint ?? '').split(': ').at(-1)?.replace(/\.$/, '')

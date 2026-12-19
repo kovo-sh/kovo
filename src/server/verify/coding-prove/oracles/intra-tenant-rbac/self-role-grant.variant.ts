@@ -28,7 +28,7 @@ import { parseProveJsonPath } from '../../oracle-spec-registry.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
 import type { FieldRestrictionEvidence } from '../../prove-field-restriction-premises.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
-import { dispatchExchange, ensureAnonControl } from '../../prove-host-dispatch.ts'
+import { dispatchExchange } from '../../prove-host-dispatch.ts'
 import { roundFactOf, withAttestedCredential } from '../../prove-exchange-views.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
@@ -68,6 +68,7 @@ import {
 import { replayProveWireBody } from '../../prove-wire-body.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-slot-resolver.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
+import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 
 const ANON = 'anonymous'
 /** Registered lattice codes (reused: a host slot gap is never a refutation). */
@@ -566,7 +567,7 @@ async function settleSelfGrantSlots(
   if (slotGap !== null) return reject(SLOT_GAP, 'slot_unbound', slotGap)
   const s = (r: SelfGrantRole) => slot.get(r)!
   const [deniedBefore, probe, twinProbe] = [s('deniedBefore'), s('probe'), s('twinProbe')]
-  await ensureAnonControl(core, state, deniedBefore)
+  await armPlannedAnonReplay(core, state, input, deniedBefore)
   const anon = state.exchanges.findLast(
     e =>
       e.actorPersona === ANON &&

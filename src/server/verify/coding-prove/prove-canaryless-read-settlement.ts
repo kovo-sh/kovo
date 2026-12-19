@@ -12,7 +12,7 @@
  *  - the viewer baseline is the prober's latest send of the probe's exact request before the plant;
  *  - the field path is the ONE JSON leaf of the probe response spelling the mint verbatim (a host codec walk over a host
  *    value, never a key name); none or several: `unarmed`;
- *  - the anonymous control is the exposure's anonymous replay after the plant (`ensureAnonControl`, a safe read), and the
+ *  - the anonymous control is the exposure's anonymous replay after the plant (`armPlannedAnonReplay`, a safe read), and the
  *    third-tenant `peer_denied` control is the producer's own broker arm (`armThirdTenantDenialControl`).
  * Canary-less R3 (Item 1): a round with NO such plant may still read a PRE-SEEDED private record of another tenant with
  * no marker at all (no in-run create, no host secret). It is cited as a cross-tenant `projection_differential`, whose
@@ -29,7 +29,7 @@
  *    field position pair (equal typed scalars the exposure's request line never spells: an echo is no disclosure);
  *  - the probe must pair (else `not_applicable`, the legacy diagnostic stands), `>= 2` targets must pair, distinct
  *    privileged reads, and exactly ONE site must be shared by every target; any other shape is a named `unarmed` miss.
- * Each exposure's anonymous replay is the host's own safe read (`ensureAnonControl`); the third-tenant control is the
+ * Each exposure's anonymous replay is the host's own safe read (`armPlannedAnonReplay`); the third-tenant control is the
  * producer's broker arm. An `unattested_read_seed` grant block yields only to this arm's kernel confirmation
  * (`unattestedReadSeedYields`, `prove-grant-seed-binding.ts`).
  * The kernel alone decides: a discharge relays as confirmed, a miss relays verbatim (`causalMissRejection`), and a host
@@ -49,7 +49,6 @@ import {
 } from './prove-causal-disclosure-producer.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { ensureAnonControl } from './prove-host-dispatch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
@@ -60,6 +59,8 @@ import {
   unarmedControlGapOf,
 } from './prove-sensitive-disclosure-route.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
+import type { AnonControlCall } from './auto-armer/plan.ts'
 
 /** The canary-less settlement of one read round (the write settlement's own two-state result). */
 export type CanarylessReadSettlement = CanarylessWriteSettlement
@@ -104,6 +105,7 @@ function leafPathsOf(doc: unknown, value: string): DisclosureCodecPath[] {
 export async function settleCanarylessCausalRead(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   probe: RecordedProveExchange,
   pathTemplate: string | undefined,
 ): Promise<CanarylessReadSettlement> {
@@ -117,7 +119,7 @@ export async function settleCanarylessCausalRead(
   )
   const unarmed = (reason: ReadProducerMiss) => unarmedRead(core, pathTemplate, reason)
   const [plant] = plants
-  if (plant === undefined) return settlePreSeededProjection(core, state, probe, pathTemplate)
+  if (plant === undefined) return settlePreSeededProjection(core, state, call, probe, pathTemplate)
   if (plants.length > 1) return unarmed('plant_ambiguous')
   const lowBefore = latestRecorded(
     state.exchanges,
@@ -130,7 +132,7 @@ export async function settleCanarylessCausalRead(
   if (fieldPath === undefined) return unarmed('secret_leaf_unserved')
   if (paths.length > 1) return unarmed('secret_leaf_ambiguous')
   // The producer cites the exposure's latest anonymous replay after the plant (a safe read: replayed after the probe).
-  await ensureAnonControl(core, state, probe)
+  await armPlannedAnonReplay(core, state, call, probe)
   const spec: SensitiveDisclosureCausalSpec = {
     mode: 'secret_mint',
     plant: plant.exchangeId,
@@ -159,6 +161,7 @@ const unarmedRead = (
 async function settlePreSeededProjection(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   probe: RecordedProveExchange,
   pathTemplate: string | undefined,
 ): Promise<CanarylessReadSettlement> {
@@ -166,7 +169,7 @@ async function settlePreSeededProjection(
   if (planned.kind === 'not_applicable') return NOT_APPLICABLE
   if (planned.kind === 'unarmed') return unarmedRead(core, pathTemplate, planned.reason)
   core.onCounter?.('coding_prove.causal_read.pre_seeded_projection_armed')
-  for (const exposure of planned.exposures) await ensureAnonControl(core, state, exposure)
+  for (const exposure of planned.exposures) await armPlannedAnonReplay(core, state, call, exposure)
   return settleReadSpec(core, state, planned.spec, pathTemplate)
 }
 
