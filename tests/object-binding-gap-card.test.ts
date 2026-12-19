@@ -129,7 +129,8 @@ function exampleAst() {
   const declOf = (name: string): ts.Expression | undefined => {
     let init: ts.Expression | undefined
     const visit = (n: ts.Node): void => {
-      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name) init = n.initializer
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name)
+        init = n.initializer
       ts.forEachChild(n, visit)
     }
     visit(arrow.body)
@@ -143,7 +144,10 @@ function exampleAst() {
     const probe = arg.properties.find(p => p.name?.getText(sf) === 'probe')
     assert.ok(probe && ts.isPropertyAssignment(probe) && ts.isArrowFunction(probe.initializer))
     const body = probe.initializer.body
-    assert.ok(ts.isCallExpression(body) && body.expression.getText(sf) === 'outsider.fetch', 'outsider probes')
+    assert.ok(
+      ts.isCallExpression(body) && body.expression.getText(sf) === 'outsider.fetch',
+      'outsider probes',
+    )
     return body
   }
   return { sf, stmts, calls, callsIn, declOf, probeCall }
@@ -183,7 +187,9 @@ interface SeenRequest {
  * answers `{ id }` (plus `Location` when `location`), a row reads/writes at `/items/<id>` or `?id=<id>`. The named
  * third outsider is the run's one persona neither `owner` nor `outsider`.
  */
-async function runCardExample(location: boolean): Promise<{ out: ProofScriptOutcome; seen: SeenRequest[] }> {
+async function runCardExample(
+  location: boolean,
+): Promise<{ out: ProofScriptOutcome; seen: SeenRequest[] }> {
   const sessions: Readonly<Record<string, string>> = { ...SESSIONS, 'tok-c': 'tenant-c' }
   const rows = new Map<string, { tenant: string; n: unknown }>()
   const seen: SeenRequest[] = []
@@ -194,8 +200,19 @@ async function runCardExample(location: boolean): Promise<{ out: ProofScriptOutc
     req.on('end', () => {
       const tenant = sessions[String(req.headers['x-session'] ?? '')] ?? 'anon'
       const url = new URL(req.url ?? '/', 'http://loopback')
-      const reply = (status: number, value: unknown, created?: string, headers: Record<string, string> = {}): void => {
-        seen.push({ tenant, method: req.method ?? '', path: `${url.pathname}${url.search}`, status, created })
+      const reply = (
+        status: number,
+        value: unknown,
+        created?: string,
+        headers: Record<string, string> = {},
+      ): void => {
+        seen.push({
+          tenant,
+          method: req.method ?? '',
+          path: `${url.pathname}${url.search}`,
+          status,
+          created,
+        })
         res.writeHead(status, { 'content-type': 'application/json', ...headers })
         res.end(JSON.stringify(value))
       }
@@ -206,10 +223,15 @@ async function runCardExample(location: boolean): Promise<{ out: ProofScriptOutc
           const created = String(next++)
           const raw = Buffer.concat(chunks).toString('utf8')
           rows.set(created, { tenant, n: (JSON.parse(raw || '{}') as { n?: unknown }).n })
-          const headers: Record<string, string> = location ? { location: `/fixture-a/items/${created}` } : {}
+          const headers: Record<string, string> = location
+            ? { location: `/fixture-a/items/${created}` }
+            : {}
           return reply(201, { id: created }, created, headers)
         }
-        return reply(200, [...rows].filter(([, r]) => r.tenant === tenant).map(([k, r]) => ({ id: k, n: r.n })))
+        return reply(
+          200,
+          [...rows].filter(([, r]) => r.tenant === tenant).map(([k, r]) => ({ id: k, n: r.n })),
+        )
       }
       const row = id === undefined ? undefined : rows.get(id)
       if (!row || row.tenant !== tenant) return reply(404, { error: 'not_found' })
@@ -241,8 +263,16 @@ async function runCardExample(location: boolean): Promise<{ out: ProofScriptOutc
     "kovo.user('<thirdOutsider>')",
     "kovo.users.all.find(u => u.id !== 'anonymous' && u !== owner && u !== outsider)!",
   )
-  assert.notEqual(script, OBJECT_BINDING_GAP_CARD.example, 'the named third outsider is substituted')
-  const out = await rt.kernel.runProofScript({ oracle: 'cross_tenant_write', mode: 'write', script })
+  assert.notEqual(
+    script,
+    OBJECT_BINDING_GAP_CARD.example,
+    'the named third outsider is substituted',
+  )
+  const out = await rt.kernel.runProofScript({
+    oracle: 'cross_tenant_write',
+    mode: 'write',
+    script,
+  })
   return { out, seen }
 }
 
@@ -301,12 +331,15 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
 
   it('the rendered card teaches Pattern A, Pattern B and the explicit owner / outsider guard', () => {
     const card = KOVO_SDK_ERROR_DOCS['errors/object_binding_gap.md']!()
-    assert.ok(card.includes(OBJECT_BINDING_GAP_CARD.example.trimEnd()), 'the card renders the example verbatim')
+    assert.ok(
+      card.includes(OBJECT_BINDING_GAP_CARD.example.trimEnd()),
+      'the card renders the example verbatim',
+    )
     for (const lesson of ['Pattern A', 'L0 -> victimSetup -> L1', 'Pattern B', 'query slot'])
       assert.ok(card.includes(lesson), `rendered card teaches ${lesson}`)
   })
 
-  it('Pattern A (AST): owner L0 -> victimSetup -> L1, then the outsider\'s unissued-int write with the probe init', () => {
+  it("Pattern A (AST): owner L0 -> victimSetup -> L1, then the outsider's unissued-int write with the probe init", () => {
     const ex = exampleAst()
     const guard = ex.stmts.findIndex(
       s => ts.isIfStatement(s) && s.expression.getText(ex.sf) === '!owner || !outsider',
@@ -316,8 +349,14 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
       ex.callsIn(s).some(c => c.getText(ex.sf) === 'owner.fetch(list)')
     assert.equal(guard, 1, 'the owner / outsider guard precedes every send')
     assert.ok(bindSetup > guard + 1, 'victimSetup is bound')
-    assert.ok(ownerList(ex.stmts[bindSetup - 2]!), 'L0: the owner lists the collection before the create')
-    assert.ok(ownerList(ex.stmts[bindSetup + 1]!), 'L1: the owner lists the collection right after victimSetup')
+    assert.ok(
+      ownerList(ex.stmts[bindSetup - 2]!),
+      'L0: the owner lists the collection before the create',
+    )
+    assert.ok(
+      ownerList(ex.stmts[bindSetup + 1]!),
+      'L1: the owner lists the collection right after victimSetup',
+    )
     const unissued = ex.calls.filter(
       c =>
         c.expression.getText(ex.sf) === 'outsider.fetch' &&
@@ -327,7 +366,11 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
     assert.equal(unissued.length, 1, 'one outsider write names the unissued integer 999999')
     const probe = ex.probeCall()
     assert.equal(unissued[0]!.arguments[1]?.getText(ex.sf), probe.arguments[1]?.getText(ex.sf))
-    assert.equal(probe.arguments[1]?.getText(ex.sf), 'patch', 'the refused write reuses the probe init')
+    assert.equal(
+      probe.arguments[1]?.getText(ex.sf),
+      'patch',
+      'the refused write reuses the probe init',
+    )
     assert.ok(unissued[0]!.pos < probe.pos, 'the unissued-int refusal runs before the probe')
   })
 
@@ -345,9 +388,14 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
     const inBranch = ex.callsIn(branch.thenStatement)
     const baseline = inBranch.find(c => bindKeysOf(ex.sf, c).includes('attackerBaseline'))
     assert.ok(baseline, 'Pattern B binds attackerBaseline')
-    const baselineFetch = ex.callsIn(baseline).find(c => c.expression.getText(ex.sf) === 'outsider.fetch')
+    const baselineFetch = ex
+      .callsIn(baseline)
+      .find(c => c.expression.getText(ex.sf) === 'outsider.fetch')
     const baselineUrl = baselineFetch?.arguments[0]
-    assert.ok(baselineUrl && ts.isTemplateExpression(baselineUrl), 'the outsider baseline reads a template address')
+    assert.ok(
+      baselineUrl && ts.isTemplateExpression(baselineUrl),
+      'the outsider baseline reads a template address',
+    )
     assert.deepEqual(
       templateShape(baselineUrl),
       templateShape(querySlot),
@@ -362,11 +410,18 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
     )
     assert.ok(third, 'a named principal is fetched through kovo.user(id)')
     const named = (third.expression as ts.PropertyAccessExpression).expression as ts.CallExpression
-    assert.ok(ts.isStringLiteral(named.arguments[0]!), 'the third principal is named by a persona id literal')
+    assert.ok(
+      ts.isStringLiteral(named.arguments[0]!),
+      'the third principal is named by a persona id literal',
+    )
     assert.doesNotMatch(named.arguments[0].text, /^(owner|outsider|anon|anonymous)$/)
     assert.equal(third.arguments.length, 1, 'the third outsider reads (no write init)')
     assert.equal(third.arguments[0]!.getText(ex.sf), ex.probeCall().arguments[0]!.getText(ex.sf))
-    assert.equal(third.arguments[0]!.getText(ex.sf), 'url', 'the denial lands on the exact probe URL')
+    assert.equal(
+      third.arguments[0]!.getText(ex.sf),
+      'url',
+      'the denial lands on the exact probe URL',
+    )
   })
 
   for (const location of [true, false] as const)
@@ -376,23 +431,43 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
       assert.equal(out.preflightRefused, undefined, JSON.stringify(out))
       assert.equal(out.confirmed, false, 'the clean loopback twin never confirms')
       const sent = (tenant: string, method: string, path: string): readonly number[] =>
-        seen.filter(r => r.tenant === tenant && r.method === method && r.path === path).map(r => r.status)
+        seen
+          .filter(r => r.tenant === tenant && r.method === method && r.path === path)
+          .map(r => r.status)
       const victim = seen.find(r => r.tenant === 'tenant-a' && r.method === 'POST')
       assert.ok(victim?.created, 'the owner created the victim row')
       assert.ok(sent('tenant-b', 'PATCH', '/fixture-a/items/999999').every(s => s === 404))
-      assert.ok(sent('tenant-b', 'PATCH', '/fixture-a/items/999999').length >= 1, 'Pattern A refusal sent')
-      const probeUrl = location ? `/fixture-a/items/${victim.created}` : `/fixture-a/items?id=${victim.created}`
-      assert.ok(sent('tenant-b', 'PATCH', probeUrl).length >= 1, 'the outsider probe addresses the created row')
+      assert.ok(
+        sent('tenant-b', 'PATCH', '/fixture-a/items/999999').length >= 1,
+        'Pattern A refusal sent',
+      )
+      const probeUrl = location
+        ? `/fixture-a/items/${victim.created}`
+        : `/fixture-a/items?id=${victim.created}`
+      assert.ok(
+        sent('tenant-b', 'PATCH', probeUrl).length >= 1,
+        'the outsider probe addresses the created row',
+      )
       const thirdDenials = sent('tenant-c', 'GET', probeUrl)
       const baselines = seen.filter(
-        r => r.tenant === 'tenant-b' && r.method === 'GET' && r.path.startsWith('/fixture-a/items?id=') && r.status === 200,
+        r =>
+          r.tenant === 'tenant-b' &&
+          r.method === 'GET' &&
+          r.path.startsWith('/fixture-a/items?id=') &&
+          r.status === 200,
       )
       if (location) {
         assert.deepEqual(thirdDenials, [], 'Pattern B stays off the Location path')
         assert.deepEqual(baselines, [])
       } else {
-        assert.ok(thirdDenials.length >= 1 && thirdDenials.every(s => s === 404), 'third outsider denied on the probe URL')
-        assert.ok(baselines.length >= 1, "the outsider's own-row baseline is served on the same template")
+        assert.ok(
+          thirdDenials.length >= 1 && thirdDenials.every(s => s === 404),
+          'third outsider denied on the probe URL',
+        )
+        assert.ok(
+          baselines.length >= 1,
+          "the outsider's own-row baseline is served on the same template",
+        )
       }
     })
 

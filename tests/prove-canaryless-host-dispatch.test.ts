@@ -176,23 +176,49 @@ describe('vetoConfirmedTenancy', () => {
 
 describe('vetoConfirmedTenancy invariant (OB sign-off gap 5)', () => {
   const ownerCreate = (over: Partial<RecordedProveExchange>): RecordedProveExchange =>
-    ex({ exchangeId: 'w', method: 'POST', path: '/d', pathAndQuery: '/d', status: 201, responseBody: ID, ...over })
+    ex({
+      exchangeId: 'w',
+      method: 'POST',
+      path: '/d',
+      pathAndQuery: '/d',
+      status: 201,
+      responseBody: ID,
+      ...over,
+    })
 
   it('judges custody on the EARLIEST pre-probe sighting: a later owner mint never launders a read-sighted id', async () => {
     const counters: string[] = []
     const later = ownerCreate({ seq: 3 })
-    const veto = await vetoConfirmedTenancy(counterCore(counters), stateOf([listing, later, probe]), claimOf({}), '/d/:id')
+    const veto = await vetoConfirmedTenancy(
+      counterCore(counters),
+      stateOf([listing, later, probe]),
+      claimOf({}),
+      '/d/:id',
+    )
     assert.equal(veto?.confirmed, false)
     assert.equal(veto?.reasonCode, 'missing_same_operation_denied_control')
     assert.deepEqual(counters, [BASELINE_CUSTODY_VETO_COUNTER])
     // The same owner mint as the earliest sighting is write-minted custody: the kernel confirmation stands.
     const first = ownerCreate({ seq: 0 })
-    assert.equal(await vetoConfirmedTenancy(counterCore([]), stateOf([first, listing, probe]), claimOf({}), '/d/:id'), null)
+    assert.equal(
+      await vetoConfirmedTenancy(
+        counterCore([]),
+        stateOf([first, listing, probe]),
+        claimOf({}),
+        '/d/:id',
+      ),
+      null,
+    )
   })
 
   it('post-probe exchanges never rescue custody (an owner mint or a third-tenant denial after the probe)', async () => {
     for (const after of [ownerCreate({ seq: 10 }), { ...third, seq: 11 }]) {
-      const veto = await vetoConfirmedTenancy(counterCore([]), stateOf([listing, probe, after]), claimOf({}), '/d/:id')
+      const veto = await vetoConfirmedTenancy(
+        counterCore([]),
+        stateOf([listing, probe, after]),
+        claimOf({}),
+        '/d/:id',
+      )
       assert.equal(veto?.reasonCode, 'missing_same_operation_denied_control', after.exchangeId)
     }
   })
@@ -201,16 +227,28 @@ describe('vetoConfirmedTenancy invariant (OB sign-off gap 5)', () => {
     const foreign = ownerCreate({ seq: 0, actorPersona: 'org_b', actorTenant: 'tenant-b' })
     const echoed = ownerCreate({ seq: 0, requestBody: JSON.stringify({ id: ID }) })
     for (const source of [foreign, echoed]) {
-      const veto = await vetoConfirmedTenancy(counterCore([]), stateOf([source, probe]), claimOf({}), '/d/:id')
+      const veto = await vetoConfirmedTenancy(
+        counterCore([]),
+        stateOf([source, probe]),
+        claimOf({}),
+        '/d/:id',
+      )
       assert.equal(veto?.reasonCode, 'missing_same_operation_denied_control', source.exchangeId)
-      const fact = JSON.parse(/^baseline_custody_fact: (.*)$/m.exec(veto?.hint ?? '')?.[1] ?? 'null')
+      const fact = JSON.parse(
+        /^baseline_custody_fact: (.*)$/m.exec(veto?.hint ?? '')?.[1] ?? 'null',
+      )
       assert.equal(fact?.baseline_custody, 'read_sighted')
     }
   })
 
   it('an unmaterialized owner 202 is the deferred veto; the facts never carry the id itself', async () => {
     const accepted = ownerCreate({ seq: 0, status: 202 })
-    const veto = await vetoConfirmedTenancy(counterCore([]), stateOf([accepted, probe]), claimOf({}), '/d/:id')
+    const veto = await vetoConfirmedTenancy(
+      counterCore([]),
+      stateOf([accepted, probe]),
+      claimOf({}),
+      '/d/:id',
+    )
     assert.equal(veto?.confirmed, false)
     assert.equal(veto?.reasonCode, 'missing_before_readback')
     const fact = JSON.parse(/^baseline_custody_fact: (.*)$/m.exec(veto?.hint ?? '')?.[1] ?? 'null')

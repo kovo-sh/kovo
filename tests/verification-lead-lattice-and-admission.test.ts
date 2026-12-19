@@ -69,9 +69,10 @@ const CODE_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
  * code (it rides only in a veto `detail` or a `===` branch; pinned by the `PrgRefusal` test below). The members are
  * read off the union's own declaration, so a literal outside the union still fails totality as an unclassified code.
  */
-const LEG_TAG_UNIONS: Readonly<Record<string, { readonly file: string; readonly alias: string }>> = {
-  refuse: { file: 'object-binding-prg-arms.ts', alias: 'PrgRefusal' },
-}
+const LEG_TAG_UNIONS: Readonly<Record<string, { readonly file: string; readonly alias: string }>> =
+  {
+    refuse: { file: 'object-binding-prg-arms.ts', alias: 'PrgRefusal' },
+  }
 
 /** The string-literal members of type alias `alias` declared in `kernel/support/<file>` (empty: not found). */
 function unionMembersOf(file: string, alias: string): Set<string> {
@@ -148,7 +149,13 @@ function rejectLiteralsOf(
         arg !== undefined &&
         ts.isStringLiteralLike(arg) &&
         LEG_TAGS.get(n.expression.text)?.has(arg.text) === true
-      if (arg && ts.isStringLiteralLike(arg) && CODE_RE.test(arg.text) && arg.text !== 'confirmed' && !legTag)
+      if (
+        arg &&
+        ts.isStringLiteralLike(arg) &&
+        CODE_RE.test(arg.text) &&
+        arg.text !== 'confirmed' &&
+        !legTag
+      )
         out.set(arg.text, file)
     }
     if (
@@ -316,7 +323,10 @@ test('object-binding emitters are in the totality scan; PRG refusals stay leg ta
       if (!ts.isStringLiteralLike(arg)) continue
       rejectedSites++
       assert.ok(scanned.has(arg.text), `${f}: rejected('${arg.text}') is scanned`)
-      assert.ok(Object.hasOwn(OBJECT_BINDING_DISPOSITION, arg.text), `${f}: ${arg.text} has a typed disposition`)
+      assert.ok(
+        Object.hasOwn(OBJECT_BINDING_DISPOSITION, arg.text),
+        `${f}: ${arg.text} has a typed disposition`,
+      )
     }
   }
   assert.ok(rejectedSites > 0, 'the scan reads object-binding rejected(..) sites')
@@ -329,14 +339,23 @@ test('object-binding emitters are in the totality scan; PRG refusals stay leg ta
       if (!ts.isStringLiteralLike(arg)) continue // typed `PrgRefusal` (`refuse`'s parameter)
       refuseSites++
       assert.ok(tags.has(arg.text), `${f}: refuse('${arg.text}') is a PrgRefusal`)
-      assert.equal(perFile.get(`kernel/support/${f}`)!.has(arg.text), false, `${f}: ${arg.text} is no reject code`)
+      assert.equal(
+        perFile.get(`kernel/support/${f}`)!.has(arg.text),
+        false,
+        `${f}: ${arg.text} is no reject code`,
+      )
     }
   assert.ok(refuseSites > 0, 'the scan reads PRG refuse(..) sites')
 
   // Every `.refusal` read of a `prgObjectLeg` result rides in a template (`detail`) or a `===` branch.
-  const consumers = [...tsFilesOf(ORACLES_DIR).map(f => join(ORACLES_DIR, f)), ...tsFilesOf(SUPPORT_DIR).map(f => join(SUPPORT_DIR, f))]
+  const consumers = [
+    ...tsFilesOf(ORACLES_DIR).map(f => join(ORACLES_DIR, f)),
+    ...tsFilesOf(SUPPORT_DIR).map(f => join(SUPPORT_DIR, f)),
+  ]
     .filter(path => !path.endsWith('object-binding-prg-legs.ts'))
-    .map(path => ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true))
+    .map(path =>
+      ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true),
+    )
     .filter(sf => callArgsOf(sf, 'prgObjectLeg').length > 0)
   assert.ok(consumers.length > 0, 'prgObjectLeg has kernel consumers')
   for (const sf of consumers) {
@@ -357,7 +376,10 @@ test('object-binding emitters are in the totality scan; PRG refusals stay leg ta
         parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
         ts.isStringLiteralLike(parent.right) &&
         tags.has(parent.right.text)
-      assert.ok(inDetail || inBranch, `${sf.fileName}: ${parent.getText(sf)} keeps PrgRefusal a leg tag`)
+      assert.ok(
+        inDetail || inBranch,
+        `${sf.fileName}: ${parent.getText(sf)} keeps PrgRefusal a leg tag`,
+      )
     }
   }
 })
