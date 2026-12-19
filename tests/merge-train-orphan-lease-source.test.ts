@@ -53,7 +53,10 @@ describe('typed lease source at the enqueue boundary', () => {
     assert.throws(enqueue({ lease: ['src/a.ts'] }), /lease source/)
     assert.throws(enqueue({ lease: { globs: ['src/a.ts'], allowLedgers: true } }), /kind/)
     assert.throws(
-      enqueue({ lease: { kind: 'owner', globs: ['src/a.ts'], allowLedgers: true }, allowLedgers: true }),
+      enqueue({
+        lease: { kind: 'owner', globs: ['src/a.ts'], allowLedgers: true },
+        allowLedgers: true,
+      }),
       /allowLedgers rides the lease source/,
     )
     assert.throws(
@@ -66,14 +69,23 @@ describe('typed lease source at the enqueue boundary', () => {
 
   it('owner lands in lease; derived only in derivedLease (same head) and never survives a new head', t => {
     const { file, env } = tempQueue(t)
-    const ticket = () => q.readQueue(file).entries.find((e: { branch: string }) => e.branch === 'agents/x')
+    const ticket = () =>
+      q.readQueue(file).entries.find((e: { branch: string }) => e.branch === 'agents/x')
     q.enqueueBranch({ branch: 'agents/x', sha: SHA_A, stream: 'x' }, { file, env })
     const derived = { kind: 'derived', globs: ['src/a.ts'], allowLedgers: false, fromSha: SHA_A }
     q.enqueueBranch({ branch: 'agents/x', sha: SHA_A, stream: 'x', lease: derived }, { file, env })
     assert.equal(ticket().lease, null)
-    assert.deepEqual(ticket().derivedLease, { sha: SHA_A, globs: ['src/a.ts'], allowLedgers: false })
+    assert.deepEqual(ticket().derivedLease, {
+      sha: SHA_A,
+      globs: ['src/a.ts'],
+      allowLedgers: false,
+    })
     q.enqueueBranch({ branch: 'agents/x', sha: SHA_B, stream: 'x', lease: derived }, { file, env })
-    assert.equal(ticket().lease, null, 'a derived source on a new head never becomes the owner lease')
+    assert.equal(
+      ticket().lease,
+      null,
+      'a derived source on a new head never becomes the owner lease',
+    )
     assert.equal(ticket().derivedLease, undefined, 'a new head is re-derived from its own sha')
     const owner = { kind: 'owner', globs: ['src/b.ts'], allowLedgers: true }
     q.enqueueBranch({ branch: 'agents/x', sha: SHA_B, stream: 'x', lease: owner }, { file, env })
@@ -90,7 +102,11 @@ describe('legacy derived-lease migration', () => {
     ]
     assert.equal(migrateLegacyDerivedLeases(entries as never), 2)
     assert.equal(entries[0]?.lease, null)
-    assert.deepEqual(entries[0]?.derivedLease, { sha: SHA_A, globs: ['src/a.ts'], allowLedgers: false })
+    assert.deepEqual(entries[0]?.derivedLease, {
+      sha: SHA_A,
+      globs: ['src/a.ts'],
+      allowLedgers: false,
+    })
     assert.equal('leaseSource' in (entries[0] ?? {}), false)
     assert.equal(entries[1]?.lease, null)
     assert.equal(entries[1]?.derivedLease, undefined)
@@ -107,7 +123,10 @@ describe('legacy derived-lease migration', () => {
     writeFileSync(file, `${JSON.stringify(doc)}\n`)
     const host = { host: hostname(), ssh: 'train', repo: state } // this host is the train host
     writeFileSync(join(state, 'merge-train-host.json'), `${JSON.stringify(host)}\n`)
-    const run = spawnSync(process.execPath, [QUEUE_LIB.pathname, 'status'], { env, encoding: 'utf8' })
+    const run = spawnSync(process.execPath, [QUEUE_LIB.pathname, 'status'], {
+      env,
+      encoding: 'utf8',
+    })
     assert.equal(run.status, 0, run.stderr)
     const shown = JSON.parse(run.stdout).entries[0]
     assert.equal(shown.lease, null)

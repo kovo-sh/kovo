@@ -246,7 +246,11 @@ export function orphanDispatchManifest(o: {
   const model = o.bounded ? BOUNDED_REPAIR_MODEL : o.kernel ? 'opus' : 'sol'
   const route = o.kernel ? { model, allowKernel: true } : { model }
   const lease = o.lease
-    ? { lease: [...o.lease.globs], allowLedgers: o.lease.allowLedgers, leaseOrigin: leaseOriginOf(o.lease) }
+    ? {
+        lease: [...o.lease.globs],
+        allowLedgers: o.lease.allowLedgers,
+        leaseOrigin: leaseOriginOf(o.lease),
+      }
     : {}
   const { mergePriority } = o
   return {

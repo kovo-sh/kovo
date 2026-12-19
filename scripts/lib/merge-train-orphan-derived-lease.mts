@@ -69,7 +69,12 @@ export function scopeOrphanTicket(repo: string, entry: QueueEntry): OrphanTicket
   if (listing === null)
     return underivable(`test listing of ${sha} unreadable: no lease can be derived`)
   const globs = derivedLeaseGlobs(changed, listing.split('\0').filter(Boolean))
-  const lease: DerivedLeaseSource = { kind: 'derived', globs, allowLedgers: false, fromSha: entry.sha }
+  const lease: DerivedLeaseSource = {
+    kind: 'derived',
+    globs,
+    allowLedgers: false,
+    fromSha: entry.sha,
+  }
   return { kind: 'derived', entry, lease } // the repair scope rides apart from `entry.lease` (the owner's)
 }
 

@@ -258,7 +258,9 @@ export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError })
   if (raw.leaseOrigin !== undefined && !lease)
     throw new UsageError(`${where} (${id}): leaseOrigin needs a lease`)
   // Who the lease belongs to (merge-train-lease-source.mts): absent = owner; an orphan repair's scope = derived.
-  const leaseOrigin = lease ? parseLeaseOrigin(raw.leaseOrigin, `${where} (${id})`, UsageError) : null
+  const leaseOrigin = lease
+    ? parseLeaseOrigin(raw.leaseOrigin, `${where} (${id})`, UsageError)
+    : null
   const targetDeps = { UsageError, targetBranchProblem, isCmd: false, mode: job.mode }
   return {
     id,

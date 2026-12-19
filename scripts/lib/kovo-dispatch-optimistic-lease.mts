@@ -109,7 +109,10 @@ export function widenTicketLease<T extends { lease?: LeaseSource | undefined }>(
   widened: readonly string[],
 ): T {
   if (!ticket.lease || !widened.length) return ticket
-  return { ...ticket, lease: { ...ticket.lease, globs: [...new Set([...ticket.lease.globs, ...widened])] } }
+  return {
+    ...ticket,
+    lease: { ...ticket.lease, globs: [...new Set([...ticket.lease.globs, ...widened])] },
+  }
 }
 
 interface OrderableNode {

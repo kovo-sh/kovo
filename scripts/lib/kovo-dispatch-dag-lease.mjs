@@ -284,7 +284,9 @@ export function leasePolicy(job, lease, allowLedgers) {
 export function nodeTicketFacts(job) {
   const leased = Boolean(job.lease)
   if (leased && !job.leaseOrigin)
-    throw new Error(`nodeTicketFacts: leased job ${job.stream} carries no leaseOrigin (buildDispatchPlan sets it)`)
+    throw new Error(
+      `nodeTicketFacts: leased job ${job.stream} carries no leaseOrigin (buildDispatchPlan sets it)`,
+    )
   const { allowLedgers } = leased ? leasePolicy(job, job.lease, job.allowLedgers) : {}
   return {
     stream: job.stream,

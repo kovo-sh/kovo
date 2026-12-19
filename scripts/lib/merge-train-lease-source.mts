@@ -24,7 +24,9 @@ export type DerivedLeaseSource = LeaseGlobs & { readonly kind: 'derived'; readon
 export type LeaseSource = OwnerLeaseSource | DerivedLeaseSource
 
 /** A DAG node's lease origin (`leaseOrigin` key): who the node's `lease` globs belong to. */
-export type LeaseOrigin = { readonly kind: 'owner' } | { readonly kind: 'derived'; readonly fromSha: string }
+export type LeaseOrigin =
+  | { readonly kind: 'owner' }
+  | { readonly kind: 'derived'; readonly fromSha: string }
 
 export const OWNER_LEASE_ORIGIN: LeaseOrigin = Object.freeze({ kind: 'owner' })
 const SHA_RE = /^[0-9a-f]{40}$/
@@ -125,7 +127,10 @@ export function upsertTicketLease(
   sha: string,
   source: LeaseSource | null,
 ): LeaseGlobs | null {
-  const owner = source?.kind === 'owner' ? { globs: [...source.globs], allowLedgers: source.allowLedgers } : null
+  const owner =
+    source?.kind === 'owner'
+      ? { globs: [...source.globs], allowLedgers: source.allowLedgers }
+      : null
   const lease = owner ?? cur?.lease ?? null
   if (!cur) return lease
   if (owner || cur.sha !== sha) delete cur.derivedLease
@@ -144,7 +149,12 @@ export function migrateLegacyDerivedLeases(entries: readonly LeasedTicket[]): nu
     if (e.leaseSource === undefined) continue
     if (e.leaseSource === 'derived') {
       const l = e.lease
-      if (e.derivedLease === undefined && l && validGlobs(l.globs) && typeof l.allowLedgers === 'boolean')
+      if (
+        e.derivedLease === undefined &&
+        l &&
+        validGlobs(l.globs) &&
+        typeof l.allowLedgers === 'boolean'
+      )
         e.derivedLease = { sha: e.sha, globs: [...l.globs], allowLedgers: l.allowLedgers }
       e.lease = null // never the owner's: an unreadable legacy record stays unleased (the sweep re-derives)
       converted++

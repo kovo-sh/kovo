@@ -106,7 +106,10 @@ test('a repair plan job enqueues its derived lease as derived, never as the owne
   git('checkout', '-q', BRANCH)
   const r = commit('src/a.ts', 'repaired')
   git('checkout', '-q', 'main')
-  const repaired = q.enqueueBranch({ branch: BRANCH, sha: r, ...nodeTicketFacts(job) }, { file, env })
+  const repaired = q.enqueueBranch(
+    { branch: BRANCH, sha: r, ...nodeTicketFacts(job) },
+    { file, env },
+  )
   assert.equal(repaired.enqueued, true, String(repaired.refused))
   assert.equal(ticket().lease, null, "the repair's derived scope never becomes the owner's lease")
   q.markFailed(BRANCH, r, { file, status: 'GATE_FAILED', reason: 'gate red', mainSha: base })

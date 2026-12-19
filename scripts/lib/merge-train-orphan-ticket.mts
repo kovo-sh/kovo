@@ -59,7 +59,11 @@ export function orphanTicket(entry: QueueEntry, derived: DerivedLeaseSource | nu
   const read = replayableLease(derived ?? entry.lease)
   if (read.kind === 'invalid') return { kind: 'unpreparable', reason: read.reason }
   const lease: LeaseSource | null =
-    read.lease === null ? null : derived ? { ...derived, ...read.lease } : { kind: 'owner', ...read.lease }
+    read.lease === null
+      ? null
+      : derived
+        ? { ...derived, ...read.lease }
+        : { kind: 'owner', ...read.lease }
   let mergePriority: TicketPriority
   try {
     mergePriority = entryPriority(entry)
