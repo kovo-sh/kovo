@@ -37,7 +37,8 @@ const stem = (path: string): string => {
 }
 const retiredSpecifier = (spec: string): string | null =>
   RETIRED.includes(stem(spec)) && /^\.{1,2}\/|\//.test(spec) ? stem(spec) : null
-const retiredStore = (text: string): string | null => RETIRED_STORES.find(s => text.includes(s)) ?? null
+const retiredStore = (text: string): string | null =>
+  RETIRED_STORES.find(s => text.includes(s)) ?? null
 const mentionsAny = (text: string): boolean =>
   RETIRED.some(r => text.includes(r)) || retiredStore(text) !== null
 
@@ -59,7 +60,8 @@ function sourceViolations(ctx: RepoInvariantContext, rel: string): string[] {
   const visit = (n: ts.Node): void => {
     const spec = specifierOf(n)
     const retired = spec ? retiredSpecifier(spec.text) : null
-    if (spec && retired) out.push(`${rel}:${at(spec)}: imports the retired gate cache module ${retired}`)
+    if (spec && retired)
+      out.push(`${rel}:${at(spec)}: imports the retired gate cache module ${retired}`)
     else if (ts.isStringLiteralLike(n)) {
       const store = retiredStore(n.text)
       if (store) out.push(`${rel}:${at(n)}: names the retired gate PASS store ${store}`)
@@ -99,7 +101,8 @@ const VIOLATING = {
     '',
   ].join('\n'),
   'scripts/lib/merge-gate-pass-receipt.mts': 'export const receipt = 1\n',
-  'scripts/worker-gate.sh': 'node scripts/lib/pre-enqueue-tree-attestation.mts required-gate-tests\n',
+  'scripts/worker-gate.sh':
+    'node scripts/lib/pre-enqueue-tree-attestation.mts required-gate-tests\n',
 }
 
 export const invariant: RepoInvariant = {

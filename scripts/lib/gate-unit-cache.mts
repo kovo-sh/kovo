@@ -449,75 +449,70 @@ export function openGateUnitSession(o: {
   }
   type Prepared = ReturnType<typeof prepare>
   const run = ({ spec, tempRoots, id, key, index, looked, pre }: Prepared): ShadowUnit => {
-        const traceDir = mkdtempSync(join(env.KOVO_TMPDIR || tmpdir(), 'kovo-unit-'))
-        const rootToken = randomUUID()
-        let finished = false
-        return {
-          env: {
-            [UNIT_TRACE_DIR_ENV]: traceDir,
-            [UNIT_ROOT_ENV]: root,
-            [UNIT_TEMP_ROOTS_ENV]: JSON.stringify(tempRoots),
-            [UNIT_TOKEN_ENV]: rootToken,
-            [UNIT_ENV_KEYS_ENV]: JSON.stringify(
-              Object.keys(spec.env).filter(k => spec.env[k] !== undefined),
-            ),
-          },
-          finish({ pass, wallMs, attempt }) {
-            if (finished) throw new Error(`gate-unit-cache: ${id} finished twice`)
-            finished = true
-            const t0 = performance.now()
-            const trace = mergeTrace(h, traceDir, rootToken)
-            rmSync(traceDir, { recursive: true, force: true })
-            const traced = classify(h, pre, trace)
-            if (traced.would === 'hit' && !pass) {
-              unsound += 1
-              log(`GATE_UNIT_SHADOW_UNSOUND unit=${id} entry=${traced.entry}`)
-            }
-            if (traced.would === 'hit' && looked?.matched)
-              for (const read of traceDivergence(looked.matched.reads, trace)) {
-                divergent += 1
-                log(
-                  `GATE_UNIT_SHADOW_TRACE_DIVERGENCE unit=${id} entry=${traced.entry} read=${read}`,
-                )
-              }
-            const l: Lookup =
-              attempt === 'first'
-                ? traced
-                : { would: 'uncacheable', reason: `retry_attempt:${attempt}` }
-            if (pass && trace.kind === 'clean' && l.would !== 'uncacheable') {
-              const entry: UnitEntry = {
-                v: ENTRY_VERSION,
-                verdict: 'PASS',
-                unit: id,
-                key: key.digest,
-                index,
-                toolchain,
-                producer,
-                harness,
-                runtime: trace.runtime,
-                reads: trace.reads,
-                cpuMs: trace.cpuMs,
-                recordedAt: new Date().toISOString(),
-              }
-              // A fresh unit (Bedrock: kernel test, uncommitted kernel read, ...) is never cached.
-              if (l.would !== 'fresh') writeEntry(entry)
-            }
-            overheadMs += performance.now() - t0
-            let extra = ''
-            if (l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON))
-              kernelStats.fresh += 1
-            const kernelHit =
-              l.would === 'hit' && looked?.matched
-                ? kernelReads(h.kernel, looked.matched.reads)
-                : null
-            if (kernelHit?.kind === 'blob_eq') {
-              kernelStats.blobEqHit += 1
-              extra = ` kernel_blob_eq=${kernelHit.reads.length}`
-            }
-            emit(id, l, trace.cpuMs, wallMs, extra)
-            return l
-          },
+    const traceDir = mkdtempSync(join(env.KOVO_TMPDIR || tmpdir(), 'kovo-unit-'))
+    const rootToken = randomUUID()
+    let finished = false
+    return {
+      env: {
+        [UNIT_TRACE_DIR_ENV]: traceDir,
+        [UNIT_ROOT_ENV]: root,
+        [UNIT_TEMP_ROOTS_ENV]: JSON.stringify(tempRoots),
+        [UNIT_TOKEN_ENV]: rootToken,
+        [UNIT_ENV_KEYS_ENV]: JSON.stringify(
+          Object.keys(spec.env).filter(k => spec.env[k] !== undefined),
+        ),
+      },
+      finish({ pass, wallMs, attempt }) {
+        if (finished) throw new Error(`gate-unit-cache: ${id} finished twice`)
+        finished = true
+        const t0 = performance.now()
+        const trace = mergeTrace(h, traceDir, rootToken)
+        rmSync(traceDir, { recursive: true, force: true })
+        const traced = classify(h, pre, trace)
+        if (traced.would === 'hit' && !pass) {
+          unsound += 1
+          log(`GATE_UNIT_SHADOW_UNSOUND unit=${id} entry=${traced.entry}`)
         }
+        if (traced.would === 'hit' && looked?.matched)
+          for (const read of traceDivergence(looked.matched.reads, trace)) {
+            divergent += 1
+            log(`GATE_UNIT_SHADOW_TRACE_DIVERGENCE unit=${id} entry=${traced.entry} read=${read}`)
+          }
+        const l: Lookup =
+          attempt === 'first'
+            ? traced
+            : { would: 'uncacheable', reason: `retry_attempt:${attempt}` }
+        if (pass && trace.kind === 'clean' && l.would !== 'uncacheable') {
+          const entry: UnitEntry = {
+            v: ENTRY_VERSION,
+            verdict: 'PASS',
+            unit: id,
+            key: key.digest,
+            index,
+            toolchain,
+            producer,
+            harness,
+            runtime: trace.runtime,
+            reads: trace.reads,
+            cpuMs: trace.cpuMs,
+            recordedAt: new Date().toISOString(),
+          }
+          // A fresh unit (Bedrock: kernel test, uncommitted kernel read, ...) is never cached.
+          if (l.would !== 'fresh') writeEntry(entry)
+        }
+        overheadMs += performance.now() - t0
+        let extra = ''
+        if (l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON)) kernelStats.fresh += 1
+        const kernelHit =
+          l.would === 'hit' && looked?.matched ? kernelReads(h.kernel, looked.matched.reads) : null
+        if (kernelHit?.kind === 'blob_eq') {
+          kernelStats.blobEqHit += 1
+          extra = ` kernel_blob_eq=${kernelHit.reads.length}`
+        }
+        emit(id, l, trace.cpuMs, wallMs, extra)
+        return l
+      },
+    }
   }
   return {
     begin: spec => timed(() => run(prepare(spec))),
@@ -634,7 +629,11 @@ export function shadowLine(id: string, l: Lookup, cpuMs: number, extra = ''): st
 }
 
 function latchedMiss(reason: string): Scored {
-  return { lookup: { would: 'miss', reason: `consult_latched:${reason}` }, matched: null, seeded: false }
+  return {
+    lookup: { would: 'miss', reason: `consult_latched:${reason}` },
+    matched: null,
+    seeded: false,
+  }
 }
 
 function bedrockFresh(spec: GateUnitSpec, id: string): Lookup | null {

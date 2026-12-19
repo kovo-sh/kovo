@@ -116,8 +116,7 @@ test('summary: counts, counterfactuals, overhead and the simulated p50 delta; a 
     /^GATE_UNIT_SHADOW_SUMMARY lane=twin role=local units=1 hit=0 skipped=0 mode=shadow miss=0 fresh=0 uncacheable=1 unsound=0 divergent=0 kernel_fresh=0 kernel_blob_eq_hit=0 hit_wall_ms=0 overhead_ms=\d+ delta_s=[\d.-]+ p50_delta_s=[\d.-]+ runs=1$/,
   )
   assert.throws(
-    () =>
-      openGateUnitSession({ lane: 'x', root, jobs: 1, env: { KOVO_GATE_UNIT_CACHE: 'on' } }),
+    () => openGateUnitSession({ lane: 'x', root, jobs: 1, env: { KOVO_GATE_UNIT_CACHE: 'on' } }),
     /must be off\|shadow\|enforce/,
   )
   assert.equal(openGateUnitSession({ lane: 'x', root, jobs: 1, env: {} }), null)

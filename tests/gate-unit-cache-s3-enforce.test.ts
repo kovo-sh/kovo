@@ -48,7 +48,14 @@ const repo = join(scratch, 'repo')
 const { sha } = commitCheckout(repo, { 'README.md': 'app-a\n' })
 const FILE = 'tests/u.test.ts'
 const UNIT = `test:${FILE}`
-const spec: GateUnitSpec = { name: FILE, argv: ['u.mjs'], env: {}, tempRoots: [], inputs: [], runs: [] }
+const spec: GateUnitSpec = {
+  name: FILE,
+  argv: ['u.mjs'],
+  env: {},
+  tempRoots: [],
+  inputs: [],
+  runs: [],
+}
 
 let n = 0
 /** A gate checkout + store holding one PASS of `UNIT` whose reads re-derive (seeded replica or this host's own). */
@@ -61,7 +68,9 @@ function storeWith(where: 'replica' | 'own') {
   const toolchain = gateToolchain(root)
   const harness = harnessKey(worktreeReader(root), env)
   const inputs = sha256('')
-  const key = sha256(JSON.stringify([ENTRY_VERSION, UNIT, 'u.mjs', toolchain, inputs, harness.digest]))
+  const key = sha256(
+    JSON.stringify([ENTRY_VERSION, UNIT, 'u.mjs', toolchain, inputs, harness.digest]),
+  )
   const index = unitIndexDigest(UNIT, 'u.mjs', inputs)
   const read = { kind: 'untracked', path: 'src.ts', digest: `100644:${sha256('export {}\n')}` }
   const merge = { kind: 'dispatched', runId: 'run-1', role: 'merge' }
@@ -93,7 +102,13 @@ function start(
 ) {
   const lines: string[] = []
   const env = { ...s.env, ...extra }
-  const session = openGateUnitSession({ lane: 'test', root: s.root, jobs: 1, env, log: l => lines.push(l) })
+  const session = openGateUnitSession({
+    lane: 'test',
+    root: s.root,
+    jobs: 1,
+    env,
+    log: l => lines.push(l),
+  })
   assert.ok(session)
   const r = session.startTestUnit(spec, attempt)
   // A started unit is finished (its trace dir removed); it never ran, so its trace is uncacheable.
@@ -113,7 +128,10 @@ test('enforce: a seeded hit skips the test file (outcome=hit); retry / shadow / 
   assert.match(hit.summary, / hit=1 skipped=1 mode=enforce /)
 
   // Negative controls: each runs the unit (its would-hit is still logged as a shadow line).
-  assert.equal(start(seeded, { KOVO_GATE_UNIT_CACHE: 'enforce' }, 'overlap_flake_retry').kind, 'run')
+  assert.equal(
+    start(seeded, { KOVO_GATE_UNIT_CACHE: 'enforce' }, 'overlap_flake_retry').kind,
+    'run',
+  )
   const shadow = start(seeded, { KOVO_GATE_UNIT_CACHE: 'shadow' })
   assert.equal(shadow.kind, 'run')
   assert.match(shadow.summary, / skipped=0 mode=shadow /)
@@ -121,7 +139,10 @@ test('enforce: a seeded hit skips the test file (outcome=hit); retry / shadow / 
   assert.equal(start(seeded, latched).kind, 'run')
   const own = start(storeWith('own'), { KOVO_GATE_UNIT_CACHE: 'enforce' })
   assert.equal(own.kind, 'run', 'an unsigned host-local PASS never skips a unit')
-  assert.ok(own.lines.some(l => / would=hit /.test(l)), 'it stays a shadow would-hit')
+  assert.ok(
+    own.lines.some(l => / would=hit /.test(l)),
+    'it stays a shadow would-hit',
+  )
 
   // The merge gate's PASS log carries the hit line: SCOPED_GATE even on the full lane, the skipped file recorded.
   const stateDir = join(scratch, 'gate-state')
@@ -140,7 +161,11 @@ test('enforce: a seeded hit skips the test file (outcome=hit); retry / shadow / 
   const fullLog = join(scratch, 'full.log')
   writeFileSync(fullLog, 'worker-gate: FAST_LANE=full\nworker-gate: PASS (9s)\n')
   const at = { repo: fullRepo, tipSha: full.sha, baseSha: full.sha, stateDir, logPath: fullLog }
-  assert.deepEqual(markScopedGatePass(at), { ok: true, line: '' }, 'a full lane with no skip owes nothing')
+  assert.deepEqual(
+    markScopedGatePass(at),
+    { ok: true, line: '' },
+    'a full lane with no skip owes nothing',
+  )
   assert.deepEqual(readSweepMark(fullRepo, full.sha), { kind: 'none' })
 })
 
@@ -148,20 +173,36 @@ test('sweep backstop: failing a skipped unit latches consults off until an opera
   const tipRepo = join(scratch, 'sweep-repo')
   const tip = commitCheckout(tipRepo, { 'README.md': 'app-a sweep\n' }).sha
   const log = join(scratch, 'sweep-gate.log')
-  writeFileSync(log, `worker-gate: FAST_LANE=graph\nGATE_UNIT ${UNIT} outcome=hit entry=abc producer=merge/r cpu_ms_saved=1\n`)
+  writeFileSync(
+    log,
+    `worker-gate: FAST_LANE=graph\nGATE_UNIT ${UNIT} outcome=hit entry=abc producer=merge/r cpu_ms_saved=1\n`,
+  )
   const stateDir = join(scratch, 'sweep-state')
-  assert.equal(markScopedGatePass({ repo: tipRepo, tipSha: tip, baseSha: tip, stateDir, logPath: log }).ok, true)
+  assert.equal(
+    markScopedGatePass({ repo: tipRepo, tipSha: tip, baseSha: tip, stateDir, logPath: log }).ok,
+    true,
+  )
 
   const env = { KOVO_DATA_DIR: join(scratch, 'sweep-data') }
   const lines: string[] = []
   const sweep = (failing: string[], tips: () => readonly string[] = () => [tip]) =>
-    latchOnSkippedUnitDisagreement({ repo: tipRepo, sha: tip, failing, tips, env, log: l => lines.push(l) })
+    latchOnSkippedUnitDisagreement({
+      repo: tipRepo,
+      sha: tip,
+      failing,
+      tips,
+      env,
+      log: l => lines.push(l),
+    })
   // Negative control: a failing file no gate skipped is a regression for MAIN_RED, not a cache disagreement.
   assert.equal(sweep(['tests/other.test.ts']), false)
   assert.deepEqual(readConsultLatch(env), { kind: 'open' })
 
   assert.equal(sweep(['tests/other.test.ts', FILE]), true)
-  assert.equal(lines[0], `GATE_UNIT_CACHE_UNSOUND sweep=${tip} skipped_failing=["${FILE}@${tip.slice(0, 12)}"]`)
+  assert.equal(
+    lines[0],
+    `GATE_UNIT_CACHE_UNSOUND sweep=${tip} skipped_failing=["${FILE}@${tip.slice(0, 12)}"]`,
+  )
   assert.match(lines[1]!, /^GATE_UNIT_CACHE_UNSOUND latch=\S+ reason=skipped_unit_disagreement /)
   const latch = readConsultLatch(env)
   assert.ok(latch.kind === 'latched' && latch.reason === 'skipped_unit_disagreement')
@@ -170,7 +211,10 @@ test('sweep backstop: failing a skipped unit latches consults off until an opera
   assert.equal(readConsultLatch(env).kind, 'latched')
   // A latched host never skips: the seeded hit runs.
   const seeded = storeWith('replica')
-  assert.equal(start(seeded, { KOVO_GATE_UNIT_CACHE: 'enforce', KOVO_DATA_DIR: env.KOVO_DATA_DIR }).kind, 'run')
+  assert.equal(
+    start(seeded, { KOVO_GATE_UNIT_CACHE: 'enforce', KOVO_DATA_DIR: env.KOVO_DATA_DIR }).kind,
+    'run',
+  )
 
   const faultEnv = { KOVO_DATA_DIR: join(scratch, 'fault-data') }
   const faulted = latchOnSkippedUnitDisagreement({
@@ -190,9 +234,19 @@ test('sweep backstop: failing a skipped unit latches consults off until an opera
 test('default: a dispatched gate ships shadow unless the coordinator runs with enforce', () => {
   const shipped = (mode: string | undefined) => {
     const dir = join(scratch, `coord-${(n += 1)}`)
-    const env: NodeJS.ProcessEnv = { KOVO_DATA_DIR: join(dir, 'data'), KOVO_CACHE_DIR: join(dir, 'cache') }
+    const env: NodeJS.ProcessEnv = {
+      KOVO_DATA_DIR: join(dir, 'data'),
+      KOVO_CACHE_DIR: join(dir, 'cache'),
+    }
     if (mode !== undefined) env.KOVO_GATE_UNIT_CACHE = mode
-    const u = openRemoteGateUnit({ role: 'merge', runId: 'run-a', repoDir: repo, targetSha: sha, env, log: () => {} })
+    const u = openRemoteGateUnit({
+      role: 'merge',
+      runId: 'run-a',
+      repoDir: repo,
+      targetSha: sha,
+      env,
+      log: () => {},
+    })
     assert.ok(u)
     return u.seedLines.filter(l => l.startsWith('export KOVO_GATE_UNIT_CACHE='))
   }
@@ -236,33 +290,55 @@ test('real process: run-fast-tests.sh under enforce skips a seeded hit and repor
     KOVO_WARM_POOL: '0',
   })
   // Any small pure suite of this checkout: the unit under test.
-  const file = 'tests/pre-enqueue-preflight-selector.test.ts'
+  const file = 'tests/kernel-cosmetic-claim.test.ts'
   const run = (mode: string) => {
-    const argv = ['scripts/run-fast-tests.sh', '--suites-only', '--json', '--quarantine', 'tests/QUARANTINE.json']
+    const argv = [
+      'scripts/run-fast-tests.sh',
+      '--suites-only',
+      '--json',
+      '--quarantine',
+      'tests/QUARANTINE.json',
+    ]
     const r = spawnSync('bash', [...argv, '--file', file], {
       cwd: ROOT,
       encoding: 'utf8',
       env: { ...env, KOVO_GATE_UNIT_CACHE: mode },
     })
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
-    const files = (JSON.parse(r.stdout) as { files: { file: string; mode: string; ok: boolean }[] }).files
+    const files = (JSON.parse(r.stdout) as { files: { file: string; mode: string; ok: boolean }[] })
+      .files
     return { stderr: r.stderr, files }
   }
   const first = run('shadow')
-  assert.match(first.stderr, /GATE_UNIT_SHADOW unit=test:tests\/pre-enqueue-preflight-selector\.test\.ts would=miss /)
+  assert.match(
+    first.stderr,
+    /GATE_UNIT_SHADOW unit=test:tests\/kernel-cosmetic-claim\.test\.ts would=miss /,
+  )
   // The coordinator's admission, simulated: the node's own PASS filed as a dispatched gate's seeded replica record.
   const store = join(dir, 'cache', 'gate-unit-cache')
   const own = readdirSync(store).filter(f => /^[0-9a-f]{64}\.json$/.test(f))
   assert.equal(own.length, 1, `one clean PASS recorded: ${first.stderr}`)
-  const body = JSON.parse(readFileSync(join(store, own[0]!), 'utf8')) as { index: string; producer: object }
+  const body = JSON.parse(readFileSync(join(store, own[0]!), 'utf8')) as {
+    index: string
+    producer: object
+  }
   rmSync(join(store, own[0]!))
-  const seeded = { ...body, producer: { ...body.producer, kind: 'dispatched', runId: 'run-1', role: 'merge' } }
+  const seeded = {
+    ...body,
+    producer: { ...body.producer, kind: 'dispatched', runId: 'run-1', role: 'merge' },
+  }
   mkdirSync(join(store, body.index), { recursive: true })
-  writeFileSync(join(store, body.index, `${'d'.repeat(64)}.json`), JSON.stringify({ body: seeded, mac: 'e'.repeat(64) }))
+  writeFileSync(
+    join(store, body.index, `${'d'.repeat(64)}.json`),
+    JSON.stringify({ body: seeded, mac: 'e'.repeat(64) }),
+  )
   const second = run('enforce')
   assert.match(
     second.stderr,
-    /^GATE_UNIT test:tests\/pre-enqueue-preflight-selector\.test\.ts outcome=hit entry=[0-9a-f]{12} producer=merge\/run-1 /m,
+    /^GATE_UNIT test:tests\/kernel-cosmetic-claim\.test\.ts outcome=hit entry=[0-9a-f]{12} producer=merge\/run-1 /m,
   )
-  assert.deepEqual(second.files.map(f => [f.file, f.mode, f.ok]), [[file, 'unit-cache-hit', true]])
+  assert.deepEqual(
+    second.files.map(f => [f.file, f.mode, f.ok]),
+    [[file, 'unit-cache-hit', true]],
+  )
 })

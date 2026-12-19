@@ -207,9 +207,7 @@ export function defaultTipPlanSources(planOnPool: PlanOnPool = planOnPoolTip): T
       const label = `tip plans ${short(tipSha)}`
       const p = await planOnPool({ repo, tipSha, baseSha, baseRef, cmd, label })
       if (p.kind === 'failed') return { kind: 'failed', reason: p.reason }
-      process.stderr.write(
-        `merge-batch: ${label} (gate selection) ran on pool node ${p.node}\n`,
-      )
+      process.stderr.write(`merge-batch: ${label} (gate selection) ran on pool node ${p.node}\n`)
       return poolPlansOf(p.value)
     },
     selection: (req, wt) => (wt ? selectInTip(wt, req) : selectInTipWorktree(req)),

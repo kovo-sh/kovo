@@ -115,7 +115,9 @@ export function enforcedHitLine(
 
 /** The test files a gate log skipped on an enforced hit (`GATE_UNIT test:<file> outcome=hit`), sorted, unique. */
 function skippedTestUnits(log: string): readonly string[] {
-  const files = [...log.matchAll(/(?:^|\s)GATE_UNIT test:(\S+) outcome=hit(?=\s|$)/gm)].map(m => m[1]!)
+  const files = [...log.matchAll(/(?:^|\s)GATE_UNIT test:(\S+) outcome=hit(?=\s|$)/gm)].map(
+    m => m[1]!,
+  )
   return [...new Set(files)].sort()
 }
 
@@ -133,10 +135,12 @@ export function recordGateUnitSkips(o: {
   readonly repo: string
   readonly tipSha: string
   readonly logPath: string
-}): { readonly ok: true; readonly skipped: readonly string[] | null; readonly line: string } | {
-  readonly ok: false
-  readonly line: string
-} {
+}):
+  | { readonly ok: true; readonly skipped: readonly string[] | null; readonly line: string }
+  | {
+      readonly ok: false
+      readonly line: string
+    } {
   let skips: UnitSkips
   try {
     skips = { kind: 'skipped', files: skippedTestUnits(readFileSync(o.logPath, 'utf8')) }
@@ -144,10 +148,14 @@ export function recordGateUnitSkips(o: {
     skips = { kind: 'unknown', detail: (err as Error).message.split('\n')[0]! }
   }
   const tip = o.tipSha.slice(0, 12)
-  if (skips.kind === 'skipped' && skips.files.length === 0) return { ok: true, skipped: [], line: '' }
+  if (skips.kind === 'skipped' && skips.files.length === 0)
+    return { ok: true, skipped: [], line: '' }
   const r = gitNotes(o.repo, ['add', '-f', '-m', JSON.stringify(skips), o.tipSha], UNIT_SKIPS_REF)
   const v = childVerdict(spawnSyncExit(r), 'unit skips note', code => (code === 0 ? true : null))
-  const what = skips.kind === 'skipped' ? `skipped=${skips.files.length}` : `unknown=${JSON.stringify(skips.detail)}`
+  const what =
+    skips.kind === 'skipped'
+      ? `skipped=${skips.files.length}`
+      : `unknown=${JSON.stringify(skips.detail)}`
   if (v.kind === 'inconclusive')
     return { ok: false, line: `GATE_UNIT_SKIPS record_failed tip=${tip} ${what} (${v.detail})` }
   const line = `GATE_UNIT_SKIPS recorded tip=${tip} ${what} (post-merge full sweep falsifies them)`
