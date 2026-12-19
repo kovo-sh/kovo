@@ -17,7 +17,7 @@ import * as poolEvents from './pool-events.mjs'
 
 type Env = Record<string, string | undefined>
 /** Static (no top-level await: this module sits inside the pool-scheduler import cycle); typed past pool-events.d.mts. */
-const { poolEventsDisabled, poolEventsPath } = poolEvents as unknown as {
+const { poolEventsDisabled, poolEventsPath } = poolEvents as typeof poolEvents & {
   poolEventsDisabled: (env: Env) => boolean
   poolEventsPath: (env: Env) => string
 }
