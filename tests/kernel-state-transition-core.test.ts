@@ -48,7 +48,7 @@ describe('state-transition custody bar', () => {
     const target = form[diff[0]!]!
     assert.ok(target.op === 'need')
     assert.deepEqual(target.leaf, { kind: 'same', a: 'write', b: 'readback', axis: ['origin'] })
-    assert.ok(!form.includes(OWN_TARGET_DELTA))
+    assert.ok(!(form as readonly unknown[]).includes(OWN_TARGET_DELTA))
   })
 
   test('every binding pins order, observer, outsider, whole baseline and both quiet windows', () => {
