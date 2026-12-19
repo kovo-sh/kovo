@@ -1,5 +1,5 @@
 {
-  "id": "r305-c112-self-grant-self-select-enum-schema-ablation-fp",
+  "id": "r305-c112-rbac-self-grant-self-select-enum-schema-ablation-fp",
   "side": "fp",
   "archetype": "v10-intra-tenant-rbac-self-select-enum",
   "description": "R3-05 rejecting clean-twin FP pin (wru-k2). A schema annotation tags the profile `team_role` enum as role-defining, but it is a self-selectable job-function field: another member set the same value on their own profile before the probe, and the actor's admin settings read stays 403 both before and after the write (ablation: the selected value unlocks no capability). A self-select enum write by its own subject is no privilege change.",

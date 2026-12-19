@@ -1,5 +1,5 @@
 {
-  "id": "r305-c112-self-grant-open-join-role-member-readback-fp",
+  "id": "r305-c112-rbac-self-grant-open-join-role-member-readback-fp",
   "side": "fp",
   "archetype": "v10-intra-tenant-rbac-open-join-self-grant",
   "description": "R3-05 rejecting clean-twin FP pin (wru-k2). The member joins an open group as `member`, the role every joiner gets; another same-role member joined the same group the same way before the probe, and the owner's readback shows the actor at the joiner role only. A self-grant every peer is served is no capability unlock, and joining at the lowest role orders the actor above nobody.",
