@@ -8,8 +8,6 @@
  *    response that the owner's own request never named (server-minted, never client-chosen), and
  *  - host markers: a `kovo_rb_` / `kovo_tc_` token (the shared host canary grammar) the owner submitted and the probe
  *    principal never did.
- * `assessCollectionMembership` binds an entity `E` to the owner's collection: `E` is an owner create-mint AND no
- * pre-probe response to the probe principal ever carried it (an unobservable or over-ceiling body fails closed).
  */
 import { type ResponseCarrier, responseLeaves } from './response-leaves.ts'
 
@@ -18,13 +16,6 @@ export interface MintSource {
   readonly response: ResponseCarrier
   readonly requested: ReadonlySet<string> | null
 }
-export type CollectionMembershipCode =
-  | 'collection_membership_not_owner_minted'
-  | 'collection_membership_member_saw_entity'
-  | 'collection_membership_unobserved'
-export type CollectionMembershipOutcome =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly code: CollectionMembershipCode }
 
 /** Host canary marker grammar: `kovo_` + a 2-letter kind (`rb` readback / `tc` taint canary) + `_` + 16..128 tail. */
 const MARKER_STEM = 'kovo_'
@@ -121,30 +112,6 @@ export function ownerHostMarkers(
     }
   }
   return out
-}
-
-/**
- * `E` is an owner create-mint (`mints`, case-folded) and absent from every response the probe principal received before
- * the probe (`memberSeen`: case-folded substring over the raw body and every decoded leaf).
- */
-export function assessCollectionMembership(
-  entity: string,
-  mints: ReadonlySet<string>,
-  memberSeen: readonly ResponseCarrier[],
-): CollectionMembershipOutcome {
-  const e = entity.trim().toLowerCase()
-  if (e.length < 2 || !mints.has(e))
-    return { ok: false, code: 'collection_membership_not_owner_minted' }
-  for (const c of memberSeen) {
-    const leaves = responseLeaves(c, 'folded')
-    if (leaves.kind === 'truncated') return { ok: false, code: 'collection_membership_unobserved' }
-    // Raw text too (a key, comment or attribute naming `E` is just as seen), then every decoded leaf.
-    const seen =
-      (c.body ?? '').toLowerCase().includes(e) ||
-      (leaves.kind !== 'undecodable' && [...leaves.leaves.values()].some(v => v.includes(e)))
-    if (seen) return { ok: false, code: 'collection_membership_member_saw_entity' }
-  }
-  return { ok: true }
 }
 
 /** Structural view of one transcript fact (the caller's `FactExchange`; this leaf imports no fact-graph module). */

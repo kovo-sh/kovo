@@ -1,6 +1,6 @@
 /**
- * Governance-override authentication (bls-05 K-03, bls-08 A-9), shared by the R3-05 kernel review lane
- * (`scripts/check-kernel-review.ts`) and the contract-change parity gate (`scripts/contract-change-parity.ts`).
+ * Governance-override authentication (bls-05 K-03, bls-08 A-9) for the R3-05 kernel review lane
+ * (`scripts/check-kernel-review.ts`).
  *
  * - `Expedited-kernel-fix: <operator-id> <reason>` skips synchronous review ONLY when the commit whose own trailer
  *   block carries it is cryptographically signed with git `%G?` = `G` (a good signature from a key the verifying

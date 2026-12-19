@@ -1249,7 +1249,7 @@ export async function cli(argv) {
   const cmd = o._[0]
   // Queue reads / writes run only on the merge-train host (merge-train-host.mts): elsewhere forwarded or refused.
   if (TRAIN_HOST_COMMANDS.has(cmd)) {
-    const route = routeTrainCli(argv, queueStateDir())
+    const route = routeTrainCli('scripts/lib/merge-train-queue.mjs', argv, queueStateDir())
     if (route.kind === 'forwarded') return route.code
   }
   if (cmd === 'consume') {
