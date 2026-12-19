@@ -6,12 +6,18 @@
  *
  * Tree identity (fail closed: any doubt is a `bypass`, which recomputes exactly as without the cache):
  *   - the directory is its own git checkout root (`rev-parse --show-toplevel`), read with every `GIT_*` env stripped;
- *   - `git status --untracked-files=all` is empty and every index entry is a plain tracked file (`ls-files -v` tag
- *     `H`: no assume-unchanged / skip-worktree entry can hide an edit), so the bytes are exactly `HEAD^{tree}`;
+ *   - `git status --untracked-files=no` is empty and every index entry is a plain tracked file (`ls-files -v` tag
+ *     `H`: no assume-unchanged / skip-worktree entry can hide an edit), so the tracked bytes are exactly `HEAD^{tree}`;
+ *   - no untracked, non-ignored file sits under a graph-traced code root (`UNTRACKED_GRAPH_ROOTS`): only those are
+ *     scanned (imports, dynamic-import scopes) and can add an edge from or to a tracked file. Untracked content
+ *     elsewhere (gate-slot scratch, telemetry, build output) is never scanned and is never a changed file of a commit
+ *     diff, so at most it gains an incoming path edge no selection can reach: tolerated (gate-memo.mts keys the same
+ *     way with `--untracked-files=no`);
  *   - every git-ignored entry is a `node_modules` path or below an `IGNORED_TOP_DIRS` entry (the graph never resolves
  *     into those); their names join the key (a literal may still name the directory itself). Any other ignored
  *     content (a local `.env`, a stray build output) could change a path edge without changing the tree: bypass.
- * A dirty checkout (a worker mid-edit, a fixture tree outside git) therefore always recomputes. The machinery slot keys
+ * A dirty checkout (a worker mid-edit, a fixture tree outside git) therefore always recomputes; a dirty-tree bypass
+ * names its first `DIRTY_PATHS_SHOWN` offending paths. The machinery slot keys
  * on the selector checkout's `scripts/` subtree only (`MACHINERY_SUBTREE`), still behind the same whole-checkout checks.
  *
  * Store: one file per key, `${KOVO_CACHE_DIR:-$HOME/.cache/kovo}/test-impact-graph-cache/<sha256>.json`, published
@@ -63,6 +69,29 @@ type TreeScope = 'whole' | 'machinery'
  * lets a fresh merge tree that only changed `src/`, `tests/` or docs reuse it.
  */
 const MACHINERY_SUBTREE = 'scripts'
+/** The code roots the import graph scans (test-impact.ts `TRACED_TOPS`): an untracked file there bypasses. */
+const UNTRACKED_GRAPH_ROOTS = ['src', 'worker', 'tests', 'scripts'] as const
+/** How many offending paths a dirty-tree bypass reason names (telemetry only; the count is always given). */
+const DIRTY_PATHS_SHOWN = 5
+
+/** `<what> (<n>): a, b, ...` naming the first DIRTY_PATHS_SHOWN of `paths`. */
+function dirtyReason(what: string, paths: readonly string[]): string {
+  const more = paths.length > DIRTY_PATHS_SHOWN ? ', ...' : ''
+  return `${what} (${paths.length}): ${paths.slice(0, DIRTY_PATHS_SHOWN).join(', ')}${more}`
+}
+
+/** The paths of `git status --porcelain=v1 -z` output (a rename / copy's source path rides the next field). */
+function porcelainPaths(out: string): string[] {
+  const fields = out.split('\0')
+  const paths: string[] = []
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i]!
+    if (f.length < 4) continue
+    paths.push(f.slice(3))
+    if ([f[0], f[1]].some(x => x === 'R' || x === 'C')) i++
+  }
+  return paths
+}
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
 
@@ -87,11 +116,24 @@ function treeIdentity(dir: string, env: Env = process.env): TreeIdentity {
     'status',
     '--porcelain=v1',
     '-z',
-    '--untracked-files=all',
+    '--untracked-files=no',
     '--ignore-submodules=none',
   )
   if (!status.ok) return bypass('git status failed')
-  if (status.out !== '') return bypass('dirty working tree')
+  if (status.out !== '')
+    return bypass(dirtyReason('dirty working tree', porcelainPaths(status.out)))
+  const untracked = git(
+    'ls-files',
+    '-z',
+    '--others',
+    '--exclude-standard',
+    '--',
+    ...UNTRACKED_GRAPH_ROOTS,
+  )
+  if (!untracked.ok) return bypass('git ls-files --others failed')
+  const strays = untracked.out.split('\0').filter(Boolean)
+  if (strays.length > 0)
+    return bypass(dirtyReason('untracked files under graph code roots', strays))
   const index = git('ls-files', '-v', '-z')
   if (!index.ok) return bypass('git ls-files failed')
   const flagged = index.out.split('\0').find(e => e !== '' && !e.startsWith('H '))

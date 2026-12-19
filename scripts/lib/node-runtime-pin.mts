@@ -8,7 +8,8 @@
  * (`<mise data dir>/installs/node/<pin>/bin/node`) exists, i.e. hosts that CAN run the pin. Elsewhere (GitHub
  * Actions, whose workflow pins its own runtime via actions/setup-node) the check prints ONE
  * `NODE_RUNTIME_PIN_UNENFORCED` warning line and passes. No CI env var is consulted, so a fixture that launches
- * a gate tool with a minimal env cannot flip the verdict.
+ * a gate tool with a minimal env cannot flip the verdict. The pool / train host preflight is stricter
+ * (`hostPinVerdict`): there a missing pinned install fails closed too, warning-only on GitHub Actions alone.
  *
  * Node selection is `scripts/lib/prefer-mise-node.sh` (sourced by the gate runners): it asks `--select` for the
  * pinned install's bin dir and splices it into PATH right before the resolved node.
@@ -93,7 +94,34 @@ export function checkNodePin(runtime: PinnedRuntime, pinFile: string = PIN_FILE)
   return { kind: 'mismatch', line: `${NODE_RUNTIME_MISMATCH} ${where}`, pinnedBin }
 }
 
-const processRuntime = (): PinnedRuntime => ({
+/**
+ * A pool / train host preflight's verdict (`scripts/preflight-node-capabilities.ts`): such a host MUST run the pin, so
+ * an `unenforced` host (no pinned install) fails closed like a mismatch: a devbox silently on another node would key
+ * every cross-host memo unmatchably. Only GitHub Actions (`GITHUB_ACTIONS=true`, whose workflow pins its runtime via
+ * actions/setup-node) keeps the warning-only verdict for a host off the pin.
+ */
+export type HostPinVerdict =
+  | { kind: 'pinned' }
+  | { kind: 'warn'; line: string }
+  | { kind: 'fail'; reason: 'mismatch' | 'install_missing'; line: string }
+
+export function hostPinVerdict(
+  check: PinCheck,
+  env: Record<string, string | undefined>,
+): HostPinVerdict {
+  if (check.kind === 'pinned') return check
+  if (env.GITHUB_ACTIONS === 'true') return { kind: 'warn', line: check.line }
+  switch (check.kind) {
+    case 'mismatch':
+      return { kind: 'fail', reason: 'mismatch', line: check.line }
+    case 'unenforced':
+      return { kind: 'fail', reason: 'install_missing', line: check.line }
+    default:
+      return check satisfies never
+  }
+}
+
+export const processRuntime = (): PinnedRuntime => ({
   version: process.version,
   execPath: process.execPath,
   miseDataDir: miseDataDir(),
