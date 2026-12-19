@@ -18,13 +18,14 @@ import {
   loadRepoMoveLedger,
 } from '../scripts/lib/path-aliases.ts'
 import type { Finding } from '../src/domain.ts'
-import { mintVerificationLead, type VerificationLead } from '../src/lead.ts'
+import { mintVerificationLead, type LeadRejectClass, type VerificationLead } from '../src/lead.ts'
 import {
   createKernel,
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/index.ts'
+import type { ObjectBindingRejectCode } from '../src/server/kernel/support/object-binding-types.ts'
 import {
   captureIntraTenantRbacSnapshot,
   hydrateIntraTenantRbacInput,
@@ -166,6 +167,34 @@ test('lattice is total over every kernel oracle reject literal; unknown codes fa
   assert.equal(classifyKernelRejectCode('missing_privileged_control'), 'flash_suppliable')
   assert.equal(classifyKernelRejectCode('graph_integrity'), 'integrity')
   assert.equal(classifyKernelRejectCode('body_destructive_mutation'), 'safety_blocked_destructive')
+})
+
+/**
+ * OBJ-BIND W0-D: every k2 object-binding graph refusal has an explicit, typed lattice disposition (a new graph code fails
+ * `tsc` here and in `reject-codes/tenancy.ts`); none falls through to the unregistered-code default.
+ */
+const OBJECT_BINDING_DISPOSITION = {
+  owner_is_probe_principal: 'refuted',
+  shared_container_entitled: 'refuted',
+  probe_target_object_mismatch: 'refuted',
+  victim_anchor_public_or_shared: 'refuted',
+  canary_absent_from_probe_data: 'refuted',
+  baseline_id_invalid: 'refuted',
+  baseline_object_in_attacker_collection: 'refuted',
+  victim_object_binding_missing: 'unseedable_custody',
+  victim_anchor_unverified: 'unseedable_custody',
+  intervening_share_or_grant: 'flash_suppliable',
+  missing_same_operation_denied_control: 'flash_suppliable',
+  negative_control_missing_or_csrf: 'flash_suppliable',
+  unattested_seed_lacks_non_entitlement: 'inconclusive',
+  tenant_relation_undecidable: 'inconclusive',
+} as const satisfies Record<ObjectBindingRejectCode, LeadRejectClass>
+
+test('every object-binding graph refusal is a registered, typed lattice disposition', () => {
+  for (const [code, cls] of Object.entries(OBJECT_BINDING_DISPOSITION)) {
+    assert.ok(isClassifiedRejectCode(code), code)
+    assert.equal(classifyKernelRejectCode(code), cls, code)
+  }
 })
 
 test('victim_anchor_public_or_shared is refuted unless a same-object anon 401/403 witness is bound', () => {
