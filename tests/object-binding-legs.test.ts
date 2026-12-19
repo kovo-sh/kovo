@@ -230,16 +230,29 @@ test('legs never claim a probe slot that is not an ancestor of the node', () => 
   assert.deepEqual(legsOf(arms, { node: 'crd4m7q', mint: 'mint', shows: ['mint'] }).claims, [])
 })
 
+/** The ledger's host custody key of alice (host persona + tenant: never the kernel's principal key). */
+const ALICE_HOST = 'alice\u0000t-a'
+
+/** OB R5: the sealed `principals` custody of every cited exchange (alice's credential, recorded order). */
+const custodyOf = (ids: readonly string[]): SealedHostBindingLedger['principals'] =>
+  ids.map((exchangeId, i) => ({
+    span: { exchangeId, sentOrder: 2 * i, doneOrder: 2 * i + 1 },
+    principal: ALICE_HOST,
+    roleTier: 'member',
+    wireHeaders: [{ name: 'authorization', value: 'Bearer alice-credential' }],
+    credentialFingerprint: 'alice',
+  }))
+
 function containmentLedger(
   edges: readonly { container: string; containerId: string; child: string }[],
 ): SealedHostBindingLedger {
   return {
     entries: edges.map((e, i) => ({
-      observation: { kind: 'containment_edge', owner: 'alice', ...e },
+      observation: { kind: 'containment_edge', owner: ALICE_HOST, ...e },
       anchor: { exchangeId: e.child, sentOrder: 2 * i, doneOrder: 2 * i + 1 },
     })),
     refusals: [],
-    principals: [],
+    principals: custodyOf([...new Set(edges.flatMap(e => [e.container, e.child]))]),
   }
 }
 
@@ -336,12 +349,12 @@ test('selector: the binding ledger owner create names the ledger_created leg', (
   const bindingLedger: SealedHostBindingLedger = {
     entries: [
       {
-        observation: { kind: 'owner_create', owner: 'alice', create: 'mint' },
+        observation: { kind: 'owner_create', owner: ALICE_HOST, create: 'mint' },
         anchor: { exchangeId: 'mint', sentOrder: 0, doneOrder: 1 },
       },
     ],
     refusals: [],
-    principals: [],
+    principals: custodyOf(['mint']),
   }
   const { leg } = pick([mint, probe('/items/itm3')], {
     node: 'itm3',
