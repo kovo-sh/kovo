@@ -4,17 +4,16 @@
  *       snapshot tree (new check script, new baseline JSON, spawn / RegExp in a loop, stray `ts.createProgram`, direct
  *       fs in a plugin, a stale snapshot entry, a shrunk AST debt pin);
  *   (b) `scripts/lib/static-check-spawn-meter.mts` + `scripts/run-static-checks.ts`: the spawn meter counts live ESM
- *       bindings, the ceiling and the parse-key monitor are pure, and the real runner process fails a registered
- *       check without `main()` and one that spawns past the ceiling.
- * Spawns: the meter probes use an absent binary (ENOENT, no process starts); one real runner process end to end.
+ *       bindings, the ceiling and the parse-key monitor are pure, and the runner (`runStaticChecks`, in-process) fails
+ *       a registered check without `main()` and one that spawns past the ceiling.
+ * Subprocess-free (TEST-DEL-TOOLING-CAP): only the fixture check scripts call `spawnSync`, on an absent binary
+ * (ENOENT, no process starts).
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import {
   createRepoContext,
@@ -26,10 +25,9 @@ import {
   installSpawnMeter,
   spawnCeilingBreach,
 } from '../scripts/lib/static-check-spawn-meter.mts'
+import { runStaticChecks } from '../scripts/run-static-checks.ts'
 import { invariant } from '../scripts/static-invariants/no-script-bloat.mts'
 
-const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const RUNNER = join(REPO_ROOT, 'scripts', 'run-static-checks.ts')
 const scratch = mkdtempSync(join(tmpdir(), 'kovo-no-script-bloat-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
@@ -131,17 +129,6 @@ test('pinned AST debt is exact: one more hit fails, a shrink demands a lower pin
   )
 })
 
-test('the spawn meter counts live ESM named bindings and resets per take()', () => {
-  const meter = installSpawnMeter()
-  assert.equal(installSpawnMeter(), meter, 'install is idempotent')
-  meter.take()
-  const absent = 'kovo-no-script-bloat-absent-binary'
-  assert.equal(spawnSync(absent).error?.message.includes('ENOENT'), true)
-  assert.equal(spawnSync(absent).error !== undefined, true)
-  assert.equal(meter.take(), 2)
-  assert.equal(meter.take(), 0)
-})
-
 /** The operator-approved structural spawn ceiling (`STATIC_CHECK_SPAWN_CEILING`). */
 const CEILING = 4
 
@@ -174,31 +161,35 @@ test('the parse-key monitor flags a jsDoc / parent-pointer divergence, never a p
   )
 })
 
-test('real runner process: a check without main() and one past the spawn ceiling fail closed', () => {
+test('the runner meters spawns per check: no main() and a spawn storm fail closed, a pure check passes', async () => {
+  const meter = installSpawnMeter()
+  assert.equal(installSpawnMeter(), meter, 'install is idempotent')
+  const storm =
+    "import { spawnSync } from 'node:child_process'\n" +
+    "export function main(): number {\n  for (let i = 0; i < 5; i += 1) spawnSync('kovo-absent-binary')\n  return 0\n}\n"
   const root = tree({
     'scripts/check-no-main.mts': 'process.exit(0)\n',
-    'scripts/check-storm.mts':
-      "import { spawnSync } from 'node:child_process'\n" +
-      "export function main(): number {\n  for (let i = 0; i < 5; i += 1) spawnSync('kovo-absent-binary')\n  return 0\n}\n",
+    'scripts/check-storm.mts': storm,
     'scripts/check-pure.mts': 'export function main(): number {\n  return 0\n}\n',
-    'specs.tsv':
-      'no main\tnode\tscripts/check-no-main.mts\nstorm\tnode\tscripts/check-storm.mts\npure\tnode\tscripts/check-pure.mts\n',
   })
-  const res = spawnSync(process.execPath, [RUNNER, '--specs', 'specs.tsv', '--json'], {
-    cwd: root,
-    encoding: 'utf8',
-  })
-  assert.equal(res.status, 1, res.stderr)
-  const report = JSON.parse(res.stdout) as {
-    failed: number
-    results: { label: string; code: number; spawns: number | null; mode: string }[]
-  }
+  const spec = (label: string, script: string) => ({ label, script, args: [] })
+  const results = await runStaticChecks(
+    [
+      spec('no main', 'scripts/check-no-main.mts'),
+      spec('storm', 'scripts/check-storm.mts'),
+      spec('pure', 'scripts/check-pure.mts'),
+    ],
+    { rootDir: root, ctx: null, spawnMeter: meter },
+  )
   assert.deepEqual(
-    report.results.map(r => [r.label, r.mode, r.code, r.spawns]),
+    results.map(r => [r.label, r.mode, r.code, r.spawns]),
     [
       ['no main', 'in-process', 1, 0],
       ['storm', 'in-process', 1, 5],
       ['pure', 'in-process', 0, 0],
     ],
   )
+  assert.match(results[0]!.output, /does not export main\(\)/)
+  assert.match(results[1]!.output, /SPAWN-CEILING scripts\/check-storm\.mts launched 5 child processes/)
+  assert.equal(meter.take(), 0, 'each check drains its own count')
 })

@@ -213,6 +213,7 @@ describe('2-round seam threads the round receipts OOB ids into the persisted rec
         seam: {
           browser: null,
           v9CrossOriginRead: null,
+          v9CrossSiteCsrf: null,
           storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
           swarmRuntime: {
             persistSwarmLead: () => {},

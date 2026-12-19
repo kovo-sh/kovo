@@ -101,6 +101,7 @@ describe('kovo.browser visit result relay', () => {
         kind: 'bound',
         forRound: () => browser,
         crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+        crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
       },
     })
     const ok = await host.runExploreScript({

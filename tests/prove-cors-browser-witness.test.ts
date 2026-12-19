@@ -156,7 +156,12 @@ function hostWith(port: ProveCorsReadPort, counters: string[]) {
     throw new Error('kovo.browser is not driven by CORS settlement')
   }
   return {
-    browser: { kind: 'bound' as const, forRound: unusedRound, crossOriginRead: port },
+    browser: {
+      kind: 'bound' as const,
+      forRound: unusedRound,
+      crossOriginRead: port,
+      crossSite: { kind: 'unavailable' as const, reason: 'test_no_cross_site' },
+    },
     onCounter: (name: string) => void counters.push(name),
   }
 }

@@ -113,3 +113,35 @@ test('extractMergeErrorSummary keeps the FAILED_PHASES block (with its collatera
     ['FAIL', 'ABORTED', 'INFRA'],
   )
 })
+
+test('extractMergeErrorSummary restores the whole block when the window edge clips it partway', () => {
+  const noise = Array.from({ length: 4 }, (_, i) => `merge-batch: step ${i} failed`)
+  // An INFRA-only gate: empty FAILED_PHASES=, labels on INFRA_PHASES= (the window starts at the INFRA line).
+  const infraOnly = [
+    'worker-gate: FAILED_PHASES=',
+    'worker-gate: INFRA_PHASES=fast behavioral suites',
+    ...noise,
+  ]
+  const a = extractMergeErrorSummary(infraOnly.join('\n'), 5).split('\n')
+  assert.deepEqual(a.slice(0, 2), infraOnly.slice(0, 2))
+  assert.equal(a.length, 5)
+  assert.deepEqual(a.slice(2), noise.slice(-3))
+  assert.deepEqual(
+    parseFailedPhases(a.join('\n')).map(p => [p.status, p.label]),
+    [['INFRA', 'fast behavioral suites']],
+  )
+  // A window starting at the ABORTED_PHASES= line keeps ABORTED and INFRA too.
+  const full = [
+    'worker-gate: FAILED_PHASES=typecheck',
+    'worker-gate: ABORTED_PHASES=static: function growth',
+    'worker-gate: INFRA_PHASES=fast behavioral suites',
+    ...noise,
+  ]
+  const b = extractMergeErrorSummary(full.join('\n'), 6).split('\n')
+  assert.deepEqual(b.slice(0, 3), full.slice(0, 3))
+  assert.equal(b.length, 6)
+  assert.deepEqual(
+    parseFailedPhases(b.join('\n')).map(p => p.status),
+    ['FAIL', 'ABORTED', 'INFRA'],
+  )
+})
