@@ -88,9 +88,9 @@ const git = (cwd: string, ...args: string[]): string =>
     {
       cwd,
       encoding: 'utf8',
-      // The 200-commit `--name-only` history replay outgrows Node's 1 MiB default buffer.
-      maxBuffer: 64 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
+      // `git log -n 200 --name-only` on the real repo exceeds the 1 MiB default (ENOBUFS).
+      maxBuffer: 64 * 1024 * 1024,
     },
   )
 
@@ -269,6 +269,9 @@ describe('execution tiers', () => {
       '-n',
       '200',
       '--first-parent',
+      // A parentless root commit lists every tracked file (one-root history rewrite): not a change, and its
+      // whole-repo file list overflows the spawn buffer in a merge-gate checkout.
+      '--min-parents=1',
       '-m',
       '--name-only',
       '--format=%x00%H',
