@@ -370,10 +370,9 @@ async function buildReport(opts: {
   return { report, replayProcessMaxRssBytes: run.replayProcessMaxRssBytes }
 }
 
-function parseCliArgs(argv: readonly string[]) {
+function parseCliArgs() {
   try {
     return parseArgs({
-      args: [...argv],
       options: {
         cassettes: { type: 'string' },
         baseline: { type: 'string' },
@@ -394,16 +393,10 @@ function parseCliArgs(argv: readonly string[]) {
   }
 }
 
-/** Output sinks; the CLI entry binds them to `process.stdout` / `process.stderr`. */
-interface ReplayCliIo {
-  readonly stdout: (chunk: string) => void
-  readonly stderr: (chunk: string) => void
-}
-
-async function runCli(argv: readonly string[], io: ReplayCliIo): Promise<number> {
-  const { values } = parseCliArgs(argv)
+async function main(): Promise<number> {
+  const { values } = parseCliArgs()
   if (values.help) {
-    io.stdout(`${USAGE}\n`)
+    process.stdout.write(`${USAGE}\n`)
     return 0
   }
   if (!values.cassettes) throw new UsageError('--cassettes <path> is required')
@@ -436,48 +429,38 @@ async function runCli(argv: readonly string[], io: ReplayCliIo): Promise<number>
     }
     atomicWriteText(resolve(values['write-live-md']), renderMarkdown(report, live))
   }
-  io.stdout(renderText(report))
+  process.stdout.write(renderText(report))
   // Peak RSS telemetry for the live-doc updater's 1 GiB cap (nondeterministic, so never in the `--json` report): the
   // largest replay process, and a process-tree upper bound (this process + every replay process's own peak). `ru_maxrss`
   // survives exec, so a spawner's own footprint can inflate these (never deflate them): a conservative bound.
   const mib = (bytes: number): number => Math.round(bytes / (1024 * 1024))
   const treeBytes =
     process.resourceUsage().maxRSS * 1024 + replayProcessMaxRssBytes.reduce((a, b) => a + b, 0)
-  io.stdout(
+  process.stdout.write(
     `proof-gt-replay: jobs=${jobs} replayProcesses=${replayProcessMaxRssBytes.length} ` +
       `replayPeakRssMiB=${mib(Math.max(0, ...replayProcessMaxRssBytes))} treePeakRssMiB=${mib(treeBytes)}\n`,
   )
   if (values['fail-on-fp'] && !report.gatePassed) {
-    io.stderr(
+    process.stderr.write(
       `proof-gt-replay: 0.0% FP gate failed: fpP0=${report.fpP0} decoy(s) confirmed, ` +
         `${report.explicitlyRejectedTwins}/${report.decoysChecked} explicitly rejected\n`,
     )
     return 1
   }
   if (values['fail-on-accounting-broken'] && report.accountingHealth.status !== 'ok') {
-    io.stderr(`proof-gt-replay: ${accountingBrokenText(report)}\n`)
+    process.stderr.write(`proof-gt-replay: ${accountingBrokenText(report)}\n`)
     return 1
   }
   return 0
 }
 
-/** Run the CLI over `argv` (the args after the script path); resolves to the process exit code (0 / 1 / 2). */
-export async function main(argv: readonly string[], io: ReplayCliIo): Promise<number> {
-  try {
-    return await runCli(argv, io)
-  } catch (error) {
-    // Only CLI argument errors get the usage line: runtime/cassette errors keep their message as the last stderr line.
-    const usage = error instanceof UsageError ? `${USAGE}\n` : ''
-    io.stderr(
-      `proof-gt-replay: ${redact(error instanceof Error ? error.message : String(error))}\n${usage}`,
-    )
-    return 2
-  }
-}
-
-if (import.meta.main) {
-  process.exitCode = await main(process.argv.slice(2), {
-    stdout: chunk => process.stdout.write(chunk),
-    stderr: chunk => process.stderr.write(chunk),
-  })
+try {
+  process.exitCode = await main()
+} catch (error) {
+  // Only CLI argument errors get the usage line: runtime/cassette errors keep their message as the last stderr line.
+  const usage = error instanceof UsageError ? `${USAGE}\n` : ''
+  process.stderr.write(
+    `proof-gt-replay: ${redact(error instanceof Error ? error.message : String(error))}\n${usage}`,
+  )
+  process.exitCode = 2
 }
