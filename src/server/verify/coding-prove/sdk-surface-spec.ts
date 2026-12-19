@@ -403,12 +403,10 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   ),
   diff: member(
     '<S = undefined>(opts: KovoDiffOptions<S>) => Promise<KovoDiffResult>',
-    'Differential arms: `setup()` > `control(s)` > `observe(s)` > `probe(s)` > `observe(s)`; `teardown(s)` is an `afterEach`',
-    'cleanup (also after a throw). Each arm binds its one state-changing request, else its one request (`control`, `beforeRead`,',
-    '`probe`, `afterRead`; more fail closed) on its own blank pages. Writes need no canary: owner `observe` reads bracket the probe.',
-    "A setup request carrying the owner's `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`. Explore: ONE diff whose",
-    'other-principal probe answers 2xx is auto-proved once (`[auto-settle]`), a 401/403/404 probe ends there',
-    '(`auto_settle: bail_denied`), anything ambiguous lists the `--prove` candidates to pass explicitly.',
+    'Arms: `setup()` > `control(s)` > `observe(s)` > `probe(s)` > `observe(s)`; `teardown(s)` is an `afterEach`.',
+    'Each arm binds its one write, else one request (`control`/`beforeRead`/`probe`/`afterRead`; more fail closed);',
+    "owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
+    'Explore auto-settles one diff: a 2xx probe proves, 401/403/404 bails.',
   ),
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: { windowMs?: number }) => Promise<KovoSettleResult<Awaited<R>>>',
