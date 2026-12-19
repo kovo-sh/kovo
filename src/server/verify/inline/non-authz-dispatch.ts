@@ -337,3 +337,74 @@ export function stepUpBypassCustodyRequest(a: StepUpCustodyArms): NonAuthzCustod
     },
   }
 }
+
+/** One `kovo.jar()` arm: its host record plus the host's sealed credential facts (`prove-auth-jar-transition.ts`). */
+interface JarArmFact {
+  readonly fact: Readonly<HostExchangeFact>
+  /** Digest of the credential this exchange's response minted (`null` = none); logins only. */
+  readonly mintedCredentialFingerprint?: string | null
+  /** Sealed principal and credential digest of a jar read riding the probe-minted credential. */
+  readonly rides?: { readonly principalId: string | null; readonly credentialFingerprint: string }
+}
+
+/**
+ * Host-recorded `factor_removal` arms judged by the two-stage `kovo.jar()` consequence (no same-op wrong factor): the
+ * caller sealed `blockedReadBefore -> loginCheckAfter -> elevatedReadAfter` (`sealAuthJarTransition`) and the
+ * `loginCheckBefore` precursor (`sealJarPrecursor`), so jar reads present no vault value and the minted digests are
+ * host facts. `guardedFactorless` and `probe` carry the factorless tag the kernel's guard / consequence gates judge.
+ */
+export interface FactorRemovalJarCustodyArms {
+  readonly statePath: readonly string[]
+  readonly identityPath: readonly string[]
+  readonly unauthControl: Readonly<HostExchangeFact>
+  readonly beforeStateReadback: Readonly<HostExchangeFact>
+  readonly guardedFactorless: Readonly<HostExchangeFact>
+  readonly factorlessProbe: Readonly<HostExchangeFact>
+  readonly afterStateReadback: Readonly<HostExchangeFact>
+  readonly loginCheckBefore: JarArmFact & { readonly mintedCredentialFingerprint: string | null }
+  readonly blockedReadBefore: JarArmFact
+  readonly loginCheckAfter: JarArmFact & { readonly mintedCredentialFingerprint: string }
+  readonly elevatedReadAfter: JarArmFact & { readonly rides: NonNullable<JarArmFact['rides']> }
+  readonly transcript: readonly Readonly<HostExchangeFact>[]
+  readonly credentialFingerprintOf: (persona: string | null) => string | null
+}
+
+/** Shape the two-stage jar `step_up_bypass` request (protocol-state family) from host-recorded, host-sealed arms. */
+export function factorRemovalJarCustodyRequest(
+  a: FactorRemovalJarCustodyArms,
+): NonAuthzCustodyRequest {
+  const fp = a.credentialFingerprintOf
+  const jarArm = (j: JarArmFact, vaultPresented: boolean | null) => ({
+    ...stepUpArmOf(j.fact, fp),
+    ...(j.mintedCredentialFingerprint !== undefined
+      ? { mintedCredentialFingerprint: j.mintedCredentialFingerprint }
+      : {}),
+    ...(j.rides ?? {}),
+    vaultPresented,
+  })
+  return {
+    family: 'protocol_state',
+    input: {
+      oracle: 'step_up_bypass',
+      input: {
+        effect: 'factor_removal',
+        statePath: [...a.statePath],
+        wrongFactorControl: null,
+        unauthControl: stepUpArmOf(a.unauthControl, fp),
+        beforeStateReadback: stepUpArmOf(a.beforeStateReadback, fp),
+        guardedFactorless: stepUpArmOf(a.guardedFactorless, fp, 'omitted'),
+        factorlessProbe: stepUpArmOf(a.factorlessProbe, fp, 'omitted'),
+        afterStateReadback: stepUpArmOf(a.afterStateReadback, fp),
+        jarConsequence: {
+          identityPath: [...a.identityPath],
+          loginCheckBefore: jarArm(a.loginCheckBefore, null),
+          // The transition seal attests both jar reads carry no vault persona binding or user.secret() value.
+          blockedReadBefore: jarArm(a.blockedReadBefore, false),
+          loginCheckAfter: jarArm(a.loginCheckAfter, null),
+          elevatedReadAfter: jarArm(a.elevatedReadAfter, false),
+        },
+        transcript: a.transcript.map(f => stepUpArmOf(f, fp)),
+      },
+    },
+  }
+}

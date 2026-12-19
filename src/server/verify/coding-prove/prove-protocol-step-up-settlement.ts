@@ -1,7 +1,9 @@
 /**
  * Prove-host `step_up_bypass` settlement shaping (`layer: verify`) behind `oracles/protocol-state/step-up-bypass.variant.ts`:
  * one exhaustive switch over every kernel step-up effect. In-session effects shape the 5-arm request through the shared
- * custody adapter (`stepUpBypassCustodyRequest`, host-attested factor twin); `session_elevation` shapes the 7-arm login
+ * custody adapter (`stepUpBypassCustodyRequest`, host-attested factor twin), or, for a `factor_removal` round binding
+ * `guardedFactorless` instead of `wrongFactor`, the two-stage `kovo.jar()` consequence (`shapeFactorRemovalJar`,
+ * `factorRemovalJarCustodyRequest`); `session_elevation` shapes the 7-arm login
  * elevation request only when `sealAuthJarTransition` attests a fresh `kovo.jar()` wire credential transition from
  * `beforeRead -> probe -> afterRead`; `credential_rotation` still fails closed up front with a named custody gap. The
  * caller owns param parsing and error typing (`StepUpSettlementParams`), so a malformed / absent `effect` keeps its
@@ -18,12 +20,17 @@ import type {
 } from '../../kernel/oracles/protocol-state.ts'
 import { assertNever } from '../../run-status.ts'
 import {
+  factorRemovalJarCustodyRequest,
   stepUpBypassCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
 import { STEP_UP_FACTOR_TWIN_GAP, stepUpFactorTwinAttested } from '../inline/step-up-factor-twin.ts'
 import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
-import { sealAuthJarTransition, type AuthJarTransitionFact } from './prove-auth-jar-transition.ts'
+import {
+  sealAuthJarTransition,
+  sealJarPrecursor,
+  type AuthJarTransitionFact,
+} from './prove-auth-jar-transition.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { firstRoleArm } from './prove-oracle-routing.ts'
@@ -45,6 +52,8 @@ export interface StepUpSettlementParams {
   readonly effect: string
   /** `statePath` param, parsed only once every arm is recorded (throws the caller's malformed-param error). */
   readonly statePath: () => readonly string[]
+  /** `identityPath` param of the `factor_removal` jar consequence (`[]` = absent; malformed throws, like `statePath`). */
+  readonly identityPath: () => readonly string[]
   /** The `step_up_bypass` registry contract (role synonyms, arm order). */
   readonly contract: OracleModeSpec
   /** Throws the caller's malformed-param error for `effect`. */
@@ -156,7 +165,11 @@ function shapeInSessionStepUp(
   const arms = STEP_UP_ARMS.map(role => firstRoleArm(state.exchanges, contract, role))
   const facts = arms.map(ex => (ex ? factOf(ex) : null))
   const [wrong, unauth, before, probe, after] = facts
-  if (!arms[0] && state.exchanges.some(ex => ex.roleTag === CROSS_OP_GUARD_ROLE)) {
+  const tagged = (role: string) => state.exchanges.some(ex => ex.roleTag === role)
+  const jar =
+    param.kind === 'known' && param.effect === 'factor_removal' && FACTOR_JAR_ROLES.some(tagged)
+  if (!arms[0] && jar) return shapeFactorRemovalJar(core, state, params, arms.slice(1), factOf)
+  if (!arms[0] && tagged(CROSS_OP_GUARD_ROLE)) {
     const subGap = { gap: 'role_arm_missing', role: STEP_UP_ARMS[0] } as const
     return { reasonCode: 'missing_protocol_state_custody', gap: CROSS_OP_FACTOR_GUARD_GAP, subGap }
   }
@@ -178,6 +191,101 @@ function shapeInSessionStepUp(
     return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP, subGap }
   }
   return { request, cited: arms, vulnClass: 'auth_bypass' }
+}
+
+/** The two-stage `kovo.jar()` consequence roles of a `factor_removal` round without a same-op `wrongFactor`. */
+const FACTOR_JAR_ROLES = [
+  CROSS_OP_GUARD_ROLE,
+  'loginCheckBefore',
+  'blockedReadBefore',
+  'loginCheckAfter',
+  'elevatedReadAfter',
+] as const
+
+const FACTOR_JAR_GAP_PREFIX = "effect 'factor_removal' jar consequence is unattested"
+
+/**
+ * `factor_removal` judged by its two-stage `kovo.jar()` consequence: `sealAuthJarTransition` must seal
+ * `blockedReadBefore -> loginCheckAfter -> elevatedReadAfter` on one jar (credential-free read, fresh probe-minted
+ * credential, ONLY that credential on the elevated read, no vault value) and `sealJarPrecursor` the `loginCheckBefore`
+ * right before `blockedReadBefore` on that jar; any custody gap is named before the kernel runs. The elevated read's
+ * principal is the actor only when its `identityPath` leaf equals the actor's `beforeRead` leaf (the kernel re-reads it).
+ */
+function shapeFactorRemovalJar(
+  core: ProveHostCore,
+  state: RoundState,
+  params: StepUpSettlementParams,
+  [unauthEx, beforeEx, probeEx, afterEx]: readonly (RecordedRoundExchange | undefined)[],
+  factOf: (ex: RecordedRoundExchange) => ReturnType<HostFactLog['getExchange']> | null,
+): StepUpShape {
+  const roleOf = (role: string) => state.exchanges.find(ex => ex.roleTag === role)
+  const [guardEx, loginBeforeEx, blockedEx, loginAfterEx, elevatedEx] = FACTOR_JAR_ROLES.map(roleOf)
+  if (!loginBeforeEx || !blockedEx || !loginAfterEx || !elevatedEx || !guardEx) {
+    const role = FACTOR_JAR_ROLES.find(r => !roleOf(r))!
+    const subGap = { gap: 'role_arm_missing', role } as const
+    return { reasonCode: 'missing_protocol_state_custody', gap: CROSS_OP_FACTOR_GUARD_GAP, subGap }
+  }
+  if (!unauthEx || !beforeEx || !probeEx || !afterEx) return null
+  const custodyGap = (reason: string, detail: string): StepUpShape => ({
+    reasonCode: 'missing_protocol_state_custody',
+    gap: `${FACTOR_JAR_GAP_PREFIX}: ${reason}: ${detail}`,
+    subGap: null,
+  })
+  const jarArms = { before: blockedEx, probe: loginAfterEx, after: elevatedEx }
+  const sealed = sealAuthJarTransition(core, state, jarArms)
+  if (sealed.kind === 'unattested') return custodyGap(sealed.reason, sealed.detail)
+  const precursor = sealJarPrecursor(core, state, { precursor: loginBeforeEx, next: blockedEx })
+  if (precursor.kind === 'unattested') return custodyGap(precursor.reason, precursor.detail)
+  const cited = [
+    unauthEx,
+    beforeEx,
+    guardEx,
+    probeEx,
+    afterEx,
+    loginBeforeEx,
+    blockedEx,
+    loginAfterEx,
+    elevatedEx,
+  ]
+  const facts = cited.map(factOf)
+  const [unauth, before, guard, probe, after, loginBefore, blocked, loginAfter, elevated] = facts
+  if (!unauth || !before || !guard || !probe || !after) return null
+  if (!loginBefore || !blocked || !loginAfter || !elevated) return null
+  const identityPath = params.identityPath()
+  const mine = readJsonLeaf(beforeEx.responseJson, identityPath)
+  const jars = readJsonLeaf(elevatedEx.responseJson, identityPath)
+  const actor = personaInfoOf(core, beforeEx.actorPersona).authenticated
+    ? beforeEx.actorPersona
+    : null
+  const same = identityPath.length > 0 && isNonEmptyScalar(mine) && mine === jars
+  const request = factorRemovalJarCustodyRequest({
+    statePath: params.statePath(),
+    identityPath,
+    unauthControl: unauth,
+    beforeStateReadback: before,
+    guardedFactorless: guard,
+    factorlessProbe: probe,
+    afterStateReadback: after,
+    loginCheckBefore: {
+      fact: loginBefore,
+      mintedCredentialFingerprint: precursor.mintedCredentialFingerprint,
+    },
+    blockedReadBefore: { fact: blocked },
+    loginCheckAfter: {
+      fact: loginAfter,
+      mintedCredentialFingerprint: sealed.fact.elevatedCredentialFingerprint,
+    },
+    elevatedReadAfter: {
+      fact: elevated,
+      rides: {
+        principalId: same ? actor : null,
+        credentialFingerprint: sealed.fact.elevatedCredentialFingerprint,
+      },
+    },
+    transcript: state.exchanges.flatMap(ex => factOf(ex) ?? []),
+    credentialFingerprintOf: p => (p === null ? null : credentialFingerprintOf(core, p)),
+  })
+  return { request, cited, vulnClass: 'auth_bypass' }
 }
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>

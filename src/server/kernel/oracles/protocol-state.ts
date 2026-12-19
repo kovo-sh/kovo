@@ -28,13 +28,18 @@ import {
   type SerialTwinRaceInput,
 } from './protocol-state-mixed-race.ts'
 import {
+  assessFactorJarArms,
   evaluateCredentialRedemption,
   evaluateCredentialRotation,
   evaluateForcedSessionInvalidation,
+  factorJarConsequenceGap,
+  factorJarGuardGap,
   loginFail,
+  STEP_REJECTS,
   type CredentialRedemptionInput,
   type ForcedSessionInvalidationInput,
   type CredentialRotationInput,
+  type FactorJarChain,
   MIN_CANARY_CHARS,
   type LoginGap,
   type SessionElevationInput,
@@ -525,54 +530,8 @@ export function evaluateAuthorityTwinMassAssign(
   )
 }
 
-// ===== 5. Step-up / re-auth factor bypass (5-arm) =====
+// ===== 5. Step-up / re-auth factor bypass (5-arm; `factor_removal` jar consequence: protocol-state-reauth.ts) =====
 
-const STEP_REJECTS = {
-  ...OPERATION_REJECTS,
-  unknown_effect: ['declared_step_up_effect', 'Unknown step-up effect.'],
-  malformed_paths: ['own_property_state_path', 'State path malformed.'],
-  probe_not_mutating: ['mutating_probe', 'Step-up probe must use a state-changing method.'],
-  target_mismatch: ['same_target_controls', 'Controls hit a different factor-checked target.'],
-  readback_mismatch: [
-    'same_resource_read_readbacks',
-    'Readbacks are not a same-origin read-operation twin.',
-  ],
-  session_custody: ['one_principal_on_probe_control_readbacks', 'Principal binding broken.'],
-  unauth_control_has_session: [
-    'anonymous_unauth_control',
-    'Unauth control presented a credential.',
-  ],
-  factor_tags: [
-    'invalid_factor_control_and_factorless_probe',
-    'Factor presentation tags are wrong.',
-  ],
-  ordering: ['controls_before_probe_after_sequence', 'Arms are not in custody-chain order.'],
-  missing_transcript: ['host_transcript', 'Host transcript missing or malformed.'],
-  intervening_mutation: [
-    'zero_intervening_mutations',
-    'Another mutation ran inside the readback window.',
-  ],
-  before_not_active: [
-    'factor_active_before',
-    'Factor/resource not proven active before the probe.',
-  ],
-  unauth_route: [
-    'unauth_control_denied',
-    'Route accepts unauthenticated calls: not a step-up bypass.',
-  ],
-  unauth_control_not_denied: ['unauth_control_denied', 'Unauth control not auth-denied.'],
-  wrong_factor_accepted: ['wrong_factor_denied', 'Invalid factor accepted: no step-up enforced.'],
-  wrong_factor_not_denied: ['wrong_factor_denied', 'Wrong-factor control not an explicit denial.'],
-  probe_rejected: ['factorless_probe_accepted', 'Factor-less probe rejected.'],
-  state_not_persisted: [
-    'persisted_factor_removal_or_deletion',
-    'After readback shows no durable effect.',
-  ],
-  rotation_not_fresh: [
-    'fresh_probe_minted_rotation',
-    'Rotated value not freshly minted by the probe.',
-  ],
-} as const
 const STEP_EFFECTS: ReadonlySet<unknown> = new Set([
   'factor_removal',
   'resource_deletion',
@@ -723,9 +682,16 @@ export function evaluateStepUpFactorBypass(
   if (!STEP_EFFECTS.has(input?.effect)) return fail('unknown_effect')
   const sp = H.cleanPath(input.statePath)
   if (!sp || sp.some(H.isPrototypeSegment)) return fail('malformed_paths')
+  // Two-stage jar consequence: the refused same-session `guardedFactorless` takes the factor-control slot.
+  const jar =
+    input.effect === 'factor_removal' && 'jarConsequence' in input && input.jarConsequence
+      ? input
+      : null
+  const ja = jar ? assessFactorJarArms(jar) : null
+  if (ja && (typeof ja === 'string' || H.isReject(ja))) return fail(ja)
   const arms = H.assessArmCustody({
     beforeStateReadback: input.beforeStateReadback,
-    wrongFactorControl: input.wrongFactorControl,
+    wrongFactorControl: ja ? ja.guard : input.wrongFactorControl,
     unauthControl: input.unauthControl,
     factorlessProbe: input.factorlessProbe,
     afterStateReadback: input.afterStateReadback,
@@ -733,13 +699,14 @@ export function evaluateStepUpFactorBypass(
   if (H.isReject(arms)) return fail(arms)
   const [before, wrong, unauth] = [
     input.beforeStateReadback!,
-    input.wrongFactorControl!,
+    ja ? ja.guard : input.wrongFactorControl!,
     input.unauthControl!,
   ]
   const [probe, after] = [input.factorlessProbe!, input.afterStateReadback!]
   const t = arms.factorlessProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  const op = controlOp([wrong, unauth], probe)
+  const controls = ja ? [unauth] : [wrong, unauth]
+  const op = controlOp(controls, probe)
   if (op) return fail(op)
   const rbTargets = [arms.beforeStateReadback, arms.afterStateReadback]
   const views = readGroup([before, after], rbTargets, t.origin)
@@ -751,17 +718,19 @@ export function evaluateStepUpFactorBypass(
   if (!login && (!actor || [before, wrong, after].some(x => H.principal(x) !== actor)))
     return fail('session_custody')
   if (H.principal(unauth) || H.fingerprint(unauth)) return fail('unauth_control_has_session')
-  if (wrong.stepUpFactor !== 'invalid' || probe.stepUpFactor !== 'omitted')
+  if (wrong.stepUpFactor !== (ja ? 'omitted' : 'invalid') || probe.stepUpFactor !== 'omitted')
     return fail('factor_tags')
-  const extra = login ? [login.enrollmentWitness!, login.wrongFactorReadback!] : []
+  const jarArms = ja ? [ja.loginBefore, ja.blocked, ja.loginAfter, ja.elevated] : []
+  const extra = login ? [login.enrollmentWitness!, login.wrongFactorReadback!] : jarArms
   const all = [before, wrong, unauth, probe, after, ...extra]
   const av = sealArms([...all, ...(Array.isArray(input.transcript) ? input.transcript : [])])
   // C60-S5: a denied control still in flight when `before` read could commit the effect the probe is credited with.
-  if (!av || ![wrong, unauth].every(c => H.spanPrecedes(c, before)) || !av.precedes(before, probe))
+  if (!av || !controls.every(c => H.spanPrecedes(c, before)) || !av.precedes(before, probe))
     return fail('ordering')
   if (!av.precedes(probe, after)) return fail('ordering')
   const start = login ? login.enrollmentWitness! : before
-  const mid = H.windowMutation(input.transcript, all, start, after, all.some(H.isSpanned))
+  const end = ja ? ja.elevated : after
+  const mid = H.windowMutation(input.transcript, all, start, end, all.some(H.isSpanned))
   if (mid) return H.midFail(fail, mid)
   const ev = {
     probe: probe.exchangeId,
@@ -776,8 +745,20 @@ export function evaluateStepUpFactorBypass(
     !(login ? H.isAuthDenied(unauth.status) : unauthControlDenied(unauth, probe, null, 'anonymous'))
   )
     return fail('unauth_control_not_denied', ev)
-  if (sealedControlAccepted(wrong, av)) return fail('wrong_factor_accepted', ev)
-  if (!H.isExplicitDenial(wrong)) return fail('wrong_factor_not_denied', ev)
+  const chain: FactorJarChain = {
+    ...{ statePath: sp, before, probe, after, pool: [...all, ...input.transcript] },
+    precedes: av.precedes,
+    accepted: x => sealedAccepted(x, av),
+    controlAccepted: x => sealedControlAccepted(x, av),
+    payload: x => {
+      const value = av.requestPayload(x)
+      return value === UNOBSERVED ? null : { value }
+    },
+  }
+  const guardGap = ja && factorJarGuardGap(ja, chain)
+  if (guardGap) return fail(guardGap, ev)
+  if (!ja && sealedControlAccepted(wrong, av)) return fail('wrong_factor_accepted', ev)
+  if (!ja && !H.isExplicitDenial(wrong)) return fail('wrong_factor_not_denied', ev)
   if (!sealedAccepted(probe, av)) return fail('probe_rejected', ev)
   // R3-05 veto set: every exchange not provably after the probe (concurrent, straddling or unsealable included).
   const mayPrecede = (x: H.Arm): x is StepUpArm =>
@@ -801,6 +782,20 @@ export function evaluateStepUpFactorBypass(
     av,
   )
   if (state) return fail(state, ev)
+  const jarGap = ja && factorJarConsequenceGap(ja, chain)
+  if (jarGap) return fail(jarGap, ev)
+  if (ja) {
+    return H.confirmVerdict(
+      'step_up_bypass',
+      'Factor-less call removed the login factor; the same jar login, refused before, now mints a fresh actor session.',
+      {
+        ...ev,
+        guard: ja.guard.exchangeId,
+        elevated: ja.elevated.exchangeId,
+        statePath: sp.join('.'),
+      },
+    )
+  }
   return H.confirmVerdict(
     'step_up_bypass',
     'Factor-less call persisted a step-up-protected effect; wrong-factor and unauth controls prove enforcement.',

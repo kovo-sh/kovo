@@ -436,3 +436,62 @@ export function sealAuthJarTransition(
     }),
   }
 }
+
+/** Host attestation of the `kovo.jar()` login right before a sealed transition's `before` arm (`loginCheckBefore`). */
+export type JarPrecursorSeal =
+  | { readonly kind: 'attested'; readonly mintedCredentialFingerprint: string | null }
+  | Extract<AuthJarTransitionSeal, { kind: 'unattested' }>
+
+/**
+ * Seal `precursor` as the `kovo.jar()` exchange immediately before `next` on the same jar (strict host order, zero
+ * intervening jar exchange), sent with no wire credential and no vault persona binding, and report the digest of the
+ * Set-Cookie credential(s) its response finally minted (`null` = none). Any missing custody fact fails closed.
+ */
+export function sealJarPrecursor(
+  core: ProveHostCore,
+  state: RoundState,
+  arms: { readonly precursor: RecordedProveExchange; readonly next: RecordedProveExchange },
+): JarPrecursorSeal {
+  const ledger = ROUND_AUTH_JARS.get(state)
+  const jar = ledger?.byExchangeId.get(arms.precursor.exchangeId)
+  if (!jar || ledger?.byExchangeId.get(arms.next.exchangeId) !== jar) {
+    return unattested(
+      'arms_not_on_same_jar',
+      'loginCheckBefore and blockedReadBefore must run on the same kovo.jar() as the after-stage login',
+    )
+  }
+  const at = jar.exchangeIds.indexOf(arms.precursor.exchangeId)
+  if (at < 0 || !hostOrderPrecedes(state, arms.precursor, arms.next)) {
+    return unattested(
+      'jar_order_invalid',
+      `jar ${jar.jarId}: loginCheckBefore does not precede blockedReadBefore`,
+    )
+  }
+  if (jar.exchangeIds[at + 1] !== arms.next.exchangeId) {
+    return unattested(
+      'intervening_jar_exchange',
+      `jar ${jar.jarId} recorded an intervening exchange between loginCheckBefore and blockedReadBefore`,
+    )
+  }
+  const wire = evidenceFactLog(core.evidence)?.getExchange(
+    arms.precursor.exchangeId,
+  )?.wireAuthCustody
+  if (!wire) {
+    return unattested(
+      'wire_auth_custody_unprojected',
+      'broker wireAuthCustody is absent on loginCheckBefore',
+    )
+  }
+  if (wire.hostPersonaBinding.kind !== 'unbound' || wire.wireCredentialAtoms.length > 0) {
+    return unattested(
+      'pre_probe_jar_not_credential_free',
+      `loginCheckBefore ${arms.precursor.exchangeId} carried a credential on jar ${jar.jarId}`,
+    )
+  }
+  const minted = [...finalMintedCookiesOf(wire.setCookieTransitions).values()].sort()
+  const digest = createHash('sha256').update(minted.join('\0')).digest('hex').slice(0, 32)
+  return {
+    kind: 'attested',
+    mintedCredentialFingerprint: minted.length === 0 ? null : `jar-mint:${digest}`,
+  }
+}

@@ -102,6 +102,27 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     redemption_refused: 'flash_suppliable',
     credential_unobserved: 'flash_suppliable',
     probe_lacks_credential: 'integrity',
+    // ABN-CORE-DAG-a step_up_bypass factor_removal two-stage jar consequence (`protocol-state-reauth.ts`): custody,
+    // order and identity gaps are resuppliable; script-shape defects (jar reads off the readback route, a probe value or
+    // vault credential riding the jar) are integrity; a served guard, an unminted / pre-minting
+    // login, a public jar read or a factor still read by the jar session never refute the probe operation itself.
+    identity_path: 'flash_suppliable',
+    guard_session: 'flash_suppliable',
+    grace_window_open: 'inconclusive',
+    guard_not_denied: 'flash_suppliable',
+    jar_ordering: 'flash_suppliable',
+    login_carries_probe: 'integrity',
+    login_minted_before: 'inconclusive',
+    login_before_unsettled: 'flash_suppliable',
+    jar_read_mismatch: 'integrity',
+    blocked_read_has_session: 'flash_suppliable',
+    blocked_read_not_denied: 'inconclusive',
+    probe_minted_no_credential: 'inconclusive',
+    vault_presented: 'integrity',
+    elevated_credential_custody: 'flash_suppliable',
+    elevated_read_not_ok: 'inconclusive',
+    elevated_factor_active: 'inconclusive',
+    identity_mismatch: 'flash_suppliable',
   },
   host: {
     // `protocol_state` settlement custody gaps (unnamed sub-oracle, malformed / omitted contract param, an untagged race
