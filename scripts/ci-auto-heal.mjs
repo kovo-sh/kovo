@@ -6,7 +6,9 @@
  * red-revert path, a manual `--set-red-lock`) write `main-red.lock`. A red verify.yml run is logged as ONE
  * `ci_red_no_lock` ledger row per run attempt (merge-queue-daemon --status reports it) and healed / escalated; a
  * legacy CI-sourced lock (`source=ci_check|ci_auto_heal`) still on disk is retired on the next --heal tick
- * (`ci_lock_retired_policy`, compare-and-clear on an unchanged lock).
+ * (`ci_lock_retired_policy`, compare-and-clear on an unchanged lock). An incomplete `--log-failed` read (non-zero
+ * exit, empty, MAX_LOG_BYTES hit, a failed job absent: lib/ci-log-readability.mts) skips rungs a/a'/a''/a''' (no
+ * flake verdict from a partial log), logs ONE `ci_log_unreadable` row per run attempt and heals as a real red.
  *
  * `$0` when green: one `gh run list` call, silent exit 0. On red it builds a bounded, structured
  * failure dossier (job names, failed steps, failing tests, <= 40 error lines, suspect commits;
@@ -79,7 +81,8 @@ import { AGGREGATOR_STEP_RE, FAILED_CONCLUSIONS, TEST_STEP_RE, splitLogLine, ver
 import { ciLockVerdict, execVerdict, healVerifyPlacement, reusableWorkerVerdict, verifyCiOnlyFailure } from './lib/ci-heal-local-verify.mts'
 import { closeExit, inconclusive } from './lib/merge-infra-verdict.mts'
 import { ciHealMayWaiveRedLock, readRedLock, retireCiRedLock } from './lib/main-red-lock-ownership.mts'
-import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_RED_NO_LOCK_EVENT } from './lib/ci-red-status.mts'
+import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT, CI_RED_NO_LOCK_EVENT } from './lib/ci-red-status.mts'
+import { classifyFailedLogRead } from './lib/ci-log-readability.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './lib/merge-batch-publish.mts'
 import { acquirePidLock, pidAlive, releasePidLock } from './lib/pid-claim.mts'
 import { commitHealState, loadState, ownedFixOwnerAlive, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
@@ -217,7 +220,8 @@ export function defaultExec(cmd, args, opts = {}) {
   const childExit = r.error && !timedOut
     ? { kind: 'spawn_error', message: r.error.message }
     : closeExit(r.status, r.signal, timedOut ? `${opts.timeout}ms` : '')
-  return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr, timedOut, childExit }
+  const bufferExceeded = r.error?.code === 'ENOBUFS' // stdout was cut at maxBuffer
+  return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr, timedOut, childExit, bufferExceeded }
 }
 
 function killProcessGroup(pid) {
@@ -579,7 +583,22 @@ export function runCiAutoHeal(opts, deps = {}) {
   // only a reproduced timeout (runAttempt >= 2) or any non-timeout failure is a red verdict.
   const runAttempt = Number.isInteger(Number(run.attempt)) && Number(run.attempt) >= 1 ? Number(run.attempt) : 1
   const failedSteps = dossier.failedJobs.flatMap((j) => j.failedSteps)
-  const pureTimeout = !dossier.transient && isPureTimeoutFlake({ log: logRes.stdout, failedSteps })
+  // An incomplete --log-failed read (exit / empty / truncated / a failed job missing) never yields a flake verdict or a
+  // green re-run proof: one ci_log_unreadable row per run attempt, then the real-failure path (heal, escalation).
+  const logReadIn = { ...logRes, bufferExceeded: Boolean(logRes.bufferExceeded) }
+  const logRead = classifyFailedLogRead({ logRes: logReadIn, jobsJson, maxBytes: MAX_LOG_BYTES })
+  if (logRead.kind === 'unreadable') {
+    const { reason, missingJobs } = logRead
+    Object.assign(dossier, { transient: false, transientReason: null, logUnreadable: reason })
+    if (!dry && rs.logUnreadable?.runAttempt !== runAttempt) {
+      rs.logUnreadable = { runAttempt, reason, at: now() }
+      const line = `CI_LOG_UNREADABLE run=${runId} attempt=${runAttempt} reason=${reason} missing=${missingJobs.join(',')}\n`
+      ;(deps.stderr ?? ((t) => process.stderr.write(t)))(line)
+      event({ type: CI_LOG_UNREADABLE_EVENT, ...base, runAttempt, reason, missingJobs, logExit: logRes.code })
+    }
+  }
+  const logReadable = logRead.kind === 'readable'
+  const pureTimeout = logReadable && !dossier.transient && isPureTimeoutFlake({ log: logRes.stdout, failedSteps })
   // Where a'' / a''' run their test commands: decided once per tick, only when a verification actually runs.
   let placement = null
   const healPlacement = () => (placement ??= healVerifyPlacement(env, REMOTE_EXEC_TIMEOUT_MS))
@@ -605,7 +624,7 @@ export function runCiAutoHeal(opts, deps = {}) {
     rs.localVerify = localVerify
   } else delete rs.localVerify
   // CI_ONLY: a test-only failure whose failing files pass CI_ONLY_RERUNS merge-gate re-runs here.
-  const workerVerify = !dossier.transient && !pureTimeout ? ciOnlyVerify() : null
+  const workerVerify = logReadable && !dossier.transient && !pureTimeout ? ciOnlyVerify() : null
   if (workerVerify?.verdict === 'unplaced') return verifyUnplaced(workerVerify)
   if (workerVerify) rs.workerVerify = workerVerify
   else delete rs.workerVerify

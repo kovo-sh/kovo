@@ -264,7 +264,7 @@ interface GhJobs {
 }
 
 /** Every failed job of `gh run view --json jobs` with its failed step names (never the dossier's bounded slice). */
-function failedJobsOf(jobsJson: unknown) {
+export function failedJobsOf(jobsJson: unknown) {
   const jobs = Array.isArray((jobsJson as GhJobs | null)?.jobs) ? (jobsJson as GhJobs).jobs! : []
   return jobs
     .filter(j => FAILED_CONCLUSIONS.has(String(j.conclusion)))

@@ -22,6 +22,7 @@ import {
   ciRedStatusLines,
   readCiRedStatus,
 } from '../scripts/lib/ci-red-status.mts'
+import { classifyFailedLogRead } from '../scripts/lib/ci-log-readability.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CI_HEAL = join(REPO_ROOT, 'scripts', 'ci-auto-heal.mjs')
@@ -32,7 +33,27 @@ const RUN_ID = 50377221445
 const baseEnv = () =>
   Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('KOVO_')))
 
-function sandbox(t: TestContext) {
+interface GhFixture {
+  readonly jobs: object
+  readonly log: string
+  readonly logExit: number
+}
+const TYPECHECK_RED: GhFixture = {
+  // A non-test job: no worker re-run, a red verdict straight away.
+  jobs: {
+    jobs: [
+      {
+        name: 'typecheck',
+        conclusion: 'failure',
+        steps: [{ name: 'Run tsc', conclusion: 'failure' }],
+      },
+    ],
+  },
+  log: 'typecheck\tRun tsc\t2026-12-18T20:09:00.000Z error TS2322: bad type\n',
+  logExit: 0,
+}
+
+function sandbox(t: TestContext, fixture: GhFixture = TYPECHECK_RED) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-red-never-locks-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const root = join(dir, 'repo')
@@ -65,30 +86,25 @@ function sandbox(t: TestContext) {
     url: `https://example.invalid/runs/${RUN_ID}`,
     attempt: 1,
   }
-  // A non-test job: no worker re-run, a red verdict straight away.
-  const jobs = {
-    jobs: [
-      {
-        name: 'typecheck',
-        conclusion: 'failure',
-        steps: [{ name: 'Run tsc', conclusion: 'failure' }],
-      },
-    ],
-  }
   const replies = {
     list: JSON.stringify([run]),
-    jobs: JSON.stringify(jobs),
-    '--log-failed': 'typecheck\tRun tsc\t2026-12-18T20:09:00.000Z error TS2322: bad type\n',
+    jobs: JSON.stringify(fixture.jobs),
+    '--log-failed': fixture.log,
   }
+  const exits: Record<string, number> = { '--log-failed': fixture.logExit }
   const gh = join(dir, 'fake-gh')
+  const ghLog = join(dir, 'gh.log')
   writeFileSync(
     gh,
     [
       `#!${process.execPath}`,
+      `require('node:fs').appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(' ') + '\\n')`,
       `const replies = ${JSON.stringify(replies)}`,
+      `const exits = ${JSON.stringify(exits)}`,
       "const key = process.argv[3] === 'list' ? 'list' : process.argv.at(-1)",
       'if (!(key in replies)) process.exit(1)',
       'process.stdout.write(replies[key])',
+      'process.exitCode = exits[key] ?? 0',
     ].join('\n'),
     { mode: 0o755 },
   )
@@ -146,7 +162,12 @@ function sandbox(t: TestContext) {
         (source === null ? '' : `source=${source}\n`),
       'create',
     )
-  return { head, lockFile, heal, events, dispatches, status, lock }
+  const ghCalls = () => (existsSync(ghLog) ? readFileSync(ghLog, 'utf8').trim().split('\n') : [])
+  const healState = () =>
+    JSON.parse(readFileSync(join(state, 'ci-heal-state.json'), 'utf8')) as {
+      runs: Record<string, Record<string, unknown>>
+    }
+  return { head, lockFile, heal, events, dispatches, status, lock, ghCalls, healState }
 }
 
 const priorityOf = (argv: string) => /--merge-priority (\S+)/.exec(argv)?.[1]
@@ -241,6 +262,122 @@ describe('GitHub CI red never locks main', () => {
   })
 })
 
+// Two test jobs failed; job A's log is a pure node:test timeout. Read alone, that log is a pure-timeout flake.
+const TIMEOUT_A_LOG =
+  'test-a\tRun tests\t2026-12-18T20:09:00.000Z not ok 1 - tests/slow.test.ts\n' +
+  'test-a\tRun tests\t2026-12-18T20:09:00.000Z # test timed out after 25000ms\n'
+const TWO_TEST_JOBS = {
+  jobs: ['test-a', 'test-b'].map(name => ({
+    name,
+    conclusion: 'failure',
+    steps: [{ name: 'Run tests', conclusion: 'failure' }],
+  })),
+}
+
+describe('an unreadable --log-failed read is an alert, never a flake verdict', () => {
+  const cases: { name: string; fixture: GhFixture; reason: string; missing: string[] }[] = [
+    {
+      name: 'a log read that exits non-zero',
+      fixture: { jobs: TWO_TEST_JOBS, log: TIMEOUT_A_LOG, logExit: 1 },
+      reason: 'exit',
+      missing: ['test-a', 'test-b'],
+    },
+    {
+      name: "a log naming only job A's timeout while job B also failed",
+      fixture: { jobs: TWO_TEST_JOBS, log: TIMEOUT_A_LOG, logExit: 0 },
+      reason: 'job_missing',
+      missing: ['test-b'],
+    },
+  ]
+  for (const c of cases)
+    it(`${c.name}: one ci_log_unreadable row, the real-failure path, no lock`, t => {
+      const sb = sandbox(t, c.fixture)
+      const r = sb.heal()
+      assert.equal(r.code, 2, r.stderr)
+      assert.equal(r.json.status, 'COORDINATOR_ESCALATE', JSON.stringify(r.json))
+      assert.equal(existsSync(sb.lockFile), false, 'GitHub red never locks main')
+      assert.match(
+        r.stderr,
+        new RegExp(
+          `^CI_LOG_UNREADABLE run=${RUN_ID} attempt=1 reason=${c.reason} missing=${c.missing.join(',')}$`,
+          'm',
+        ),
+      )
+      assert.deepEqual(
+        sb.events('ci_log_unreadable').map(e => [e.runId, e.runAttempt, e.reason, e.missingJobs]),
+        [[String(RUN_ID), 1, c.reason, c.missing]],
+      )
+      // No pure-timeout verdict: no failed-jobs rerun, no local timeout re-run, the red ledgered and healed.
+      assert.equal(
+        sb.ghCalls().filter(a => a.startsWith('run rerun')).length,
+        0,
+        sb.ghCalls().join('\n'),
+      )
+      assert.equal(sb.events('rerun_transient').length, 0)
+      assert.equal(sb.events('local_green_ci_timeout').length, 0)
+      const rs = sb.healState().runs[String(RUN_ID)]
+      assert.equal(rs?.localVerify, undefined)
+      assert.equal(rs?.workerVerify, undefined)
+      assert.equal(sb.events('ci_red_no_lock').length, 1)
+      assert.deepEqual(sb.dispatches().map(priorityOf), ['normal', 'critical'])
+
+      // The next tick on the same run attempt adds no second row; --status reports it.
+      sb.heal()
+      assert.equal(sb.events('ci_log_unreadable').length, 1)
+      assert.equal(existsSync(sb.lockFile), false)
+      const status = JSON.parse(sb.status(true)) as {
+        ciRed: { lastLogUnreadable: { runId: string; reason: string } | null }
+      }
+      assert.deepEqual(
+        [status.ciRed.lastLogUnreadable?.runId, status.ciRed.lastLogUnreadable?.reason],
+        [String(RUN_ID), c.reason],
+      )
+      assert.match(
+        sb.status(false),
+        new RegExp(`^  ci_log_unreadable: +run=${RUN_ID} attempt=1 `, 'm'),
+      )
+    })
+})
+
+describe('classifyFailedLogRead', () => {
+  it('names exit / empty / truncated / job_missing and passes only a complete read', () => {
+    const read = (stdout: string, code = 0, bufferExceeded = false, maxBytes = 1 << 20) =>
+      classifyFailedLogRead({
+        logRes: { code, stdout, bufferExceeded },
+        jobsJson: TWO_TEST_JOBS,
+        maxBytes,
+      })
+    const both = 'test-a\tRun tests\tx\ntest-b\tRun tests\ty\n'
+    assert.deepEqual(read(both), { kind: 'readable' })
+    assert.deepEqual(read(both, 1), {
+      kind: 'unreadable',
+      reason: 'exit',
+      missingJobs: ['test-a', 'test-b'],
+    })
+    assert.deepEqual(read(' \n'), {
+      kind: 'unreadable',
+      reason: 'empty',
+      missingJobs: ['test-a', 'test-b'],
+    })
+    const all = ['test-a', 'test-b']
+    assert.deepEqual(read(both, 1, true), {
+      kind: 'unreadable',
+      reason: 'truncated',
+      missingJobs: all,
+    })
+    assert.deepEqual(read(both, 0, false, both.length), {
+      kind: 'unreadable',
+      reason: 'truncated',
+      missingJobs: all,
+    })
+    assert.deepEqual(read(TIMEOUT_A_LOG), {
+      kind: 'unreadable',
+      reason: 'job_missing',
+      missingJobs: ['test-b'],
+    })
+  })
+})
+
 describe('readCiRedStatus: the --status view of the ci-heal ledger', () => {
   it('reads the newest rows from a bounded tail, reporting truncation and unparsable rows', t => {
     const dir = mkdtempSync(join(tmpdir(), 'ci-red-status-'))
@@ -248,6 +385,7 @@ describe('readCiRedStatus: the --status view of the ci-heal ledger', () => {
     const log = join(dir, 'ci-heal-log.jsonl')
     assert.deepEqual(readCiRedStatus(log), {
       lastRedNoLock: null,
+      lastLogUnreadable: null,
       lastLockRetired: null,
       truncated: false,
       unparsable: 0,
