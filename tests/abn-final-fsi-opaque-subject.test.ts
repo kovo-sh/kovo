@@ -119,7 +119,11 @@ test('denied: arbitrary sub, non-safe-integer sub, sibling-round subject and sib
     ['r1:9', { method: 'POST', pathAndQuery: '/auth/logout?sid=sibling_sess_cccccccc' }],
   ]
   for (const [session, req] of denied)
-    await assert.rejects(h.send(ACTOR, session, req), BrokerDenied, `${session} ${req.pathAndQuery}`)
+    await assert.rejects(
+      h.send(ACTOR, session, req),
+      BrokerDenied,
+      `${session} ${req.pathAndQuery}`,
+    )
   assert.deepEqual(h.wire, ['/api/me', '/api/me', '/api/me', '/api/me'])
 })
 
@@ -138,7 +142,11 @@ test('denied: shared vault persona sub (string and integer) on unverified RS256 
       )
   // Subject principal smuggling the shared principal in another claim: denied.
   await assert.rejects(
-    h.send(ACTOR, 'r1:9', logoutWith(jwt('RS256', { sub: SUBJECT_PRINCIPAL, uid: SHARED_PRINCIPAL }))),
+    h.send(
+      ACTOR,
+      'r1:9',
+      logoutWith(jwt('RS256', { sub: SUBJECT_PRINCIPAL, uid: SHARED_PRINCIPAL })),
+    ),
     BrokerDenied,
   )
   // Clean twin: the same-round subject principal is still admitted beside the shared persona.

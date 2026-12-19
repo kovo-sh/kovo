@@ -197,7 +197,9 @@ export function loginProvenAdmits(
   if (sub === null || !login.principalIds.has(sub)) return false
   const signature = trimmed.slice(trimmed.lastIndexOf('.') + 1)
   const foreign = new Set(foreignValues.map(v => v.trim()))
-  return [...(signature ? [signature] : []), ...scalarLeaves(decoded.header), ...scalarLeaves(decoded.claims)].every(
-    leaf => !foreign.has(leaf) && !login.foreignPrincipalIds.has(leaf),
-  )
+  return [
+    ...(signature ? [signature] : []),
+    ...scalarLeaves(decoded.header),
+    ...scalarLeaves(decoded.claims),
+  ].every(leaf => !foreign.has(leaf) && !login.foreignPrincipalIds.has(leaf))
 }
