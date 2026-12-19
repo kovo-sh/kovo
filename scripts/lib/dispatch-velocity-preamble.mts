@@ -11,9 +11,13 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  COORDINATOR_OWNED_CHECKS_RULE,
   NO_IN_SESSION_PREFLIGHT_RULE,
   NO_POLL_LOOP_RULE,
+  NODE_TEST_RUNNER_RULE,
+  SIM_GATE_STEP,
   WORKER_SELF_CHECK_COMMAND,
+  WORKER_SELF_CHECK_RUNTIME_RULE,
   WORKER_SELF_CHECK_SCOPE,
   WORKER_SELF_CHECK_SCRIPT,
 } from './worker-self-check-contract.mts'
@@ -79,25 +83,29 @@ export const SUBAGENT_PARALLELISM_LINES: readonly string[] = Object.freeze([
 /** No nested edit/typecheck subagents, batch-then-validate-once, keep the warm tsc buildinfo. */
 export const VALIDATION_DISCIPLINE_LINES: readonly string[] = Object.freeze([
   '- Validation discipline (each nested typecheck/test loop multiplies wall time):',
-  '  - Do NOT spawn nested `Agent` subagents that edit files or run `tsc` / `node --test` / `vitest` in this worktree ' +
+  `  - ${NODE_TEST_RUNNER_RULE}`,
+  '  - Do NOT spawn nested `Agent` subagents that edit files or run `tsc` / `node --test` in this worktree ' +
     '(30x redundant typechecks and file/index lock races); subagents stay read-only.',
   `  - Batch edits first, then run \`${WORKER_SELF_CHECK_COMMAND}\` ONCE at the end; mid-stream, run ` +
     'at most 1 targeted test file and only to verify a tricky behavior.',
+  `  - ${WORKER_SELF_CHECK_RUNTIME_RULE}`,
+  `  - ${COORDINATOR_OWNED_CHECKS_RULE}`,
   `  - ${NO_IN_SESSION_PREFLIGHT_RULE}`,
   `  - ${NO_POLL_LOOP_RULE}`,
   '  - Warm `tsc` tip: never delete `.kovo/tsc.tsbuildinfo` (a warm incremental typecheck is ~5s, a cold one minutes).',
 ])
 
 /**
- * Ordered worker validation steps. A checkout carrying `scripts/worker-self-check.sh` gets the ~15s self-check
+ * Ordered worker validation steps. A checkout carrying `scripts/worker-self-check.sh` gets the ~60-90s self-check
  * (it runs tsc + the changed/impacted tests itself); an older target-branch checkout keeps tsc + targeted tests.
+ * The sim-gate step is conditional on sim / kernel-prop / chaos / kernel paths (`SIM_GATE_STEP`).
  */
 export function workerValidationSteps(selfCheck: boolean): string[] {
   return [
     ...(selfCheck
       ? [`\`${WORKER_SELF_CHECK_COMMAND}\` (${WORKER_SELF_CHECK_SCOPE})`]
       : [`\`${INCREMENTAL_TSC_COMMAND}\``, 'targeted `node --test <the test files you touched>`']),
-    '`bash scripts/sim-gate.sh`',
+    SIM_GATE_STEP,
   ]
 }
 
