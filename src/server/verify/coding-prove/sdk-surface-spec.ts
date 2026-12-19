@@ -447,7 +447,7 @@ interface KovoHttpOptions {
   /** Exactly one body carrier: body | json | form | bodyBase64 | multipart. A non-string \`body\` is encoded by the host:
    *  URLSearchParams url-encoded, FormData as multipart/form-data, Uint8Array / Blob as bytes, other objects as JSON. */
   body?: string | number | boolean | object; json?: unknown
-  /** Url-encoded; a FormData sends its text entries (empty file inputs skipped; a File throws: use \`body\`). */
+  /** Url-encoded (a FormData File entry throws: use \`body\`). */
   form?: Record<string, string | number | boolean> | URLSearchParams | FormData
   bodyBase64?: string
   multipart?: ReadonlyArray<{ name: string; value?: string; base64?: string; filename?: string; contentType?: string }>

@@ -198,9 +198,9 @@ describe('read-only DOM: HTML form-control fidelity', { skip: LINKEDOM_MISSING }
 })
 
 describe('agent-facing DOM / FormData surface', () => {
-  it('kovo.d.ts carries the compact (< 1.1 KB) DOM / FormData declarations and the FormData carriers', () => {
+  it('kovo.d.ts carries the compact (< 512 B) FormData declaration and the FormData carriers', () => {
     assert.ok(
-      Buffer.byteLength(DOM_FORM_DECLARATIONS) < 1100,
+      Buffer.byteLength(DOM_FORM_DECLARATIONS) < 512,
       `${Buffer.byteLength(DOM_FORM_DECLARATIONS)} bytes`,
     )
     const dts = renderKovoSdkDts()
