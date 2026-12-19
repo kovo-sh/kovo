@@ -82,6 +82,9 @@ export interface CliOptions {
   /** `--report <path>`: external report staged at `/kovo-shared/external-report.*` as unverified hypotheses; the run is
    *  durably stamped `scoredBenchmarkEligible: false` (independent of `KOVO_VARIANT_LEADS_PATH`). */
   reportPath?: string
+  /** `--focus-report` (needs `--report`): a seeded-lead micro-run. The engine skips the full-repo floor crawl and the
+   *  depth-0 browser seed (the 1-GET/persona auth preflight still runs) and the Root brief points at the report. */
+  focusReport?: true
   /** `--policy <path>`: operator-declared `kovo.role-policy/v1` file (JSON / YAML) armed for this scan's origins. */
   policyPath?: string
   /** Dual-Role Code Auditor backend (`--auditor-*`; absent => the default single-model auditor). */
@@ -143,6 +146,8 @@ export function formatCliHelp(): string {
     '  --report <path>            External report (SARIF / JSON / text) copied verbatim to /kovo-shared/external-report.*',
     '                             as unverified hypotheses: every entry still needs live proof + the confirmation kernel.',
     '                             The run is stamped scoredBenchmarkEligible=false (never scored as unassisted)',
+    '  --focus-report             Seeded-lead micro-run over --report (required): skip the deterministic floor crawl',
+    '                             and the browser seed (the 1-GET/persona auth preflight still runs); agentic only',
     '  --policy <path>            Operator-declared kovo.role-policy/v1 rules (JSON / YAML; draft one with',
     '                             "kovo policy draft"): host-bound role premises the confirmation kernel still proves',
     '  --resume-run <runId>       Resume the open coverage frontier a prior run in this --output-dir saved',
@@ -265,8 +270,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       }
       case '--budget-usd': {
         const n = Number(nextValue(arg, i))
-        if (!Number.isFinite(n) || n < 0.1 || n > 500) {
-          throw new Error(`Invalid --budget-usd value "${args[i + 1]}": expected 0.1..500.`)
+        if (!Number.isFinite(n) || n < 0.02 || n > 500) {
+          throw new Error(`Invalid --budget-usd value "${args[i + 1]}": expected 0.02..500.`)
         }
         opts.budgetUsd = n
         i++
@@ -354,6 +359,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       case '--report':
         opts.reportPath = resolve(nextValue(arg, i++))
         break
+      case '--focus-report':
+        opts.focusReport = true
+        break
       case '--policy':
         if (opts.policyPath !== undefined) throw new Error('--policy may be given only once.')
         opts.policyPath = resolve(nextValue(arg, i++))
@@ -392,6 +400,10 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   if (auditorBackend.kind !== 'default') opts.auditorBackend = auditorBackend
   if (opts.knownAdvisoriesPath && !opts.advisoryOut)
     throw new Error('--known-advisories requires --advisory-out <dir>.')
+  if (opts.focusReport && !opts.reportPath)
+    throw new Error('--focus-report requires --report <path> (the leads the micro-run focuses on).')
+  if (opts.focusReport && opts.noLlm)
+    throw new Error('--focus-report is agentic only: --no-llm runs no agent that reads the report.')
   if (opts.seedRecipePath && !opts.seedManifestDir)
     throw new Error(
       '--seed-recipe requires --seed-manifest <dir> (the recipe pins a published generation).',
