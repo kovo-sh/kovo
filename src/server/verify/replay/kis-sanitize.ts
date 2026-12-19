@@ -514,7 +514,13 @@ export function sanitizeKernelInputSnapshotWith(
           attestedAuthHeaders: authOf.get(p.span.exchangeId) ?? [],
         })
         const h = { [name]: value }
-        const clean = sanitizeHeaders(h, canaries, isPrincipalCredential, kernelMaskedCredential, credentialValues)!
+        const clean = sanitizeHeaders(
+          h,
+          canaries,
+          isPrincipalCredential,
+          kernelMaskedCredential,
+          credentialValues,
+        )!
         return { name, value: clean[name]! }
       }),
       credentialFingerprint:
