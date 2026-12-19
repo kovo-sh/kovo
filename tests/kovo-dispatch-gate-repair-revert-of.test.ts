@@ -116,9 +116,17 @@ test('an unnamed deletion of a recently added test still stops and leaves the re
     'fix: tidy my-guard.test.ts and guard.test.tsx',
   )
   const said: string[] = []
-  const r = repairNamedStaleDeletions({ repo, target: 'main', branch: 'agents/sloppy', say: l => said.push(l) })
+  const r = repairNamedStaleDeletions({
+    repo,
+    target: 'main',
+    branch: 'agents/sloppy',
+    say: l => said.push(l),
+  })
   assert.equal(r.kind, 'stop')
-  assert.match(r.kind === 'stop' ? r.detail : '', /named by no branch commit message: tests\/guard\.test\.ts/)
+  assert.match(
+    r.kind === 'stop' ? r.detail : '',
+    /named by no branch commit message: tests\/guard\.test\.ts/,
+  )
   assert.equal(git('rev-parse', 'refs/heads/agents/sloppy'), tip)
   assert.deepEqual(said, [])
 })
@@ -127,7 +135,12 @@ test('restoring older content still stops even when the message names the path',
   const { repo, git, land, branch } = setup(t)
   land('v2', { 'src/x.ts': 'v2\n' })
   const tip = branch('agents/stale', { 'src/x.ts': 'v1\n' }, 'fix: restore src/x.ts')
-  const r = repairNamedStaleDeletions({ repo, target: 'main', branch: 'agents/stale', say: () => {} })
+  const r = repairNamedStaleDeletions({
+    repo,
+    target: 'main',
+    branch: 'agents/stale',
+    say: () => {},
+  })
   assert.equal(r.kind, 'stop')
   assert.match(r.kind === 'stop' ? r.detail : '', /restores superseded content/)
   assert.equal(git('rev-parse', 'refs/heads/agents/stale'), tip)
@@ -137,7 +150,11 @@ test('restoring older content still stops even when the message names the path',
 test('runAutoRepair: a named-deletion stale-revert bounce re-merges for $0 instead of AUTO_REPAIR_STOP', async t => {
   const { repo, land, branch } = setup(t)
   land('csrf', { 'src/cross-site-csrf.ts': 'export const csrf = 1\n' })
-  branch('agents/origin', { 'src/cross-site-csrf.ts': null }, 'chore: delete src/cross-site-csrf.ts')
+  branch(
+    'agents/origin',
+    { 'src/cross-site-csrf.ts': null },
+    'chore: delete src/cross-site-csrf.ts',
+  )
   const said: string[] = []
   const remerged: string[][] = []
   const row = {
@@ -158,7 +175,9 @@ test('runAutoRepair: a named-deletion stale-revert bounce re-merges for $0 inste
     attempts: 1,
     rebase: async () => assert.fail('a $0 Revert-of commit never rebases'),
     remerge: async (r: { branch: string }) => {
-      const tip = spawnSync('git', ['-C', repo, 'rev-parse', `refs/heads/${r.branch}`], { encoding: 'utf8' })
+      const tip = spawnSync('git', ['-C', repo, 'rev-parse', `refs/heads/${r.branch}`], {
+        encoding: 'utf8',
+      })
       remerged.push(flagged(repo, tip.stdout.trim()))
       return { exit: 0, detail: null, merge: { exit: 0 } }
     },
@@ -169,12 +188,20 @@ test('runAutoRepair: a named-deletion stale-revert bounce re-merges for $0 inste
     deriveLease: () => assert.fail('no bounded round'),
     mainRedLocked: () => false,
     revertNamedDeletions: () =>
-      repairNamedStaleDeletions({ repo, target: 'main', branch: 'agents/origin', say: l => said.push(l) }),
+      repairNamedStaleDeletions({
+        repo,
+        target: 'main',
+        branch: 'agents/origin',
+        say: l => said.push(l),
+      }),
     say: (l: string) => said.push(l),
   })
   assert.equal(out.exit, 0)
   assert.deepEqual(remerged, [[]])
-  assert.ok(said.some(l => l.includes('AUTO_REPAIR_REVERT_OF path=src/cross-site-csrf.ts')), said.join('\n'))
+  assert.ok(
+    said.some(l => l.includes('AUTO_REPAIR_REVERT_OF path=src/cross-site-csrf.ts')),
+    said.join('\n'),
+  )
   assert.ok(!said.some(l => l.includes('AUTO_REPAIR_STOP')), said.join('\n'))
 })
 
@@ -212,11 +239,22 @@ test('runAutoRepair: an unnamed deletion skips the Revert-of repair and still st
       deriveLease: () => assert.fail('no bounded round'),
       mainRedLocked: () => false,
       revertNamedDeletions: () =>
-        repairNamedStaleDeletions({ repo, target: 'main', branch: 'agents/sloppy', say: l => said.push(l) }),
+        repairNamedStaleDeletions({
+          repo,
+          target: 'main',
+          branch: 'agents/sloppy',
+          say: l => said.push(l),
+        }),
       say: (l: string) => said.push(l),
     },
   )
   assert.equal(out.exit, 1)
-  assert.ok(said.some(l => l.includes('AUTO_REPAIR_REVERT_OF_SKIPPED job=sloppy')), said.join('\n'))
-  assert.ok(said.some(l => l.includes('AUTO_REPAIR_STOP job=sloppy')), said.join('\n'))
+  assert.ok(
+    said.some(l => l.includes('AUTO_REPAIR_REVERT_OF_SKIPPED job=sloppy')),
+    said.join('\n'),
+  )
+  assert.ok(
+    said.some(l => l.includes('AUTO_REPAIR_STOP job=sloppy')),
+    said.join('\n'),
+  )
 })

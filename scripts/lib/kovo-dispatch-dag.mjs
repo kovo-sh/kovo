@@ -205,7 +205,10 @@ const REBASE_ONLY = new Set(['conflict', 'base-moved'])
 const UNCLASSIFIED_BOUNCE = 'unknown'
 /** Pre-enqueue STALE_REVERT bounce: a named-deletion one gets a $0 `Revert-of:` commit (repairNamedStaleDeletions). */
 const STALE_REVERT_REASON = 'stale-revert'
-const NAMED_DELETION_REPAIR_UNWIRED = () => ({ kind: 'stop', detail: 'named-deletion repair not wired' })
+const NAMED_DELETION_REPAIR_UNWIRED = () => ({
+  kind: 'stop',
+  detail: 'named-deletion repair not wired',
+})
 
 const LEASE_BAD_RE = /[[\]!\\]|^\/|(^|\/)\.\.(\/|$)/
 

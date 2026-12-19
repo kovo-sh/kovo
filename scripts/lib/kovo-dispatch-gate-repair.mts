@@ -526,9 +526,13 @@ function namesToken(message: string, name: string, allowSlashBefore: boolean): b
     const next = message[i + name.length + 1] ?? ''
     const beforeOk =
       before === '' ||
-      !(PATH_CONT_RE.test(before) || (PATH_SEP_RE.test(before) && !(allowSlashBefore && before === '/')))
+      !(
+        PATH_CONT_RE.test(before) ||
+        (PATH_SEP_RE.test(before) && !(allowSlashBefore && before === '/'))
+      )
     const afterOk =
-      after === '' || !(PATH_CONT_RE.test(after) || after === '/' || (after === '.' && PATH_CONT_RE.test(next)))
+      after === '' ||
+      !(PATH_CONT_RE.test(after) || after === '/' || (after === '.' && PATH_CONT_RE.test(next)))
     if (beforeOk && afterOk) return true
   }
   return false
@@ -563,14 +567,18 @@ export function repairNamedStaleDeletions(input: NamedDeletionRepairInput): Name
   if (found.kind === 'inconclusive') return stop(`stale-revert guard inconclusive: ${found.detail}`)
   if (found.value.length === 0) return stop(`no STALE_REVERT finding on ${tip.out.slice(0, 12)}`)
   const restores = found.value.filter(f => f.kind === 'restore').map(f => f.path)
-  if (restores.length) return stop(`restores superseded content (not a deletion): ${restores.join(', ')}`)
+  if (restores.length)
+    return stop(`restores superseded content (not a deletion): ${restores.join(', ')}`)
   const base = git(['merge-base', input.target, tip.out])
   if (!base.ok) return stop(base.why)
   const log = git(['log', '-z', '--format=%B', `${base.out}..${tip.out}`])
   if (!log.ok) return stop(log.why)
   const messages = log.out.split('\0')
-  const unnamed = found.value.filter(f => !messages.some(m => namesPath(m, f.path))).map(f => f.path)
-  if (unnamed.length) return stop(`deletion named by no branch commit message: ${unnamed.join(', ')}`)
+  const unnamed = found.value
+    .filter(f => !messages.some(m => namesPath(m, f.path)))
+    .map(f => f.path)
+  if (unnamed.length)
+    return stop(`deletion named by no branch commit message: ${unnamed.join(', ')}`)
   const landings = [...new Set(found.value.map(f => f.supersededBy))]
   const message = [
     'chore(merge-train): Revert-of for deletions the branch names',

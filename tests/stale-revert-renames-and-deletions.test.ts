@@ -1,105 +1,92 @@
 /**
  * scripts/lib/stale-revert-guard.mts — renames are not reverts. A branch that renames a recently added file (git `-M`
  * rename detection vs the merge-base) restores nothing; a bare deletion of it, or a restore of older content, still
- * flags, and each finding says which (`kind`).
+ * flags, and each finding says which (`kind`). Histories are fast-import streams (tests/helpers/git-fixture-template.ts).
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { findStaleReverts } from '../scripts/lib/stale-revert-guard.mts'
+import { FIXTURE_GIT_DATE, FIXTURE_GIT_IDENTITY, fastImportRepo } from './helpers/git-fixture-template.ts'
 
-const GIT_ENV = {
-  ...process.env,
-  GIT_AUTHOR_NAME: 'srg-test',
-  GIT_AUTHOR_EMAIL: 'srg@test.local',
-  GIT_COMMITTER_NAME: 'srg-test',
-  GIT_COMMITTER_EMAIL: 'srg@test.local',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_NOSYSTEM: '1',
-}
 const BODY = Array.from({ length: 30 }, (_, i) => `export const v${i} = ${i}\n`).join('')
+type Files = Readonly<Record<string, string | null>>
 
-function setup(t: TestContext) {
-  const repo = mkdtempSync(join(tmpdir(), 'kovo-srg-rename-'))
-  t.after(() => rmSync(repo, { recursive: true, force: true }))
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV })
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
-    return r.stdout.trim()
+/** Stream builder: `root`, then first-parent `land`ings on main (a --no-ff merge of a side commit), then `branch`es. */
+function history() {
+  const parts: string[] = []
+  let mark = 0
+  const data = (body: string) => `data ${Buffer.byteLength(body)}\n${body}\n`
+  const { name, email } = FIXTURE_GIT_IDENTITY
+  const when = `${Date.parse(FIXTURE_GIT_DATE) / 1000} +0000`
+  const commit = (ref: string, msg: string, files: Files, from?: number, merge?: number) => {
+    mark += 1
+    parts.push(
+      `commit refs/heads/${ref}\nmark :${mark}\ncommitter ${name} <${email}> ${when}\n${data(msg)}`,
+      from === undefined ? '' : `from :${from}\n`,
+      merge === undefined ? '' : `merge :${merge}\n`,
+      ...Object.entries(files).map(([p, body]) =>
+        body === null ? `D ${JSON.stringify(p)}\n` : `M 100644 inline ${JSON.stringify(p)}\n${data(body)}`,
+      ),
+      '\n',
+    )
+    return mark
   }
-  const commit = (files: Record<string, string | null>, msg: string) => {
-    for (const [f, c] of Object.entries(files)) {
-      if (c === null) rmSync(join(repo, f))
-      else {
-        mkdirSync(dirname(join(repo, f)), { recursive: true })
-        writeFileSync(join(repo, f), c)
-      }
-    }
-    git('add', '-A')
-    git('commit', '-q', '-m', msg)
-    return git('rev-parse', 'HEAD')
+  let main = commit('main', 'root', { 'src/x.ts': 'v1\n' })
+  return {
+    land(stream: string, files: Files) {
+      const side = commit(`agents/${stream}`, `work on ${stream}`, files, main)
+      main = commit('main', `Merge agents/${stream} (merge batch)`, files, main, side)
+    },
+    branch(stream: string, files: Files) {
+      return commit(stream, `fix ${stream}`, files, main)
+    },
+    check(t: TestContext, tipMark: number) {
+      const root = mkdtempSync(join(tmpdir(), 'kovo-srg-rename-'))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      const { repo, marks } = fastImportRepo(`${parts.join('')}done\n`, join(root, 'repo'))
+      const v = findStaleReverts({ repo, target: 'main', tip: marks.get(tipMark)! })
+      assert.equal(v.kind, 'conclusive')
+      return v.kind === 'conclusive' ? v.value.map(r => `${r.kind} ${r.path}`) : []
+    },
   }
-  const land = (name: string, files: Record<string, string | null>) => {
-    git('switch', '-q', '-c', `agents/${name}`, 'main')
-    commit(files, `work on ${name}`)
-    git('switch', '-q', 'main')
-    git('merge', '-q', '--no-ff', '-m', `Merge agents/${name} (merge batch)`, `agents/${name}`)
-    return git('rev-parse', 'HEAD')
-  }
-  const branch = (name: string, files: Record<string, string | null>) => {
-    git('switch', '-q', '-c', name, 'main')
-    const sha = commit(files, `fix ${name}`)
-    git('switch', '-q', 'main')
-    return sha
-  }
-  git('init', '-q', '-b', 'main')
-  commit({ 'src/x.ts': 'v1\n' }, 'root')
-  return { repo, land, branch }
-}
-
-const check = (repo: string, tip: string) => {
-  const v = findStaleReverts({ repo, target: 'main', tip })
-  assert.equal(v.kind, 'conclusive')
-  return v.kind === 'conclusive' ? v.value.map(r => `${r.kind} ${r.path}`) : []
 }
 
 test('renaming a recently added file is not a STALE_REVERT', t => {
-  const { repo, land, branch } = setup(t)
-  land('add-parity', { 'src/parity.settle.ts': BODY })
-  const tip = branch('rename', { 'src/parity.settle.ts': null, 'src/parity.variant.ts': BODY })
-  assert.deepEqual(check(repo, tip), [])
+  const h = history()
+  h.land('add-parity', { 'src/parity.settle.ts': BODY })
+  const tip = h.branch('rename', { 'src/parity.settle.ts': null, 'src/parity.variant.ts': BODY })
+  assert.deepEqual(h.check(t, tip), [])
 })
 
 test('a rename with light edits (above git default similarity) is still a rename', t => {
-  const { repo, land, branch } = setup(t)
-  land('add-parity', { 'src/parity.settle.ts': BODY })
+  const h = history()
+  h.land('add-parity', { 'src/parity.settle.ts': BODY })
   const edited = `${BODY}export const extra = 1\n`
-  const tip = branch('rename-edit', { 'src/parity.settle.ts': null, 'src/parity.variant.ts': edited })
-  assert.deepEqual(check(repo, tip), [])
+  const tip = h.branch('rename-edit', { 'src/parity.settle.ts': null, 'src/parity.variant.ts': edited })
+  assert.deepEqual(h.check(t, tip), [])
 })
 
 test('a bare deletion of a recently added file still flags as a deletion', t => {
-  const { repo, land, branch } = setup(t)
-  land('add-test', { 'tests/new.test.ts': BODY })
-  const tip = branch('drop', { 'tests/new.test.ts': null })
-  assert.deepEqual(check(repo, tip), ['deletion tests/new.test.ts'])
+  const h = history()
+  h.land('add-test', { 'tests/new.test.ts': BODY })
+  const tip = h.branch('drop', { 'tests/new.test.ts': null })
+  assert.deepEqual(h.check(t, tip), ['deletion tests/new.test.ts'])
 })
 
 test('restoring older content still flags as a restore', t => {
-  const { repo, land, branch } = setup(t)
-  land('v2', { 'src/x.ts': 'v2\n' })
-  const tip = branch('stale', { 'src/x.ts': 'v1\n' })
-  assert.deepEqual(check(repo, tip), ['restore src/x.ts'])
+  const h = history()
+  h.land('v2', { 'src/x.ts': 'v2\n' })
+  const tip = h.branch('stale', { 'src/x.ts': 'v1\n' })
+  assert.deepEqual(h.check(t, tip), ['restore src/x.ts'])
 })
 
-test('a rename target that restores superseded content is still checked', t => {
-  const { repo, land, branch } = setup(t)
-  land('add-a', { 'src/a.ts': BODY })
-  land('v2', { 'src/x.ts': 'v2\n' })
-  // src/a.ts -> src/b.ts is a rename; src/x.ts back to v1 is still a restore.
-  const tip = branch('mixed', { 'src/a.ts': null, 'src/b.ts': BODY, 'src/x.ts': 'v1\n' })
-  assert.deepEqual(check(repo, tip), ['restore src/x.ts'])
+test('a rename beside a restore of superseded content still flags the restore', t => {
+  const h = history()
+  h.land('add-a', { 'src/a.ts': BODY })
+  h.land('v2', { 'src/x.ts': 'v2\n' })
+  const tip = h.branch('mixed', { 'src/a.ts': null, 'src/b.ts': BODY, 'src/x.ts': 'v1\n' })
+  assert.deepEqual(h.check(t, tip), ['restore src/x.ts'])
 })
