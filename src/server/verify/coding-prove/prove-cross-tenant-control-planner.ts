@@ -6,6 +6,9 @@
  *    probe, else the first anonymous replay after it (`anonControlOf`);
  *  - third tenant: `armThirdTenantDenialControl` (recorded after the anchor, or replayed once), armed LAST because it
  *    may send one replay, and only after every side-effect-free control held;
+ *  - CC-R4 Item 3 `canonical_op_denied`: a small-domain claim cites the denied peer's capability twin
+ *    (`thirdTenantControlOf`): that peer's latest served same operation on another object before the anchor, else the
+ *    bare `peer_denied` (2T-1 / 2T-2 stay on the kernel's Bedrock hold, `CC-K3-2T-HOLD: a`);
  *  - refused replays: every `4xx`-refused control replay of the probe's route is no intruding write;
  *  - Gap 2A W0a2 (H2): a pre-probe (CONTROL_FIRST) control is cited only beside the owner's post-control re-read
  *    (`postControlReReadMiss`); every planned claim counts its control order.
@@ -24,6 +27,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx, isTenantAttributedActor, requestTargetsOf } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
+import type { PersonaTenancy } from '../../kernel/causal/neg-control.ts'
 
 /** The exchanges a cross-tenant write claim's controls are planned against: the anchor, the owner baseline, the probe. */
 export interface ControlClaim {
@@ -135,6 +139,46 @@ export async function planCrossTenantControls(
   const order = controlOrderMiss(core, state, claim, [anon, outsider.exchange], refused)
   if (order !== null) return { kind: 'unarmed', reason: order }
   return { kind: 'planned', anon, outsider, refused }
+}
+
+/** A planned third-tenant outsider by exchange id: the bare `peer_denied`, or with its capability twin cited. */
+export type ThirdTenantControlPlan =
+  | { readonly kind: 'peer_denied'; readonly exchangeId: string; readonly tenancy: PersonaTenancy }
+  | {
+      readonly kind: 'canonical_op_denied'
+      readonly exchangeId: string
+      /** The denied peer's served same operation on another object, before the anchor. */
+      readonly peerOwn: string
+      readonly tenancy: PersonaTenancy
+    }
+
+/**
+ * CC-R4 Item 3: the planned outsider of a small-domain claim. The denied peer's capability twin is its latest served
+ * (`2xx`) exchange of the probe's operation (the shared decoder's operation key, the kernel's `operation` axis) on the
+ * probe's origin, on another request target, recorded before the anchor. A twin inside the anchor..probe window or
+ * after it is already an uncited window write the kernel rejects, so it is never cited; none keeps `peer_denied`.
+ */
+export function thirdTenantControlOf(
+  exchanges: readonly RecordedProveExchange[],
+  claim: ControlClaim,
+  outsider: Extract<ForeignPeerControlOutcome, { readonly ok: true }>,
+): ThirdTenantControlPlan {
+  const { probe } = claim
+  const op = proveOperationKeyOf(probe)
+  const twin = exchanges.findLast(
+    e =>
+      e.actorPersona === outsider.peerPersona &&
+      e.seq < claim.create.seq &&
+      e.origin === probe.origin &&
+      e.method.toUpperCase() === probe.method.toUpperCase() &&
+      e.pathAndQuery !== probe.pathAndQuery &&
+      isHttp2xx(e.status) &&
+      proveOperationKeyOf(e) === op,
+  )
+  const { exchangeId, tenancy } = outsider
+  return twin === undefined
+    ? { kind: 'peer_denied', exchangeId, tenancy }
+    : { kind: 'canonical_op_denied', exchangeId, peerOwn: twin.exchangeId, tenancy }
 }
 
 /**
