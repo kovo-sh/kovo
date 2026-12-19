@@ -213,7 +213,9 @@ describe(`C95 R3-05: ${VIEW_ID} corpus pin (@kernel)`, () => {
   })
   test('a served prober read at the parent slot showing no member never refutes the birth', () => {
     const blind = VIEW.exchanges.map(x =>
-      x.id === 'ps' ? { ...x, pathAndQuery: '/api/projects/41', body: '{"id":41,"name":"alpha"}' } : x,
+      x.id === 'ps'
+        ? { ...x, pathAndQuery: '/api/projects/41', body: '{"id":41,"name":"alpha"}' }
+        : x,
     )
     assert.deepEqual(judge(blind), { ok: true, target: 'rehome', move: 'collection_birth' })
   })
