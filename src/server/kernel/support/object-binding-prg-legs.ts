@@ -31,6 +31,8 @@ import { carriesCanaryBytes } from './canary-bytes.ts'
 import { carriesToken } from './carries-token.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
+import { bindEvidence, operationRequirement } from './evidence-binding.ts'
+import type { RecordedRequest } from './evidence-binding.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
 import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
 import { prgLocation } from './object-binding-containment.ts'
@@ -515,10 +517,36 @@ interface PkFact extends QueryPkFact {
 }
 
 /** WAVE5-L2 ports over the sealed ledger: the third-tenant denial control of {@link queryPkWitnesses}. */
+/**
+ * The {@link RecordedRequest} the `operation` binding decodes (legacy `qPorts` binds the same pair); `null` (unbound)
+ * when custody lost the header plane (duplicate key) or kept only a lossy pre-parsed body.
+ */
+function recordedRequestOf(x: BindingExchange): RecordedRequest | null {
+  const { headers, body } = x.request
+  if (headers.kind !== 'folded' || (body !== null && typeof body !== 'string')) return null
+  return {
+    origin: x.origin,
+    method: x.request.method,
+    pathAndQuery: x.request.target,
+    requestHeaders: Object.fromEntries(headers.entries),
+    requestBody: body,
+  }
+}
+
 function pkPorts(c: PrgLegCase, id: string): QueryPkPorts<PkFact> {
   const tenantOf = (f: PkFact) => (f.x.tenant.kind === 'host_attested' ? f.x.tenant.id : null)
   return {
-    sameOperation: (a, b) => a.origin === b.origin && a.x.request.method === b.x.request.method,
+    sameOperation: (a, b) => {
+      const [ra, rb] = [recordedRequestOf(a.x), recordedRequestOf(b.x)]
+      return (
+        ra !== null &&
+        rb !== null &&
+        bindEvidence([
+          operationRequirement(ra, rb),
+          { dimension: 'origin', claim: ra.origin, citation: rb.origin },
+        ]).bound
+      )
+    },
     queryPairs: f => queryPairsOf(f.x),
     before: (a, b) => surelyBefore(c.view, a.x, b.x),
     principal: f => {
