@@ -5,7 +5,8 @@
  * A login, signup, token grant or recovery surface is anonymous by design, and a probe that carries any principal
  * credential value is not anonymous. Both are decided here from the host-recorded request plane, the probe's minted
  * response JSON and every other exchange's credential values, fail closed:
- *   - `outOfBandCredential`: a query, URL userinfo, non-transport header (bar a proven anonymous-session `Cookie`), an
+ *   - `outOfBandCredential`: a query, URL userinfo, non-transport header (bar a proven anonymous-session `Cookie` and its
+ *     sealed host-mirrored anti-forgery header, ABN R6), an
  *     unread body, a response past the JSON walk ceiling, or any principal credential value echoed into the probe;
  *   - `credentialLifecycleReason`: a credential-issuance / enrollment / public-share route, credential body material
  *     (proven form synchronizers aside) or session/token material minted in the anonymous response.
@@ -96,17 +97,25 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
     if (raw.includes('?') || (probe.origin ?? step.origin ?? '').includes('@'))
       return 'a query string or URL userinfo'
     const headers = Object.entries(step.requestHeaders ?? {})
+    // ABN R6: on a proven anonymous session, the host-mirrored anti-forgery header only copies one of its jar cookies.
+    const mirror = anon.isAnonSession(probe) ? anon.mirrorHeader(probe) : null
+    const mirrored = (h: [string, string]): boolean => h[0].trim().toLowerCase() === mirror
     // D4: a proven anonymous-session `Cookie` (missing-authentication-anon-carriers.ts) is not a credential carrier.
-    if (headers.some(h => nonTransport(h) && !(isCookie(h) && anon.isAnonSession(probe))))
+    if (
+      headers.some(
+        h => nonTransport(h) && !mirrored(h) && !(isCookie(h) && anon.isAnonSession(probe)),
+      )
+    )
       return 'a non-transport request header'
     if (bodyUnread(step))
       return 'an unobservable request body (a lossy record or a repeated JSON key)'
     // QA-4C9322568 n10: a response past the walk ceiling may hold an unseen minted credential (fail closed).
     if (entries.some(e => e !== probe && jsonLeaves(parsedJson(e.step)) === null))
       return 'a possible credential value (a transcript response past the JSON walk ceiling is unseen)'
+    // The mirrored header's value is the copied cookie's, which the `Cookie` header still contributes here.
     const sent = [
       raw,
-      JSON.stringify(headers),
+      JSON.stringify(headers.filter(h => !mirrored(h))),
       requestBodyText(step),
       JSON.stringify(stepBodyFields(step) ?? ''),
     ].join('\n')

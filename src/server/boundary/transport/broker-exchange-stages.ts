@@ -58,6 +58,7 @@ import { recordSessionGuardAdmission, sessionGuardDecision } from './session-des
 import { sessionEndBodyOf } from './session-end-carriers.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
+import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 
 export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-session-sentinel.ts'
 export { projectRequestBody }
@@ -357,6 +358,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       injectedCsrfHeaderName?: string | undefined
       /** Broker-observed CSRF carriers of the exchange (`broker-csrf-wire-binding.ts`). */
       csrfCarriers: CsrfWireCarriers
+      /** ABN R6: the final hop's CSRF wire binding, stamped before `scrubOutboundRequestPlane` redacts it. */
+      csrfWireBinding: WireCsrfBinding | null
     },
   ): BrokerExchangeResult {
     const { response, rawBody, url, personaHandle, outboundHeaders, obs } = s
@@ -504,6 +507,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       durationMs: Date.now() - s.started,
       wireCredentialProvenance: s.wireCredentialProvenance,
       csrfWireCarriers: hops.csrfCarriers,
+      csrfWireBinding: hops.csrfWireBinding,
       ...(reqPlane.credentialFingerprint !== null
         ? { credentialFingerprint: reqPlane.credentialFingerprint }
         : {}),
