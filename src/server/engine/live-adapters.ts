@@ -293,8 +293,11 @@ export function buildV9LiveSeam(
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], browserVisits.record),
     // The CORS browser witness: Mode 2 cross-site reads on the same run browser + approved-origin grant.
     v9CrossOriginRead: bindLiveSeamCrossOriginRead(host.browser, grant, [...approvedOrigins]),
-    // `kovo.crossSite(routes?)`: Mode 2 virtual cross-site origin on the same browser + grant; no lab aliases here.
-    v9CrossSiteOrigin: bindLiveSeamCrossSiteOrigin(host.browser, grant, [...approvedOrigins], new Map()),
+    // `kovo.crossSite(routes?)`: Mode 2 virtual cross-site origin on the same browser + grant; the run's lab aliases
+    // (`http://mock-idp:8080`) reach their loopback mocks through the session's ONE split-horizon resolver map.
+    v9CrossSiteOrigin: bindLiveSeamCrossSiteOrigin(
+      host.browser, grant, [...approvedOrigins], session.labExtResolverMap.virtualUpstreams(),
+    ),
     v9RepoDir, routes, allowedOrigins: [...approvedOrigins],
     wireCatalog, frontierStore: host.frontierStore,
     swarmRuntime: {

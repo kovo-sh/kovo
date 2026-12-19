@@ -71,6 +71,9 @@ import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-
 import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import type { LabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
+import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
+import type { LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
+import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
   LAB_HEALTH_PATH_CANDIDATES,
   LAB_PORT_ENV_DEFAULT,
@@ -270,6 +273,17 @@ export class LabRunner extends LabRunnerBase {
       egressRelay: this.egressSinks.has(runId) ? 'bound' : 'absent',
     }
   }
+  /**
+   * Bind the run's started lab external services (OIDC IdP / HTTP sink / SMTP mocks) and build its split-horizon
+   * resolver map; the host closes on stop/stopAll. A refused canonical origin closes the host before rethrowing.
+   */
+  bindExternalServices(runId: string, binding: LabRunExtServicesBinding): Promise<LabExtResolverMap> {
+    return this.extServices.bind(runId, binding)
+  }
+  /** The run's split-horizon resolver map (`LiveRunSession.labExtResolverMap`); empty when none is bound. */
+  extResolverFor(runId: string): LabExtResolverMap {
+    return this.extServices.resolverFor(runId)
+  }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {
     if (!this.launchProfiles.has(runId)) {
@@ -315,6 +329,9 @@ export class LabRunner extends LabRunnerBase {
     },
   }
 
+  /** Per-run lab external services + resolver maps; closed on stop and stopAll. */
+  private readonly extServices = new LabRunExtServices()
+
   /** Per-run attested egress sinks (proxy-dir `egress.sock`); closed on stop, stopAll, and a failed boot. */
   private readonly egressSinks = new Map<string, LabProxyEgressSink>()
 
@@ -339,9 +356,13 @@ export class LabRunner extends LabRunnerBase {
     try {
       await super.stopLabTarget(runId)
     } finally {
-      await closeRunEgressSink(this.egressSinks, runId)
-      this.launchProfiles.delete(runId)
-      forgetLabProvisioning(runId)
+      try {
+        await closeRunEgressSink(this.egressSinks, runId)
+        this.launchProfiles.delete(runId)
+        forgetLabProvisioning(runId)
+      } finally {
+        await this.extServices.release(runId)
+      }
     }
   }
 
@@ -353,10 +374,14 @@ export class LabRunner extends LabRunnerBase {
     try {
       await super.stopAll()
     } finally {
-      await Promise.all([...this.egressSinks.keys()].map(runId => closeRunEgressSink(this.egressSinks, runId)))
-      for (const runId of runIds) {
-        this.launchProfiles.delete(runId)
-        forgetLabProvisioning(runId)
+      try {
+        await Promise.all([...this.egressSinks.keys()].map(runId => closeRunEgressSink(this.egressSinks, runId)))
+        for (const runId of runIds) {
+          this.launchProfiles.delete(runId)
+          forgetLabProvisioning(runId)
+        }
+      } finally {
+        await this.extServices.releaseAll()
       }
     }
   }

@@ -18,6 +18,7 @@ import type { NamedSecret } from '../redact.ts'
 import type { FrontierBacking } from '../storage/repos/frontier-store.ts'
 import { latestRunCoverageSummary } from '../storage/repos/run-coverage-reads.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
+import type { LabExtResolverMap } from '../runtime/lab/lab-ext-resolver.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { Assignment, Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
@@ -141,6 +142,8 @@ export interface LiveRunSession {
   readonly liveRoleDenialLedger: LiveRoleDenialLedger
   /** The run's host-attested OOB target scope (`LabRunner.oobPeerTopologyFor`): the broker port's routability + admission. */
   readonly oobTarget: OobTargetScope
+  /** The run's lab external-service resolver map (`LabRunner.extResolverFor`; empty when none): Mode 2 cross-site upstreams. */
+  readonly labExtResolverMap: LabExtResolverMap
   close(input: LiveRunSessionClose): void
 }
 

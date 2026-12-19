@@ -554,6 +554,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
         emit: (kind, message, detail) => storage.event(runId, kind, message, detail),
       })
       stampSeedManifestIntake(storage, runId, seedGeneration.manifest) // durable: /kovo-shared/seed-manifest.json
+      await labSeed?.bindRun(runId, labRunner) // split-horizon: the IdP alias reaches the run's cross-site browser
     }
     if (externalReport) stampExternalReportIntake(storage, runId, externalReport) // durable: never benchmark-eligible
     if (resume) console.error(`[kovo] --resume-run ${resume.priorRunId}: ${JSON.stringify(hydrateCliResumeRun(storage, runId, resume))}`)
