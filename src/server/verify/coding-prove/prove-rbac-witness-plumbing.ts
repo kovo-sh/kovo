@@ -68,14 +68,10 @@ export interface DenialReplay extends ReplayHop {
 }
 
 /** A recorded request the replay planner reads (ledger hops and round exchanges alike). */
-export interface ReplayableRequest {
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly requestHeaders?: Readonly<Record<string, string>> | undefined
-  readonly requestBody?: string | undefined
-  readonly requestJson?: unknown
-}
+export type ReplayableRequest = Pick<
+  RecordedRequestExchange,
+  'origin' | 'method' | 'pathAndQuery' | 'requestHeaders' | 'requestBody' | 'requestJson'
+>
 
 export type ReplayableRead =
   | { readonly kind: 'replayable'; readonly body: string | null }
@@ -87,7 +83,9 @@ export type ReplayableRead =
  * parsed JSON is unrecorded (re-serializing it is lossy): fail closed. A REST body-bearing request is never a read.
  */
 export function replayableReadOf(m: ReplayableRequest): ReplayableRead {
-  if (m.requestBody === undefined && m.requestJson !== undefined)
+  // Wire bytes first; a body recorded only as its parsed (last-wins) fold is never replayed.
+  const raw = m.requestBody ?? m.requestJson
+  if (m.requestBody === undefined && raw !== undefined)
     return { kind: 'not_replayable', reason: 'body_unrecorded' }
   const body = m.requestBody === undefined || m.requestBody === '' ? null : m.requestBody
   const method = canonicalMethod(m.method)
@@ -127,7 +125,7 @@ function denialOf(
 
 /** Header pairs minus credential (`isCredential`) and volatile transport names, sorted by name. */
 export function framingHeadersOf(
-  headers: Readonly<Record<string, string>> | undefined,
+  headers: RecordedRequestExchange['requestHeaders'],
   isCredential: (lowerName: string) => boolean,
 ): readonly (readonly [string, string])[] {
   return Object.entries(headers ?? {})
