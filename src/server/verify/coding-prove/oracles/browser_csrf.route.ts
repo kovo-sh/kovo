@@ -9,7 +9,8 @@ export const spec: RouteRow = {
   menuRank: 255,
   personas: 'any',
   route: ['browser_csrf', 'terminal', 'csrf'],
-  summary: "A real cross-site page's forged request rides the victim's cookies and changes its state.",
+  summary:
+    "A real cross-site page's forged request rides the victim's cookies and changes its state.",
   note:
     'One kovo.crossSite() per round: the host sends the forgery cookie-less (twin) then as the victim, reading `read` ' +
     'as the victim around each. Fields are what an attacker page knows (never a token read as the victim).',
