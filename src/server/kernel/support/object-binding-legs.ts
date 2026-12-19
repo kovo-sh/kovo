@@ -44,7 +44,13 @@ import {
 } from './object-binding-containment.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { requestPathSegments } from './object-address.ts'
-import { htmlPageLegs, prgCreatesNode, prgLocationLegs } from './object-binding-prg-legs.ts'
+import {
+  htmlPageLegs,
+  prgCreatesNode,
+  prgLocationLegs,
+  prgObjectLeg,
+} from './object-binding-prg-legs.ts'
+import type { PrgClaim } from './object-binding-prg-legs.ts'
 import { resolveScopedAddress } from './object-binding-scope.ts'
 import type { ContainmentHop, ScopeAnchorClaim, ScopedAddress } from './object-binding-scope.ts'
 import type { SlotRole } from './object-binding-types.ts'
@@ -81,6 +87,8 @@ export interface ObjectBindingLegsCase {
   readonly refOf: (exchangeId: string) => AttestedExchangeRef | null
   /** Every sealed response header value of `x` in recorded order (`null`: unobservable, read as holding anything). */
   readonly responseHeaderValues: (x: BindingExchange) => readonly string[] | null
+  /** OB-W2A prep 8: what the probe claims of the node, as the PRG leg reads it (`prgObjectLeg`). */
+  readonly prg: PrgClaim
 }
 
 interface AncestorSlot {
@@ -197,6 +205,8 @@ export type BoundObjectVeto =
   | 'ambiguous'
   /** A non-owner exchange (bar the probe) served the selected container's id: it is not the owner's exclusive id. */
   | 'foreign_held'
+  /** OB-W2A prep 8: the node is PRG-created and the PRG leg refused the probe (`prgObjectLeg`). */
+  | 'prg_unbound'
 
 /** The ONE object a probe binds, and its leg (`selected`), or why none binds (`vetoed`). */
 export type BoundObjectLeg =
@@ -306,6 +316,9 @@ export function selectBoundObjectLeg(c: ObjectBindingLegsCase): BoundObjectLeg {
       sight !== null && sight.ref !== c.nodeMint?.ref && mintedEarlier(c, sight) ? sight : null
     const at = earlier === null ? c : { ...c, nodeMint: earlier }
     const leg = earlier === null ? mintLeg(c) : 'parent_mint'
+    const prg = earlier === null ? prgObjectLeg(c) : null
+    if (prg?.kind === 'refused')
+      return { kind: 'vetoed', veto: 'prg_unbound', detail: `PRG leg: ${prg.refusal}` }
     const anchors = resolveObjectBindingLegs(at)
     return {
       kind: 'selected',

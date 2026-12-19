@@ -667,7 +667,7 @@ function baselineQueryDelta(
  * it (1c) in ONE query parameter of another all-static route absent a {@link foreignSighting} (cross-surface, `collection`).
  * WAVE5-L2: or carry it as ONE whole query value of any route under a third-tenant denial control ({@link prgQueryPkBound}).
  */
-function prgHtmlReadBinding(
+export function prgHtmlReadBinding(
   graph: EvidenceFactGraph,
   mf: FactExchange,
   pf: FactExchange,
@@ -731,7 +731,7 @@ const after = (g: EvidenceFactGraph, mf: FactExchange, pf: FactExchange) => {
  * action ({@link aliasAction}), no {@link foreignSighting} (a per-tenant id counter gives the prober its own same-id object); the
  * after-read holds the mutation canary ({@link htmlReadbackHolds}).
  */
-function prgHtmlWriteBinding(
+export function prgHtmlWriteBinding(
   graph: EvidenceFactGraph,
   mf: FactExchange,
   pf: FactExchange,
