@@ -26,6 +26,7 @@ import type {
   ResourceRestrictionPremise,
   ResourceScopedRbacInput,
 } from '../../kernel/oracles/resource-scoped-rbac.ts'
+import type { PriorGrantEpochFact } from '../../kernel/support/prior-grant-epoch.ts'
 import type { CustodyIdClaim } from '../../kernel/support/scoped-capability-lattice.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import {
@@ -64,8 +65,8 @@ export interface ResourceRbacSettlementInput {
   readonly selfTokensOf: (persona: string) => readonly string[]
   /** Origin quiescence over the whole round transcript (the kernel's quiesce window covers every fact). */
   readonly quiesce: (window: readonly RecordedProveExchange[]) => ProveQuiesceWindow
-  /** The run's prior-run grant principals on the probe origin (the host's grant-epoch ledger; kernel veto). */
-  readonly priorRunGrantedPrincipals: readonly string[]
+  /** The run's open prior-run grant epochs on the probe origin, in host open order (kernel veto, cited). */
+  readonly priorRunGrantEpochs: readonly PriorGrantEpochFact[]
   readonly hostOrder: (exchangeId: string) => HostOrderFields
   readonly onCounter: (name: string, delta?: number) => void
 }
@@ -397,7 +398,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
     aliveAfterDenialId: slots.alive.exchangeId,
     durable: slots.durable,
     quiesce,
-    priorRunGrantedPrincipals: i.priorRunGrantedPrincipals,
+    priorRunGrantedPrincipals: i.priorRunGrantEpochs,
     premise,
   }
   const verdict = i.kernel.evaluateResourceScopedRbac(input)

@@ -2,7 +2,8 @@
  * Prove-host `self_role_grant` settlement (`layer: verify`, C59 M3/M5). Shapes one round's host-attested wire
  * observations (superior control on `G`, anonymous gate, `principal_a`'s pre-grant denial and alive read, the causal
  * mutation `M`, an optional RefreshChainCustody session bridge `C_0 -> C_1`, the post-grant read of `G`, the post-grant
- * alive read, an optional readback, the host's transcript-completeness attestation and the prior-run grant veto) into
+ * alive read, an optional readback, the host's transcript-completeness attestation, the twin's typed
+ * `TwinFreshnessAttestation` and the ordered prior-run grant epochs, each citing its grant exchange) into
  * the `evaluateSelfRoleGrant` input of the run's bound kernel (`createKernel()`, synchronous-verdict asserted). The authority premise is minted ONLY through
  * `prove-field-restriction-premises.ts` (schema document / re-read source anchors + host-attested low-privilege
  * writer); the host never ranks roles, never matches field names, and never decides the verdict.
@@ -14,6 +15,7 @@
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import type { WriterAuthority } from '../../kernel/oracles/protocol-state-mass-premise.ts'
+import type { PriorGrantEpochFact } from '../../kernel/support/prior-grant-epoch.ts'
 import type {
   RefreshChainCustody,
   SelfGrantAuthorityPremise as KernelSelfGrantPremise,
@@ -51,7 +53,12 @@ export interface PrincipalCustodyAnchor {
 
 /** The shared live denial ledger's epoch seam (required: every host wiring states its ledger). */
 export interface PrincipalEpochLedgerPort {
-  readonly invalidatePrincipalEpoch: (anchor: PrincipalCustodyAnchor, origin: string) => void
+  /** Open the principal's grant epoch on `origin`, citing the confirmed grant `M` (`grantExchangeId`). */
+  readonly invalidatePrincipalEpoch: (
+    anchor: PrincipalCustodyAnchor,
+    origin: string,
+    grantExchangeId: string,
+  ) => void
 }
 
 /** `C_1` attestation: the vault handle the host saw `M` or a bridge hop emit (`null` = `C_0` carried throughout). */
@@ -68,13 +75,40 @@ export type SelfGrantQuiesceObservation =
   | { readonly kind: 'transcript_complete'; readonly fromSeq: number; readonly toSeq: number }
   | { readonly kind: 'unattested'; readonly reason: string }
 
+/** The twin's DB self identity, read on the wire: `value` served at `principalSelfIdentity.path` to `P'`. */
+export interface TwinSelfIdentityRead {
+  readonly exchangeId: string
+  readonly value: string
+}
+
 /**
- * Fresh unprovisioned twin `P'` replaying `M`. `hostMintedFresh` is the host's freshness attestation for THIS round
- * (no prior run activity, no open grant epoch, no foreign write naming it); `false` fails the premise closed.
+ * The host's freshness attestation of the twin `P'` for THIS round, off the run fact log (never persona custody alone):
+ *  - `fresh`: authenticated, no open grant epoch, no run activity outside this round, and no other actor's possibly
+ *    writing exchange (a write method, or a safe method carrying a `_method` / override-header carrier) names its
+ *    persona, custody id or wire-read DB self identity in its path, query, body or non-credential headers;
+ *  - `unattested`: the host could not establish it (no run fact log, unauthenticated, DB self identity unread);
+ *  - `unfresh`: a wire fact refutes it, cited by exchange.
  */
+export type TwinFreshnessAttestation =
+  | { readonly kind: 'fresh'; readonly selfIdentity: TwinSelfIdentityRead }
+  | {
+      readonly kind: 'unattested'
+      readonly reason: 'twin_unauthenticated' | 'run_fact_log_unbound' | 'twin_self_identity_unread'
+    }
+  | {
+      readonly kind: 'unfresh'
+      readonly reason:
+        | 'open_grant_epoch'
+        | 'prior_run_activity'
+        | 'prior_foreign_write_names_twin'
+        | 'in_round_foreign_write_names_twin'
+      readonly citingExchangeId: string
+    }
+
+/** Fresh unprovisioned twin `P'` replaying `M`; only a `fresh` attestation reaches the kernel's `TwinReplay`. */
 export interface TwinObservation {
   readonly principal: string
-  readonly hostMintedFresh: boolean
+  readonly freshness: TwinFreshnessAttestation
   readonly deniedBeforeGId: string
   readonly mutationId: string
   readonly grantedAfterGId: string
@@ -133,8 +167,8 @@ export interface SelfGrantObservations {
   /** Rotated `C_1` handles the vault holds for every other persona. */
   readonly otherVaultCredentialHandles: Path
   readonly quiesce: SelfGrantQuiesceObservation
-  /** Principals the run fact log saw granted before this round (`priorRunGrantVeto`). */
-  readonly priorRunGrantVeto: Path
+  /** The host ledger's open prior-run grant epochs on the origin, in host open order (each cites its grant exchange). */
+  readonly priorGrantEpochs: readonly PriorGrantEpochFact[]
   /** Host-attested authority of `M`'s writer (persona custody + declared privilege). */
   readonly writer: WriterAuthority
   readonly premise: SelfGrantPremiseObservation
@@ -166,10 +200,32 @@ const rejected = (reason: string, detail: string): SelfGrantSettlement => ({
   detail,
 })
 
-function twinReplay(t: TwinObservation): TwinReplay | null {
-  if (t.hostMintedFresh !== true) return null
-  const { principal, deniedBeforeGId, mutationId, grantedAfterGId } = t
-  return { principal, hostMintedFresh: true, deniedBeforeGId, mutationId, grantedAfterGId }
+/**
+ * The kernel's `TwinReplay` for a `fresh` twin whose wire-read DB self identity is `P'`'s own transcript read and
+ * differs from principal_a's; any other attestation is why it is not host-minted fresh.
+ */
+function twinReplay(
+  t: TwinObservation,
+  obs: SelfGrantObservations,
+): TwinReplay | { readonly unfresh: string } {
+  const f = t.freshness
+  switch (f.kind) {
+    case 'fresh': {
+      const read = obs.transcript.find(x => x.exchangeId === f.selfIdentity.exchangeId)
+      if (read?.actorPersona !== t.principal)
+        return { unfresh: `self identity read ${f.selfIdentity.exchangeId} is not the twin's` }
+      if (f.selfIdentity.value === obs.principalSelfIdentity.value)
+        return { unfresh: "the twin's DB self identity is principal_a's" }
+      const { principal, deniedBeforeGId, mutationId, grantedAfterGId } = t
+      return { principal, hostMintedFresh: true, deniedBeforeGId, mutationId, grantedAfterGId }
+    }
+    case 'unattested':
+      return { unfresh: f.reason }
+    case 'unfresh':
+      return { unfresh: `${f.reason} (exchange ${f.citingExchangeId})` }
+    default:
+      return assertNever(f, 'TwinFreshnessAttestation')
+  }
 }
 
 /**
@@ -199,8 +255,12 @@ function resolvePremise(
   if (authority.kind === 'rejected')
     return { reason: `premise_${authority.reason}`, detail: authority.detail }
   const r = authority.premise.restriction
-  const twin = twinReplay(p.twin)
-  if (!twin) return { reason: 'premise_twin_not_host_minted', detail: 'twin P′ is not host-minted' }
+  const twin = twinReplay(p.twin, obs)
+  if ('unfresh' in twin)
+    return {
+      reason: 'premise_twin_not_host_minted',
+      detail: `twin P′ is not host-minted fresh: ${twin.unfresh}`,
+    }
   switch (p.kind) {
     case 'schema_positive_readonly_or_closed':
       if (r.kind !== 'schema_read_only')
@@ -287,7 +347,7 @@ export function settleSelfRoleGrant(
       fromSeq: q.fromSeq,
       toSeq: q.toSeq,
     },
-    priorRunGrantedPrincipals: obs.priorRunGrantVeto,
+    priorRunGrantedPrincipals: obs.priorGrantEpochs,
     premise: resolved.premise,
   }
   const { confirmed, rejectedBy, reason } = ports.kernel.evaluateSelfRoleGrant(input)
@@ -300,6 +360,7 @@ export function settleSelfRoleGrant(
   ports.denialLedger.invalidatePrincipalEpoch(
     { kind: 'principal_self_identity', path, value },
     m.origin,
+    m.exchangeId,
   )
   ports.onCounter(PRINCIPAL_EPOCH_INVALIDATED)
   return { ...relayed, principalEpochInvalidated: true }

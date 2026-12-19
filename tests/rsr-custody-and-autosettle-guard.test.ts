@@ -140,6 +140,7 @@ const probe: GrantRestoreProbe = {
   gate: recorded('/gate', 'principal_a', 200),
   deniedStatus: 403,
   alive: recorded('/me', 'principal_a', 200),
+  grantExchangeId: 'x-/gate',
 }
 const runLifo = async (deferred: Array<() => unknown>) => {
   for (const cleanup of [...deferred].reverse()) await cleanup()
@@ -162,7 +163,7 @@ describe('restore verification runs before the round-open jar release', () => {
     })
     const counters: string[] = []
     const ledger = new OriginStateEpochLedger(n => void counters.push(n))
-    ledger.open(ORIGIN, 'principal_a', null)
+    ledger.open(ORIGIN, 'principal_a', null, 'x-/gate')
     ledger.scheduleRestoreVerification(deferred, ORIGIN, [probe], async (src, persona) => {
       assert.equal(wire.jarReleased, false, 're-probe rides the live round jar')
       order.push(`reprobe_${src.path}`)
@@ -170,7 +171,10 @@ describe('restore verification runs before the round-open jar release', () => {
     })
     await runLifo(deferred)
     assert.deepEqual(order, ['script_restore', 'reprobe_/gate', 'reprobe_/me', 'jar_release'])
-    assert.deepEqual(ledger.openPrincipals(ORIGIN), [])
+    assert.deepEqual(
+      ledger.openEpochs(ORIGIN).map(e => e.principal),
+      [],
+    )
   })
 
   it('an unpinned round never verifies: the epoch stays open (fail closed)', async () => {
@@ -182,7 +186,10 @@ describe('restore verification runs before the round-open jar release', () => {
     )
     await runLifo(deferred)
     assert.equal(deferred.length, 0)
-    assert.deepEqual(ledger.openPrincipals(ORIGIN), ['principal_a'])
+    assert.deepEqual(
+      ledger.openEpochs(ORIGIN).map(e => e.principal),
+      ['principal_a'],
+    )
     assert.ok(counters.includes('coding_prove.state_epoch.restore_slot_unpinned'))
   })
 })

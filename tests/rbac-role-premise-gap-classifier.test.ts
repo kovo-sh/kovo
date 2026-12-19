@@ -198,7 +198,7 @@ function settle(xs: RecordedProveExchange[]) {
         uncertainEpoch: false,
       },
     }),
-    priorRunGrantedPrincipals: [],
+    priorRunGrantEpochs: [],
     hostOrder: () => ({ sentOrder: null, doneOrder: null }),
     onCounter: n => void counters.push(n),
   })

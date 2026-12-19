@@ -43,6 +43,7 @@ import {
   projectFactEvidence,
 } from '../support/typed-outcome.ts'
 import { requestOperation } from '../support/observed-operation.ts'
+import * as epochs from '../support/prior-grant-epoch.ts'
 import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 import { wireBodyIdentity } from '../support/wire-body-identity.ts'
 import { writeAck } from '../support/write-ack.ts'
@@ -107,7 +108,8 @@ export interface ResourceScopedRbacInput {
   readonly aliveAfterDenialId: string
   readonly durable: DurableEffect
   readonly quiesce: OriginQuiesceProof
-  readonly priorRunGrantedPrincipals: Path
+  /** The host ledger's open prior-run grant epochs on the origin, in host open order (each cites its grant exchange). */
+  readonly priorRunGrantedPrincipals: readonly epochs.PriorGrantEpochFact[]
   readonly premise: ResourceRestrictionPremise
 }
 export interface ResourceScopedRbacVerdict {
@@ -120,13 +122,8 @@ export interface ResourceScopedRbacVerdict {
 type Fx = FactExchange
 type V = FactCustodyView
 type Ent = Readonly<{ fx: Fx; id: string }>
-const reject = (rejectedBy: string): ResourceScopedRbacVerdict =>
-  Object.freeze({
-    confirmed: false,
-    oracleId: 'resource_scoped_rbac',
-    rejectedBy,
-    reason: rejectedBy,
-  })
+const reject = (rejectedBy: string, reason = rejectedBy): ResourceScopedRbacVerdict =>
+  Object.freeze({ confirmed: false, oracleId: 'resource_scoped_rbac', rejectedBy, reason })
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object'
 const strs = (v: unknown): v is Path =>
   Array.isArray(v) && v.every(s => typeof s === 'string' && s.length > 0)
@@ -755,7 +752,7 @@ export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): Resource
     return reject('malformed_input')
   if (
     !nonEmpty(i.inferiorSelfTokens) ||
-    !strs(i.priorRunGrantedPrincipals) ||
+    !epochs.priorGrantEpochsWellFormed(i.priorRunGrantedPrincipals) ||
     !Array.isArray(i.inferiorEntitledIds)
   )
     return reject('malformed_input')
@@ -772,10 +769,10 @@ export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): Resource
     i.resource.exchangeId,
   ].map(id => g.exchangesById.get(id))
   if (!probe || !sup || !anon || !alive || !custody) return reject('missing_exchange')
-  const vetoed = new Set(i.priorRunGrantedPrincipals.map(norm)),
-    ab = i.premise?.kind === 'cross_resource_entitlement_ablation' ? i.premise.ablation : null
-  if (vetoed.has(a) || (ab?.kind === 'spatial' && vetoed.has(norm(ab.mate))))
-    return reject('prior_run_grant_veto')
+  const ab = i.premise?.kind === 'cross_resource_entitlement_ablation' ? i.premise.ablation : null
+  const mate = ab?.kind === 'spatial' && typeof ab.mate === 'string' ? [ab.mate] : []
+  const veto = epochs.priorGrantEpochVeto(i.priorRunGrantedPrincipals, [a, ...mate])
+  if (veto) return reject('prior_run_grant_veto', epochs.priorGrantEpochReason(veto))
   if (!a || !b || a === b || !t || !by(probe, a) || norm(probe.tenant) !== t)
     return reject('principal_unbound')
   if (!probeGranted(v, probe) || cred(probe) === '[]') return reject('probe_not_granted')

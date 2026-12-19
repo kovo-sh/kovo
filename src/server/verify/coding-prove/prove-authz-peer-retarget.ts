@@ -23,7 +23,7 @@ import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog, type ProveRoleWitnessPort } from './prove-host-ports.ts'
 import { factLogWireAuthCustody } from './prove-identity-binding-settlement.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
-import { priorRunGrantedPrincipals } from './prove-origin-state-epoch.ts'
+import { priorRunGrantEpochFacts } from './prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
 import { memberAliveProbeOf } from './prove-rbac-alive-send.ts'
 import { queryRbacPremise, type RbacPremiseQueryDeps } from './prove-rbac-premise-query.ts'
@@ -127,7 +127,7 @@ export function epochFilteredRoleWitnesses(core: ProveHostCore): ProveRoleWitnes
       const openOn = (origin: string): ReadonlySet<string> => {
         const hit = open.get(origin)
         if (hit) return hit
-        const set = new Set(priorRunGrantedPrincipals(core, origin).map(norm))
+        const set = new Set(priorRunGrantEpochFacts(core, origin).map(e => norm(e.principal)))
         open.set(origin, set)
         return set
       }

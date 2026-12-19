@@ -398,8 +398,9 @@ describe('C59 self role grant: rejecting FP pins', () => {
     rejected(input({ quiesce: { ...input().quiesce, toSeq: 7 } }), 'origin_quiesce_unproven')
   })
   test('prior-run grant veto covers the principal and the twin', () => {
-    rejected(input({ priorRunGrantedPrincipals: ['Alice'] }), 'prior_run_grant_veto')
-    rejected(input({ priorRunGrantedPrincipals: ['pat'] }), 'prior_run_grant_veto')
+    const epoch = (principal: string) => ({ principal, grantExchangeId: 'g_prior', openOrdinal: 1 })
+    rejected(input({ priorRunGrantedPrincipals: [epoch('Alice')] }), 'prior_run_grant_veto')
+    rejected(input({ priorRunGrantedPrincipals: [epoch('pat')] }), 'prior_run_grant_veto')
   })
   test('causal order, bridge bound and readback', () => {
     rejected(input({ mutationId: 'alive1', aliveAfterId: 'alive1' }), 'mutation_not_committed')

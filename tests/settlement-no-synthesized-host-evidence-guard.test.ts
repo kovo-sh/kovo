@@ -7,7 +7,8 @@
  *     module source under `oracles/`: `<name>.settle.ts`, `<id>/settle.ts`, `*.obligation.ts`, `*.variant.ts`): no
  *     privileged tier / role string literal in a value position (fallback, ternary branch, property, return), and no
  *     `??` / `||` fallback onto `true` or onto an object literal carrying host-evidence keys (attestation, exchange,
- *     readback);
+ *     readback, twin freshness, grant citations), and no computed `hostMintedFresh` (PGI W0-5: the kernel's twin
+ *     literal is only the `true` projection of a typed `TwinFreshnessAttestation` `fresh` arm);
  *     positive controls prove the scanner is not vacuous;
  *   - behavioral (real `createSeamScanRuntime` -> prove host -> `shapeMassAssign` -> untouched kernel, one 127.0.0.1
  *     app whose `plan` field is writable by design behind a closed-DTO OpenAPI document = a role-dependent premise): a
@@ -48,7 +49,10 @@ const isPrivilegedTier = (s: string): boolean =>
 const HOST_EVIDENCE_KEYS: ReadonlySet<string> = new Set([
   'hostVerified',
   'authenticated',
-  'hostMintedFresh',
+  'freshness',
+  'selfIdentity',
+  'grantExchangeId',
+  'citingExchangeId',
   'principalId',
   'privilege',
   'exchangeId',
@@ -100,6 +104,12 @@ function synthesizedEvidenceSites(file: string, text: string): string[] {
     if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
       if (isPrivilegedTier(n.text) && !isReadOnlyPosition(n))
         at(n, `privileged_literal '${n.text}'`)
+    } else if (
+      ts.isPropertyAssignment(n) &&
+      propName(n) === 'hostMintedFresh' &&
+      unwrap(n.initializer).kind !== ts.SyntaxKind.TrueKeyword
+    ) {
+      at(n, 'computed_twin_freshness')
     } else if (ts.isBinaryExpression(n) && FALLBACK_OPS.has(n.operatorToken.kind)) {
       const right = unwrap(n.right)
       if (right.kind === ts.SyntaxKind.TrueKeyword) at(n, 'fallback_true')
@@ -187,6 +197,10 @@ describe('settlement static guard: no synthesized privileged role or fabricated 
       [`const v = probe.authenticated ?? true`, 'fallback_true'],
       [`const a = arm(ex) ?? { exchangeId: 'x', status: 200 }`, 'fallback_host_evidence'],
       [`const w = auth ?? { hostVerified: true, principalId: id }`, 'fallback_host_evidence'],
+      [`const t = read ?? { freshness: { kind: 'fresh' } }`, 'fallback_host_evidence'],
+      [`const c = cite ?? { grantExchangeId: m.exchangeId }`, 'fallback_host_evidence'],
+      [`const t = { principal, hostMintedFresh: f.kind === 'fresh' }`, 'computed_twin_freshness'],
+      [`const t = { principal, hostMintedFresh: fresh as true }`, 'computed_twin_freshness'],
     ]
     for (const [src, kind] of cases) {
       const hits = synthesizedEvidenceSites('control.ts', src)
@@ -204,6 +218,7 @@ describe('settlement static guard: no synthesized privileged role or fabricated 
       `const rank = RANKS['admin']`,
       `const gap = sourced ?? null`,
       `const id = probe?.exchangeId ?? ''`,
+      `const twin = { principal, hostMintedFresh: true, mutationId }`,
     ].join('\n')
     assert.deepEqual(synthesizedEvidenceSites('control.ts', clean), [])
   })

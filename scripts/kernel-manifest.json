@@ -313,6 +313,7 @@
     "src/server/kernel/support/pdf-tounicode.ts",
     "src/server/kernel/support/plane-decode.ts",
     "src/server/kernel/support/planted-row-target.ts",
+    "src/server/kernel/support/prior-grant-epoch.ts",
     "src/server/kernel/support/prior-round-mint-slot.ts",
     "src/server/kernel/support/proof-receipt-origin-binding.ts",
     "src/server/kernel/support/protocol-operation-agree.ts",
@@ -5130,6 +5131,14 @@
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/prior-grant-epoch.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/prior-round-mint-slot.ts",

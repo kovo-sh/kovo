@@ -197,7 +197,11 @@ function settleDirect(
     tenantGlobalWitnesses,
     selfTokensOf: p => [p],
     quiesce: () => QUIESCED,
-    priorRunGrantedPrincipals: prior,
+    priorRunGrantEpochs: prior.map((principal, n) => ({
+      principal,
+      grantExchangeId: `g_prior_${n}`,
+      openOrdinal: n + 1,
+    })),
     hostOrder: () => ({ sentOrder: null, doneOrder: null }),
     onCounter: n => void counters.push(n),
   })
@@ -286,6 +290,11 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
   test('fail-closed slots: a prior-run grantee and the tenant_global asymmetry', () => {
     const vetoed = settleDirect(round(), ['alice']).out
     assert.equal(vetoed.kind === 'settled' && vetoed.result.reasonCode, 'prior_run_grant_veto')
+    // PGI W0-5: the veto cites the grant exchange that opened the grantee's epoch.
+    assert.equal(
+      vetoed.kind === 'settled' && vetoed.result.hint,
+      'prior_run_grant_veto: run-wide grant g_prior_0',
+    )
     // A tenant_global denial witness ordering bob over alice OFF R2 leaves the round to the tenant-wide oracle; one ON
     // R2 is the scoped asymmetry itself and never blocks the pivot.
     const w = (path: string) =>

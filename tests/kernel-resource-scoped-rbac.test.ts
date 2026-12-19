@@ -255,9 +255,13 @@ describe('C59 M2 resource-scoped RBAC: rejecting twins', () => {
     )
     assert.equal(rejected({}, { superior: 'alice' }), 'principal_unbound')
     assert.equal(rejected({}, { probeId: 'missing' }), 'missing_exchange')
-    assert.equal(rejected({}, { priorRunGrantedPrincipals: ['Alice'] }), 'prior_run_grant_veto')
+    const epoch = (principal: string) => ({ principal, grantExchangeId: 'g_prior', openOrdinal: 1 })
     assert.equal(
-      rejected({}, { premise: SPATIAL, priorRunGrantedPrincipals: ['mia'] }),
+      rejected({}, { priorRunGrantedPrincipals: [epoch('Alice')] }),
+      'prior_run_grant_veto',
+    )
+    assert.equal(
+      rejected({}, { premise: SPATIAL, priorRunGrantedPrincipals: [epoch('mia')] }),
       'prior_run_grant_veto',
     )
   })

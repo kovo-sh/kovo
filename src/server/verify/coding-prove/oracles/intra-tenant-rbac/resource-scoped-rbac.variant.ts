@@ -1,8 +1,9 @@
 /**
  * `resource_scoped_rbac` variant of the `intra_tenant_rbac` route settlement (`layer: verify`, selection only; the
  * untouched C59 kernel judges): the wire-only asymmetric scoped order (`settleResourceScopedRbac`), fed the run's
- * prior-run grant ledger and the script-bound privileged control (`privilegedControl`, else `kovo.diff`'s `control`
- * arm). `null` = not applicable: the caller falls through to the tenant-wide settlement.
+ * prior-run grant epochs (host open order, each citing its grant exchange) and the script-bound privileged control
+ * (`privilegedControl`, else `kovo.diff`'s `control` arm). `null` = not applicable: the caller falls through to the
+ * tenant-wide settlement.
  *
  * The scoped settlement reads the live denial ledger minus every principal with an open grant epoch
  * (`epochFilteredRoleWitnesses`): a stale pre-grant denial never pairs against an unrestored grantee.
@@ -12,7 +13,7 @@ import { epochFilteredRoleWitnesses } from '../../prove-authz-peer-retarget.ts'
 import { withAttestedCredential } from '../../prove-exchange-views.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
-import { priorRunGrantedPrincipals } from '../../prove-origin-state-epoch.ts'
+import { priorRunGrantEpochFacts } from '../../prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
 import { boundPrivilegedControlOf } from '../../prove-rbac-settlement.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
@@ -79,7 +80,7 @@ export async function settleResourceScopedRound(
     tenantGlobalWitnesses: liveWitnessesOf(core, probe),
     selfTokensOf: p => [personaInfoOf(core, p).id],
     quiesce: window => roundQuiesceWindowOf(core, state, window, 'write', 'rbac'),
-    priorRunGrantedPrincipals: priorRunGrantedPrincipals(core, probe.origin),
+    priorRunGrantEpochs: priorRunGrantEpochFacts(core, probe.origin),
     hostOrder: id => roundHostOrder(state, id),
     onCounter: (name, delta) => core.onCounter?.(name, delta),
   })

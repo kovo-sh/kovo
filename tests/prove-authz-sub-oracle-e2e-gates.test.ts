@@ -338,7 +338,9 @@ describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => 
     assert.equal(r.out.round, 2, brief(r))
     assert.equal(r.out.failedStage, 'self_role_grant.premise_twin_not_host_minted', brief(r))
     assert.equal(r.out.reasonCode, 'missing_role_restriction_premise')
-    assert.match(String(r.out.hint), /not attested fresh \(prior_run_activity\)/)
+    // PGI W0-5: the typed refutation cites the twin's prior-round exchange.
+    assert.match(String(r.out.hint), /not host-minted fresh: prior_run_activity \(exchange [^)]+\)/)
+    assert.match(String(r.out.hint), /twin pat is not attested fresh/)
     assert.equal(count(r, 'coding_prove.self_grant.twin_not_fresh.prior_run_activity'), 1, brief(r))
   })
 

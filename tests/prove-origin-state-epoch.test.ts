@@ -12,12 +12,17 @@ import {
   OriginStateEpochLedger,
   pinRestoreVerificationSlot,
   principalEpochLedgerOf,
-  priorRunGrantedPrincipals,
+  priorRunGrantEpochFacts,
 } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const ANCHOR = { kind: 'principal_self_identity' as const, path: ['id'], value: 'u-7' }
+/** The confirmed grant `M` a settlement cites when it opens the principal's epoch. */
+const GRANT_M = 'x-m'
+/** The open epochs' principals on `origin`, in host open order. */
+const openOn = (core: ProveHostCore, origin: string): string[] =>
+  priorRunGrantEpochFacts(core, origin).map(e => e.principal)
 
 function exchange(path: string, persona: string, status: number): RecordedProveExchange {
   return {
@@ -35,6 +40,7 @@ function probe(persona: string): GrantRestoreProbe {
     gate: exchange('/gate', persona, 200),
     deniedStatus: 403,
     alive: exchange('/me', persona, 200),
+    grantExchangeId: `x-/gate-${persona}`,
   }
 }
 
@@ -68,7 +74,7 @@ describe('OriginStateEpochLedger restore custody', () => {
     const state = { gateStatus: 200, aliveStatus: 200 }
     const order: string[] = []
     const deferred = roundDeferred()
-    principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN)
+    principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
     // The script registered its restore first; the host hold is queued after settlement.
     deferred.push(() => {
       order.push('script_restore')
@@ -84,10 +90,10 @@ describe('OriginStateEpochLedger restore custody', () => {
         return wire(state)(src, p)
       },
     )
-    assert.deepEqual(priorRunGrantedPrincipals(core, ORIGIN), ['principal_a'])
+    assert.deepEqual(openOn(core, ORIGIN), ['principal_a'])
     await runDeferred(deferred)
     assert.deepEqual(order, ['script_restore', 'host_/gate', 'host_/me'])
-    assert.deepEqual(priorRunGrantedPrincipals(core, ORIGIN), [])
+    assert.deepEqual(openOn(core, ORIGIN), [])
     assert.equal(counters.get('coding_prove.self_grant.restore_verified'), 1)
     assert.equal(counters.get('coding_prove.state_epoch.restore_verified'), 1)
   })
@@ -95,12 +101,12 @@ describe('OriginStateEpochLedger restore custody', () => {
   test('an unrestored grant quarantines the (origin, principal) key by its custody anchor', async () => {
     const { core, counters } = fakeCore()
     const deferred = roundDeferred()
-    principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN)
+    principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
     const reprobe = wire({ gateStatus: 200, aliveStatus: 200 })
     holdQuietWindowUntilRestored(core, { deferred }, ORIGIN, [probe('principal_a')], reprobe)
     await runDeferred(deferred)
-    assert.deepEqual(priorRunGrantedPrincipals(core, ORIGIN), ['principal_a'])
-    assert.deepEqual(priorRunGrantedPrincipals(core, 'http://127.0.0.1:4200'), [])
+    assert.deepEqual(openOn(core, ORIGIN), ['principal_a'])
+    assert.deepEqual(openOn(core, 'http://127.0.0.1:4200'), [])
     assert.equal(counters.get('coding_prove.state_epoch.quarantined.gate_still_served'), 1)
     assert.equal(counters.get('coding_prove.self_grant.principal_quarantined.custody_anchor'), 1)
   })
@@ -111,7 +117,7 @@ describe('OriginStateEpochLedger restore custody', () => {
     const reprobe = wire({ gateStatus: 403, aliveStatus: 401 })
     holdQuietWindowUntilRestored(core, { deferred }, ORIGIN, [probe('principal_a')], reprobe)
     await runDeferred(deferred)
-    assert.deepEqual(priorRunGrantedPrincipals(core, ORIGIN), ['principal_a'])
+    assert.deepEqual(openOn(core, ORIGIN), ['principal_a'])
     assert.equal(counters.get('coding_prove.self_grant.restore_verified'), undefined)
     assert.equal(counters.get('coding_prove.self_grant.restore_principal_not_alive'), 1)
     assert.equal(counters.get('coding_prove.state_epoch.quarantined.principal_not_alive'), 1)
@@ -134,10 +140,7 @@ describe('OriginStateEpochLedger restore custody', () => {
     )
     holdQuietWindowUntilRestored(core, { deferred }, ORIGIN, [probe('principal_b')], failing)
     await runDeferred(deferred)
-    assert.deepEqual([...priorRunGrantedPrincipals(core, ORIGIN)].sort(), [
-      'principal_a',
-      'principal_b',
-    ])
+    assert.deepEqual([...openOn(core, ORIGIN)].sort(), ['principal_a', 'principal_b'])
     assert.equal(counters.get('coding_prove.state_epoch.quarantined.liveness_unverifiable'), 1)
     assert.equal(counters.get('coding_prove.state_epoch.quarantined.gate_reprobe_failed'), 1)
     assert.equal(counters.get('coding_prove.self_grant.restore_reprobe_failed.ECONNRESET'), 1)
@@ -165,7 +168,7 @@ describe('OriginStateEpochLedger restore custody', () => {
       wire(state),
     )
     await runDeferred(round2)
-    assert.deepEqual(priorRunGrantedPrincipals(core, ORIGIN), ['principal_a'])
+    assert.deepEqual(openOn(core, ORIGIN), ['principal_a'])
     assert.equal(counters.get('coding_prove.self_grant.restore_verified'), 1)
     assert.equal(counters.get('coding_prove.state_epoch.quarantine_held'), 1)
   })
@@ -173,7 +176,7 @@ describe('OriginStateEpochLedger restore custody', () => {
   test('an epoch whose restore verification never ran stays open (fail closed)', () => {
     const { core } = fakeCore()
     const deferred = roundDeferred()
-    principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN)
+    principalEpochLedgerOf(core, 'principal_a').invalidatePrincipalEpoch(ANCHOR, ORIGIN, GRANT_M)
     holdQuietWindowUntilRestored(
       core,
       { deferred },
@@ -182,7 +185,7 @@ describe('OriginStateEpochLedger restore custody', () => {
       wire({ gateStatus: 403, aliveStatus: 200 }),
     )
     assert.equal(deferred.length, 1)
-    assert.deepEqual(priorRunGrantedPrincipals(core, ORIGIN), ['principal_a'])
+    assert.deepEqual(openOn(core, ORIGIN), ['principal_a'])
   })
 
   test('a verified restore never closes an epoch a concurrent round re-opened after it was scheduled', async () => {
@@ -196,9 +199,12 @@ describe('OriginStateEpochLedger restore custody', () => {
       wire({ gateStatus: 403, aliveStatus: 200 }),
     )
     // Round B (another worker) observes a fresh served grant before A's cleanup verifies.
-    ledger.open(ORIGIN, 'principal_a', ANCHOR)
+    ledger.open(ORIGIN, 'principal_a', ANCHOR, GRANT_M)
     await runDeferred(roundA)
-    assert.deepEqual(ledger.openPrincipals(ORIGIN), ['principal_a'])
+    assert.deepEqual(
+      ledger.openEpochs(ORIGIN).map(e => e.principal),
+      ['principal_a'],
+    )
     assert.ok(counters.includes('coding_prove.state_epoch.held_open'))
     assert.ok(!counters.includes('coding_prove.state_epoch.restore_verified'))
   })
@@ -241,6 +247,7 @@ describe('OriginStateEpochLedger 4-worker concurrency soak', () => {
           principalEpochLedgerOf(core, persona).invalidatePrincipalEpoch(
             { ...ANCHOR, value: `u-${persona}` },
             origin,
+            `x-m-${persona}`,
           )
           await tick(Math.floor(rand() * 3))
           const reprobe: GrantRestoreReprobe = async (src, p) => {
@@ -254,7 +261,7 @@ describe('OriginStateEpochLedger 4-worker concurrency soak', () => {
       }
       await Promise.all(Array.from({ length: workerCount }, worker))
       for (const origin of origins) {
-        const open = new Set(priorRunGrantedPrincipals(core, origin))
+        const open = new Set(openOn(core, origin))
         for (const persona of personas) {
           const key = `${origin} ${persona}`
           // Every round settled: a key stays open iff any of its restores failed (sticky quarantine).
