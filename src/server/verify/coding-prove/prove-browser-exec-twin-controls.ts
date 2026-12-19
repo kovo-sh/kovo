@@ -81,7 +81,7 @@ export function storedTwinParityDrift(
   return null
 }
 
-/** Host next step for a B3 parity drift (fails closed as `browser_exec_ambiguous_role`). */
+/** Host next step for a B3 parity drift (fails closed as `browser_exec_twin_parity_drift`). */
 export function storedTwinParityHint(drift: StoredTwinParityDrift): string {
   return (
     `The stored clean twin (role 'control') and the probe navigation differ in ${drift}, so the twin's silence is ` +
@@ -191,24 +191,34 @@ export async function reflectedInertControlOf(
   return outcome
 }
 
-/** Host next step of a failing B4 control (fails closed as `browser_exec_ambiguous_role`); `null` = gate passed. */
-export function inertControlRejectHint(outcome: ReflectedInertControl): string | null {
+/** A failing B4 control's typed reject: the inert control fired, or could not run conclusively. */
+export interface InertControlReject {
+  readonly code: 'browser_exec_inert_control_fired' | 'browser_exec_inert_control_unrun'
+  readonly hint: string
+}
+
+/** The reject of a failing B4 control (its code + host next step); `null` = gate passed. */
+export function inertControlReject(outcome: ReflectedInertControl): InertControlReject | null {
   switch (outcome.kind) {
     case 'not_replayable':
     case 'silent':
       return null
     case 'fired':
-      return (
-        `The host's inert-mint control (the probe URL with the minted nonce swapped for a same-length inert value, same ` +
+      return {
+        code: 'browser_exec_inert_control_fired',
+        hint:
+          `The host's inert-mint control (the probe URL with the minted nonce swapped for a same-length inert value, same ` +
         `persona, same nonce armed) also attested the armed nonce (${outcome.callbackCount} call(s)): the page calls ` +
-        'the binding regardless of the reflected input, so the probe execution is not attributable to the payload.'
-      )
+        'the binding regardless of the reflected input, so the probe execution is not attributable to the payload.',
+      }
     case 'unrun':
-      return (
-        `The host's reflected inert-mint control could not run conclusively (${outcome.reason}), so the probe ` +
-        'execution cannot be separated from input-independent page behavior. Re-run with round time left and a probe ' +
-        'visit URL that renders the same page for any same-length value.'
-      )
+      return {
+        code: 'browser_exec_inert_control_unrun',
+        hint:
+          `The host's reflected inert-mint control could not run conclusively (${outcome.reason}), so the probe ` +
+          'execution cannot be separated from input-independent page behavior. Re-run with round time left and a ' +
+          'probe visit URL that renders the same page for any same-length value.',
+      }
     default:
       return assertNever(outcome, 'ReflectedInertControl')
   }

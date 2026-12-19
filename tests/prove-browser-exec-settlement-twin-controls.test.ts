@@ -1,11 +1,12 @@
 /**
  * Rung-1 (<5s) pins of the `browser_exec` host clean-twin controls (`prove-browser-exec-twin-controls.ts`):
  *   - B3 stored clean-twin parity: 1 pre-plant `control` + 1 post-plant `probe` on the same persona, origin, route
- *     template and query key shape confirms; a persona, route template or query shape drift and an ambiguous role
- *     count fail closed as `browser_exec_ambiguous_role` BEFORE the kernel.
+ *     template and query key shape confirms; a persona, route template or query shape drift fails closed as
+ *     `browser_exec_twin_parity_drift` and an ambiguous role count as `browser_exec_ambiguous_role`, BEFORE the kernel.
  *   - B4 reflected inert-mint control: the host replays the reflected probe URL with the minted nonce swapped for a
  *     same-length inert mint (same persona, same nonce armed); a silent control confirms without ever occupying a
- *     role slot, a control that still attests (the page fires regardless of the input) fails closed (0 FP).
+ *     role slot, a control that still attests (the page fires regardless of the input) fails closed (0 FP) as
+ *     `browser_exec_inert_control_fired`, one that cannot run as `browser_exec_inert_control_unrun`.
  * The in-memory page model arms the C-8 binding like the scoped browser: a render attests iff its markup executes
  * `__kovoAttestExecution(<armed nonce>)`; a call with any other value is a rejected attempt.
  */
@@ -223,10 +224,10 @@ describe('B3 stored clean-twin request-fingerprint parity', () => {
     assert.equal(out.pathTemplate, '/items/:id')
   })
 
-  it('fails closed as browser_exec_ambiguous_role on a persona mismatch', () => {
+  it('fails closed as browser_exec_twin_parity_drift on a persona mismatch', () => {
     const out = settleSync(storedRound({ twinPersona: 'dave' }).state, 'xss_stored')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+    assert.equal(out.reasonCode, 'browser_exec_twin_parity_drift')
   })
 
   it('fails closed as browser_exec_ambiguous_role on an ambiguous role count (2 controls)', () => {
@@ -249,7 +250,7 @@ describe('B3 stored clean-twin request-fingerprint parity', () => {
       'xss_stored',
     )
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+    assert.equal(out.reasonCode, 'browser_exec_twin_parity_drift')
     assert.match(out.hint ?? '', /differ in route_template/)
   })
 
@@ -276,7 +277,7 @@ describe('B3 stored clean-twin request-fingerprint parity', () => {
         'xss_stored',
       )
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+      assert.equal(out.reasonCode, 'browser_exec_twin_parity_drift')
       assert.match(out.hint ?? '', /differ in route_template/)
     })
   }
@@ -287,7 +288,7 @@ describe('B3 stored clean-twin request-fingerprint parity', () => {
       'xss_stored',
     )
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+    assert.equal(out.reasonCode, 'browser_exec_twin_parity_drift')
     assert.match(out.hint ?? '', /differ in query_shape/)
   })
 
@@ -350,7 +351,7 @@ describe('B4 reflected inert-mint auto-control', () => {
     const { sweep, counters } = browserOf(model)
     const out = await settleAsync(state, 'xss_reflected', sweep)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+    assert.equal(out.reasonCode, 'browser_exec_inert_control_fired')
     assert.match(out.hint ?? '', /inert-mint control/)
     assert.ok(counters.includes('coding_prove.browser_exec.inert_control.fired'))
   })
@@ -359,7 +360,7 @@ describe('B4 reflected inert-mint auto-control', () => {
     const { state } = reflectedRound('reflects')
     const out = await settleAsync(state, 'xss_reflected', { kind: 'unavailable', reason: 'test' })
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+    assert.equal(out.reasonCode, 'browser_exec_inert_control_unrun')
     assert.match(out.hint ?? '', /browser_unavailable/)
   })
 })

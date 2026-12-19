@@ -433,7 +433,7 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     twin = 'vulnerable'
     const out = settle(await storedRound({ twinViewer: 'dave' }))
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_exec_ambiguous_role')
+    assert.equal(out.reasonCode, 'browser_exec_twin_parity_drift')
     assert.match(out.hint ?? '', /differ in persona/)
   })
 

@@ -80,10 +80,11 @@ console.log('admitted', result.admitted)
     body: `// The role-restriction premise is host-derived, never script-declared. Query it first (zero requests):
 //   kovo-run --premise 'POST /fixture-a/admin/flags' --as <principal_b id>
 // principal_a outranks principal_b in ONE tenant by declared rank (p.rank), never by kovo.personas order.
-const ranked = kovo.personas.filter(p => p.authenticated && p.rank !== null)
-const outranks = (p, q) => p.tenant === q.tenant && (p.rank ?? 0) > (q.rank ?? 0)
-const principal_a = ranked.find(p => ranked.some(q => outranks(p, q)))
-const principal_b = principal_a && ranked.find(q => outranks(principal_a, q))
+const ranked = kovo.personas
+  .filter(p => p.authenticated && p.rank !== null)
+  .sort((x, y) => (y.rank ?? 0) - (x.rank ?? 0))
+const principal_a = ranked.find(p => ranked.some(q => q.tenant === p.tenant && (q.rank ?? 0) < (p.rank ?? 0)))
+const principal_b = ranked.find(q => q.tenant === principal_a?.tenant && (q.rank ?? 0) < (principal_a?.rank ?? 0))
 if (!principal_a || !principal_b) throw new Error('needs two same-tenant personas with distinct ranks')
 const route = '/fixture-a/admin/flags'
 await kovo.http(principal_a.id, route, {
