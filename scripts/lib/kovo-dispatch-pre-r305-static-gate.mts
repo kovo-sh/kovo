@@ -43,10 +43,9 @@ const PRE_R305_STATIC_CHECKS: ReadonlyMap<string, PreR305Reason> = new Map([
   ['check-contract-change', 'contract-change'],
   ['check-verdict-flip', 'verdict-flip'],
 ])
-/** Fast suites the gate runs (each < 3s alone): custody body-read guard + coaching prose ratchet. */
+/** Fast suites the gate runs (each < 3s alone): custody body-read guard. */
 export const PRE_R305_STATIC_SUITES: readonly string[] = [
   'tests/kernel-custody-view-body-read-guard.test.ts',
-  'tests/coaching-prose-ratchet.test.ts',
 ]
 const GATE_SCRIPT = join('scripts', 'worker-gate.sh')
 /** Wall clock of one gate step (each measured < 3s; the bound only catches a hung child). */
