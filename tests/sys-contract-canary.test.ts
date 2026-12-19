@@ -389,6 +389,7 @@ test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
     record: call => void calls.push(call),
+    crossSite: { kind: 'none' },
   })
   const probeEx = { exchangeId: 'p1', method: 'DELETE', usedHandles: [] }
   const out = await diff({

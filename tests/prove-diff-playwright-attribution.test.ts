@@ -173,6 +173,7 @@ function diffOf(state: RoundState) {
     view: recorded => `${recorded.method} ${recorded.path} ${recorded.status}`,
     isOwnerCanary: () => false,
     record: c => void calls.push(c),
+    crossSite: { kind: 'none' },
   })
   return { diff, bound, calls, byId }
 }

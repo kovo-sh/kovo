@@ -37,7 +37,7 @@ function premiseGapHarness(t: TestContext) {
       seam: {
         browser: null,
         v9CrossOriginRead: null,
-        v9CrossSiteCsrf: null,
+        v9CrossSiteOrigin: null,
         storage: {
           event() {},
           run: id => ({ id, approvedPersonaIds: [] }),

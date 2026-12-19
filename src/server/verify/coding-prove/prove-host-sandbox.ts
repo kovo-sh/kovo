@@ -54,7 +54,6 @@ import {
   normalizeProveByteHttpCall,
   normalizeProveHttpCall,
   ProveSandboxApiMisuseError,
-  replaceHandlesRaw,
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { frameProveHttpResponse } from './prove-response-helpers.ts'
@@ -85,10 +84,16 @@ import {
   type ScriptCallCapture,
   stampScriptCall,
 } from './unsat-callsite-table.ts'
+import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { bindDiffPageResponse, kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
-import { kovoCrossSiteApi } from './prove-cross-site.ts'
-import { recordCrossSiteRound } from './prove-cross-site-settlement.ts'
+import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
+import {
+  buildCrossSiteDiffRecord,
+  recordCrossSitePage,
+  recordCrossSiteRound,
+  recordExchangeHostSpan,
+} from './prove-cross-site-settlement.ts'
 import {
   beginScopedSeries,
   recordScopedExchange,
@@ -372,6 +377,7 @@ export function openRoundSandbox(
       const call = normalizeScoped(...args)
       assertNoPostSyncSerialTwin(state, call)
       const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
+      const sentAt = crossSiteHostNow()
       const recorded = await dispatchExchange(
         sendCore,
         on,
@@ -379,6 +385,7 @@ export function openRoundSandbox(
         call.req,
         call.followRedirects,
       )
+      recordExchangeHostSpan(recorded, { sent: sentAt, done: crossSiteHostNow() })
       if (cleanup && (recorded.status < 200 || recorded.status > 299)) {
         const path = scrubMintedSecretsFromBody(recorded.path, state)
         cleanupWarnings.push({
@@ -462,6 +469,11 @@ export function openRoundSandbox(
     roundTap: openPlaywrightRoundRecorder(core, state),
   })
   state.deferred.push(() => userPages.closeAll())
+  const crossSiteClosers: Array<() => Promise<void>> = []
+  state.deferred.push(async () => {
+    const closes = crossSiteClosers.splice(0)
+    await Promise.allSettled(closes.map(fn => fn()))
+  })
   const users = kovoUsersApi({
     personas: scopeMetadata.personas,
     http,
@@ -495,15 +507,33 @@ export function openRoundSandbox(
       view,
       isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
       record: c => diffCalls.push(c),
+      crossSite: {
+        kind: 'bound',
+        hasOrigin: () => crossSiteClosers.length > 0,
+        record: diffInput => {
+          const built = buildCrossSiteDiffRecord(diffInput)
+          recordCrossSiteRound(state, built.record)
+          const mask = (t: string) => scrubMintedSecretsFromBody(t, state)
+          return {
+            control: crossSiteDiffResponseView(built.twinExchange, mask),
+            probe: crossSiteDiffResponseView(built.victimExchange, mask),
+          }
+        },
+      },
     }),
     crossSite: kovoCrossSiteApi({
       ...choreography,
-      http,
       port: core.browser.kind === 'bound' ? core.browser.crossSite : core.browser,
-      resolveHandles: t => replaceHandlesRaw(t, state.mints),
       targetOrigin: core.targetOrigin,
+      allowedOrigins: [...core.allowedOrigins],
+      hasPersona: id => roundPersonasOf(core, state).some(p => p.id === id),
+      custody: browserCustody,
+      mask: t => scrubMintedSecretsFromBody(t, state),
+      secrets: handshake.secretCustody,
       signal: state.signal,
-      record: entry => recordCrossSiteRound(state, entry),
+      emitCounter: (name, delta) => core.onCounter?.(name, delta),
+      onOriginOpened: close => crossSiteClosers.push(close),
+      onPageOpened: record => recordCrossSitePage(state, record),
     }),
     mint,
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),

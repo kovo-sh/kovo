@@ -1,0 +1,621 @@
+/**
+ * Mode 2 virtual cross-site origin route server (`layer: boundary`): serves script-configured static routes on a
+ * host-owned `.invalid` virtual origin (`kovo-xs-<hex>.invalid`) reached by Chromium ONLY through the authenticated
+ * exact-origin loopback proxy (`createCrossSiteLoopbackProxy`).
+ *
+ * - Default `200 OK` capture: every request matching the virtual host is recorded (method, URL, path, query, headers,
+ *   bounded body, host timestamp) and served from the configured route table or, when no route matches, answered
+ *   `200 OK` with a minimal HTML document so OAuth / OIDC / SAML redirect callbacks capture cleanly without pre-declaring
+ *   every callback path.
+ * - Fail closed: a misdirected `Host` header is rejected `421`; request bodies past the registered physical ceiling are
+ *   clipped with `bodyTruncated: true` and an explicit warning; requests past `CROSS_SITE_CDP_MAX_RECORDS` are counted
+ *   and warned, never retained unboundedly.
+ */
+import { createServer as createHttpServer } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
+import type { AddressInfo } from 'node:net'
+import { createHash, randomUUID, X509Certificate } from 'node:crypto'
+import { redact } from '../../redact.ts'
+import type { PersonaCookieRecord } from '../custody/vault-bundle.ts'
+import { personaSecrets } from '../custody/vault.ts'
+import { createCrossSiteLoopbackProxy } from '../egress/exact-origin-proxy.ts'
+import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
+import { virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
+import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
+import { BrokerDenied, type Grant } from '../transport/broker.ts'
+import { attachCrossSiteCdpWitness, CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
+import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
+import {
+  mintCrossSiteCertificates,
+  type CrossSiteSpkiPin,
+  type CrossSiteTls,
+} from './cross-site-proxy.ts'
+import {
+  attachCrossSiteWireRecorder,
+  crossSiteCookieHmac,
+  crossSiteHostNow,
+  type CrossSiteRecordedWireExchange,
+  type CrossSiteWireRecorder,
+} from './cross-site-wire-recorder.ts'
+import {
+  newHardenedBrowserContext,
+  type PlaywrightBrowser,
+  type PlaywrightLivePage as Page,
+} from './launch.ts'
+import type { BrowserSeedCookie } from './scoped-browser.ts'
+import {
+  attachPassiveDialogObserver,
+  type PassiveDialogObserver,
+} from './scoped-browser-attestor.ts'
+import { screenedInputFilePayloads } from './scoped-browser-file-inputs.ts'
+import { scopedContextOptions } from './scoped-browser-isolated-visit.ts'
+import {
+  LiveFailureLatch,
+  livePageLocators,
+  liveResponse,
+  type LivePageGuards,
+} from './scoped-browser-live-locator.ts'
+import type { ScopedLivePage } from './scoped-browser-live-page-types.ts'
+import { validateSafeSelector } from './scoped-browser-request-policy.ts'
+
+// kovo-cap: physical:CROSS_SITE_ORIGIN_REQUEST_BODY — per-request body retained on the virtual origin server (clipped + flagged).
+export const CROSS_SITE_ORIGIN_REQUEST_MAX_BYTES = 256 * 1024
+
+const DEFAULT_DOCUMENT = '<!doctype html><meta charset="utf-8"><title>kovo cross-site</title>'
+
+/** One static route served by the virtual cross-site origin server. */
+export interface CrossSiteServedRoute {
+  readonly status: number
+  readonly headerEntries: readonly (readonly [string, string])[]
+  readonly body: string
+}
+
+/** Bounded body captured on the virtual cross-site origin server (lossless or clipped). */
+export type CrossSiteCapturedBody =
+  | { readonly kind: 'complete'; readonly text: string }
+  | { readonly kind: 'truncated'; readonly text: string }
+
+/** One request received by the virtual cross-site origin server (host-recorded, lossless query pairs). */
+export interface CrossSiteCapturedRequest {
+  readonly method: string
+  readonly url: string
+  readonly path: string
+  readonly searchParams: readonly (readonly [string, string])[]
+  readonly headerEntries: readonly (readonly [string, string])[]
+  readonly capturedBody: CrossSiteCapturedBody
+  readonly receivedAt: number
+}
+
+export interface CrossSiteOriginServerOptions {
+  readonly scheme: 'https:' | 'http:'
+  readonly extraUpstreams: VirtualUpstreamMap
+}
+
+export interface CrossSiteOriginServer {
+  /** Canonical virtual origin (`http(s)://kovo-xs-<hex>.invalid`). */
+  readonly origin: string
+  readonly tls: CrossSiteTls
+  readonly proxy: EgressLoopbackProxy
+  setRoutes(routes: ReadonlyMap<string, CrossSiteServedRoute>): void
+  requests(): readonly CrossSiteCapturedRequest[]
+  onRequest(listener: (req: CrossSiteCapturedRequest) => void): () => void
+  close(): Promise<void>
+}
+
+function certificatePem(der: Buffer): string {
+  return new X509Certificate(der).toString()
+}
+
+function spkiPinOf(spki: Buffer): CrossSiteSpkiPin {
+  return {
+    kind: 'cross_site_ca_spki',
+    spkiSha256Base64: createHash('sha256').update(spki).digest('base64'),
+  }
+}
+
+function normalizeHeaderEntries(raw: IncomingMessage['headers']): (readonly [string, string])[] {
+  const entries = new Map<string, string>()
+  for (const [k, v] of Object.entries(raw)) {
+    const lower = k.toLowerCase()
+    if (lower.startsWith('proxy-') || v === undefined) continue
+    entries.set(lower, Array.isArray(v) ? v.join(', ') : v)
+  }
+  return [...entries.entries()]
+}
+
+function readBoundedBody(
+  req: IncomingMessage,
+): Promise<{ readonly body: string; readonly truncated: boolean }> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let kept = 0
+    let truncated = false
+    req.on('data', (chunk: Buffer | string) => {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+      const remaining = CROSS_SITE_ORIGIN_REQUEST_MAX_BYTES - kept
+      if (remaining <= 0) {
+        truncated = true
+        return
+      }
+      if (buf.length <= remaining) {
+        chunks.push(buf)
+        kept += buf.length
+      } else {
+        chunks.push(buf.subarray(0, remaining))
+        kept += remaining
+        truncated = true
+      }
+    })
+    req.on('end', () => {
+      if (truncated) {
+        process.emitWarning(
+          `cross-site origin request body clipped at ${CROSS_SITE_ORIGIN_REQUEST_MAX_BYTES} bytes`,
+          { code: 'KOVO_CROSS_SITE_REQUEST_TRUNCATED' },
+        )
+      }
+      resolve({ body: Buffer.concat(chunks).toString('utf8'), truncated })
+    })
+    req.on('error', reject)
+  })
+}
+
+async function listenLoopback(server: Server): Promise<number> {
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  return (server.address() as AddressInfo).port
+}
+
+function closeServer(server: Server): Promise<void> {
+  server.closeAllConnections()
+  return new Promise(resolve => server.close(() => resolve()))
+}
+
+async function closeBoth(proxy: EgressLoopbackProxy, server: Server): Promise<void> {
+  const [proxyClosed, serverClosed] = await Promise.allSettled([proxy.close(), closeServer(server)])
+  if (proxyClosed.status === 'rejected') throw proxyClosed.reason
+  if (serverClosed.status === 'rejected') throw serverClosed.reason
+}
+
+function hasHeaderCI(entries: readonly (readonly [string, string])[], name: string): boolean {
+  const want = name.toLowerCase()
+  return entries.some(([k]) => k.toLowerCase() === want)
+}
+
+function responseHeadersFor(
+  route: CrossSiteServedRoute | undefined,
+  bodyBytes: number,
+): Record<string, string | number> {
+  if (route === undefined) {
+    return {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-length': bodyBytes,
+    }
+  }
+  const map = new Map<string, string | number>(route.headerEntries)
+  if (!hasHeaderCI(route.headerEntries, 'content-type'))
+    map.set('content-type', 'text/html; charset=utf-8')
+  if (!hasHeaderCI(route.headerEntries, 'cache-control')) map.set('cache-control', 'no-store')
+  if (!hasHeaderCI(route.headerEntries, 'content-length')) map.set('content-length', bodyBytes)
+  return Object.fromEntries(map)
+}
+
+/**
+ * Open a virtual cross-site origin route server + exact-origin loopback proxy for `target`.
+ * Every matching-Host request is captured and answered via the installed routes or a default `200 OK` HTML page.
+ */
+export async function openCrossSiteOriginServer(
+  target: URL,
+  virtualHost: string,
+  opts: CrossSiteOriginServerOptions,
+): Promise<CrossSiteOriginServer> {
+  const host = virtualHost.toLowerCase()
+  if (!host.endsWith('.invalid') || host.includes(':') || host === target.hostname.toLowerCase())
+    throw new Error(`cross_site_virtual_host_invalid: ${virtualHost}`)
+  for (const key of opts.extraUpstreams.keys()) {
+    const upstream = new URL(key).hostname.toLowerCase()
+    if (upstream === host || upstream === target.hostname.toLowerCase())
+      throw new Error(`cross_site_extra_upstream_collides: ${key}`)
+  }
+  const { scheme } = opts
+  const origin = `${scheme}//${host}`
+  let routes: ReadonlyMap<string, CrossSiteServedRoute> = new Map()
+  const captured: CrossSiteCapturedRequest[] = []
+  const listeners = new Set<(req: CrossSiteCapturedRequest) => void>()
+  let omitted = 0
+
+  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    if (req.headers.host?.toLowerCase() !== host) return void res.writeHead(421).end()
+    void readBoundedBody(req)
+      .then(({ body, truncated }) => {
+        const parsed = new URL(req.url ?? '/', origin)
+        const capturedBody: CrossSiteCapturedBody = truncated
+          ? { kind: 'truncated', text: body }
+          : { kind: 'complete', text: body }
+        const record: CrossSiteCapturedRequest = Object.freeze({
+          method: (req.method ?? 'GET').toUpperCase(),
+          url: parsed.href,
+          path: parsed.pathname,
+          searchParams: Object.freeze(
+            [...parsed.searchParams.entries()].map(([k, v]) => Object.freeze([k, v] as const)),
+          ),
+          headerEntries: Object.freeze(
+            normalizeHeaderEntries(req.headers).map(([k, v]) => Object.freeze([k, v] as const)),
+          ),
+          capturedBody,
+          receivedAt: crossSiteHostNow(),
+        })
+        if (captured.length < CROSS_SITE_CDP_MAX_RECORDS) {
+          captured.push(record)
+        } else {
+          omitted += 1
+          if (omitted === 1) {
+            process.emitWarning(
+              `cross-site origin captured request ceiling (${CROSS_SITE_CDP_MAX_RECORDS}) reached; surplus omitted`,
+              { code: 'KOVO_CROSS_SITE_REQUEST_CAP' },
+            )
+          }
+        }
+        for (const listener of [...listeners]) listener(record)
+        const route = routes.get(parsed.pathname)
+        const status = route?.status ?? 200
+        const noBody = record.method === 'HEAD' || status === 204 || status === 304
+        const responseBody = route !== undefined ? route.body : DEFAULT_DOCUMENT
+        const bytes = noBody ? 0 : Buffer.byteLength(responseBody)
+        res.writeHead(status, responseHeadersFor(route, bytes))
+        res.end(noBody ? undefined : responseBody)
+      })
+      .catch(() => {
+        if (!res.headersSent) res.writeHead(500).end()
+      })
+  }
+
+  let server: Server
+  let tls: CrossSiteTls
+  if (scheme === 'https:') {
+    const { ca, leaf } = mintCrossSiteCertificates(host)
+    server = createHttpsServer(
+      {
+        key: leaf.key.export({ type: 'pkcs8', format: 'pem' }),
+        cert: certificatePem(leaf.der) + certificatePem(ca.der),
+      },
+      handler,
+    )
+    tls = { scheme, pin: spkiPinOf(ca.spki) }
+  } else {
+    server = createHttpServer(handler)
+    tls = { scheme }
+  }
+  const port = await listenLoopback(server)
+  const canonicalPort = scheme === 'https:' ? 443 : 80
+  const upstreams = new Map([
+    ...opts.extraUpstreams,
+    [
+      virtualUpstreamKey(scheme, host, canonicalPort),
+      { host: '127.0.0.1' as const, port, allowConnect: scheme === 'https:' },
+    ],
+  ])
+  let proxy: EgressLoopbackProxy
+  try {
+    proxy = await createCrossSiteLoopbackProxy(target, upstreams)
+  } catch (err) {
+    await closeServer(server)
+    throw err
+  }
+  let closing: Promise<void> | null = null
+  return {
+    origin,
+    tls,
+    proxy,
+    setRoutes: next => {
+      routes = next
+    },
+    requests: () => [...captured],
+    onRequest: listener => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    close: () => {
+      listeners.clear()
+      return (closing ??= closeBoth(proxy, server))
+    },
+  }
+}
+
+/**
+ * Wrap a Mode 2 cross-site Playwright `Page` (or popup) as a {@link ScopedLivePage}:
+ * - egress text is scrubbed of grant secrets (`personaSecrets`);
+ * - `goto` admits only the virtual cross-site origin or origins granted by `grant.canRead`;
+ * - `route()` always fails closed (`cross_site_page_route_forbidden`, Mode 2 never intercepts);
+ * - `waitForEvent('popup')` wraps the popup under the same guards and invokes `onPopup` before returning.
+ */
+export function wrapCrossSiteLivePage(deps: {
+  readonly page: Page
+  readonly root: boolean
+  readonly crossSiteOrigin: string
+  readonly grant: Grant
+  readonly onPopup: (popup: Page) => Promise<void>
+  readonly closeRoot: () => Promise<void>
+  readonly observers: WeakMap<Page, PassiveDialogObserver>
+  readonly latch: LiveFailureLatch
+}): ScopedLivePage {
+  const { page, root, crossSiteOrigin, grant, onPopup, closeRoot, observers, latch } = deps
+  const secrets = personaSecrets(grant.personas ?? new Map())
+  const scrub = (text: string): string => (secrets.length > 0 ? redact(text, secrets) : text)
+  const observe = (p: Page): PassiveDialogObserver => {
+    let existing = observers.get(p)
+    if (existing === undefined) {
+      existing = attachPassiveDialogObserver(p, {
+        nonces: [],
+        onNonceSeen: () => undefined,
+        onListenerError: err => latch.record(err),
+      })
+      observers.set(p, existing)
+    }
+    return existing
+  }
+  const observer = observe(page)
+  const screenUrl = (raw: string): URL => {
+    const current = page.url()
+    const base =
+      current.startsWith('http://') || current.startsWith('https://') ? current : crossSiteOrigin
+    const target = URL.parse(raw, base)
+    if (target === null || (target.protocol !== 'http:' && target.protocol !== 'https:')) {
+      grant.audit('denied', crossSiteOrigin)
+      throw new BrokerDenied('Cross-site live page URL must be an http(s) URL.')
+    }
+    if (target.username || target.password) {
+      grant.audit('denied', target.origin)
+      throw new BrokerDenied('Cross-site live page URL must not carry credentials.')
+    }
+    if (target.origin !== crossSiteOrigin && !grant.canRead(target.origin)) {
+      grant.audit('denied', target.origin)
+      throw new BrokerDenied(`Cross-site live page URL origin denied: ${target.origin}`)
+    }
+    return target
+  }
+  const guards: LivePageGuards = {
+    scrub,
+    screenValue: () => undefined,
+    screenSelector: selector => validateSafeSelector(selector, crossSiteOrigin, grant),
+    screenUrl,
+    screenFiles: files => screenedInputFilePayloads(files, () => false),
+    activate: () => undefined,
+    intervene: () => undefined,
+    latch,
+  }
+  const respond = (r: Awaited<ReturnType<Page['goto']>>) =>
+    r === null ? null : liveResponse(r, guards)
+  const scoped: ScopedLivePage = {
+    ...livePageLocators(page, guards),
+    goto: async (url, options) => {
+      const target = screenUrl(url)
+      return respond(await latch.run(() => page.goto(target.href, options)))
+    },
+    reload: async options => respond(await latch.run(() => page.reload(options))),
+    url: () => scrub(page.url()),
+    content: async () => scrub(await latch.run(() => page.content())),
+    waitForURL: (matcher, options) =>
+      latch.run(() =>
+        page.waitForURL(
+          typeof matcher === 'function' ? (u: URL) => matcher(new URL(scrub(u.href))) : matcher,
+          options,
+        ),
+      ),
+    waitForLoadState: (state, options) => latch.run(() => page.waitForLoadState(state, options)),
+    waitForResponse: async (matcher, options) => {
+      const native =
+        typeof matcher === 'function'
+          ? (r: Parameters<typeof liveResponse>[0]) => matcher(liveResponse(r, guards))
+          : matcher
+      return liveResponse(await latch.run(() => page.waitForResponse(native, options)), guards)
+    },
+    waitForEvent: async (event, options) => {
+      if (event === 'close') {
+        if (!page.isClosed()) await latch.run(() => page.waitForEvent('close', options))
+        return scoped
+      }
+      if (event !== 'popup')
+        throw new TypeError(
+          `cross-site page waitForEvent supports 'popup' and 'close' only, got ${String(event)}`,
+        )
+      const popup = await latch.run(() => page.waitForEvent('popup', options))
+      await onPopup(popup)
+      return wrapCrossSiteLivePage({
+        page: popup,
+        root: false,
+        crossSiteOrigin,
+        grant,
+        onPopup,
+        closeRoot,
+        observers,
+        latch,
+      })
+    },
+    keyboardPress: async key => {
+      await latch.run(() => page.keyboard.press(key))
+    },
+    route: async () => {
+      throw new Error(
+        'cross_site_page_route_forbidden: Mode 2 sessions never intercept requests (route)',
+      )
+    },
+    on: (event, listener) => {
+      if (event !== 'dialog')
+        throw new TypeError(`cross-site page on() supports 'dialog' only, got ${String(event)}`)
+      observer.addListener(listener)
+    },
+    isClosed: () => page.isClosed(),
+    close: () => (root ? closeRoot() : page.close()),
+  }
+  return Object.freeze(scoped)
+}
+
+// kovo-cap: physical:CROSS_SITE_PAGE_DRAIN_MS — upper bound waiting for in-flight CDP wire records during page teardown.
+const CROSS_SITE_PAGE_DRAIN_MS = 10_000
+const LOCAL_NETWORK_ACCESS = 'local-network-access'
+
+/** A persona cookie whose `SameSite` custody saw on its own `Set-Cookie` (value as the origin's HMAC). */
+export interface CrossSiteSessionCookie {
+  readonly name: string
+  readonly valueHmac: string
+  readonly sameSite: 'Strict' | 'Lax' | 'None' | 'omitted'
+}
+
+/** One isolated Mode 2 Chromium page opened from a cross-site live origin. */
+export interface CrossSiteOriginPageSession {
+  readonly browserContextId: string
+  /** Persona id (`null` for an unauthenticated / cookie-less page). */
+  readonly persona: string | null
+  readonly authenticated: boolean
+  readonly sessionCookies: readonly CrossSiteSessionCookie[]
+  readonly page: ScopedLivePage
+  readonly witness: CrossSiteCdpWitness
+  /** Every CDP wire exchange observed on this page (and any popup in its context), sealed when complete. */
+  exchanges(): readonly CrossSiteRecordedWireExchange[]
+  /** Wait for started navigations and in-flight CDP wire records on this context to finish and seal. */
+  drain(signal?: AbortSignal): Promise<void>
+  close(): Promise<void>
+}
+
+export function attestedCrossSiteCookies(
+  cookies: readonly PersonaCookieRecord[],
+  sessionKey: Buffer,
+): CrossSiteSessionCookie[] {
+  return cookies.flatMap(c =>
+    c.issuedSameSite === undefined
+      ? []
+      : [
+          {
+            name: c.name,
+            valueHmac: crossSiteCookieHmac(sessionKey, c.value),
+            sameSite: c.issuedSameSite,
+          },
+        ],
+  )
+}
+
+/** Open one isolated Mode 2 BrowserContext + wrapped live page on an open virtual cross-site origin. */
+export async function openCrossSiteOriginPage(deps: {
+  readonly browser: PlaywrightBrowser
+  readonly server: CrossSiteOriginServer
+  readonly grant: Grant
+  readonly persona: string | null
+  readonly seeds: readonly BrowserSeedCookie[]
+  readonly sessionCookies: readonly CrossSiteSessionCookie[]
+  readonly sessionKey: Buffer
+  readonly originSignal: AbortSignal
+  readonly pageSignal: AbortSignal
+  readonly forbidRouting: (target: object) => void
+  readonly onClose: (session: CrossSiteOriginPageSession) => void
+}): Promise<CrossSiteOriginPageSession> {
+  const combined = AbortSignal.any([deps.originSignal, deps.pageSignal])
+  combined.throwIfAborted()
+  const context = await newHardenedBrowserContext(
+    deps.browser,
+    scopedContextOptions(deps.server.proxy.proxyConfig, 'Kovo/3 cross-site session'),
+  )
+  const browserContextId = randomUUID()
+  const recorders: CrossSiteWireRecorder[] = []
+  const recorderAttaches: Promise<void>[] = []
+  const attachedPages = new WeakSet<Page>()
+  const attachPage = (p: Page): Promise<void> => {
+    if (attachedPages.has(p)) return Promise.resolve()
+    attachedPages.add(p)
+    deps.forbidRouting(p)
+    const task = attachCrossSiteWireRecorder(context, p, browserContextId, deps.sessionKey)
+      .then(r => {
+        recorders.push(r)
+      })
+      .catch(err =>
+        process.emitWarning(`cross-site wire recorder attach failed: ${String(err)}`, {
+          code: 'KOVO_CROSS_SITE_RECORDER_ATTACH',
+        }),
+      )
+    recorderAttaches.push(task)
+    return task
+  }
+  try {
+    if (deps.seeds.length > 0) await context.addCookies([...deps.seeds])
+    await context.grantPermissions([LOCAL_NETWORK_ACCESS], { origin: deps.server.origin })
+    deps.forbidRouting(context)
+    context.on('page', popup => {
+      void attachPage(popup)
+    })
+    const rootPage = await context.newPage()
+    await attachPage(rootPage)
+    const witness = await attachCrossSiteCdpWitness(context, rootPage)
+    combined.throwIfAborted()
+
+    const drain = async (drainSignal?: AbortSignal): Promise<void> => {
+      const deadline = AbortSignal.timeout(CROSS_SITE_PAGE_DRAIN_MS)
+      const waitSignal =
+        drainSignal !== undefined
+          ? AbortSignal.any([deps.originSignal, drainSignal, deadline])
+          : AbortSignal.any([deps.originSignal, deadline])
+      if (!rootPage.isClosed()) {
+        // Flush one renderer task turn so any synchronous form.submit() / location.assign() enters CDP.
+        // Expected to reject if a navigation already destroyed the page's execution context.
+        await rootPage
+          .evaluate(() => new Promise<void>(r => setTimeout(r, 0)))
+          .catch(err => {
+            if (!/context was destroyed|target closed|closed/i.test(String(err))) {
+              process.emitWarning(`cross-site drain flush warning: ${String(err)}`)
+            }
+          })
+      }
+      await Promise.allSettled(recorderAttaches)
+      await Promise.allSettled(recorders.map(r => r.drain(waitSignal)))
+    }
+
+    let pageClosing: Promise<void> | null = null
+    const closePage = (): Promise<void> =>
+      (pageClosing ??= (async () => {
+        deps.onClose(session)
+        await drain()
+        await context.close().catch(err => {
+          if (!/closed/i.test(String(err)))
+            process.emitWarning(`cross-site context close warning: ${String(err)}`)
+        })
+      })())
+
+    const observers = new WeakMap<Page, PassiveDialogObserver>()
+    const latch = new LiveFailureLatch()
+    const scoped = wrapCrossSiteLivePage({
+      page: rootPage,
+      root: true,
+      crossSiteOrigin: deps.server.origin,
+      grant: deps.grant,
+      onPopup: attachPage,
+      closeRoot: closePage,
+      observers,
+      latch,
+    })
+
+    const session: CrossSiteOriginPageSession = {
+      browserContextId,
+      persona: deps.persona,
+      authenticated: deps.persona !== null,
+      sessionCookies: deps.sessionCookies,
+      page: scoped,
+      witness,
+      exchanges: () => recorders.flatMap(r => r.exchanges()),
+      drain,
+      close: closePage,
+    }
+    return session
+  } catch (err) {
+    await context.close().catch(e => {
+      process.emitWarning(`cross-site context cleanup after open error failed: ${String(e)}`)
+    })
+    throw err
+  }
+}
