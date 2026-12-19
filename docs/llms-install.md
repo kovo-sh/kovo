@@ -482,8 +482,13 @@ create and change test data. Sign in only with test accounts made for the test, 
 
 ## Step 5: done
 
-When `kovo setup --json` returns `ok`, the Kovo dashboard is open in the browser, already signed in. Tell the user:
-"Kovo is installed and your app is running in its lab. The dashboard is open."
+When `kovo setup --json` returns `ok`, check `data.delivered`:
+
+- `true`: the dashboard is open in the browser, already signed in. Tell the user: "Kovo is installed and your app is
+  running in its lab. The dashboard is open."
+- `false`: the browser did not open. Never say the dashboard is open, and never give the bare dashboard URL alone: it
+  needs a one-time sign-in link. Relay `message` in full, run `kovo login --json`, and give the user the one-time
+  sign-in link it returns.
 
 Next, the user can start a scan from the dashboard. Before the first scan, tell the user its spend cap in plain words:
 "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it." Use their
