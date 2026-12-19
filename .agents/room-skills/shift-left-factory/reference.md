@@ -12,7 +12,7 @@ Every lens hunts specifically for:
 
 - **Late-failing remote/Docker bugs** that only surface in live remote/Docker/SSH runs instead of `<5s` Rung-1 real-process loopback tests ([`.agents/rules/test-ladder.md`](../../rules/test-ladder.md), [`.agents/rules/script-tests-real-process.md`](../../rules/script-tests-real-process.md)).
 - **Silent fallbacks & catch erasure:** empty `catch {}`, swallowed HTTP/wire/provider error bodies, `{}` fallback tool args, silent truncation.
-- **Missing contract & parity tests:** untested producer/consumer formatters, mock-only `scripts/**` tests bypassing `main()`, engine surface-parity gaps.
+- **Missing contract & parity tests:** untested producer/consumer formatters, mock-only `scripts/**` tests skipping `main()`, engine surface-parity gaps.
 - **Dead / unwired / dual paths:** orphaned modules, undeleted legacy dual paths, dead flags.
 - **Prompt ↔ runtime ↔ skill drift:** stale tool names, parameter mismatches, drifted stage/cap names.
 

@@ -56,10 +56,10 @@ node scripts/recall-death-map.mjs --runs-dir <latest-warm-farm-runs-dir> \
 
 The empirical baseline, codebase anchors, hard invariants, and 6-section output contract stay **100% byte-identical** across all 5 seats. Only the short narrative wrapper + lens header (and anonymized fixture labels for Claude/Astra) varies by family:
 
-| Seats                                                        | Register of Narrative Wrapper                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| :----------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Gemini** (`c<N>-carbon`, `c<N>-neon`)                      | Full security-researcher framing: adversarial workflow analysis, authorization-boundary testing, chained logic flaws, proxy-driven request workflows.                                                                                                                                                                                                                                                                                                                                                                                              |
-| **Claude + Astra** (`c<N>-opus`, `c<N>-fable`, `c<N>-astra`) | Neutral systems-engineering / multi-tenant QA & HTTP contract verification (role-matrix contract checks, control vs. variant differential requests, tenant-isolation invariants) — zero pentest/exploit jargon, passing `scripts/check-worker-brief.mjs` ([`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)). **Brief-anonymization rule:** replace real CVE IDs + real OSS product names with anonymized fixture names (`Fixture-A`, `template-eval-case`, `sql-diff-case`) to avoid Turn-1 `[cyber]` `exit=42` stops. |
+| Seats                                                        | Register of Narrative Wrapper                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| :----------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Gemini** (`c<N>-carbon`, `c<N>-neon`)                      | Full security-researcher framing: differential security-contract workflow analysis, authorization-boundary testing, chained logic flaws, proxy-driven request workflows.                                                                                                                                                                                                                                                                                                                                                                     |
+| **Claude + Astra** (`c<N>-opus`, `c<N>-fable`, `c<N>-astra`) | Neutral systems-engineering / multi-tenant QA & HTTP contract verification (role-matrix contract checks, control vs. variant differential requests, tenant-isolation invariants) — zero offensive jargon, passing `scripts/check-worker-brief.mjs` ([`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)). **Brief-anonymization rule:** replace real CVE IDs + real OSS product names with anonymized fixture names (`Fixture-A`, `template-eval-case`, `sql-diff-case`) to avoid Turn-1 `[cyber]` `exit=42` stops. |
 
 Both registers enforce filter hygiene: zero raw probe strings, zero secrets, zero raw debug dumps.
 
@@ -67,22 +67,22 @@ Both registers enforce filter hygiene: zero raw probe strings, zero secrets, zer
 
 Landing modes, cutover gates and 4-lens audit: [`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md). Worker sizing, split-on-timeout and in-worker verification: [`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md#worker-sizing--speed-rules), [`test-ladder.md`](../../rules/test-ladder.md). Kernel declarations: [`r3-05-kernel-review.md` rule 1](../../rules/r3-05-kernel-review.md). Council-specific: every stream declares `"lease"` in the `--dag`; once Wave-0 spine streams land, run a 2–3m single-target cassette record/playback + `recall-death-map.mjs` checkpoint; green red gates via `node scripts/kovo-dispatch-greening.mjs --gate-log <log> [--opus-json <p0.json>] --out <dag.json>` + `kovo-dispatch.mjs --dag`.
 
-### 5. Kernel Councils: Adversarial Clean-Twin Counterexample Checklist
+### 5. Kernel Councils: Clean-Twin Counterexample Checklist
 
 Any council touching `src/server/kernel/**` MUST include this counterexample table in its blueprint (each clean twin stays `confirmed: false` + named rejecting guard):
 
-| Counterexample                    | Must Hold                                                                                       |
-| :-------------------------------- | :---------------------------------------------------------------------------------------------- |
-| Self-ID attestation               | A foreign or membership-wrapper ID can never stand in for the caller's own attested ID          |
-| Parent / FK ID aliasing           | A parent or foreign-key ID matching the target ID is not an ownership proof                     |
-| Non-REST transport parity         | GraphQL / RPC / form transports go through the same premises as REST                            |
-| Intervening grants                | A grant issued between the control and variant requests refutes the finding                     |
-| Create-into-restricted-collection | A create landing in a collection the actor may legitimately write is not a bypass               |
-| Missing-header CSRF `403`         | A `403` caused by a missing CSRF header is neither a bypass nor an authorization-denial premise |
+| Counterexample                    | Must Hold                                                                                                   |
+| :-------------------------------- | :---------------------------------------------------------------------------------------------------------- |
+| Self-ID attestation               | A foreign or membership-wrapper ID can never stand in for the caller's own attested ID                      |
+| Parent / FK ID aliasing           | A parent or foreign-key ID matching the target ID is not an ownership proof                                 |
+| Non-REST transport parity         | GraphQL / RPC / form transports go through the same premises as REST                                        |
+| Intervening grants                | A grant issued between the control and variant requests refutes the finding                                 |
+| Create-into-restricted-collection | A create landing in a collection the actor may legitimately write is not a contract violation               |
+| Missing-header CSRF `403`         | A `403` caused by a missing CSRF header is neither a contract violation nor an authorization-denial premise |
 
 Kernel streams pre-include the lease files listed in [`r3-05-kernel-review.md` rule 1](../../rules/r3-05-kernel-review.md).
 
-## Bitter-Lesson Red-Team Protocol
+## Bitter-Lesson Falsification Protocol
 
 Grounds every council in real code from `main` and blocks heuristic bloat, benchmark overfitting, schema/key-name guessing, and model cages before a blueprint reaches the user.
 
@@ -117,7 +117,7 @@ Every seat MUST open its proposal with a **Bitter-Lesson Sniff Test** table clas
 Write `<artifactDir>/scratch/council-brief-<slug>.md` (core framing + **3–6 verbatim 5–15 line `main` smoking-gun snippets**):
 
 1. **Problem & Empirical Baseline:** exact symptoms, spend/latency/recall numbers; recall councils paste the `$0` death-map table + `Triggers` block verbatim and target `RANKED_BOTTLENECK`.
-2. **Scoped Bitter-Lesson Check & Smoking-Gun Snippets:** 1–2 paragraph summary + 3–6 snippets per [Bitter-Lesson Red-Team Protocol §1–2](#bitter-lesson-red-team-protocol).
+2. **Scoped Bitter-Lesson Check & Smoking-Gun Snippets:** 1–2 paragraph summary + 3–6 snippets per [Bitter-Lesson Falsification Protocol §1–2](#bitter-lesson-falsification-protocol).
 3. **Hard Invariants & Constraints:** `0.0%` clean-twin FP, R3-05, Bitter-Lesson doctrine (`AGENTS.md`), polyglot / anti-overfitting check, no invented caps ([`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)), and explicit human sign-off for any Harness Design Law / compaction / KV-prefix / concurrency / turn-phase gating change ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
 4. **Key Codebase Anchors:** repo-relative paths + subsystems to inspect read-only at `HEAD`.
 5. **Forced 6-Section Output Contract (byte-identical across all 5 seats):**
@@ -182,7 +182,7 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 
 Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: ... }`. Synthesize aggressively (never concatenate 5 essays). Step 4 writes the **Draft Blueprint**, which MUST clear **Step 4b** before Step 5 user delivery:
 
-1. **Provenance Header & Bitter-Lesson Re-Audit Verdict:** link all 5 `scratch/` proposals + Step 4b red-team output, exact models from `[kovo-dispatch] DONE` + swarm `model=`, any fallback/retry, explicitly list dropped seats and why (`exit 42`, quota, timeout) so `n of m` counts are honest, AND include a compact **`Bitter-Lesson Re-Audit Verdict`** line populated in Step 4b.
+1. **Provenance Header & Bitter-Lesson Re-Audit Verdict:** link all 5 `scratch/` proposals + Step 4b falsification output, exact models from `[kovo-dispatch] DONE` + swarm `model=`, any fallback/retry, explicitly list dropped seats and why (`exit 42`, quota, timeout) so `n of m` counts are honest, AND include a compact **`Bitter-Lesson Re-Audit Verdict`** line populated in Step 4b.
 2. **Executive Diagnosis:** convergent root causes with verified `file:line` evidence.
 3. **Smoking-Gun Code Evidence (mandatory dedicated section):** the 3–6 snippets per [§2](#2-mandatory-verbatim-smoking-gun-snippets-brief--blueprint), each keyed to a move ID (`M1…Mn`).
 4. **Triangulation Matrix:** rows keyed to numbered moves `M1…Mn`; columns = 5 seats (one cell per seat: `for`, `against: <their alternative>`, `silent`, or `dropped`) + Triangulated Decision (unanimous vs unique catches, same-family vs cross-family agreement, tension resolutions).
@@ -196,27 +196,27 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
 9. **Aggressive All-At-Once Dependency DAG & Falsifiable Gates:** per the Step 1 contract §4 (`Landing: main | cutover` per stream, no invented caps). Sign-off gates: SKILL.md Governance.
 10. **Merged Seam-Edge Table + Legacy Dual Paths Deleted:** deduplicated, single owner per edge, passing the completeness check.
 
-### Step 4b — Post-Draft Bitter-Lesson Red-Team Re-Audit (~2m, mandatory BEFORE Step 5)
+### Step 4b — Post-Draft Bitter-Lesson Falsification Re-Audit (~2m, mandatory BEFORE Step 5)
 
-Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent ~2-minute read-only adversarial Bitter-Lesson pass first:
+Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent ~2-minute read-only Bitter-Lesson counterexample falsification pass first:
 
-- **Strict input isolation:** pass **ONLY** the Draft Blueprint (`<artifactDir>/<slug>-architecture.md`) + the verbatim smoking-gun code snippets from `main` (omit the 5 raw seat drafts and coordinator commentary so the red-team reviewer cannot anchor on group consensus).
+- **Strict input isolation:** pass **ONLY** the Draft Blueprint (`<artifactDir>/<slug>-architecture.md`) + the verbatim smoking-gun code snippets from `main` (omit the 5 raw seat drafts and coordinator commentary so the falsification reviewer cannot anchor on group consensus).
 - **Dispatch (~2m, read-only):** run `opus --effort high` AND/OR `gemini-4-neon-xhigh`:
   - **Opus (`--model opus --effort high`; cyber fallback per [Step 2a](#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson)):**
     ```bash
-    node scripts/kovo-dispatch.mjs --stream c<N>-bl-redteam --model opus --effort high \
+    node scripts/kovo-dispatch.mjs --stream c<N>-bl-audit --model opus --effort high \
       --mode research --pool remote \
-      --prompt-file "<artifactDir>/scratch/council-<slug>-bl-redteam.prompt.md" \
-      --out "<artifactDir>/scratch/council-<slug>-bl-redteam.md" --timeout-sec 900
+      --prompt-file "<artifactDir>/scratch/council-<slug>-bl-audit.prompt.md" \
+      --out "<artifactDir>/scratch/council-<slug>-bl-audit.md" --timeout-sec 900
     ```
     (Apply §3 neutral anonymized framing + stdout-only instruction.)
-  - **Gemini Neon (`gemini-4-neon-xhigh`, optional parallel or alternative):** `swarm(action="add", workspace="inherit", name="c<N>-bl-redteam", model="gemini-4-neon-xhigh", ...)` writing ONLY `scratch/council-<slug>-bl-redteam-neon.md`, killed immediately via `swarm(action="kill", ...)` once its file lands.
-- **Sole mandate:** relentlessly attack every move in the Draft Blueprint that smells like:
+  - **Gemini Neon (`gemini-4-neon-xhigh`, optional parallel or alternative):** `swarm(action="add", workspace="inherit", name="c<N>-bl-audit", model="gemini-4-neon-xhigh", ...)` writing ONLY `scratch/council-<slug>-bl-audit-neon.md`, killed immediately via `swarm(action="kill", ...)` once its file lands.
+- **Sole mandate:** rigorously stress-test every move in the Draft Blueprint that smells like:
   1. **Benchmark overfitting** (target-/fixture-specific patches dressed up as general architecture),
   2. **Schema or key-name guessing** (hardcoded JSON field names, cookie/header/route wordlists, regex sniffers),
   3. **Invented thresholds or micro-caps** (magic numbers outside [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)),
   4. **Model cages** (host-side restrictions or crutches narrowing universal primitives/LLM reasoning instead of surfacing raw host facts or custody).
-- **Mandatory resolution & verdict:** key every red-team hit to its move ID: `M3: <attack> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every red-team hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Apply the sign-off citation rule ([SKILL.md](SKILL.md#hard-invariants-always-inline-in-brief--blueprint)), then run `node scripts/check-council-signoff-citations.mts --blueprint <artifactDir>/<slug>-architecture.md` (fails closed on any uncited sign-off item or a missing `## 1. Motivating Examples` opening). Record the final one-line verdict in the blueprint:
+- **Mandatory resolution & verdict:** key every falsification hit to its move ID: `M3: <objection> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every falsification hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Apply the sign-off citation rule ([SKILL.md](SKILL.md#hard-invariants-always-inline-in-brief--blueprint)), then run `node scripts/check-council-signoff-citations.mts --blueprint <artifactDir>/<slug>-architecture.md` (fails closed on any uncited sign-off item or a missing `## 1. Motivating Examples` opening). Record the final one-line verdict in the blueprint:
   ```text
   Bitter-Lesson Re-Audit Verdict: <PASS | REVISED> (<reviewer model(s)>; <N> moves tightened to custody/runtime invariants, <M> Residual Heuristic (Debt) flagged)
   ```
@@ -225,11 +225,11 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
 
 - **Pre-delivery gate:** Step 4b is done (the blueprint has the Smoking-Gun section and the final Re-Audit Verdict line) and `check-council-signoff-citations.mts` passes.
 - **One message per topic:** never mix merge/status updates into the council report message.
-- **Reader & fidelity rule:** the reader is the user, reading for 60 seconds. Write three top layers in exact order, then the execution layer, then the links, then the card. Take every fact from the blueprint, the seat proposals, or the red-team output, and never invent anything. If a change has no example, data, or snippet, write `Gap: <what is missing>` — do not fill the space with prose.
+- **Reader & fidelity rule:** the reader is the user, reading for 60 seconds. Write three top layers in exact order, then the execution layer, then the links, then the card. Take every fact from the blueprint, the seat proposals, or the falsification output, and never invent anything. If a change has no example, data, or snippet, write `Gap: <what is missing>` — do not fill the space with prose.
 
 1. `## Summary`: 2–4 plain sentences. Say what is broken, in user terms and with the one number that shows it; what the council proposes; and how far the seats agree. No IDs, no flags, no file names.
 2. `## Changes`:
-   - Header line above the change list: `<k> of 5 seats answered (<Seats>) · <Dropped> dropped: <reason> · red-team: <verdict>` (omit the dropped clause if all 5 answered; e.g. `3 of 5 seats answered (Carbon, Neon, Astra) · Opus, Fable dropped: safety stop (exit 42) · red-team: REVISED → PASS, 10 hits closed`).
+   - Header line above the change list: `<k> of 5 seats answered (<Seats>) · <Dropped> dropped: <reason> · falsification: <verdict>` (omit the dropped clause if all 5 answered; e.g. `3 of 5 seats answered (Carbon, Neon, Astra) · Opus, Fable dropped: safety stop (exit 42) · falsification: REVISED → PASS, 10 hits closed`).
    - One numbered line per change, in execution order:
      `N. **<change in plain words>** — <n> of <m> seats · for: <Seat, Seat> · against: <Seat> · confidence: high|medium|low`
      (add `· needs your sign-off (human-only-decisions.md#<1-5>)` with a 1-line trigger reason only when a cited [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) `#1`–`#5` rule applies; `m` counts only the seats that answered).
@@ -239,14 +239,14 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
    - `**What the agent sees.**` the exact commands, messages or errors a coding agent or worker gets today vs after, in two short terminal blocks (Today, After);
    - `**Impact.**` outcome numbers (never lines of code), each with its source (run, cell, seat file) or `not measured`;
    - `**Example.**` one real case, today vs after, in plain words; when the change covers several situations, use a `situation | today | after` table instead;
-   - `**Caveat.**` red-team hits on this change, residual-heuristic debt, preconditions;
+   - `**Caveat.**` falsification hits on this change, residual-heuristic debt, preconditions;
    - `**Dissent (<Seat>).**` what a seat proposed instead;
    - `**Gap.**` the missing material, said plainly.
 
    No code by default: show code only when the user asks, then one diff of 8 lines or fewer; never an After block made only of comments. Omit What the agent sees or Example only with a **Gap.** line saying why.
 
 4. `## Execution`: streams, waves, gates, DAG, file tables, and seam edges. Pino folds this section for the agents, so it may stay dense.
-5. **Links:** one line linking the blueprint (`file://`), the 5 raw seat proposals (`scratch/`), and the Step 4b red-team output (`scratch/council-<slug>-bl-redteam*.md`).
+5. **Links:** one line linking the blueprint (`file://`), the 5 raw seat proposals (`scratch/`), and the Step 4b falsification output (`scratch/council-<slug>-bl-audit*.md`).
 6. **`<pino-action>` card(s), last:** Option `a` (`recommended`) = **"Execute the entire blueprint all at once"** (full parallel DAG + auto-chained cutover — a single-pick go decision, not a bundle of independent parts) when zero cited [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) `#1`–`#5` gates apply. Mixed councils (non-sign-off moves plus cited `#1`–`#5` items) emit two cards: `<TAG>-CORE` with `recommended`, and `<TAG>-SIGNOFF` citing `human-only-decisions.md#<1-5>` with no `recommended` (enforced by `check-council-signoff-citations.mts`) but with the stance line per [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md). Card attributes, titles and `pick='any'`: [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md).
 
 - **Drop from the top layers:** redundant `TL;DR:` lines that repeat `## Summary`; backticked Verdict callouts; and findings that are not attached to a change (fold each finding into the change that fixes it; if no change fixes it, it is a caveat or an open question, not a top-level section).

@@ -27,7 +27,7 @@ overwritten: fix or delete it by hand.
 
 While **`< 2` councils are deliberating** and `main-red.lock` is
 absent, automatically launch a read-only 5-seat [`council-plan`](../council-plan/SKILL.md) followed
-by its ~2m Step 4b Bitter-Lesson red-team pass whenever ANY of these 4 objective triggers fires (or
+by its ~2m Step 4b Bitter-Lesson falsification pass whenever ANY of these 4 objective triggers fires (or
 Step 1 returns `PROPOSE_NEXT_COUNCIL`):
 
 1. **Audit structural cluster:** a read-only audit surfaces `>= 2` P0s or `>= 2,000` LOC of
@@ -40,7 +40,7 @@ Step 1 returns `PROPOSE_NEXT_COUNCIL`):
    exemption instead of deleting it.
 
 Record `"status":"deliberating"` in the ledger immediately upon seating (it holds a deliberation
-slot, not a coding slot), then proceed to Step 3 once the red-teamed Blueprint is ready.
+slot, not a coding slot), then proceed to Step 3 once the falsification-audited Blueprint is ready.
 
 **Benchmark discipline:** recall/forensics triggers need Gate 0 `PROVABLE_0FP` + Gate 2 trajectory-digest evidence first ([`benchmark-discipline/SKILL.md`](../../skills/benchmark-discipline/SKILL.md)).
 
@@ -64,7 +64,7 @@ probes are listed in `probeErrors` — never silently treated as healthy.
 | `AUTO_BL_AUDIT`              | pipeline full, headless headroom `>= 30%`, ranked `blAuditCandidates`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | The coord-backlog drainer auto-starts one read-only Opus audit and records it ([Reflex #16](../room-manager/rules/proactive-reflexes.md)); for a full sweep, route the top hotspot to `@coordinator`'s ephemeral Gemini BL audit, then `--record-bl-audit <subdir>`. |
 | `REFRESH_DATA_FIRST`         | no death-map data, sweep age unknown or `> 24h`, sweep sha unreachable, `> 20` non-test commits since the sweep, or `< 4` canonical apps covered (operator `KOVO_CANONICAL_APPS`, `canonicalFleet()` in `scripts/lib/warm-farm-topology.mjs`)                                                                                                                                                                                                                                                                                                                                                    | Quietly re-sweep every `refreshPlan` app on its `refreshPlan` node (`any_node` = dynamic warm-farm placement), then `--mark-sweep` and re-run Step 1. Never ping the user.                                                                                           |
 | `RECOMMEND_TRAJECTORY_AUDIT` | completed councils plateau on live recall or structural debt grows while headline recall stays flat                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Load [`trajectory-audit/SKILL.md`](../trajectory-audit/SKILL.md) instead of queueing another incremental council.                                                                                                                                                    |
-| `PROPOSE_NEXT_COUNCIL`       | any non-snoozed trigger: `RUNWAY_PIPELINING` (Wave 0 `>= 70%` with `0` queued blueprints) · `FUNNEL_CLIFF` (reject code `>= 5` across `>= 2` apps, any `ubCeiling > confirmed`, or fleet recall `< 60%`) · `BREADTH_CONVERSION_GAP` (CAM `>= 75%` with `< 25%` conversion, or `>= 2` core classes at `0` live confirmations) · `ARCH_DEBT_TRIPWIRE` (`ESCALATE ARCHITECTURE MOVE`, or `> 3000` net non-test LOC over the last 3 councils without a simplification pass)                                                                                                                          | **Auto-seat immediately (never ask permission to deliberate):** record `"status":"deliberating"`, run the #1 candidate through 5-seat `council-plan` + ~2m Step 4b red-team pass, then Step 3.                                                                       |
+| `PROPOSE_NEXT_COUNCIL`       | any non-snoozed trigger: `RUNWAY_PIPELINING` (Wave 0 `>= 70%` with `0` queued blueprints) · `FUNNEL_CLIFF` (reject code `>= 5` across `>= 2` apps, any `ubCeiling > confirmed`, or fleet recall `< 60%`) · `BREADTH_CONVERSION_GAP` (CAM `>= 75%` with `< 25%` conversion, or `>= 2` core classes at `0` live confirmations) · `ARCH_DEBT_TRIPWIRE` (`ESCALATE ARCHITECTURE MOVE`, or `> 3000` net non-test LOC over the last 3 councils without a simplification pass)                                                                                                                          | **Auto-seat immediately (never ask permission to deliberate):** record `"status":"deliberating"`, run the #1 candidate through 5-seat `council-plan` + ~2m Step 4b falsification pass, then Step 3.                                                                  |
 
 Stamp a finished sweep (thresholds are overridable via `--max-sweep-age-hours`,
 `--max-commits-since-sweep`, `--min-apps`):
@@ -82,7 +82,7 @@ node scripts/next-council-gate.mjs --record-proposal '{"id":"C<N>","topic":"<can
 ```
 
 ```xml
-<pino-action tag="NEXT-COUNCIL-<N>" context="<trigger + the number that fired it>" question="Execute the red-teamed C<N> blueprint?">
+<pino-action tag="NEXT-COUNCIL-<N>" context="<trigger + the number that fired it>" question="Execute the falsification-audited C<N> blueprint?">
   <evidence><trigger evidence from the gate JSON>; leaseStatus=<…>; <antiFpNote></evidence>
   <option key="a" title="Execute C<N> blueprint all at once" recommended>Execute C<N> <title> all at once (Wave 0 disjoint DAG → cutover → Exit Gate C<N> + autonomous $0 falsifiers & active-objective Flash verification)</option>
   <option key="b" title="Execute C<N> + seat runner-up council">Execute C<N> + auto-seat runner-up #2 <topic> in parallel (disjoint leases, within slot guards)</option>

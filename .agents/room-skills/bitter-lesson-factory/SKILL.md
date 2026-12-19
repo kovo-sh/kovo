@@ -14,7 +14,7 @@ Reusable loop that ranks the largest guess-based heuristic cluster and replaces 
 ## Procedure
 
 1. **Rank (`$0`):** run `node scripts/bitter-lesson-factory.mts --rank --json` to select the top heuristic cluster; render the live view with `node scripts/bitter-lesson-factory.mts --render-live <path>`.
-2. **Deliberate:** run the council-plan [`bitter-lesson-3` variant](../council-plan/SKILL.md#the-5-seat-council-one-seat-per-model-never-duplicated-all-5-mandatory) plus its Step 4b red-team re-audit, structured around the 4-question inversion template:
+2. **Deliberate:** run the council-plan [`bitter-lesson-3` variant](../council-plan/SKILL.md#the-5-seat-council-one-seat-per-model-never-duplicated-all-5-mandatory) plus its Step 4b falsification re-audit, structured around the 4-question inversion template:
    - What does the heuristic guess?
    - What universal wire, canary, or AST fact replaces the guess?
    - What `0.0%`-FP invariants and rejecting pins hold?
