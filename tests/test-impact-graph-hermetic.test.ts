@@ -274,14 +274,8 @@ describe('computeImpactedTests fail-closed triggers', () => {
 
   test('KOVO_GATE_FULL=1 and forceFull force FULL', t => {
     const root = makeFixture(t)
-    assert.equal(
-      impact(root, ['src/c.ts'], { env: { KOVO_GATE_FULL: '1' } }).mode,
-      'full',
-    )
-    assert.equal(
-      impact(root, ['src/c.ts'], { env: {}, forceFull: true }).mode,
-      'full',
-    )
+    assert.equal(impact(root, ['src/c.ts'], { env: { KOVO_GATE_FULL: '1' } }).mode, 'full')
+    assert.equal(impact(root, ['src/c.ts'], { env: {}, forceFull: true }).mode, 'full')
   })
 
   test('impacted closure above 40% of fast tests forces FULL (and the ratio is configurable)', t => {
@@ -289,10 +283,7 @@ describe('computeImpactedTests fail-closed triggers', () => {
     const r = impact(root, ['src/hub.ts'], { env: {} })
     assert.equal(r.mode, 'full')
     assert.match(r.reason, /impacted closure 14\/34 .* exceeds 40%/)
-    assert.equal(
-      impact(root, ['src/hub.ts'], { env: {}, maxClosureRatio: 0.5 }).mode,
-      'scoped',
-    )
+    assert.equal(impact(root, ['src/hub.ts'], { env: {}, maxClosureRatio: 0.5 }).mode, 'scoped')
   })
 
   test('graph errors fail closed: unresolved real import, malformed kernel manifest', t => {
