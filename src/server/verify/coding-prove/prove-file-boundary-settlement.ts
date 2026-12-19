@@ -24,8 +24,8 @@ import {
   FS_SENTINEL_MINT,
   fileBoundaryReadFacts,
   relayFileBoundary,
-  sealRoundExchange,
-} from './prove-nonauthz-extra-settlement.ts'
+} from './oracles/file-boundary/relay.obligation.ts'
+import { sealRoundExchange } from './support/seal-round-exchange.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,

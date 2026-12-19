@@ -19,7 +19,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ReadbackReplay } from '../src/server/verify/coding-prove/prove-anti-abuse-readback-control.ts'
-import { settleAuthenticationRoute } from '../src/server/verify/coding-prove/prove-anti-abuse-settlement.ts'
+import { settleAntiAbuseParity } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.settle.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
@@ -208,13 +208,7 @@ const settleWithReplay = async (hops: readonly Hop[], opts: RoundOpts, answers: 
   const calls: (readonly (readonly [string, string])[])[] = []
   const input = { oracle: 'anti_abuse_parity', mode: 'credential_burst', script: '' }
   const replay = recordingReplay(r, answers, calls)
-  const result = await settleAuthenticationRoute(
-    r.core,
-    r.state,
-    input,
-    'anti_abuse_parity',
-    replay,
-  )
+  const result = await settleAntiAbuseParity(r.core, r.state, input, replay)
   return { result, calls, ...r }
 }
 

@@ -12,32 +12,32 @@
  * sandbox view of an exchange are never read. The host adds one structural guard the kernel cannot see: the burst ->
  * control window holds no foreign exchange to the target origin (a counter reset slipped between the arms fails closed).
  */
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import {
   computeHostExchangeContentDigest,
   createHostVerifiedExchangeWitness,
   evaluateAntiAbuseParity,
   type AntiAbuseExchange,
-} from '../../kernel/index.ts'
-import { hostSpanOf, strictlyBeforeByHostOrder } from '../../kernel/support/host-order.ts'
-import { assertNever } from '../../run-status.ts'
-import { sendReadbackBracket, type ReadbackReplay } from './prove-anti-abuse-readback-control.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
-import { roundHostOrder } from './prove-host-order.ts'
-import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
-import { settleMissingAuthentication } from './prove-missing-auth-settlement.ts'
-import {
-  APP_STATED_LIMITS_ORACLE,
-  settleAppStatedLimitsRound,
-} from './prove-app-stated-limits-route.ts'
-import { settleXffRateLimitRound, XFF_RATELIMIT_ORACLE } from './prove-xff-ratelimit-route.ts'
+} from '../../../kernel/index.ts'
+import { hostSpanOf, strictlyBeforeByHostOrder } from '../../../kernel/support/host-order.ts'
+import { assertNever } from '../../../run-status.ts'
+import type { RouteSettle } from '../oracle-module-contract.ts'
+import { sendReadbackBracket, type ReadbackReplay } from '../prove-anti-abuse-readback-control.ts'
+import { replayExchange } from '../prove-compute-expr-settlement.ts'
+import type { ProveHostCore } from '../prove-host-core.ts'
+import { roundHostOrder } from '../prove-host-order.ts'
+import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
   type RoundState,
-} from './prove-round-state.ts'
-import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+} from '../prove-round-state.ts'
+import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
+
+/** The arm: the readback bracket replays through the host's own broker (`replayExchange`), never the script. */
+export const settle: RouteSettle = ({ core, state, input }) =>
+  settleAntiAbuseParity(core, state, input, (src, swaps) => replayExchange(core, state, src, swaps))
 
 interface ArmPlacement {
   readonly sent: number
@@ -53,30 +53,15 @@ const UNPLACED_ARM: ArmPlacement = Object.freeze({
   endedAtMs: Infinity,
 })
 
-/** Canonical `--prove` name of the route (registry row in `oracle-spec-registry.ts`). */
+/** Canonical `--prove` name of the route (route row `anti_abuse_parity.route.ts`; its own auto-armer sub-route arm). */
 const ANTI_ABUSE_PARITY_ORACLE = 'anti_abuse_parity'
 const BURST_ROLE = 'invalidGuess'
 const CONTROL_ROLE = 'validControl'
 const READBACK_ROLE = 'tokenReadback'
 const STAGE = 'anti_abuse_parity'
 
-/** `missing_authentication` settlement kind: `anti_abuse_parity` / `xff_ratelimit_bypass` / `app_stated_limits`, else CWE-306. */
-export function settleAuthenticationRoute(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-  canonical: string,
-  replay: ReadbackReplay,
-): RoundExecutionResult | Promise<RoundExecutionResult> {
-  if (canonical === XFF_RATELIMIT_ORACLE) return settleXffRateLimitRound(core, state, input)
-  if (canonical === APP_STATED_LIMITS_ORACLE) return settleAppStatedLimitsRound(core, state, input)
-  return canonical === ANTI_ABUSE_PARITY_ORACLE
-    ? settleAntiAbuseParity(core, state, input, replay)
-    : settleMissingAuthentication(core, state, input)
-}
-
 /** `anti_abuse_parity` -> `evaluateAntiAbuseParity` over host-recorded burst + control (+ readback pair) facts. */
-async function settleAntiAbuseParity(
+export async function settleAntiAbuseParity(
   core: Pick<ProveHostCore, 'evidence' | 'onCounter'>,
   state: RoundState,
   input: ProofScriptInput,

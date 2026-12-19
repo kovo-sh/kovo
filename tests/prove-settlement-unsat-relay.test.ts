@@ -3,7 +3,8 @@
  * `RoundExecutionResult.obligationUnsat` verbatim (the same object the kernel froze, never re-derived from prose):
  *   - `withObligationUnsat` (`prove-terminal-evidence.ts`): the shared relay keeps every rejection field and adds the
  *     diff plus its own arm citations; a verdict without a diff keeps the rejection object unchanged;
- *   - `relayFileBoundary` / `settleHeaderContract` (`prove-nonauthz-extra-settlement.ts`): a reject resting on an
+ *   - `relayFileBoundary` / `settleHeaderContract` (`oracles/file-boundary/relay.obligation.ts`,
+ *     `oracles/header-contract.settle.ts`): a reject resting on an
  *     unmet `Before` leg carries the diff with its typed `not_before` cause and cited arms;
  *     confirmations and rejects no obligation decided carry no `obligationUnsat` key, with unchanged codes.
  */
@@ -22,10 +23,8 @@ import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
-import {
-  relayFileBoundary,
-  settleHeaderContract,
-} from '../src/server/verify/coding-prove/prove-nonauthz-extra-settlement.ts'
+import { relayFileBoundary } from '../src/server/verify/coding-prove/oracles/file-boundary/relay.obligation.ts'
+import { settleHeaderContract } from '../src/server/verify/coding-prove/oracles/header-contract.settle.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {

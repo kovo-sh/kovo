@@ -4,21 +4,13 @@
  * protocol-state, timing-dose, browser-exec, causal sensitive-disclosure, terminal / OOB fallback). The script's own
  * return value is never consulted. This file is the arm table only: each family's settlement lives in its sibling
  * module (`prove-query-diff-settlement.ts`, `prove-terminal-settlement.ts`, ...), or in a flat route settlement
- * `oracles/<name>.settle.ts` that settles its arm instead of a built-in handler here (`tenancy`, `intra_tenant_rbac`).
+ * `oracles/<name>.settle.ts` that settles its arm instead of a built-in handler here (generated `GENERATED_ROUTE_SETTLEMENTS`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { settleHostBrowserExecRound } from './prove-browser-exec-settlement.ts'
 import { settleCrossSiteRound, settlesCrossSite } from './prove-cross-site-settlement.ts'
 import { settleFieldScopeRls } from './prove-field-scope-settlement.ts'
 import { replayExchange, settleComputeExpr } from './prove-compute-expr-settlement.ts'
-import {
-  settleAuthStateMachine,
-  settleEgressExfil,
-  settleHeaderContract,
-  settleSignedUrlUploadPolicy,
-} from './prove-nonauthz-extra-settlement.ts'
-import { settleFileBoundary } from './prove-file-boundary-settlement.ts'
-import { settleAuthenticationRoute } from './prove-anti-abuse-settlement.ts'
 import { settleProtocolState } from './prove-protocol-state-settlement.ts'
 import {
   settlesTemporalSameSurface,
@@ -70,16 +62,6 @@ export async function settleRound(
       withTenantHint(await settleHandleSquatRound(core, state, input)),
     compute_expr: () => settleComputeExpr(core, state, input, usedPlaintexts),
     query_differential: () => settleQueryDifferential(core, state, input, usedPlaintexts),
-    file_boundary: () => settleFileBoundary(core, state, input),
-    auth_state_machine: async () =>
-      settleAuthStateMachine(core, state, input) ?? settleTerminalFallback(core, state, input),
-    header_contract: () => settleHeaderContract(core, state, input),
-    missing_authentication: p =>
-      settleAuthenticationRoute(core, state, input, p.route.canonical, (src, swaps) =>
-        replayExchange(core, state, src, swaps),
-      ),
-    signed_url_upload_policy: () => settleSignedUrlUploadPolicy(core, state, input),
-    egress_exfil: () => settleEgressExfil(core, state, input),
     protocol_state: () => settleProtocolState(core, state, input),
     timing_dose: () =>
       settleTimingDose(

@@ -47,6 +47,7 @@ test('arm registry: every canonical route, sub-routes are the only overrides', (
     if (r.canonical === HANDLE_SQUAT_ORACLE) assert.equal(row.arm, 'tenancy_handle_squat')
     else if (r.canonical === SENSITIVE_DISCLOSURE_ORACLE)
       assert.equal(row.arm, 'sensitive_disclosure')
+    else if (r.canonical === 'anti_abuse_parity') assert.equal(row.arm, 'anti_abuse_parity')
     else assert.equal(row.arm, r.settlement, r.canonical)
   }
 })

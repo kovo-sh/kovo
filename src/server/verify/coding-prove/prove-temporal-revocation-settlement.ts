@@ -23,7 +23,7 @@ import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import { settleTemporalRevocationCausal } from './prove-causal-temporal-producer.ts'
 import { scrubbedPlaneCustodyGap } from './prove-temporal-revocation-custody.ts'
 import { wireAuthCustodyPlane } from './prove-identity-binding-settlement.ts'
-import { sealRoundExchange } from './prove-nonauthz-extra-settlement.ts'
+import { sealRoundExchange } from './support/seal-round-exchange.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
