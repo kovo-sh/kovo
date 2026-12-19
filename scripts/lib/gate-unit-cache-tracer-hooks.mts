@@ -19,9 +19,18 @@ import dgram from 'node:dgram'
 import dns from 'node:dns'
 import fs from 'node:fs'
 import net from 'node:net'
-import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path'
+import { basename, dirname, join, resolve as resolvePath, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import workerThreads from 'node:worker_threads'
+import {
+  admitFlock,
+  admitGit,
+  fdLinkTarget,
+  type HostFact,
+  hostPath,
+  type ReadOp,
+  under,
+} from './gate-unit-cache-host-paths.mts'
 import type { Taint } from './gate-unit-cache.mts'
 
 /** This module: loaded before any resolve hook, so the root tracer notes it as an input itself. */
@@ -47,6 +56,8 @@ export type TracedRead =
   | { readonly kind: 'env'; readonly name: string; readonly digest: string | null }
   /** A non-execPath binary the unit ran (`node` from PATH, sandboxed `git`): its `--version` is an input. */
   | { readonly kind: 'spawn'; readonly bin: string }
+  /** A host fact the unit read (`gate-unit-cache-host-paths.mts`): the host keys its current bytes. */
+  | { readonly kind: 'host'; readonly fact: HostFact }
 
 /** One streamed line of a process's trace (`unit-<pid>-<thread>.jsonl`). */
 export type UnitTraceLine =
@@ -187,8 +198,6 @@ const isLoopback = (host: string): boolean =>
 const isNodeBin = (file: string): boolean =>
   file === process.execPath || /^node(js)?$/.test(basename(file))
 
-const under = (abs: string, dirs: readonly string[]): boolean =>
-  dirs.some(d => abs === d || abs.startsWith(d.endsWith(sep) ? d : d + sep))
 /** Case-variant spellings of a root (a filesystem case-sensitivity probe, e.g. a swapped-case `__filename`). */
 const underFolded = (abs: string, dirs: readonly string[]): boolean =>
   under(
@@ -258,21 +267,25 @@ function realpathLoose(raw: RawFs, abs: string): string | null {
 /** Record a read of `p`: an input inside the checkout, ignored in deps / own temp dirs, a taint anywhere else. */
 let noting = false
 export function noteRead(st: UnitState, raw: RawFs, p: unknown, deep: boolean): void {
+  noteOp(st, raw, p, deep, 'read')
+}
+
+function noteOp(st: UnitState, raw: RawFs, p: unknown, deep: boolean, op: ReadOp): void {
   if (noting) return
   const abs = toAbs(p)
   if (abs === null || abs === '/dev/null') return
   // fs internals call patched exports (`readFileSync` -> `fs.openSync`): the digest's own reads are not unit reads.
   noting = true
   try {
-    noteAbs(st, raw, abs, deep)
+    noteAbs(st, raw, abs, deep, op)
   } finally {
     noting = false
   }
 }
 
-function noteAbs(st: UnitState, raw: RawFs, abs: string, deep: boolean): void {
+function noteAbs(st: UnitState, raw: RawFs, abs: string, deep: boolean, op: ReadOp): void {
   const hit = classify(st, abs)
-  if (hit === undefined) return taint(st, { kind: 'outside_tree', path: abs })
+  if (hit === undefined) return noteOutside(st, raw, abs, deep, op)
   // A tree path already read was already resolved through its links.
   if (hit.kind === 'tree' && !noteTreeRead(st, raw, hit.dir, abs, deep)) return
   // A path through a symlink also reads where it resolves, an own / deps path too: a link into the tree is a tree
@@ -284,7 +297,27 @@ function noteAbs(st: UnitState, raw: RawFs, abs: string, deep: boolean): void {
     const realDir = realpathLoose(raw, hit.dir)
     if (realDir !== null && real === join(realDir, abs.slice(hit.dir.length + 1))) return
   }
-  noteAbs(st, raw, real, deep)
+  noteAbs(st, raw, real, deep, op)
+}
+
+/** An outside-tree read: a host fact / runtime read, a descriptor link to classify by its target, else a taint. */
+function noteOutside(st: UnitState, raw: RawFs, abs: string, deep: boolean, op: ReadOp): void {
+  const host = hostPath(abs, process.pid, op)
+  switch (host.kind) {
+    case 'keyed':
+      return addRead(st, `host:${host.fact}`, { kind: 'host', fact: host.fact })
+    case 'runtime':
+      return
+    case 'link': {
+      const target = fdLinkTarget(raw.readlinkSync, host)
+      if (target === null) return taint(st, { kind: 'outside_tree', path: abs })
+      return noteAbs(st, raw, target, deep, op)
+    }
+    case 'none':
+      return taint(st, { kind: 'outside_tree', path: abs })
+    default:
+      return host satisfies never
+  }
 }
 
 /** Record the tree read `abs` under tree root `dir`; false when it was already recorded. */
@@ -373,6 +406,7 @@ export function patchFs(st: UnitState, raw: RawFs): void {
   const read = (deep: (args: unknown[]) => boolean) => (args: unknown[]) =>
     noteRead(st, raw, args[0], deep(args))
   const shallow = read(() => false)
+  const probe = (args: unknown[]) => noteOp(st, raw, args[0], false, 'probe')
   const recursive = (args: unknown[]) => {
     const o = args[1]
     return typeof o === 'object' && o !== null && (o as { recursive?: unknown }).recursive === true
@@ -386,25 +420,19 @@ export function patchFs(st: UnitState, raw: RawFs): void {
   const open = (args: unknown[]) => {
     if (opensForRead(args[1])) shallow(args)
   }
-  const plain = [
-    'readFile',
-    'stat',
-    'lstat',
-    'statfs',
-    'access',
-    'exists',
-    'realpath',
-    'readlink',
-    'opendir',
-    'copyFile',
-    'watch',
-  ]
+  // Metadata probes vs content reads (`gate-unit-cache-host-paths.mts` admits some outside-tree probes only).
+  const probes = ['stat', 'lstat', 'statfs', 'access', 'exists', 'realpath', 'readlink']
+  const plain = ['readFile', 'opendir', 'copyFile', 'watch']
   // `fs.promises` IS `node:fs/promises`: one patch covers both import spellings.
-  for (const n of plain) {
-    wrap(fs, `${n}Sync`, shallow)
-    wrap(fs, n, shallow)
-    wrap(fs.promises, n, shallow)
-  }
+  for (const [names, before] of [
+    [probes, probe],
+    [plain, shallow],
+  ] as const)
+    for (const n of names) {
+      wrap(fs, `${n}Sync`, before)
+      wrap(fs, n, before)
+      wrap(fs.promises, n, before)
+    }
   for (const n of ['watchFile', 'openAsBlob', 'createReadStream']) wrap(fs, n, shallow)
   for (const target of [fs, fs.promises]) wrap(target, 'open', open)
   wrap(fs, 'openSync', open)
@@ -477,23 +505,7 @@ export function patchSqlite(st: UnitState, raw: RawFs): void {
   }
 }
 
-/**
- * A git arg or `GIT_*` env value confined to the unit's own dirs: no `..`, no absolute path outside them (`=`, `:` and
- * whitespace separate paths in `--opt=path`, path lists and commands), and no URL-form remote; a `file:` URL counts
- * as its path.
- */
-function gitTokenOwned(token: string, own: readonly string[]): boolean {
-  if (token.includes('..')) return false
-  return token.split(/[=\s]/).every(part => {
-    if (/^[A-Za-z][\w+.-]*:(\/\/|:)/.test(part) || part.startsWith('file:')) {
-      const url = URL.parse(part)
-      return url?.protocol === 'file:' && url.host === '' && under(url.pathname, own)
-    }
-    return part.split(':').every(p => !isAbsolute(p) || under(p, own))
-  })
-}
-
-/** A child the unit spawns: node children get the tracer + a fresh token, sandboxed git passes, all else taints. */
+/** A child the unit spawns: node children get the tracer + a fresh token, own-dir git / fd-form flock pass, else taint. */
 function admitChild(
   st: UnitState,
   file: string,
@@ -515,13 +527,10 @@ function admitChild(
   }
   const bin = basename(file)
   const own = [...st.ownDirs, ...st.tempRoots]
-  // `GIT_DIR` / `GIT_WORK_TREE` (any `GIT_*` value) relocate the repository exactly like a path arg.
-  const sandboxed =
-    bin === 'git' &&
-    under(resolvePath(cwd), own) &&
-    args.slice(1).every(a => gitTokenOwned(a, own)) &&
-    Object.entries(env).every(([k, v]) => !k.startsWith('GIT_') || gitTokenOwned(v ?? '', own))
-  if (sandboxed) addRead(st, 'spawn:git', { kind: 'spawn', bin: 'git' })
+  const admitted =
+    (bin === 'git' && admitGit(args.slice(1), cwd, env, own)) ||
+    (bin === 'flock' && admitFlock(args.slice(1)))
+  if (admitted) addRead(st, `spawn:${bin}`, { kind: 'spawn', bin })
   else taint(st, { kind: 'untraced_child', bin })
   return args
 }

@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Read, Runtime, Taint, Trace } from './gate-unit-cache.mts'
+import { hostFactDigest, isHostFact } from './gate-unit-cache-host-paths.mts'
 import type { TracedRead, UnitTraceLine } from './gate-unit-cache-tracer-hooks.mts'
 import { UNIT_RECORD_PREFIX, UNIT_RECORD_SUFFIX, UNIT_TRACE_VERSION } from './test-import-trace.mts'
 
@@ -63,7 +64,14 @@ function trackedClean(h: HostFacts): ReadonlySet<string> {
   return h.trackedClean
 }
 
-const TRACED_READ_KINDS = new Set<TracedRead['kind']>(['file', 'absent', 'dir', 'env', 'spawn'])
+const TRACED_READ_KINDS = new Set<TracedRead['kind']>([
+  'file',
+  'absent',
+  'dir',
+  'env',
+  'spawn',
+  'host',
+])
 const TAINT_KINDS = new Set<Taint['kind']>([
   'worker_or_child_no_handshake',
   'untraced_child',
@@ -187,7 +195,7 @@ export function mergeTrace(h: HostFacts, dir: string, rootToken: string): Trace 
     if (read === null)
       structural.push({
         kind: 'trace_write_failed',
-        detail: `spawn_identity:${tr.kind === 'spawn' ? tr.bin : ''}`,
+        detail: tr.kind === 'spawn' ? `spawn_identity:${tr.bin}` : `${tr.kind}_identity`,
       })
     else reads.set(JSON.stringify(read), read)
   }
@@ -216,6 +224,11 @@ function toRead(h: HostFacts, r: TracedRead): Read | null {
       const version = binVersion(h, r.bin)
       return version === null ? null : { kind: 'spawn', bin: r.bin, version }
     }
+    case 'host':
+      // A torn / foreign fact name never keys a read: the host only re-derives the facts it knows.
+      return isHostFact(r.fact)
+        ? { kind: 'host', fact: r.fact, digest: hostFactDigest(r.fact) }
+        : null
     case 'absent':
     case 'dir':
     case 'env':
@@ -232,6 +245,8 @@ export function readIdentity(r: Read): string {
       return `env:${r.name}`
     case 'spawn':
       return `spawn:${r.bin}`
+    case 'host':
+      return `host:${r.fact}`
     case 'dir':
       return `dir:${r.deep ? 'deep' : 'list'}:${r.path}`
     case 'blob':

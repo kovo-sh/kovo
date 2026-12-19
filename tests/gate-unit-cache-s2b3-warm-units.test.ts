@@ -122,7 +122,7 @@ test('warm-pool file units: real cpu_ms, inherited reads, ordered-prior key, rec
   assert.equal(entries.length, 2)
   const bEntry = entries.find(e => e.unit.endsWith('b.test.mjs'))!
   assert.ok(
-    bEntry.reads.some(r => r.kind !== 'env' && r.kind !== 'spawn' && r.path === aTxt),
+    bEntry.reads.some(r => 'path' in r && r.path === aTxt),
     'b inherits a.txt',
   )
 

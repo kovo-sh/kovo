@@ -212,7 +212,7 @@ export function kernelBedrockRead(
   reads: readonly Read[],
 ): string | null {
   for (const r of reads) {
-    if (r.kind === 'env' || r.kind === 'spawn') continue
+    if (r.kind === 'env' || r.kind === 'spawn' || r.kind === 'host') continue
     const p = r.path
     if (p === KERNEL_MANIFEST || kernel.has(p) || KERNEL_DIRS.some(d => p.startsWith(d))) return p
     if (r.kind === 'dir' && r.deep && KERNEL_DIRS.some(d => d.startsWith(`${p}/`) || p === ''))

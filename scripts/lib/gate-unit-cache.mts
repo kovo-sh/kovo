@@ -65,6 +65,7 @@ import {
   type HarnessKey,
 } from './gate-unit-cache-tree.mts'
 import { binVersion, mergeTrace, readIdentity, type HostFacts } from './gate-unit-cache-merge.mts'
+import { hostFactDigest, type HostFact } from './gate-unit-cache-host-paths.mts'
 import {
   envSetDigest,
   envValueDigest,
@@ -109,6 +110,7 @@ export type Read =
   | { readonly kind: 'dir'; readonly path: string; readonly deep: boolean; readonly digest: string }
   | { readonly kind: 'env'; readonly name: string; readonly digest: string | null }
   | { readonly kind: 'spawn'; readonly bin: string; readonly version: string }
+  | { readonly kind: 'host'; readonly fact: HostFact; readonly digest: string }
 
 /** Why a unit's trace cannot key a cache entry (fail closed). */
 export type Taint =
@@ -255,6 +257,8 @@ function readChanged(h: HostFacts, r: Read, ctx: UnitCtx): string | null {
     }
     case 'spawn':
       return binVersion(h, r.bin) === r.version ? null : `read_changed:spawn:${r.bin}`
+    case 'host':
+      return hostFactDigest(r.fact) === r.digest ? null : `read_changed:host:${r.fact}`
     default:
       return assertNever(r)
   }
