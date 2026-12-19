@@ -350,6 +350,7 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
     id: string,
     persona: string,
     seq: number,
+    role: string | null,
     roleTag?: string,
   ): RecordedProveExchange => ({
     ...(roleTag ? { roleTag } : {}),
@@ -372,7 +373,8 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
     responseJson: {},
     actorPersona: persona,
     actorTenant: 'tenant-a',
-    actorRole: null,
+    // The host stamps the persona's declared role (`prove-host-dispatch.ts`), the label K3 requires of a control.
+    actorRole: role,
     credentialFingerprint: `fp-${persona}`,
     usedHandles: [],
   })
@@ -432,7 +434,10 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
-      [mk('x1', order[0], 1), mk('x2', order[1], 2, untagged ? undefined : 'probe')],
+      [
+        mk('x1', order[0], 1, roles[order[0]] ?? null),
+        mk('x2', order[1], 2, roles[order[1]] ?? null, untagged ? undefined : 'probe'),
+      ],
       { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
       undefined,

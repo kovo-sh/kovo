@@ -171,12 +171,17 @@ describe('VS-FIX-4 decoded protocol args are probe targets', () => {
 
 describe('VS-FIX-4 RBAC privileged control precedence and operation-scoped fallback', () => {
   const outranks = (a: string, b: string) => a === 'admin_a' && b === 'viewer_a'
-  const admin = { actorPersona: 'admin_a', credentialFingerprint: 'fp-admin' } as const
+  const admin = {
+    actorPersona: 'admin_a',
+    actorRole: 'admin',
+    credentialFingerprint: 'fp-admin',
+  } as const
   const probe = ex({
     exchangeId: 'probe',
     seq: 9,
     method: 'DELETE',
     actorPersona: 'viewer_a',
+    actorRole: 'viewer',
     credentialFingerprint: 'fp-v',
     roleTag: 'probe',
   })
@@ -190,7 +195,7 @@ describe('VS-FIX-4 RBAC privileged control precedence and operation-scoped fallb
     )
   })
 
-  it("untagged: the latest earlier same-operation same-path 2xx, never admin's setup call", () => {
+  it("untagged: the latest earlier same-operation same-path K3-admitted control, never admin's setup call", () => {
     const setupCall = ex({
       exchangeId: 'setup',
       seq: 1,
