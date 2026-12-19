@@ -164,7 +164,6 @@ function diffOf(state: RoundState) {
     gate: op => op(),
     callScript: async (fn, args) => (fn as Fn)(...args),
     onCounter: undefined,
-    afterEach: () => undefined,
     bind: slots => void bound.push({ ...slots }),
     view: recorded => `${recorded.method} ${recorded.path} ${recorded.status}`,
     isOwnerCanary: () => false,
@@ -200,7 +199,11 @@ describe('kovo.diff Tier-2 inference over page hops', () => {
         await page.hop({ path: '/login', from: head })
       },
     })
-    assert.deepEqual(out, { control: 'POST /notes 303', probe: 'GET /notes/9 302' })
+    assert.deepEqual(out, {
+      setup: undefined,
+      control: 'POST /notes 303',
+      probe: 'GET /notes/9 302',
+    })
     assert.equal(bound.length, 1)
   })
 })
@@ -225,7 +228,11 @@ describe('kovo.diff Tier-1 explicit page response return', () => {
       isMisuse(/probe sent 5 requests \(0 state-changing\).*page\.waitForResponse/),
     )
     const out = await diffOf(state).diff({ control, probe: () => noisy(true) })
-    assert.deepEqual(out, { control: 'GET /api/notes/9 200', probe: 'GET /api/notes/9 200' })
+    assert.deepEqual(out, {
+      setup: undefined,
+      control: 'GET /api/notes/9 200',
+      probe: 'GET /api/notes/9 200',
+    })
   })
 
   test('a returned response collapses to its redirect-chain head (page.goto returns the final response)', async () => {
