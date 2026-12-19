@@ -114,25 +114,6 @@ export function countGrantSeedOrigin(
     onCounter?.(UNATTESTED_READ_SEED_BLOCKED_COUNTER, b.blockedMarkers)
 }
 
-/**
- * The raw host fact line of a blocked `unattested_read_seed` (else `''`), appended to the round's missing-victim
- * rejection. The owner read back an operator-seeded object that has no `DbPlant` custody (no planted row was attested,
- * e.g. the lab refused to plant a table with no declared FK graph), so a retry on that same pre-seeded id can never
- * bind. Only an object the owner creates in-round with a host mint can bind. The round stays an unconfirmed lead the
- * Tier 2 Judged pass may assess. Machine-readable facts only, never markers or ids.
- */
-export function unadoptableSeedFactLine(b: GrantSeedBinding): string {
-  if (b.kind !== 'unattested_read_seed') return ''
-  const fact = {
-    seed_custody_status: b.kind,
-    blocked_markers: b.blockedMarkers,
-    missing_leg: 'db_plant_custody',
-    remedy: 'create_fresh_object_in_round',
-    tier2_judged_eligible: true,
-  }
-  return `\nseed_custody_fact: ${JSON.stringify(fact)}`
-}
-
 /** The settlement hint of a `tier_refused` grant seed (persona ids + roles only, never markers or credentials). */
 export function grantSeedTierRefusalHint(
   b: Extract<GrantSeedBinding, { kind: 'tier_refused' }>,
