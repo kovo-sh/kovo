@@ -21,6 +21,9 @@
  * off the run's `OriginDispatchLedger` (`preRoundHostOrder`, the RBAC cutover's witness rule). A round exchange with no
  * matching fact stays unstamped (a mixed-stamp pair never orders), never on a per-round tick axis beside run spans.
  * The same run log also bounds every tenancy / RBAC / secondary-FK proof window's origin quiescence (C47 W1-S3b).
+ * PGI W0: every prior-run candidate and causal-ledger prior input carries its fact's broker `wireAuthCustody` plane and
+ * `attestedAuthHeaders` (`prove-prior-run-custody.ts`), so the kernel seals a sibling hop's credential plane exactly as
+ * it seals a round hop's; still unfiltered.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
@@ -51,6 +54,10 @@ import {
   type FactCredentialCustody,
 } from '../fact-credential-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import {
+  PRIOR_RUN_WIRE_AUTH_PROJECTED,
+  priorRunCustodyFieldsOf,
+} from './prove-prior-run-custody.ts'
 
 export interface ProvePriorRunGrantPersonas {
   /**
@@ -182,6 +189,7 @@ export function projectKernelExchange(fact: Readonly<HostExchangeFact>): KernelE
       actorPersona: fact.actor,
       status: fact.status,
       requestHeaders: Object.freeze({ ...fact.requestHeaders }),
+      ...priorRunCustodyFieldsOf(fact),
       requestBody: fact.rawRequestBody,
       responseHeaders: Object.freeze({ ...fact.responseHeaders }),
       responseBody: fact.rawResponseBody,
@@ -204,6 +212,8 @@ function toPriorRunGrant(
   const host = fact ? factHostPersonaOf(fact) : null
   const persona = host?.persona ?? ex.persona ?? null
   // The wire-attested credential first; an anonymous-jar ride attests none, so its incarnation's captured fingerprint.
+  // PGI W0: never a host atom digest here (a fingerprint in another namespace would read as a distinct principal in
+  // every kernel `fp !== other.fp` gate); the immutable atoms ride `wireAuthCustody`, the kernel derives from them.
   const wireFingerprint = factCredentialFingerprintOf(custody)
   const fingerprint = persona ? (wireFingerprint ?? host?.incarnation.fingerprint ?? null) : null
   const at = fact ? { seq: fact.seq, fingerprint } : null
@@ -219,6 +229,8 @@ function toPriorRunGrant(
     path: grantPathOf(url, ex.pathAndQuery),
     query: queryRecordOf(url),
     ...(ex.requestHeaders ? { requestHeaders: ex.requestHeaders } : {}),
+    // PGI W0: the fact's broker wire-auth custody plane + attested credential header names (the round view's plane).
+    ...priorRunCustodyFieldsOf(fact),
     ...(requestBody !== undefined ? { requestBody } : {}),
     status: ex.status,
     ...(ex.responseHeaders ? { responseHeaders: ex.responseHeaders } : {}),
@@ -256,11 +268,13 @@ export function provePriorRunGrants(
   })
   const grants = out.priorRunGrants
   const stamped = grants.filter(g => g.factLogSeq !== undefined).length
+  const projected = grants.filter(g => g.wireAuthCustody?.kind === 'projected').length
   for (const [name, n] of [
     [PRIOR_RUN_GRANTS_PROJECTED, grants.length],
     [PRIOR_RUN_GRANTS_RUN_AXIS_STAMPED, stamped],
     [PRIOR_RUN_GRANTS_CUSTODY_READ, custody.read],
     [PRIOR_RUN_GRANTS_CUSTODY_UNRECORDED, custody.unrecorded],
+    [PRIOR_RUN_WIRE_AUTH_PROJECTED, projected],
   ] as const)
     if (n > 0) dir.onCounter(name, n)
   return out

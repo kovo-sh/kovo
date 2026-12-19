@@ -7,6 +7,11 @@
  *   equals a host-custody secret). Each atom binds its value through a run-scoped broker HMAC (`WireBindingHmac`): the
  *   key is minted per run inside the broker and never leaves it, so atoms compare equal within one run (the same token
  *   on baseline and probe, a rotated cookie) while a recorded atom can never be brute-forced back to a short secret.
+ * - PGI M2 `vaultOrigin` (per atom, per persona): `pre_run_vault` only when the atom's exact value is the one the
+ *   hop's persona vault put on the wire on that carrier name (`VaultCredentialValues`); every other atom (a session-jar
+ *   value, a caller-supplied credential, a jar rotation that superseded the vault value, a duplicate same-name pair, a
+ *   query atom, or an unstamped plane) is `in_run_jar`. Stamped inside the ONE broker custody instance under the run's
+ *   HMAC key, so a vault atom compares equal to the same value on any other hop of the run.
  * - `setCookieTransitions`: every response `Set-Cookie` as `minted` (value HMAC) or `cleared` (empty value or an
  *   RFC 6265 expiry at/before the exchange instant).
  * - `DerivedJwsLedger`: SHA-256 digests of compact JWS values the HOST derived from persona custody (tampering inside
@@ -40,9 +45,81 @@ import type {
 
 export type { SetCookieTransition, WireBindingHmac, WireCredentialAtom, WireCredentialCarrier }
 
+/**
+ * PGI M2: where one wire credential atom's value came from. `pre_run_vault`: the exact value the hop's persona vault
+ * transmitted on that carrier name. `in_run_jar`: anything else (never proven to be the persona's own vault custody).
+ */
+export type VaultOrigin = 'pre_run_vault' | 'in_run_jar'
+
+/** One broker atom with its {@link VaultOrigin} stamp (the stamp never reaches the kernel-typed host fact). */
+export type VaultStampedAtom = WireCredentialAtom & { readonly vaultOrigin: VaultOrigin }
+
 export interface WireAuthCustody {
-  readonly wireCredentialAtoms: readonly WireCredentialAtom[]
+  readonly wireCredentialAtoms: readonly VaultStampedAtom[]
   readonly setCookieTransitions: readonly SetCookieTransition[]
+}
+
+/**
+ * The exact credential values one hop's persona vault put on the wire, keyed by carrier name (lowercased header name,
+ * verbatim cookie name). `no_vault_credential`: the hop transmitted no persona-vault credential, or the plane is not
+ * vault-stamped (a WebSocket upgrade's Plane-1 attestation reads only the atoms), so every atom is `in_run_jar`.
+ */
+export type VaultCredentialValues =
+  | {
+      readonly kind: 'persona_vault'
+      readonly personaHandle: string
+      readonly headers: ReadonlyMap<string, string>
+      readonly cookies: ReadonlyMap<string, string>
+    }
+  | { readonly kind: 'no_vault_credential' }
+
+const NO_VAULT_CREDENTIAL: VaultCredentialValues = Object.freeze({ kind: 'no_vault_credential' })
+
+/**
+ * The {@link VaultCredentialValues} of one broker hop: the persona headers it injected on the broker-attested vault
+ * header names, and the vault cookie values on the vault cookie names that won the jar merge. A hop that included no
+ * persona, or carried no vault-contributed carrier, has none.
+ */
+export function vaultCredentialValuesOf(hop: {
+  readonly includePersona: boolean
+  readonly personaHandle: string | null | undefined
+  /** Case-insensitive read of the persona header the hop injected (`headerCI` semantics: `''` when absent). */
+  readonly personaHeaderValue: (name: string) => string
+  readonly vaultCookies: ReadonlyMap<string, string>
+  readonly provenance: Pick<WireCredentialProvenance, 'vaultHeaderNames' | 'vaultCookieNames'>
+}): VaultCredentialValues {
+  const personaHandle = hop.personaHandle ?? null
+  if (!hop.includePersona || personaHandle === null) return NO_VAULT_CREDENTIAL
+  const headers = new Map<string, string>()
+  for (const raw of hop.provenance.vaultHeaderNames) {
+    const name = raw.trim().toLowerCase()
+    const value = hop.personaHeaderValue(name).trim()
+    if (value !== '') headers.set(name, value)
+  }
+  const cookies = new Map<string, string>()
+  for (const name of hop.provenance.vaultCookieNames) {
+    const value = hop.vaultCookies.get(name)
+    if (value !== undefined) cookies.set(name, value.trim())
+  }
+  if (headers.size === 0 && cookies.size === 0) return NO_VAULT_CREDENTIAL
+  return Object.freeze({ kind: 'persona_vault', personaHandle, headers, cookies })
+}
+
+/** The {@link VaultOrigin} of one atom value on `(carrier, name)` against the hop's vault values. */
+function vaultOriginOf(
+  vault: VaultCredentialValues,
+  carrier: WireCredentialCarrier,
+  name: string,
+  value: string,
+): VaultOrigin {
+  if (vault.kind === 'no_vault_credential') return 'in_run_jar'
+  const own =
+    carrier === 'header'
+      ? vault.headers.get(name)
+      : carrier === 'cookie'
+        ? vault.cookies.get(name)
+        : undefined
+  return own !== undefined && own === value ? 'pre_run_vault' : 'in_run_jar'
 }
 
 /** Storage event: one exchange's wire-auth atoms were projected (E1 live-trace counter). */
@@ -110,9 +187,11 @@ export interface WireAuthCustodyInput {
   readonly rawResponseHeaders: IncomingHttpHeaders
   /** Exchange completion instant (epoch ms) a `Set-Cookie` expiry is judged against. */
   readonly nowMs: number
+  /** PGI M2: the exact values the hop's persona vault transmitted (stamps each atom's {@link VaultOrigin}). */
+  readonly vault: VaultCredentialValues
 }
 
-const byAtom = (a: WireCredentialAtom, b: WireCredentialAtom): number =>
+const byAtom = (a: VaultStampedAtom, b: VaultStampedAtom): number =>
   a.carrier.localeCompare(b.carrier) ||
   a.name.localeCompare(b.name) ||
   a.valueHmac.localeCompare(b.valueHmac)
@@ -121,9 +200,19 @@ function credentialAtoms(
   custody: BrokerWireAuthCustody,
   runKey: string,
   input: WireAuthCustodyInput,
-): WireCredentialAtom[] {
+): VaultStampedAtom[] {
   const attested = new Set(input.attestedHeaderNames.map(n => n.trim().toLowerCase()))
-  const atoms: WireCredentialAtom[] = []
+  const atoms: VaultStampedAtom[] = []
+  const stamp = (
+    carrier: WireCredentialCarrier,
+    name: string,
+    value: string,
+  ): VaultStampedAtom => ({
+    carrier,
+    name,
+    valueHmac: custody.bind(runKey, value),
+    vaultOrigin: vaultOriginOf(input.vault, carrier, name, value),
+  })
   for (const [rawName, rawValue] of Object.entries(input.outboundHeaders ?? {})) {
     if (rawValue === undefined) continue
     const name = rawName.trim().toLowerCase()
@@ -133,20 +222,15 @@ function credentialAtoms(
         const eq = pair.indexOf('=')
         const cookieName = eq <= 0 ? '' : pair.slice(0, eq).trim()
         if (cookieName === '') continue
-        atoms.push({
-          carrier: 'cookie',
-          name: cookieName,
-          valueHmac: custody.bind(runKey, pair.slice(eq + 1).trim()),
-        })
+        atoms.push(stamp('cookie', cookieName, pair.slice(eq + 1).trim()))
       }
     } else if (isPrincipalCredentialHeader(name, attested) && value.trim() !== '') {
-      atoms.push({ carrier: 'header', name, valueHmac: custody.bind(runKey, value.trim()) })
+      atoms.push(stamp('header', name, value.trim()))
     }
   }
   const custodyValues = new Set(input.secrets.map(s => s.value.trim()).filter(v => v.length > 0))
   for (const [name, value] of input.url.searchParams) {
-    if (custodyValues.has(value.trim()))
-      atoms.push({ carrier: 'query', name, valueHmac: custody.bind(runKey, value.trim()) })
+    if (custodyValues.has(value.trim())) atoms.push(stamp('query', name, value.trim()))
   }
   return atoms.sort(byAtom)
 }
@@ -198,6 +282,8 @@ export function projectWireAuthCustody(
           headerAtoms: count('header'),
           cookieAtoms: count('cookie'),
           queryAtoms: count('query'),
+          preRunVaultAtoms: wireCredentialAtoms.filter(a => a.vaultOrigin === 'pre_run_vault')
+            .length,
           minted: setCookieTransitions.filter(t => t.kind === 'minted').length,
           cleared: setCookieTransitions.filter(t => t.kind === 'cleared').length,
         },
@@ -210,11 +296,11 @@ export function projectWireAuthCustody(
 }
 
 /**
- * C104a W0-A2 (Edge E1): the host fact-log form of one exchange's broker wire-auth custody. `hostPersonaBinding` joins
- * the projected atoms with the broker's wire-credential provenance of a persona hop: the header / cookie atoms on the
- * carriers the persona vault contributed bind to that persona (no provenance, no vault carrier atom: `unbound`). The
- * broker has no host-directed liveness-ablation dispatch, so it never withholds a persona atom
- * (`livenessAblatedAtomHmac: null`).
+ * C104a W0-A2 (Edge E1): the host fact-log form of one exchange's broker wire-auth custody. `hostPersonaBinding` binds
+ * a persona hop to exactly its `pre_run_vault` atoms (PGI M2: the broker's per-atom vault stamp) on the carriers the
+ * broker's wire-credential provenance names as vault-contributed; no provenance, or no such atom: `unbound`. The
+ * kernel-typed atoms drop the stamp (`HostWireAuthCustody` shape only). The broker has no host-directed
+ * liveness-ablation dispatch, so it never withholds a persona atom (`livenessAblatedAtomHmac: null`).
  */
 export function hostWireAuthCustodyOf(
   wireAuth: WireAuthCustody,
@@ -228,8 +314,9 @@ export function hostWireAuthCustodyOf(
   const atomHmacs = wireAuth.wireCredentialAtoms
     .filter(
       a =>
-        (a.carrier === 'header' && vaultHeaders.has(a.name)) ||
-        (a.carrier === 'cookie' && vaultCookies.has(a.name)),
+        a.vaultOrigin === 'pre_run_vault' &&
+        ((a.carrier === 'header' && vaultHeaders.has(a.name)) ||
+          (a.carrier === 'cookie' && vaultCookies.has(a.name))),
     )
     .map(a => a.valueHmac)
   const personaHandle = provenance?.personaHandle ?? null
@@ -238,7 +325,11 @@ export function hostWireAuthCustodyOf(
       ? { kind: 'persona', personaHandle, atomHmacs }
       : { kind: 'unbound' }
   return {
-    wireCredentialAtoms: wireAuth.wireCredentialAtoms,
+    wireCredentialAtoms: wireAuth.wireCredentialAtoms.map(({ carrier, name, valueHmac }) => ({
+      carrier,
+      name,
+      valueHmac,
+    })),
     setCookieTransitions: wireAuth.setCookieTransitions,
     livenessAblatedAtomHmac: null,
     hostPersonaBinding,

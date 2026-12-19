@@ -1,6 +1,7 @@
 /**
  * Per-principal login identity of the live role-denial ledger (`layer: engine`, run-scoped). Two typed sources:
- * the vault custody a persona's credentials attest (login identifier, RFC 7519 `sub`), and caller-relative identities
+ * the vault custody a persona's credentials attest (login identifier, RFC 7519 `sub`: `personaCustodyIdentifiers`,
+ * the same per-persona values the run fact log's prober identity port binds), and caller-relative identities
  * learned from live reads, the only source for cookie-session personas whose vault record attests none (no login
  * identifier, opaque session cookie): a username login resolves exactly like an email or JWT `sub`, never by guessing.
  *
@@ -14,8 +15,6 @@
  * principal whose request plane outgrows the key budget learns nothing more. A walk past the registered `VERIFY_PAYLOAD_MAX_LEAF_DEPTH` learns nothing from
  * that request and is telemetered. Budgets: `LIVE_ROLE_DENIAL_LEDGER_BUDGETS`.
  */
-import { decodeJwtPayloadObject } from '../boundary/auth/persona-auth-tokens.ts'
-import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import { decodeURIComponentSafe } from '../core/dedup/dedupe.ts'
 import { parseJsonSafe } from '../protocol/slot-codec-framings.ts'
@@ -31,34 +30,6 @@ const norm = (v: unknown): string =>
   typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
     ? String(v).trim().toLowerCase()
     : ''
-
-/**
- * C50: custody identifiers carried by vault credentials: the login identifier plus the RFC 7519 `sub` of each JWT
- * credential value (an optional `Bearer ` scheme is stripped). Opaque credentials attest no identity.
- */
-function credentialCustodyIdentifiers(
-  login: string | undefined,
-  credentials: readonly (string | undefined)[],
-): readonly string[] {
-  const out = new Set<string>()
-  const id = login?.trim()
-  if (id) out.add(id)
-  for (const tok of credentials) {
-    const raw = (tok ?? '').trim()
-    const jwt = raw.toLowerCase().startsWith('bearer ') ? raw.slice(7).trim() : raw
-    if (jwt.split('.').length !== 3) continue
-    const sub = decodeJwtPayloadObject(jwt)?.sub
-    if ((typeof sub === 'string' && sub.trim()) || typeof sub === 'number')
-      out.add(String(sub).trim())
-  }
-  return Object.freeze([...out].sort())
-}
-
-/** C50: vault custody identifiers of a run persona (login identifier, JWT `sub` of its session / secret). */
-export function personaCustodyIdentifiers(p: ResolvedPersona | undefined): readonly string[] {
-  if (!p) return []
-  return credentialCustodyIdentifiers(p.loginConfig?.email, [p.session?.value, p.secret])
-}
 
 interface Leaf {
   readonly value: string

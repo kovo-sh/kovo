@@ -39,7 +39,7 @@ import {
 } from './live-role-denial-classify.ts'
 import { MarkupAliveObserver } from './live-role-denial-markup-alive.ts'
 
-export { personaCustodyIdentifiers } from './live-persona-login-identity.ts'
+export { personaCustodyIdentifiers } from '../boundary/auth/vault-auth-custody-facts.ts'
 
 export const LIVE_DENIAL_LEDGER_PAIRS_RECORDED = 'rbac.live_denial_ledger.pairs_recorded'
 export const LIVE_DENIAL_LEDGER_TRUNCATED = 'rbac.live_denial_ledger.truncated'

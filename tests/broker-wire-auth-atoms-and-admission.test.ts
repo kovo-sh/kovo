@@ -62,6 +62,7 @@ describe('projectWireAuthCustody: run-scoped broker HMAC atoms', () => {
       ],
     },
     nowMs: 1_700_000_000_000,
+    vault: { kind: 'no_vault_credential' },
     ...overrides,
   })
 
@@ -91,6 +92,7 @@ describe('projectWireAuthCustody: run-scoped broker HMAC atoms', () => {
           headerAtoms: 1,
           cookieAtoms: 2,
           queryAtoms: 1,
+          preRunVaultAtoms: 0,
           minted: 1,
           cleared: 2,
         },

@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import {
   attestVaultCookieSameSite,
   type injectPersonaHeadersOntoOutbound,
@@ -35,7 +36,11 @@ import {
   responseBodyCaptureTruncated,
 } from './broker-response-custody.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
-import { DERIVED_JWT_HANDLE_ADMITTED_EVENT, projectWireAuthCustody } from './wire-auth-atoms.ts'
+import {
+  DERIVED_JWT_HANDLE_ADMITTED_EVENT,
+  projectWireAuthCustody,
+  vaultCredentialValuesOf,
+} from './wire-auth-atoms.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
 import { projectBrokerSseCapture } from './broker-sse-projection.ts'
 import { redactWithCrossPersonaWitness } from './broker-cross-persona-witness.ts'
@@ -783,6 +788,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       secrets: effectiveSecrets,
       rawResponseHeaders: response.headers,
       nowMs: this.now(),
+      vault: vaultCredentialValuesOf({
+        ...{ includePersona: s.includePersona, personaHandle },
+        personaHeaderValue: name => headerCI(s.personaHeaders, name),
+        ...{ vaultCookies: s.vaultCookies, provenance: s.wireCredentialProvenance },
+      }),
     })
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
     const principalCredentialFingerprint = computeCredentialFingerprint(

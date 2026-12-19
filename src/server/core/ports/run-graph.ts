@@ -71,6 +71,18 @@ const EP_PROBE_ISO_SEAM_COUNTERS = [
   'ep_probe_iso.prior_run_grants.custody_snapshot_unrecorded',
 ] as const
 
+/**
+ * PGI Wave 0 host seam edges (telemetry only, never verdict inputs): E1 prior-run inputs carrying a projected broker
+ * wire-auth custody plane / persona `pre_run_vault` atoms attested, and E2 the settling probe persona's identity
+ * attestation (attested or fail-closed unattested).
+ */
+const PGI_W0_SEAM_COUNTERS = [
+  'coding_prove.prior_run.wire_auth_custody_projected',
+  'coding_prove.vault.pre_run_atoms_attested',
+  'coding_prove.run_grant_isolation.prober_identity_attested',
+  'coding_prove.run_grant_isolation.prober_identity_unattested',
+] as const
+
 const C32_RBAC_SEAM_COUNTERS = [
   'rbac.live_denial_ledger.pairs_recorded',
   'rbac.live_denial_ledger.truncated',
@@ -126,6 +138,7 @@ const SEAM_COUNTERS = [
   ...C32_RBAC_SEAM_COUNTERS,
   ...EP_W0_DISPATCH_LEDGER_SEAM_COUNTERS,
   ...EP_PROBE_ISO_SEAM_COUNTERS,
+  ...PGI_W0_SEAM_COUNTERS,
 ] as const
 export type SeamCounter = (typeof SEAM_COUNTERS)[number]
 const SEAM_COUNTER_SET: ReadonlySet<string> = new Set(SEAM_COUNTERS)

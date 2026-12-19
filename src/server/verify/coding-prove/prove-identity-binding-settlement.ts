@@ -12,7 +12,6 @@ import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assertNever } from '../../run-status.ts'
-import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import type { MintedCanaryInput, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { evaluateIdentityBindingOracle } from '../../kernel/oracles/identity-binding.ts'
@@ -20,6 +19,7 @@ import { IDENTITY_BINDING_MODE, IDENTITY_BINDING_ORACLE_NAMES } from './oracle-s
 import type { ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
+import { attestedAuthHeadersOf, wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import {
@@ -32,18 +32,6 @@ import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-te
 /** Live counter: round fact inputs that carried projected broker wire-auth custody (delta = exchanges per call). */
 const WIRE_AUTH_CUSTODY_PLUMBED_COUNTER = 'coding_prove.wire_auth_custody.plumbed'
 
-/** One exchange's broker wire-auth custody plane (`unprojected` names the host reason, which seals unattested). */
-export function wireAuthCustodyPlane(
-  bound: boolean,
-  fact: Readonly<HostExchangeFact> | undefined,
-): WireAuthCustodyPlane {
-  if (!bound) return { kind: 'unprojected', reason: 'fact_log_unbound' }
-  if (fact === undefined) return { kind: 'unprojected', reason: 'exchange_unrecorded' }
-  return fact.wireAuthCustody
-    ? { kind: 'projected', custody: fact.wireAuthCustody }
-    : { kind: 'unprojected', reason: 'broker_unprojected' }
-}
-
 /** The run fact log's wire-auth custody plane of one recorded exchange (an unbound fact log names that gap). */
 export function factLogWireAuthCustody(
   core: ProveHostCore,
@@ -51,14 +39,6 @@ export function factLogWireAuthCustody(
 ): WireAuthCustodyPlane {
   const factLog = evidenceFactLog(core.evidence)
   return wireAuthCustodyPlane(factLog !== undefined, factLog?.getExchange(exchangeId))
-}
-
-/** A hop's broker-attested credential header names (`wireCredentialProvenance`), `null` when unrecorded. */
-const attestedAuthHeadersOf = (
-  fact: Readonly<HostExchangeFact> | undefined,
-): readonly string[] | null => {
-  const prov = fact?.wireCredentialProvenance
-  return prov ? [...prov.callerAuthHeaderNames, ...prov.vaultHeaderNames] : null
 }
 
 /**

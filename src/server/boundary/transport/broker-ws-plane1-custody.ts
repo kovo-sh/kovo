@@ -188,6 +188,8 @@ export function attestWsUpgradeCredentials(
     secrets: input.secrets,
     rawResponseHeaders: input.rawResponseHeaders,
     nowMs: input.nowMs,
+    // Plane-1 binds the whole atom set; it never reads a per-atom vault stamp.
+    vault: { kind: 'no_vault_credential' },
   })
   const wireBindingHmac =
     wireCredentialAtoms.length === 0

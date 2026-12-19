@@ -30,7 +30,8 @@ import {
   createHostFactLog,
   seedHostMintLedgerFromGrant,
 } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
-import { deriveVaultAuthCustodyFacts } from '../boundary/auth/vault-auth-custody-facts.ts'
+import { deriveVaultAuthCustodyFacts, deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
+import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
 import {
   bindLiveSeamBrowser,
   bindLiveSeamCrossOriginRead,
@@ -219,6 +220,8 @@ export function buildV9LiveSeam(
     onEvent('v9.seed_marker.dropped', 'Grant canary markers failed host-marker attestation.', { droppedSeedMarkers })
   // The run's ONE fact log binds the operator's vault login custody (custody-gated oracles settle on it).
   const factLog = createHostFactLog({ authCustodyFacts: deriveVaultAuthCustodyFacts(grant.personas ?? new Map()) })
+  // PGI M3 (E2): the same vault custody per persona, bound beside the log as its prober identity port.
+  bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))
   const breaker = host.originBudgetBreaker
   const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]))
   // C62: page exclusivity only from the closed-world Phase-0 Next Server Action manifest (never crawl absence).

@@ -65,6 +65,12 @@ function recordPersonaHop(
     secrets: [],
     rawResponseHeaders: {},
     nowMs: 1_800_000_000_000,
+    vault: {
+      kind: 'persona_vault',
+      personaHandle: persona,
+      headers: new Map([['authorization', authorization]]),
+      cookies: new Map(),
+    },
   })
   const res = {
     wireAuth,
