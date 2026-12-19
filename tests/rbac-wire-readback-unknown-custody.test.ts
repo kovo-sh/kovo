@@ -136,7 +136,10 @@ test('@kernel binary readback TP twins: disjoint jar atoms and the scrubbed none
     ex('probe', 2, MEMBER, FP_PROBE, ['member-sid']),
   )
   assert.deepEqual(disjoint, { parity: 'distinct', distinct: true, arm: 'binary' })
-  const scrubbed = [ex('priv', 1, OWNER, FP_OWNER, null), ex('probe', 2, MEMBER, FP_PROBE, null)] as const
+  const scrubbed = [
+    ex('priv', 1, OWNER, FP_OWNER, null),
+    ex('probe', 2, MEMBER, FP_PROBE, null),
+  ] as const
   assert.deepEqual(arm(...scrubbed), { parity: 'none', distinct: true, arm: 'binary' })
   const r = evaluate(...scrubbed)
   assert.equal(r.confirmed, true, r.reason)
