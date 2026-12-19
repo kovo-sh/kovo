@@ -715,10 +715,16 @@ export async function openCrossSiteLiveOrigin(
   ): Promise<CrossSiteOriginPageSession> => {
     if (closed) throw new Error('cross_site_origin_closed')
     const resolved = persona === null ? undefined : grant.personas?.get(persona)
-    const { seeds } =
+    // A persona page is labelled authenticated downstream: a persona the grant does not custody, or one whose cookies
+    // strict seeding dropped entirely, is a known custody gap that fails closed here (never a cookie-less "persona").
+    if (persona !== null && resolved === undefined)
+      throw new Error(`cross_site_persona_not_in_grant: "${persona}"`)
+    const { seeds, dropped } =
       persona === null
-        ? { seeds: [] as readonly BrowserSeedCookie[] }
+        ? { seeds: [] as readonly BrowserSeedCookie[], dropped: [] }
         : crossSiteSeedCookies(personaCrossSiteCookies(resolved, target), target)
+    if (persona !== null && seeds.length === 0)
+      throw new Error(nothingSeedable('cross_site_no_seedable_cookies', dropped))
     const sessionCookies =
       persona === null
         ? []
