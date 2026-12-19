@@ -1,0 +1,173 @@
+/**
+ * Cross-site `kovo.diff` arm windows fail closed on foreign traffic (post-merge P0s pmr-925bfcceb3df,
+ * pmr-d8c72c402f9f): a direct owner write sent from the probe callback (or a write-then-revert inside the control arm)
+ * between an arm's readbacks must never let `browser_csrf` / `browser_clickjacking` credit the cross-site page with
+ * the state change, and a round with no `kovo.diff` recording is never assembled from guessed readbacks.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type {
+  CrossSiteOriginPageSession,
+  CrossSiteSessionCookie,
+} from '../src/server/boundary/browser/cross-site-browser-session.ts'
+import type { CrossSiteWireExchange } from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import {
+  buildCrossSiteDiffRecord,
+  recordCrossSitePage,
+  recordExchangeHostSpan,
+  settleCrossSiteRound,
+  type CrossSitePageRecord,
+} from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
+import { CROSS_SITE_CDP_TAG } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
+import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+
+const TARGET = 'http://app-a.test'
+const CANARY = 'http://canary.test'
+const COOKIE: CrossSiteSessionCookie = { name: 'sid', valueHmac: 'h', sameSite: 'None' }
+
+/** A round ledger: every exchange carries its commit `seq`, host order stamps and host clock span. */
+function round() {
+  const state = { exchanges: [] as RecordedProveExchange[], deferred: [] } as unknown as RoundState
+  let tick = 0
+  const commit = (method: string, body: string, roleTag?: string): RecordedProveExchange => {
+    const seq = state.exchanges.length + 1
+    const ex = {
+      exchangeId: `x${seq}`,
+      seq,
+      method,
+      path: '/api/me',
+      pathAndQuery: '/api/me',
+      responseHeaders: {},
+      responseBody: body,
+      actorPersona: 'owner',
+      usedHandles: [],
+      ...(roleTag !== undefined ? { roleTag } : {}),
+    } as unknown as RecordedProveExchange
+    const sent = ++tick
+    const done = ++tick
+    recordHostOrder(state, ex.exchangeId, sent, done)
+    recordExchangeHostSpan(ex, { sent, done })
+    state.exchanges.push(ex)
+    return ex
+  }
+  return { state, commit, now: () => ++tick }
+}
+
+function crossSiteRequest(context: string, at: number): CrossSiteWireExchange {
+  return {
+    sealed: true,
+    browserContextId: context,
+    frameId: null,
+    initiatorOrigin: CANARY,
+    resourceType: 'document',
+    method: 'POST',
+    url: `${TARGET}/settings/email`,
+    requestHeaders: { kind: 'lossless', lines: [] },
+    requestEntity: { kind: 'lossless', mediaType: '', text: '' },
+    attachedCookies: { kind: 'lossless', cookies: [{ name: 'sid', valueHmac: 'h' }] },
+    status: 200,
+    responseHeaders: { kind: 'lossless', lines: [] },
+    responseEntity: { kind: 'lossless', mediaType: 'text/html', text: '' },
+    hostSpan: { sent: at, done: at },
+  } as unknown as CrossSiteWireExchange
+}
+
+function page(context: string, authenticated: boolean, at: number): CrossSitePageRecord {
+  const exchange = crossSiteRequest(context, at)
+  const session = {
+    browserContextId: context,
+    authenticated,
+    persona: authenticated ? 'owner' : null,
+    sessionCookies: [COOKIE],
+    exchanges: () => [{ exchange, redirectFollowUp: false }],
+  } as unknown as CrossSiteOriginPageSession
+  return { origin: CANARY, targetOrigin: TARGET, session, actions: () => [] }
+}
+
+/** One cross-site diff: twin readbacks around the control page, victim readbacks around the probe page. */
+function diff(opts: {
+  readonly inControl?: (r: ReturnType<typeof round>) => void
+  readonly inProbe?: (r: ReturnType<typeof round>) => void
+  readonly readbackMethod?: string
+}) {
+  const r = round()
+  const m = opts.readbackMethod ?? 'GET'
+  const twinBefore = r.commit(m, '{"email":"a"}')
+  const twinPage = page('ctx-twin', false, r.now())
+  r.commit('POST', '', CROSS_SITE_CDP_TAG)
+  opts.inControl?.(r)
+  const twinAfter = r.commit(m, '{"email":"a"}')
+  const victimBefore = r.commit(m, '{"email":"a"}')
+  const victimPage = page('ctx-victim', true, r.now())
+  r.commit('POST', '', CROSS_SITE_CDP_TAG)
+  opts.inProbe?.(r)
+  const victimAfter = r.commit(m, '{"email":"b"}')
+  const input = {
+    twinBefore,
+    twinPages: [twinPage],
+    twinAfter,
+    victimBefore,
+    preClickStabilityReadback: null,
+    victimPages: [victimPage],
+    victimAfter,
+  }
+  return { r, input }
+}
+
+test('a clean cross-site diff (only CDP hops between readbacks) is recorded', () => {
+  const { r, input } = diff({})
+  assert.equal(buildCrossSiteDiffRecord(input, r.state).record.kind, 'recorded')
+})
+
+test('a direct owner write inside the probe window fails the record closed', () => {
+  const { r, input } = diff({ inProbe: r => void r.commit('POST', '{}') })
+  const { record } = buildCrossSiteDiffRecord(input, r.state)
+  assert.equal(record.kind, 'incomplete')
+  assert.equal(record.kind === 'incomplete' && record.reasonCode, 'cross_site_window_contaminated')
+})
+
+test('a write-then-revert inside the control window fails the record closed', () => {
+  const { r, input } = diff({
+    inControl: r => {
+      r.commit('POST', '{}')
+      r.commit('POST', '{}')
+    },
+  })
+  const { record } = buildCrossSiteDiffRecord(input, r.state)
+  assert.equal(record.kind === 'incomplete' && record.reasonCode, 'cross_site_window_contaminated')
+})
+
+test('an unawaited write overlapping the window (committed after it) fails the record closed', () => {
+  const { r, input } = diff({})
+  const late = {
+    exchangeId: 'late',
+    seq: 99,
+    method: 'POST',
+    path: '/api/me',
+    responseHeaders: {},
+    responseBody: '',
+  } as unknown as RecordedProveExchange
+  // Sent right after the victim before-readback completed, landed after the after-readback was dispatched.
+  recordHostOrder(r.state, 'late', 11.5, 100)
+  r.state.exchanges.push(late)
+  const { record } = buildCrossSiteDiffRecord(input, r.state)
+  assert.equal(record.kind === 'incomplete' && record.reasonCode, 'cross_site_window_contaminated')
+})
+
+test('a state-changing observe readback fails the record closed', () => {
+  const { r, input } = diff({ readbackMethod: 'POST' })
+  const { record } = buildCrossSiteDiffRecord(input, r.state)
+  assert.equal(record.kind === 'incomplete' && record.reasonCode, 'cross_site_readback_not_read')
+})
+
+test('a round with cross-site pages but no kovo.diff recording never guesses its readbacks', async () => {
+  const { r, input } = diff({})
+  for (const p of [...input.twinPages, ...input.victimPages]) recordCrossSitePage(r.state, p)
+  const core = { targetOrigin: TARGET } as unknown as ProveHostCore
+  const result = await settleCrossSiteRound(core, r.state, { oracle: 'browser_csrf', script: '' })
+  assert.equal(result.confirmed, false)
+  assert.match(JSON.stringify(result), /cross_site_recording_count/)
+})

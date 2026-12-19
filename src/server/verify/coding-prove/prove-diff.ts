@@ -51,7 +51,9 @@
  * Cross-site pages: a `kovo.crossSite` page opened inside a phase belongs to it like a `user.newPage()` page (closed
  * when the phase ends); once closed, its target-origin CDP exchanges are committed to the round ledger
  * (`DiffCrossSitePort.enrol`, `prove-cross-site-enrol.ts`) under their own browser-context actor and the `crossSiteCdp`
- * tag: never a phase's attributed exchange, never a bound slot.
+ * tag: never a phase's attributed exchange, never a bound slot. Each cross-site arm's `observe` bracket must hold nothing
+ * but those tagged hops and its readbacks (`prove-cross-site-window.ts`): a script request sent from a cross-site arm
+ * (or any other round exchange overlapping its window) fails its record closed.
  *
  * Owner canary setup: when exactly one `setup` exchange carries a `victimCanary` handle (`kovo.mint.canary({ kind:
  * 'owner' })`) and the owner sent it (the control's own persona; without a control, the planting persona itself),
