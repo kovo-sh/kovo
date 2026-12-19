@@ -86,7 +86,8 @@ import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter 
 import { openWorkerExecSession, parseSessionMarker, remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
 import { QUEUE_POLL_MS, QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './lib/kovo-dispatch-lease-queue.mts'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './lib/agent-docs-dispatch.mts'
-import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
+import { fileInLease, leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
+import { retryLeaseWiden } from './lib/kovo-dispatch-lease-widen.mts'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
 import { PREMERGE_HEAD_UNATTESTED, preMergeSeamResult, runPreMergeChain } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
@@ -107,7 +108,7 @@ import { createDagMergeTrain } from './lib/merge-train-queue.mjs'
 import { DISPATCH_STREAM_RE, STREAM_BRANCH_PREFIX } from './lib/merge-train-stream-key.mts'
 import { ABORT_EXIT_CODE, DONE_PREFIX, KovoDispatchUsageError, RESCUE_MARKER, RESULT_MARKER } from './lib/kovo-dispatch-results.mjs'
 import { defaultGit, extractFinalResult, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
-import { resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
+import { readJobResult, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
 import { preGateOxfmtShaLine } from './lib/pre-gate-oxfmt-sha.mts'
 import {
@@ -1855,6 +1856,25 @@ async function retryTransientSynthetic(res, plan, opts, deps, { planFor, started
   return changed ? { exitCode: finalExitCode(res.rows.map((r) => r.exit)), rows: res.rows } : res
 }
 
+/** One lease-widened retry of each `no-commits` row whose worker asked `LEASE_WIDEN:` (any stream; kovo-dispatch-lease-widen). */
+async function retryWidenedLeases(res, plan, opts, deps, { planFor, say, env }) {
+  if (!plan) return res
+  const rerun = async (o) => {
+    try {
+      const row = (await executePlan(planFor(o), o, deps)).rows[0]
+      return row ? { kind: 'row', row } : { kind: 'refused', reason: 'retry settled no row' }
+    } catch (err) {
+      if (!(err instanceof KovoDispatchUsageError)) throw err
+      return { kind: 'refused', reason: err.message }
+    }
+  }
+  const lintBrief = (job) => lintDispatchJobs([job], { allowAll: opts.allowRawSecurityTerms }).ok
+  const briefDir = join(resolveKovoTmpDir(env), 'lease-widen')
+  const widenDeps = { repo: plan.repoRoot, readResult: readJobResult, inLease: fileInLease, readPrompt: (f) => readFileSync(f, 'utf8') }
+  const r = await retryLeaseWiden(res.rows, opts, { ...widenDeps, briefDir, lintBrief, rerun, say })
+  return r.changed ? { exitCode: finalExitCode(r.rows.map((x) => x.exit)), rows: r.rows } : res
+}
+
 /** --target-branch (auto-merge default, not --hold): fast-merge each green implement row onto the integration branch (per-target lock). */
 async function landRowsOnTarget(res, plan, deps, { env, say }) {
   const t = plan.targetBranch
@@ -1940,7 +1960,7 @@ async function executePlanParts(plan, parts, opts, deps) {
   return { exitCode: finalExitCode(rows.map((r) => r.exit)), rows }
 }
 
-/** Quota gate + executePlan + the single transient `<synthetic>` retry + integration-branch landings. */
+/** Quota gate + executePlan + the single `<synthetic>` / lease-widened retries + integration-branch landings. */
 async function executeDispatch(plan, opts, deps, planFor) {
   const env = ensureKovoTmpEnv(deps.env ?? process.env)
   const stderr = deps.stderr ?? process.stderr
@@ -1953,6 +1973,7 @@ async function executeDispatch(plan, opts, deps, planFor) {
   try {
     res = gate.plan ? await executeLocalOnlySplit(gate.plan, gate.opts, deps, say) : { exitCode: 0, rows: [] }
     res = await retryTransientSynthetic(res, gate.plan, gate.opts, deps, { planFor, startedAt, say, env })
+    res = await retryWidenedLeases(res, gate.plan, gate.opts, deps, { planFor, say, env })
     res = gate.plan ? await landRowsOnTarget(res, gate.plan, deps, { env, say }) : res
   } finally {
     gate.release?.()
