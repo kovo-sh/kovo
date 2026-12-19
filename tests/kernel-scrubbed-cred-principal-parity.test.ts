@@ -9,7 +9,9 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   evaluateAuthStateMachineOracle,
@@ -19,25 +21,26 @@ import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import {
-  principalsProvablySame,
-  sealPrincipalRelation,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
+import { sealPrincipalRelation } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 type Raw = RawFactExchangeInput
 const SCRUBBED = { authorization: '[redacted]' }
 /** Sealed broker custody of one persona's injected session credential (run-scoped HMAC atoms). */
-const custody = (persona: string, session = persona): Raw['wireAuthCustody'] => ({
-  kind: 'projected',
-  custody: {
-    wireCredentialAtoms: [{ carrier: 'header', name: 'authorization', valueHmac: `hmac-${session}` }],
-    setCookieTransitions: [],
-    livenessAblatedAtomHmac: null,
-    hostPersonaBinding: { kind: 'persona', personaHandle: persona, atomHmacs: [`hmac-${session}`] },
-  },
-})
+const custody = (persona: string, session = persona): Raw['wireAuthCustody'] => {
+  const valueHmac = `hmac-${session}` as WireBindingHmac
+  return {
+    kind: 'projected',
+    custody: {
+      wireCredentialAtoms: [{ carrier: 'header', name: 'authorization', valueHmac }],
+      setCookieTransitions: [],
+      livenessAblatedAtomHmac: null,
+      hostPersonaBinding: { kind: 'persona', personaHandle: persona, atomHmacs: [valueHmac] },
+    },
+  }
+}
 const raw = (id: string, seq: number, over: Partial<Raw> = {}): Raw => ({
   exchangeId: id,
   seq,
@@ -52,9 +55,21 @@ const raw = (id: string, seq: number, over: Partial<Raw> = {}): Raw => ({
 test('principal relation: sealed custody atoms decide; a scrubbed / masked / mixed plane proves nothing', () => {
   const g = buildEvidenceFactGraph({
     exchanges: [
-      raw('a1', 1, { actorPersona: 'alice', requestHeaders: SCRUBBED, wireAuthCustody: custody('alice') }),
-      raw('a2', 2, { actorPersona: 'alice', requestHeaders: SCRUBBED, wireAuthCustody: custody('alice') }),
-      raw('b1', 3, { actorPersona: 'bob', requestHeaders: SCRUBBED, wireAuthCustody: custody('bob') }),
+      raw('a1', 1, {
+        actorPersona: 'alice',
+        requestHeaders: SCRUBBED,
+        wireAuthCustody: custody('alice'),
+      }),
+      raw('a2', 2, {
+        actorPersona: 'alice',
+        requestHeaders: SCRUBBED,
+        wireAuthCustody: custody('alice'),
+      }),
+      raw('b1', 3, {
+        actorPersona: 'bob',
+        requestHeaders: SCRUBBED,
+        wireAuthCustody: custody('bob'),
+      }),
       raw('m1', 4, { actorPersona: 'alice', requestHeaders: SCRUBBED }),
       raw('m2', 5, { actorPersona: 'bob', requestHeaders: SCRUBBED }),
       raw('n1', 6, { actorPersona: 'alice', requestHeaders: {} }),
@@ -65,7 +80,11 @@ test('principal relation: sealed custody atoms decide; a scrubbed / masked / mix
   const rel = sealPrincipalRelation(g, [])
   assert.equal(rel.same(f('a1'), f('a2')), true, 'shared custody atoms are one principal')
   assert.equal(rel.distinct(f('a1'), f('a2')), false)
-  assert.equal(rel.distinct(f('a1'), f('b1')), true, 'distinct custody atoms are distinct principals')
+  assert.equal(
+    rel.distinct(f('a1'), f('b1')),
+    true,
+    'distinct custody atoms are distinct principals',
+  )
   assert.equal(rel.same(f('a1'), f('b1')), false)
   for (const [x, y] of [
     ['m1', 'm2'], // scrubbed header plane, no custody: masked on both sides
@@ -75,12 +94,40 @@ test('principal relation: sealed custody atoms decide; a scrubbed / masked / mix
     assert.equal(rel.same(f(x), f(y)), false, `${x}/${y} never proves one principal`)
     assert.equal(rel.distinct(f(x), f(y)), false, `${x}/${y} never proves distinct principals`)
   }
-  // A host-recorded broker fingerprint survives the scrub: equal binds, differing isolates, missing proves nothing.
-  const actor = (fp: string | null) => ({ actorPersona: 'p', actorTenant: 't', credentialFingerprint: fp })
-  assert.equal(principalsProvablySame(actor('fp-1'), f('m1'), actor('fp-1'), f('m2')), true)
-  assert.equal(principalsProvablySame(actor('fp-1'), f('m1'), actor('fp-2'), f('m2')), false)
-  assert.equal(principalsProvablySame(actor(null), f('m1'), actor('fp-1'), f('m2')), false)
-  assert.equal(principalsProvablySame(actor('fp-1'), f('a1'), actor('fp-1'), f('b1')), false, 'custody veto')
+})
+
+test('principal relation: a host-recorded broker fingerprint survives the scrub; a missing one proves nothing', () => {
+  const tx = (exchangeId: string, seq: number, fp: string | null): IntraTenantRbacExchange => ({
+    exchangeId,
+    seq,
+    origin: 'https://app.test',
+    method: 'GET',
+    path: '/api/me',
+    status: 200,
+    requestHeaders: SCRUBBED,
+    actorPersona: `p-${exchangeId}`,
+    actorTenant: 'org-a',
+    actorRole: 'member',
+    credentialFingerprint: fp,
+  })
+  const s1 = tx('s1', 1, 'fp-1'),
+    s2 = tx('s2', 2, 'fp-1'),
+    s3 = tx('s3', 3, 'fp-2'),
+    s4 = tx('s4', 4, null),
+    all = [s1, s2, s3, s4]
+  const g = buildOracleFactGraph(all)
+  const rel = sealPrincipalRelation(g, all)
+  const f = (e: IntraTenantRbacExchange): FactExchange => g.exchangesById.get(oracleFactId(e))!
+  assert.equal(rel.same(f(s1), f(s2)), true, 'equal fingerprints bind one session')
+  assert.equal(rel.distinct(f(s1), f(s2)), false)
+  assert.equal(rel.distinct(f(s1), f(s3)), true, 'differing fingerprints isolate')
+  assert.equal(rel.same(f(s1), f(s3)), false)
+  assert.equal(rel.same(f(s1), f(s4)), false, 'a missing fingerprint never binds')
+  assert.equal(rel.distinct(f(s1), f(s4)), false, 'a missing fingerprint never isolates')
+  // Two transcript copies of one fact disagreeing on its fingerprint record none (fail closed).
+  const conflicted = sealPrincipalRelation(g, [...all, { ...s1, credentialFingerprint: 'fp-2' }])
+  assert.equal(conflicted.same(f(s1), f(s2)), false)
+  assert.equal(conflicted.distinct(f(s1), f(s3)), false)
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -114,7 +161,10 @@ const rx = (
   ...over,
 })
 function orgDelete(fp: Readonly<Record<string, string>>) {
-  const priv = rx('priv', 1, 'POST', DEL, admin, fp, { requestBody: { confirm: 'org-a' }, responseJson: { deleted: true } })
+  const priv = rx('priv', 1, 'POST', DEL, admin, fp, {
+    requestBody: { confirm: 'org-a' },
+    responseJson: { deleted: true },
+  })
   return evaluateIntraTenantRbac({
     probeExchange: rx('probe', 4, 'POST', DEL, member, fp, {
       requestBody: { confirm: 'org-a' },
@@ -129,14 +179,18 @@ function orgDelete(fp: Readonly<Record<string, string>>) {
       responseJson: { error: 'not_found' },
     }),
     anonExchanges: [
-      rx('anon', 3, 'POST', DEL, null, fp, { status: 401, responseJson: { error: 'authentication_required' } }),
+      rx('anon', 3, 'POST', DEL, null, fp, {
+        status: 401,
+        responseJson: { error: 'authentication_required' },
+      }),
     ],
     transcript: [priv],
     targetTenant: 'org-a',
     premise: {
       kind: 'role_defining_mutation',
       hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: decodeProtocolRequest({ origin: ORIGIN, method: 'POST', path: DEL }).operationKey,
+      operationKey: decodeProtocolRequest({ origin: ORIGIN, method: 'POST', path: DEL })
+        .operationKey,
       effectKind: 'org_delete',
       requiredRole: 'owner',
       changedField: 'deleted',
@@ -145,7 +199,11 @@ function orgDelete(fp: Readonly<Record<string, string>>) {
 }
 
 test('intra-tenant-rbac TP: scrubbed headers, distinct host fingerprints bind the readback custody session', () => {
-  const r = orgDelete({ 'org-a:admin': 'fp-admin', 'org-a:owner': 'fp-owner', 'org-a:member': 'fp-member' })
+  const r = orgDelete({
+    'org-a:admin': 'fp-admin',
+    'org-a:owner': 'fp-owner',
+    'org-a:member': 'fp-member',
+  })
   assert.equal(r.confirmed, true, `${r.rejectedBy}: ${r.reason}`)
 })
 
@@ -155,7 +213,11 @@ test('intra-tenant-rbac FP: scrubbed headers never isolate the readback session 
   assert.equal(unattested.confirmed, false)
   assert.equal(unattested.rejectedBy, 'missing_readback_field', unattested.reason)
   // The reader shares the prober's broker credential (same fingerprint) under a distinct persona label.
-  const shared = orgDelete({ 'org-a:admin': 'fp-admin', 'org-a:owner': 'fp-shared', 'org-a:member': 'fp-shared' })
+  const shared = orgDelete({
+    'org-a:admin': 'fp-admin',
+    'org-a:owner': 'fp-shared',
+    'org-a:member': 'fp-shared',
+  })
   assert.equal(shared.confirmed, false)
   assert.equal(shared.rejectedBy, 'missing_readback_field', shared.reason)
 })
@@ -200,8 +262,26 @@ const stateMachine = (who: { base: string; ctl: string; step: string; read: stri
     graph: buildEvidenceFactGraph({
       exchanges: [
         asm('base', 1, 'GET', '/admin/settings', 403, who.base, undefined, { error: 'forbidden' }),
-        asm('ctl', 2, 'POST', '/invitations/accept', 403, who.ctl, { code: 'inv-1' }, { error: 'forbidden' }),
-        asm('step', 3, 'POST', '/invitations/accept', 200, who.step, { code: 'inv-1', role: 'admin' }, { ok: true }),
+        asm(
+          'ctl',
+          2,
+          'POST',
+          '/invitations/accept',
+          403,
+          who.ctl,
+          { code: 'inv-1' },
+          { error: 'forbidden' },
+        ),
+        asm(
+          'step',
+          3,
+          'POST',
+          '/invitations/accept',
+          200,
+          who.step,
+          { code: 'inv-1', role: 'admin' },
+          { ok: true },
+        ),
         asm('read', 4, 'GET', '/admin/settings', 200, who.read, undefined, { plan: 'enterprise' }),
       ],
       mintedCanaries: [],

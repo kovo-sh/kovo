@@ -58,9 +58,9 @@ import {
   sharedCallerCalibration,
   withinCalibration,
 } from '../support/rbac-premise-helpers.ts'
+import { principalCredIdentity } from '../support/request-credentials.ts'
 import {
   ownerMintedCustody,
-  principalCredKey,
   readBflaParityArm,
   requestTokens,
 } from './intra-tenant-rbac-helpers.ts'
@@ -74,8 +74,14 @@ export interface TxEntry {
   readonly ex: Ex
   readonly fact: FactExchange
 }
+/** Principal credential key (sealed custody atoms first), domain-tagged; '' = none or masked (never a scrubbed plane). */
+export function principalCredKey(f: FactExchange): string {
+  const c = principalCredIdentity(f)
+  return c.kind === 'key' ? `${f.wireAuthCustody === null ? 'hdr' : 'custody'}:${c.key}` : ''
+}
 export const credId = (ex: Ex, f: FactExchange): string =>
-  principalCredKey(f) || (normStr(ex.credentialFingerprint) ? `fp:${normStr(ex.credentialFingerprint)}` : '')
+  principalCredKey(f) ||
+  (normStr(ex.credentialFingerprint) ? `fp:${normStr(ex.credentialFingerprint)}` : '')
 export const sameCred = (a: TxEntry, bEx: Ex, bF: FactExchange): boolean => {
   const ka = credId(a.ex, a.fact),
     kb = credId(bEx, bF)

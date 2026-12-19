@@ -28,9 +28,12 @@ import {
 } from '../support/typed-outcome.ts'
 import { collectSubjectIds } from '../support/rbac-premise-helpers.ts'
 import { containsToken } from '../support/rbac-role-rank.ts'
-import { extractTargetHint, type PrincipalRelation } from './intra-tenant-rbac-helpers.ts'
+import { extractTargetHint } from './intra-tenant-rbac-helpers.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
-import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import { principalsProvablyDistinct } from '../support/rbac-markup-readback.ts'
+import { principalCredParity } from '../support/request-credentials.ts'
+import { normStr, type TenantActor } from '../support/tenant-identity.ts'
 import { sealedRequestOf } from '../support/tenancy-visibility-helpers.ts'
 
 export type DisposableTwinResult =
@@ -180,6 +183,58 @@ function twinMint(
   return !touched && principals.distinct(m, pf) ? m : null
 }
 
+/** A sealed fact's transcript actor: only the host-recorded broker credential fingerprint is read. */
+type PrincipalActor = TenantActor & { readonly credentialFingerprint?: string | null }
+/**
+ * Dual of `principalsProvablyDistinct`: `x` (sealed as `f`) and `y` (sealed as `g`) are provably one principal session.
+ * Any proven distinctness (differing recorded host fingerprints, or a `distinct` principal credential, sealed broker
+ * custody first) vetoes; otherwise both fingerprints are recorded and equal, or the principal credentials are provably
+ * `same`. A scrubbed header plane (`none`), masked or one-sided credential and a missing fingerprint prove nothing.
+ */
+function principalsProvablySame(
+  x: PrincipalActor,
+  f: FactExchange,
+  y: PrincipalActor,
+  g: FactExchange,
+): boolean {
+  const xfp = normStr(x.credentialFingerprint),
+    yfp = normStr(y.credentialFingerprint),
+    parity = principalCredParity(f, g)
+  if ((xfp && yfp && xfp !== yfp) || parity === 'distinct') return false
+  return (xfp !== '' && xfp === yfp) || parity === 'same'
+}
+/** Proven principal sameness / distinctness between two sealed facts (never defaulted from an absent plane). */
+export interface PrincipalRelation {
+  readonly same: (f: FactExchange, g: FactExchange) => boolean
+  readonly distinct: (f: FactExchange, g: FactExchange) => boolean
+}
+/**
+ * The principal relation over `graph`'s facts: each fact's recorded broker fingerprint comes from the transcript
+ * exchanges that sealed it (two disagreeing copies record none: fail closed), joined with principal credential parity.
+ */
+export function sealPrincipalRelation(
+  graph: Pick<EvidenceFactGraph, 'exchangesById'>,
+  exchanges: readonly Ex[],
+): PrincipalRelation {
+  const fps = new Map<string, string>()
+  for (const ex of exchanges) {
+    const f = graph.exchangesById.get(oracleFactId(ex))
+    if (!f) continue
+    const fp = normStr(ex.credentialFingerprint),
+      prev = fps.get(f.exchangeId)
+    fps.set(f.exchangeId, prev === undefined || prev === fp ? fp : '')
+  }
+  const actor = (f: FactExchange): PrincipalActor => ({
+    actorPersona: null,
+    actorTenant: null,
+    credentialFingerprint: fps.get(f.exchangeId) ?? null,
+  })
+  return {
+    same: (f, g) => principalsProvablySame(actor(f), f, actor(g), g),
+    distinct: (f, g) => principalsProvablyDistinct(actor(f), f, actor(g), g),
+  }
+}
+
 const RPC_TRANSPORTS: ReadonlySet<string> = new Set(['trpc', 'graphql', 'next-action'])
 /** Probes eligible for a disposable-twin control: a REST `DELETE`, or a multiplexed RPC `POST` mutation. */
 export const disposableTwinProbe = (pf: FactExchange): boolean =>
@@ -290,7 +345,8 @@ export function evaluateDisposableTwin(
     sp = projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
   // H3-P11: an unproven prober identity may name either fixture (fail closed).
   if (v === null || sp === null || ident === null) return no('disposable_twin_unattested')
-  if (pf.transport !== 'rest') return evaluateRpcTwin(graph, v, sp, privF, pf, tenant, ident, principals)
+  if (pf.transport !== 'rest')
+    return evaluateRpcTwin(graph, v, sp, privF, pf, tenant, ident, principals)
   // extractTargetHint reads only `.path`.
   const hp = extractTargetHint(priv as Ex, privF),
     ht = extractTargetHint(probe as Ex, pf)

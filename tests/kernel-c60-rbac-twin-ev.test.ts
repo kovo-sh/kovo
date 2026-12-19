@@ -27,9 +27,9 @@ import {
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   deleteReadbackBound,
+  sealPrincipalRelation,
   twinReadbackBound,
 } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
-import { sealPrincipalRelation } from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

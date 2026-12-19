@@ -32,7 +32,7 @@ import {
 import { isLossyWireJson } from '../support/wire-collision.ts'
 /** C108-W0: the lossy wire-JSON predicate moved to `support/wire-collision.ts` (re-exported until W2). */
 export { isLossyWireJson }
-import { principalCredKey, requestTokens } from './intra-tenant-rbac-helpers.ts'
+import { requestTokens } from './intra-tenant-rbac-helpers.ts'
 import {
   canonicalCustodyAnchors,
   guarded401DenialGap,
@@ -48,6 +48,7 @@ import {
   getTx,
   indexTx,
   ownerWriteStateDelta,
+  principalCredKey,
   sameCred,
   unboundAddressPeer,
   validateSameHandlerReadFraming,
@@ -286,34 +287,33 @@ function hasInterveningWindowMutation(
   }
   return false
 }
-function buildTxCredMap(ctx: DynamicPremiseContext): Map<string, string> {
+/** Credential id of a fact: its transcript copy's `credId`, else its principal credential key (custody first). */
+function txCredKey(ctx: DynamicPremiseContext): (f: FactExchange) => string {
   const txCred = new Map<string, string>()
   for (const ex of ctx.transcript) {
     const f = ctx.graph.exchangesById.get(oracleFactId(ex))
     if (f) txCred.set(f.exchangeId, credId(ex, f))
   }
-  return txCred
+  return f => txCred.get(f.exchangeId) ?? principalCredKey(f)
 }
 function hasContradictingMemberSuccess(
   ctx: DynamicPremiseContext,
   match: (f: FactExchange) => boolean,
 ): boolean {
   const pk = credId(ctx.probe, ctx.pf),
-    txCred = buildTxCredMap(ctx)
+    ck = txCredKey(ctx)
   for (const f of ctx.graph.exchanges) {
-    const fk = txCred.get(f.exchangeId) ?? principalCredKey(f)
-    if (!pk || fk !== pk || !match(f) || hasRedirHdr(f)) continue
+    if (!pk || ck(f) !== pk || !match(f) || hasRedirHdr(f)) continue
     if (outcomeIsOk(foldOutcome(f)) && isSubstantiveSuccess(f)) return true
   }
   return false
 }
 /** P0-1: the witness's differentially derived soft-200 refusal template (`null` = no soft denial). */
 function softDeniedTemplate(mem: TxEntry, ctx: DynamicPremiseContext): string | null {
-  const txCred = buildTxCredMap(ctx)
   const v = assessFactSoftDenial(
     mem.fact,
     ctx.graph.exchanges,
-    f => txCred.get(f.exchangeId) ?? principalCredKey(f),
+    txCredKey(ctx),
     f => f.tenant === ctx.tenant && ctx.atLeast(f.role) && !ctx.atLeast(ctx.probe.actorRole),
   )
   return v.ok ? v.skeleton : null
@@ -368,8 +368,7 @@ function aliveSelfIds(
   )
     return null
   if (unboundAddressPeer(alive.fact, ctx.graph.exchanges)) return null
-  const txCred = buildTxCredMap(ctx),
-    ck = (f: FactExchange): string => txCred.get(f.exchangeId) ?? principalCredKey(f),
+  const ck = txCredKey(ctx),
     okIds = new Set<string>()
   for (const f of ctx.graph.exchanges)
     if (outcomeIsOk(foldOutcome(f)) && isOk2xx(f)) okIds.add(f.exchangeId)
@@ -857,8 +856,7 @@ function entityCreatedByAttacker(ctx: Ctx, entityId: string, entitySegIdx: numbe
   // Success; any transcript copy sharing the probe's credential id or fingerprint is the probe principal (fail closed).
   const pk = credId(ctx.probe, ctx.pf),
     pfp = normStr(ctx.probe.credentialFingerprint),
-    txCred = buildTxCredMap(ctx),
-    ck = (f: FactExchange): string => txCred.get(f.exchangeId) ?? principalCredKey(f),
+    ck = txCredKey(ctx),
     probeTx = new Set<string>()
   for (const ex of ctx.transcript) {
     const f = ctx.graph.exchangesById.get(oracleFactId(ex))
@@ -1160,11 +1158,11 @@ function carriesForeignMintedMaterial(mem: FactExchange, ctx: Ctx, memKey: strin
       .filter(t => t && !pathToks.has(t)),
   )
   if (mat.size === 0) return false
-  const txCred = buildTxCredMap(ctx)
-  const seen = new Set<string>()
+  const ck = txCredKey(ctx),
+    seen = new Set<string>()
   for (const f of ctx.graph.exchanges) {
     if (f.isAnonymous) continue
-    const mine = (txCred.get(f.exchangeId) ?? principalCredKey(f)) === memKey
+    const mine = ck(f) === memKey
     // A credential value is bound to its principal whenever it is sent (a double-submit anti-forgery cookie).
     for (const [, v] of credentialHeaderEntries(f))
       for (const c of v
@@ -1199,14 +1197,14 @@ function isPairedRole400(own: FactExchange, mem: FactExchange, ctx: Ctx): boolea
     if (!mf || ctx.v.mayLieIn(mf, mem, own, [])) return false
   }
   const pk = credId(ctx.probe, ctx.pf),
-    txCred = buildTxCredMap(ctx)
+    ck = txCredKey(ctx)
   if (carriesForeignMintedMaterial(mem, ctx, pk)) return false
   // c60-973fc9351e: only an observed contradicting operation clears a member-credential 2xx; an unobserved one may be
   // the very operation the member was served, so it keeps the veto (missing evidence never lifts it). R3-05 review: a
   // REST router serves by method + target, never by body, so a member 2xx whose body-blind request binds the 400's
   // operation is that operation whatever its body sniffs as (a JSON-RPC / GraphQL envelope decodes another opId).
   return ctx.graph.exchanges.every(f => {
-    if ((txCred.get(f.exchangeId) ?? principalCredKey(f)) !== pk || !isHttp2xx(f.status)) return true
+    if (ck(f) !== pk || !isHttp2xx(f.status)) return true
     if (bindEvidence([operationRequirement(mem, { ...f, requestBody: null })]).bound) return false
     const op = bindEvidence([operationRequirement(mem, f)])
     return !op.bound && op.kind === 'contradicted'

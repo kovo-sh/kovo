@@ -16,11 +16,7 @@ import {
   ownerMarkupCustody,
 } from '../support/collection-membership.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import {
-  exchangeAuthHeaderPredicate,
-  principalCredIdentity,
-  principalCredParity,
-} from '../support/request-credentials.ts'
+import { exchangeAuthHeaderPredicate, principalCredParity } from '../support/request-credentials.ts'
 import { responseLeaves } from '../support/response-leaves.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
 import {
@@ -30,8 +26,7 @@ import {
 } from './intra-tenant-rbac-readback.ts'
 export { markerReplacedPriorScalar } from './intra-tenant-rbac-readback.ts'
 import type { IntraTenantRbacExchange, IntraTenantRolePremise } from './intra-tenant-rbac.ts'
-import { isAnonExchange, normStr, type TenantActor } from '../support/tenant-identity.ts'
-import { principalsProvablyDistinct } from '../support/rbac-markup-readback.ts'
+import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import {
   type CallerCalibration,
   collectSubjectIds,
@@ -81,7 +76,6 @@ export {
   credIdentity,
   credKey,
   credPair,
-  credParity,
   type CredIdentity,
 } from '../support/request-credentials.ts'
 
@@ -274,12 +268,13 @@ export function extractTargetHint(probe: IntraTenantRbacExchange, pf: FactExchan
   const ids = collectSubjectIds(sealedRequestJson(pf)?.json)
   return ids.size === 1 ? [...ids][0]! : null
 }
-/** Fail-closed GraphQL substantive -> all-null deletion check. */
+/** Fail-closed GraphQL substantive -> all-null deletion check (one provable principal session: `sameSession`). */
 export function isGraphqlNullDelete(
   before: IntraTenantRbacExchange,
   bFact: FactExchange,
   after: IntraTenantRbacExchange,
   aFact: FactExchange,
+  sameSession: (f: FactExchange, g: FactExchange) => boolean,
 ): boolean {
   if (
     isAnonExchange(before) ||
@@ -288,8 +283,7 @@ export function isGraphqlNullDelete(
   )
     return false
   if (normStr(bFact.origin) !== normStr(aFact.origin)) return false
-  // One provable principal session: a scrubbed header plane (`none`) never proves sameness.
-  if (!principalsProvablySame(before, bFact, after, aFact)) return false
+  if (!sameSession(bFact, aFact)) return false
   return (
     bFact.transport === 'graphql' &&
     aFact.transport === 'graphql' &&
@@ -487,69 +481,8 @@ export const ownerMintedCustody = (
   }
   return out
 }
-const sameCredKey = (a: FactExchange, b: FactExchange): boolean => principalCredParity(a, b) === 'same'
-/** A sealed fact's transcript actor: only the host-recorded broker credential fingerprint is read. */
-type PrincipalActor = TenantActor & { readonly credentialFingerprint?: string | null }
-/**
- * Dual of `principalsProvablyDistinct`: `x` (sealed as `f`) and `y` (sealed as `g`) are provably one principal
- * session. Any proven distinctness (differing recorded host fingerprints, or a `distinct` principal credential, sealed
- * broker custody first) vetoes; otherwise both fingerprints are recorded and equal, or the principal credentials are
- * provably `same`. A scrubbed header plane (`none`), masked or one-sided credential and a missing fingerprint prove
- * nothing.
- */
-export function principalsProvablySame(
-  x: PrincipalActor,
-  f: FactExchange,
-  y: PrincipalActor,
-  g: FactExchange,
-): boolean {
-  const xfp = normStr(x.credentialFingerprint),
-    yfp = normStr(y.credentialFingerprint),
-    parity = principalCredParity(f, g)
-  if ((xfp && yfp && xfp !== yfp) || parity === 'distinct') return false
-  return (xfp !== '' && xfp === yfp) || parity === 'same'
-}
-/** Proven principal sameness / distinctness between two sealed facts (never defaulted from an absent plane). */
-export interface PrincipalRelation {
-  readonly same: (f: FactExchange, g: FactExchange) => boolean
-  readonly distinct: (f: FactExchange, g: FactExchange) => boolean
-}
-/**
- * The principal relation over `graph`'s facts: each fact's recorded broker fingerprint comes from the transcript
- * exchanges that sealed it (two disagreeing copies record none: fail closed), joined with principal credential parity.
- */
-export function sealPrincipalRelation(
-  graph: Pick<EvidenceFactGraph, 'exchangesById'>,
-  exchanges: readonly IntraTenantRbacExchange[],
-): PrincipalRelation {
-  const fps = new Map<string, string>()
-  for (const ex of exchanges) {
-    const f = graph.exchangesById.get(oracleFactId(ex))
-    if (!f) continue
-    const fp = normStr(ex.credentialFingerprint),
-      prev = fps.get(f.exchangeId)
-    fps.set(f.exchangeId, prev === undefined || prev === fp ? fp : '')
-  }
-  const actor = (f: FactExchange): PrincipalActor => ({
-    actorPersona: null,
-    actorTenant: null,
-    credentialFingerprint: fps.get(f.exchangeId) ?? null,
-  })
-  return {
-    same: (f, g) => principalsProvablySame(actor(f), f, actor(g), g),
-    distinct: (f, g) => principalsProvablyDistinct(actor(f), f, actor(g), g),
-  }
-}
-/**
- * The principal credential key of `f` (`principalCredIdentity`: sealed broker custody atoms first, else the header
- * plane), tagged by identity domain so a custody key never equals a header-plane key; '' = none or masked. A scrubbed
- * live header plane keys by its custody atoms, never by the empty / redacted header values.
- */
-export function principalCredKey(f: FactExchange): string {
-  const c = principalCredIdentity(f)
-  if (c.kind !== 'key') return ''
-  return `${f.wireAuthCustody === null ? 'hdr' : 'custody'}:${c.key}`
-}
+const sameCredKey = (a: FactExchange, b: FactExchange): boolean =>
+  principalCredParity(a, b) === 'same'
 /**
  * EXP-B4-BINARY-READBACK: the main read-BFLA state parity. A declared non-HTML, non-JSON pair (PDF, CSV, image, octet
  * stream) binds only by exact sealed bytes between distinct principals, disjoint from every unattributed / anonymous

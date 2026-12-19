@@ -267,9 +267,7 @@ function peerResponses(
     if (scope === 'endpoint')
       return peer && g.method === f.method && g.pathAndQuery === f.pathAndQuery
     if (scope === 'template') return peer && sameTemplateRead(f, g)
-    return (
-      g.canonicalActor === f.canonicalActor && parity === 'same' && sameTemplateRead(f, g)
-    )
+    return g.canonicalActor === f.canonicalActor && parity === 'same' && sameTemplateRead(f, g)
   })
 }
 const endpointCarriers = (f: FactExchange, all: readonly FactExchange[]) =>
