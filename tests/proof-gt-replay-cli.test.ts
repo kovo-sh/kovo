@@ -1,6 +1,6 @@
 /**
- * `scripts/proof-gt-replay.mts` real-process contract: recorded Proof-GT cassettes (plain `.jsonl` and gzipped
- * `.jsonl.gz`) replay through the untouched `createKernel()` replay path; a TP finding confirms, its clean-twin decoy
+ * `scripts/proof-gt-replay.mts` contract (in-process `main(argv, io)`; the 160 MB memory-cap case spawns the real
+ * script): recorded Proof-GT cassettes (plain `.jsonl` and gzipped `.jsonl.gz`) replay through the untouched `createKernel()` replay path; a TP finding confirms, its clean-twin decoy
  * rejects (`fpP0: 0`), `--fail-on-fp` exits 1 on a confirming decoy, and `--bucket` / `--baseline` / `--write-live-md`
  * behave end to end; the retired raw `--export-parity` flag is refused (recall seeds enter git only as
  * closed-vocabulary TP scenarios: `scripts/proof-gt-distill.mts`); `--jobs N` forked replay is byte-identical to
@@ -25,6 +25,7 @@ import { gzipSync } from 'node:zlib'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { cassette, MEMBER_FP, OWNER_FP, rbacInput } from './helpers/proof-gt-rbac-cassette.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
+import { main as replayMain } from '../scripts/proof-gt-replay.mts'
 import { evaluateIntraTenantRbac } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -46,8 +47,22 @@ function scratch(t: TestContext): string {
 }
 const jsonl = (rows: readonly object[]): string =>
   `${rows.map(r => JSON.stringify(r)).join('\n')}\n`
-const run = (t: TestContext, args: readonly string[]) =>
-  spawnAsync(t, process.execPath, [CLI, ...args], { cwd: REPO_ROOT, signal: t.signal })
+/**
+ * The CLI in-process via its exported `main(argv, io)`: the kernel graph loads once for every case instead of once per
+ * spawned CLI (forked replay processes still fork for real). The 160 MB memory-cap case below spawns the real script,
+ * covering the `import.meta.main` entry and process exit code wiring end to end.
+ */
+async function run(
+  args: readonly string[],
+): Promise<{ status: number; stdout: string; stderr: string }> {
+  let stdout = ''
+  let stderr = ''
+  const status = await replayMain(args, {
+    stdout: chunk => (stdout += chunk),
+    stderr: chunk => (stderr += chunk),
+  })
+  return { status, stdout, stderr }
+}
 const readJson = (p: string): Record<string, any> => JSON.parse(readFileSync(p, 'utf8'))
 
 /**
@@ -66,15 +81,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     writeFileSync(path, gzipSync(jsonl([TP, DECOY])))
     const out = join(dir, 'report.json')
     const md = join(dir, 'md', 'proof-gt-loop.md')
-    const r = await run(t, [
-      '--cassettes',
-      path,
-      '--json',
-      out,
-      '--write-live-md',
-      md,
-      '--fail-on-fp',
-    ])
+    const r = await run(['--cassettes', path, '--json', out, '--write-live-md', md, '--fail-on-fp'])
     assert.equal(r.status, 0, r.stderr)
     const rep = readJson(out)
     assert.equal(rep.schema, 'proof_gt_replay_report_v2')
@@ -113,7 +120,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const dir = scratch(t)
     const path = join(dir, 'cassettes.jsonl')
     writeFileSync(path, jsonl([TP, DECOY, FP_DECOY]))
-    const r = await run(t, ['--cassettes', path, '--fail-on-fp'])
+    const r = await run(['--cassettes', path, '--fail-on-fp'])
     assert.equal(r.status, 1, r.stderr)
     assert.match(r.stdout, /FP_DECOY alpha-fp-decoy oracle=intra_tenant_rbac_bfla/)
     assert.match(r.stdout, /fpP0=1/)
@@ -124,7 +131,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const path = join(dir, 'tp-only.jsonl')
     writeFileSync(path, jsonl([TP]))
     const out = join(dir, 'report.json')
-    const r = await run(t, ['--cassettes', path, '--json', out, '--fail-on-fp'])
+    const r = await run(['--cassettes', path, '--json', out, '--fail-on-fp'])
     assert.equal(r.status, 0, r.stderr)
     const rep = readJson(out)
     assert.equal(rep.provable0fp, 0)
@@ -139,7 +146,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     writeFileSync(bad, `${JSON.stringify(TP)}\n{not json\n`)
     const v2 = join(dir, 'v2.jsonl')
     writeFileSync(v2, jsonl([{ ...TP, schema: 'proof_gt_cassette_v2' }]))
-    const [r1, r2] = await Promise.all([run(t, ['--cassettes', bad]), run(t, ['--cassettes', v2])])
+    const [r1, r2] = await Promise.all([run(['--cassettes', bad]), run(['--cassettes', v2])])
     assert.equal(r1.status, 2)
     assert.match(r1.stderr, /malformed JSON/)
     assert.equal(r2.status, 2)
@@ -164,9 +171,9 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const out = join(dir, 'report.json')
     const parity = join(dir, 'parity')
     const [rb, r, raw] = await Promise.all([
-      run(t, ['--cassettes', cdir, '--bucket', 'old_veto', '--json', bucketed]),
-      run(t, ['--cassettes', cdir, '--baseline', baseline, '--json', out]),
-      run(t, ['--cassettes', cdir, '--baseline', baseline, '--export-parity', parity]),
+      run(['--cassettes', cdir, '--bucket', 'old_veto', '--json', bucketed]),
+      run(['--cassettes', cdir, '--baseline', baseline, '--json', out]),
+      run(['--cassettes', cdir, '--baseline', baseline, '--export-parity', parity]),
     ])
     assert.equal(rb.status, 0, rb.stderr)
     assert.equal(readJson(bucketed).replayed, 1)
@@ -189,10 +196,10 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const bad = join(dir, 'bad.jsonl')
     writeFileSync(bad, '{not json\n')
     const [missing, unknown, invalid, unreadable] = await Promise.all([
-      run(t, []),
-      run(t, ['--cassettes', dir, '--bogus']),
-      run(t, ['--cassettes', bad]),
-      run(t, ['--cassettes', join(dir, 'absent.jsonl')]),
+      run([]),
+      run(['--cassettes', dir, '--bogus']),
+      run(['--cassettes', bad]),
+      run(['--cassettes', join(dir, 'absent.jsonl')]),
     ])
     assert.equal(missing.status, 2, missing.stdout)
     assert.match(missing.stderr, /^proof-gt-replay: --cassettes <path> is required\nUsage: /)
@@ -229,7 +236,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const reports = await Promise.all(
       ['1', '2'].map(async jobs => {
         const out = join(dir, `report-${jobs}.json`)
-        const r = await run(t, ['--cassettes', path, '--jobs', jobs, '--json', out, '--fail-on-fp'])
+        const r = await run(['--cassettes', path, '--jobs', jobs, '--json', out, '--fail-on-fp'])
         assert.equal(r.status, 1, r.stderr)
         assert.match(r.stdout, /fpP0=1/)
         assert.match(r.stdout, /FP_DECOY alpha-fp-decoy oracle=intra_tenant_rbac_bfla/)
@@ -256,8 +263,8 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const md = join(dir, 'proof-gt-loop.md')
     const multi = join(dir, 'multi.json')
     const [r1, r2] = await Promise.all([
-      run(t, ['--cassettes', path, '--write-live-md', md, '--json', live]),
-      run(t, ['--cassettes', path, '--jobs', '3', '--json', multi]),
+      run(['--cassettes', path, '--write-live-md', md, '--json', live]),
+      run(['--cassettes', path, '--jobs', '3', '--json', multi]),
     ])
     assert.equal(r1.status, 0, r1.stderr)
     assert.match(
@@ -287,10 +294,10 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const cut = join(dir, 'cut.jsonl.gz')
     writeFileSync(cut, gz.subarray(0, gz.length - 12))
     const [r0, r, rd, rc] = await Promise.all([
-      run(t, ['--cassettes', path, '--jobs', '0']),
-      run(t, ['--cassettes', path, '--jobs', '2']),
-      run(t, ['--cassettes', dup, '--jobs', '2']),
-      run(t, ['--cassettes', cut, '--write-live-md', join(dir, 'cut.md')]),
+      run(['--cassettes', path, '--jobs', '0']),
+      run(['--cassettes', path, '--jobs', '2']),
+      run(['--cassettes', dup, '--jobs', '2']),
+      run(['--cassettes', cut, '--write-live-md', join(dir, 'cut.md')]),
     ])
     assert.equal(r0.status, 2)
     assert.match(r0.stderr, /--jobs must be a positive integer/)
