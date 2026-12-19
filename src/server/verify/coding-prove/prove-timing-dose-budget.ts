@@ -68,7 +68,11 @@ export type TimingDoseRescale =
       readonly trialDeadlinesMs: readonly number[]
     }
   | { readonly kind: 'unquantized_mechanism' }
-  | { readonly kind: 'no_fitting_unit'; readonly unitSeconds: number; readonly floorSeconds: number }
+  | {
+      readonly kind: 'no_fitting_unit'
+      readonly unitSeconds: number
+      readonly floorSeconds: number
+    }
 
 /** Rescale `schedule` (dose levels `k * u`, send order) to the largest quantized `u* < u` fitting `budgetMs`. */
 export function timingDoseRescaledSchedule(
@@ -92,7 +96,13 @@ export function timingDoseRescaledSchedule(
   const plan = timingDoseSchedulePlan(rescaled, budgetMs)
   if (plan.kind === 'over_ceiling') return { kind: 'no_fitting_unit', unitSeconds, floorSeconds }
   const { trialDeadlinesMs } = plan
-  return { kind: 'rescaled', fromUnitSeconds: unit, unitSeconds, schedule: rescaled, trialDeadlinesMs }
+  return {
+    kind: 'rescaled',
+    fromUnitSeconds: unit,
+    unitSeconds,
+    schedule: rescaled,
+    trialDeadlinesMs,
+  }
 }
 
 /** The Mann-Whitney separability unit floor of a mechanism, or why none is derived. */

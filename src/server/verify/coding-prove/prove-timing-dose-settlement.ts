@@ -154,7 +154,8 @@ export async function settleTimingDose(
   const baselineCarrier = timingDoseBaselineCarrier(rawDoseRequest(carrier), mint.handle, baselines)
   if (baselineCarrier === null) return reject('missing_timing_dose_baseline')
   const run = runSchedule(mint.mechanism, mint.schedule, budgetMs, onCounter)
-  if (run.kind === 'refused') return reject('timing_dose_schedule_over_budget', pathTemplate, run.hint)
+  if (run.kind === 'refused')
+    return reject('timing_dose_schedule_over_budget', pathTemplate, run.hint)
   const { schedule } = run
 
   // Sequential host-timed trials: each replay is awaited (or censored at its deadline) before the next is sent.
