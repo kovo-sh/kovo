@@ -32,7 +32,9 @@ function app(rec: { id: string; role: string }, vulnerable: boolean) {
       const path = new URL(req.url ?? '/', 'http://loopback').pathname
       if (!req.headers['x-session']) return send(401, { error: 'unauthenticated' })
       if (path === ADMIN_READ_PATH && req.method === 'GET')
-        return admin ? send(200, [{ id: 'u-1001', email: 'admin@tenant-a.test' }]) : send(403, { error: 'forbidden' })
+        return admin
+          ? send(200, [{ id: 'u-1001', email: 'admin@tenant-a.test' }])
+          : send(403, { error: 'forbidden' })
       if (path === ROLE_PATH && req.method === 'GET') return send(200, { ...rec }, 40)
       if (path === ROLE_PATH && req.method === 'PATCH') {
         if (admin || vulnerable) rec.role = (JSON.parse(raw || '{}') as { role: string }).role
