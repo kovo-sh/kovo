@@ -568,7 +568,10 @@ describe('dag onDagNodeFailed: preflight-infra-fault salvage', () => {
     assert.deepEqual(fx.landings, [INFRA])
     const log = fx.lines.join('\n')
     assert.match(log, /salvage=retry:transient:preflight-infra-fault/)
-    assert.match(log, /PREFLIGHT_INFRA_SALVAGE_RETRY id=s1 branch=agents\/s1 sha=a{12} commits_ahead=2/)
+    assert.match(
+      log,
+      /PREFLIGHT_INFRA_SALVAGE_RETRY id=s1 branch=agents\/s1 sha=a{12} commits_ahead=2/,
+    )
     const ledger = readFileSync(join(fx.env.KOVO_STATE_DIR, DAG_EARLY_FAILURES_FILE), 'utf8')
     assert.equal(JSON.parse(ledger.trim()).reason, INFRA)
   })
