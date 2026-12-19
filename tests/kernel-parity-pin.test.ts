@@ -19,8 +19,9 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { test } from 'node:test'
+import { after, describe, test as nodeTest } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { isMainThread } from 'node:worker_threads'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
@@ -44,6 +45,13 @@ import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean
 import { hasTenancyPin, resolveTenancyPin, type TenancyPin } from './helpers/parity-tenancy-pin.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
+
+/**
+ * The replay worker threads (`ModuleWorkerPool`) import THIS file for its harness only (`replayParityChunk`): off the
+ * main thread `test` registers nothing, so a worker never re-runs the suite; the main thread registers every test.
+ */
+const test: typeof nodeTest = isMainThread ? nodeTest : ((() => undefined) as unknown as typeof nodeTest)
 
 
 const CORPUS_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'tests', 'parity', 'corpus')
@@ -3422,8 +3430,8 @@ function replayChunk(cases: readonly Case[]) {
   }))
 }
 
-function assertReplayChunk(cases: readonly Case[]): void {
-  const replay = replayChunk(cases)
+function assertReplayChunk(cases: readonly Case[], replay: ReturnType<typeof replayChunk>): void {
+  assert.equal(replay.length, cases.length, 'replay chunk lost a case')
   for (const [i, c] of cases.entries()) {
     const v = replay[i]!.first
     const want = c.expected.confirmed
@@ -3482,13 +3490,19 @@ test('mk-c0 parity pin: every non-retest corpus case is pinned here, by path-par
 })
 
 /**
- * Fixed-size, in-process replay chunks, each its own top-level test with its own `--test-timeout` budget. One test
- * replaying the whole corpus (across worker threads that each re-imported the kernel graph) outgrew a single per-test
- * budget under gate CPU contention and cancelled its shards; a fixed chunk keeps per-test work constant as the corpus grows.
+ * Fixed-size replay chunks, each its own test with its own `--test-timeout` budget. One test replaying the whole corpus
+ * outgrew a single per-test budget under gate CPU contention and cancelled its shards; a fixed chunk keeps per-test
+ * work constant as the corpus grows. The chunks replay on `workerFanout()` worker threads (each loads the kernel graph
+ * once, `replayParityChunk`) and are asserted here on the main thread, chunk by chunk, with the same strict checks; a
+ * queued chunk's budget starts only when it runs.
  */
 const REPLAY_CHUNK_SIZE = 256
 const replayCases = loadCorpus().map(entry => entry.fixture).filter(isPinnable)
 const replayChunkCount = Math.ceil(replayCases.length / REPLAY_CHUNK_SIZE)
+const replayChunkCases = (chunk: number): readonly Case[] =>
+  replayCases.slice(chunk * REPLAY_CHUNK_SIZE, (chunk + 1) * REPLAY_CHUNK_SIZE)
+/** Worker-thread entry (`ModuleWorkerPool`): replay chunk `chunk` (first pass + FP second pass) in this thread. */
+export const replayParityChunk = (chunk: number): ReturnType<typeof replayChunk> => replayChunk(replayChunkCases(chunk))
 
 test('mk-c0 parity pin: every FP signature pin names a pinned FP corpus case', () => {
   const fpIds = new Set(replayCases.filter(c => c.side === 'fp').map(c => c.id))
@@ -3496,10 +3510,15 @@ test('mk-c0 parity pin: every FP signature pin names a pinned FP corpus case', (
   assert.deepEqual(stale, [], `pinned FP cases missing from tests/parity/corpus (delete tests/parity/pin-signatures/<id>.json):\n${stale.join('\n')}`)
 })
 
-for (let chunk = 0; chunk < replayChunkCount; chunk++) {
-  const cases = replayCases.slice(chunk * REPLAY_CHUNK_SIZE, (chunk + 1) * REPLAY_CHUNK_SIZE)
-  test(`mk-c0 parity pin: replay expected verdicts and rejection signatures (chunk ${chunk + 1}/${replayChunkCount})`, () => {
-    assertReplayChunk(cases)
+if (isMainThread) {
+  const pool = new ModuleWorkerPool<number, ReturnType<typeof replayChunk>>(import.meta.url, 'replayParityChunk')
+  after(() => pool.close())
+  describe('mk-c0 parity pin: corpus replay', { concurrency: workerFanout() }, () => {
+    for (let chunk = 0; chunk < replayChunkCount; chunk++) {
+      test(`mk-c0 parity pin: replay expected verdicts and rejection signatures (chunk ${chunk + 1}/${replayChunkCount})`, async t => {
+        assertReplayChunk(replayChunkCases(chunk), await pool.run(chunk, t.signal))
+      })
+    }
   })
 }
 
