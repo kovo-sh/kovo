@@ -1,61 +1,36 @@
 /**
- * Shared-process batching + affected-first ordering for `scripts/run-fast-tests.sh` (VELOCITY c).
+ * Fast-test scheduling facts for `scripts/run-fast-tests.sh`: warm-admission source facts, affinity env profiles,
+ * the ordered unit queue, shard packing, affected-first ordering, and the OS wall clock for isolated children.
  *
- * Pure Node ESM, no repo imports: loaded by the runner (named exports) AND by every batched child
- * `node --test` process as a second test reporter (default export), so it must stay dependency-free
- * and cheap to import.
+ * Pure Node ESM, no repo imports (the census CLI at the bottom loads its helpers lazily).
  *
- * Model:
- *   - Every fast test file is classified `isolated` (one hermetic process per file, the historical
- *     behaviour) or `batch` (shares one `node --test --test-isolation=none f1 f2 ...` process with
- *     up to `batchSize` other pure unit files). Classification is conservative: quarantined files,
- *     heavy/UI/sim/perf paths, slow non-guard suites, and any file whose source mutates process-global
- *     state (env, cwd, globals, console, process listeners/exit, global mocks, root-level hooks
- *     that would leak into sibling files) stay isolated. Files with no seed timing yet (new files)
- *     are batched when statically pure: a batch that fails is re-run file-by-file isolated and the
- *     culprit is learned host-side, so a stale seed never needs to cost a process per new file.
- *   - Env writes: per-test overrides go through `withEnv(...)` (`tests/helpers/with-env.ts`), which
- *     restores the exact prior env on dispose/settle. Batched files run strictly sequentially in one
- *     process (`--test-isolation=none` forces concurrency 1), so a scoped, self-restoring override
- *     cannot leak into a sibling file; such files contain no direct `process.env` write and batch as
- *     `pure`. The one tolerated direct env write is a module-scope constant (`process.env.K = 'v'`
- *     at column 0); such files only share a process with files declaring the identical env profile.
- *   - Batched children run with two reporters: TAP (the canonical per-case stream parsed by
- *     `parseTapOutput`) and this module's JSONL reporter, which records the owning file of every
- *     top-level (nesting 0) result in the same event order. `splitBatchTapByFile` uses that 1:1
- *     correspondence to cut the TAP stream into exact per-file segments, so per-case counts and
- *     quarantine matching are identical to an isolated run. Any mismatch/truncation returns null and
- *     the runner falls back to isolated re-runs of the whole batch.
- *   - Explicit opt-in isolation: a `// @isolated[: reason]` line in a file's header (first lines)
- *     always isolates it, with the reason surfaced in the census (`header:@isolated`).
- *   - Case-level quarantine: per-case `tests/QUARANTINE.json` entries no longer isolate the whole
- *     file. A file with quarantined cases is batched when it is otherwise batchable; the runner
- *     accepts a batch whose only failing cases are quarantined ones (per-file TAP attribution makes
- *     the case-level match identical to an isolated run).
- *   - Batch env flags (`BATCH_ENV_FLAGS`, `KOVO_ALLOW_LOCAL_LAB=1`): a file whose ONLY env writes
- *     set a batch flag to its profile value or restore it (`prev = process.env.K; process.env.K =
- *     '1'; ... process.env.K = prev` / `delete process.env.K`) joins the `K=1` env profile. The
- *     runner presets the flag in that batch's process env, so every such write is a no-op for
- *     siblings (they all see `K=1` from process start, exactly like the module-scope profile).
+ * Model (one executor, `scripts/lib/fast-test-worker-pool.mts`):
+ *   - Every fast test file runs either warm (file-scoped in a persistent forked runner process, one file at a time,
+ *     with its own hermetic sandbox, runtime isolation trap, and red-ratchet isolated fallback) or isolated (one
+ *     hermetic `node --test` process). `warmEligibility` decides over the static facts `warmSourceFacts` reads here
+ *     plus the runner's own (UI tier, kernel/critical tags, learned interference).
+ *   - Explicit opt-in isolation: a `// @isolated[: reason]` line in a file's header (first lines) always isolates it,
+ *     with the reason surfaced in the census (`header:@isolated`).
+ *   - Env profiles (`warmEnvProfile`): module-scope constant env writes (`process.env.K = 'v'` at column 0) and
+ *     scoped `PROFILE_ENV_FLAGS` set/restore writes (`prev = process.env.K; process.env.K = '1'; ... process.env.K =
+ *     prev` / `delete process.env.K`) form a file's env profile. The runner presets the profile in the file's env and
+ *     only files of the identical profile share a warm process, so every such write is a no-op and every module the
+ *     process caches was loaded under the same env. Conflicting or computed values isolate the file.
+ *   - Case-level quarantine: per-case `tests/QUARANTINE.json` entries never isolate a file; the warm TAP is the file's
+ *     own `node --test` stream, so the case-level match is identical to an isolated run.
  */
 import { accessSync, constants as fsConstants } from 'node:fs'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-export const DEFAULT_FAST_TEST_BATCH_SIZE = 24
-export const MAX_FAST_TEST_BATCH_SIZE = 64
-/** Slow suites stay isolated unless they qualify for the read-only repo-guard batch. */
-export const BATCH_SLOW_MS = 2500
-/** Soft cap on the summed seed timing of one batch so no shared process becomes a long-tail straggler. */
-export const DEFAULT_BATCH_BUDGET_MS = 12000
 /** Upper bound on files bumped to the front of the queue by affected-first ordering. */
 export const DEFAULT_AFFECTED_MAX = 48
 
 /**
- * Process-wide opt-in flags that may be preset for a whole batch. Key → the only value a batch may
+ * Process-wide opt-in flags whose scoped set/restore writes join an env profile. Key → the only value a profile may
  * pin (files writing any other value, or a computed value, stay isolated).
  */
-export const BATCH_ENV_FLAGS = Object.freeze({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
+const PROFILE_ENV_FLAGS = Object.freeze({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
 
 /** `// @isolated` or `// @isolated: <reason>` (also `/* ... *\/` / JSDoc lines) in a file's header. */
 const ISOLATED_HEADER_RE = /^[ \t]*(?:\/\/+|\/\*+|\*+)[ \t]*@isolated\b[ \t]*:?[ \t]*([^\n]*?)[ \t]*(?:\*\/)?[ \t]*$/m
@@ -88,9 +63,9 @@ export function isolatePathMatch(file) {
 }
 
 /**
- * Static process-global mutation detectors. Any hit keeps the file isolated. Deliberately
- * over-broad: a false positive only costs one extra process; a false negative could leak state into
- * a sibling file (which the batch fallback would still surface and isolate).
+ * Static process-global mutation detectors (`warmEligibility` admits only the classes the warm driver contains per
+ * file). Deliberately over-broad: a false positive only costs one isolated process; a false negative is still caught
+ * by the driver's runtime trap or the red-ratchet isolated fallback.
  */
 export const GLOBAL_MUTATION_PATTERNS = Object.freeze([
   { id: 'process.env-assign', re: /process\.env\s*(?:\.\s*[\w$]+|\[[^\]]+\])\s*(?:[-+*/|&?]{0,3}=(?!=)|\+\+|--)/ },
@@ -118,41 +93,34 @@ export const GLOBAL_MUTATION_PATTERNS = Object.freeze([
   // High-resolution micro-benchmark assertions are sensitive to the larger shared heap / GC pauses.
   { id: 'timing-sensitive', re: /\bperformance\.now\s*\(|\bprocess\.hrtime\b/ },
   { id: 'test-hook-override', re: /\b[\w$]*(?:ForTests?|ForTesting|_FOR_TESTS?)\b/ },
-  // Root-level hooks register on the shared root test and would wrap every sibling file's tests.
+  // Root-level hooks: the warm driver attaches them to the file's own wrapper test.
   { id: 'root-hook', re: /^(?:(?:test|it|describe|suite|t)\s*\.\s*)?(?:before|after|beforeEach|afterEach)\s*\(/m },
 ])
 
 /**
- * Module-scope constant env assignments (`process.env.KEY = 'v'` / `??= 'v'` at column 0). They run
- * once at import, before any test, so files sharing the exact same set of them ("env profile") see
- * the same post-import environment in a shared batch as they would in isolation. Files are only ever
- * batched with files of an identical profile; any other env write keeps the file isolated.
+ * Module-scope constant env assignments (`process.env.KEY = 'v'` / `??= 'v'` at column 0). They run once at import,
+ * before any test, so files sharing the exact same set of them see the same post-import environment.
  */
 const MODULE_ENV_CONST_RE = /^process\.env\.([A-Z0-9_]+)\s*(?:\?\?=|=)\s*(['"])([^'"\n]*)\2\s*;?[ \t]*$/gm
 
-/** Extract the module-scope env profile (`KEY=value`, sorted, unique) and the source without those lines. */
+/** The module-scope env constants (`env`), whether one key gets two values (`conflicting`), and the rest of the source. */
 export function extractModuleEnvProfile(source) {
   const text = String(source ?? '')
-  const entries = new Set()
-  for (const m of text.matchAll(MODULE_ENV_CONST_RE)) entries.add(`${m[1]}=${m[3]}`)
-  const values = new Map()
-  for (const e of entries) {
-    const key = e.slice(0, e.indexOf('='))
-    values.set(key, (values.get(key) || 0) + 1)
+  /** @type {Record<string, string>} */
+  const env = {}
+  let conflicting = false
+  for (const m of text.matchAll(MODULE_ENV_CONST_RE)) {
+    // The same key set to two different constants is order-dependent: not a stable profile.
+    if (Object.prototype.hasOwnProperty.call(env, m[1]) && env[m[1]] !== m[3]) conflicting = true
+    env[m[1]] = m[3]
   }
-  // The same key set to two different constants is order-dependent: not a stable profile.
-  const conflicting = [...values.values()].some(n => n > 1)
-  return {
-    envProfile: [...entries].sort().join(','),
-    conflicting,
-    residual: text.replace(MODULE_ENV_CONST_RE, ''),
-  }
+  return { env, conflicting, residual: text.replace(MODULE_ENV_CONST_RE, '') }
 }
 
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-const FLAG_KEYS_RE = Object.keys(BATCH_ENV_FLAGS).map(escapeRe).join('|')
+const FLAG_KEYS_RE = Object.keys(PROFILE_ENV_FLAGS).map(escapeRe).join('|')
 /**
- * Scoped batch-flag writes: `process.env.K = '<flag value>'`, a restore from a saved binding
+ * Scoped profile-flag writes: `process.env.K = '<flag value>'`, a restore from a saved binding
  * (`process.env.K = prev` / `= saved.k`, never a call or computed value), and `delete process.env.K`.
  */
 const SCOPED_FLAG_WRITE_RE = new RegExp(
@@ -162,15 +130,15 @@ const SCOPED_FLAG_WRITE_RE = new RegExp(
 const SCOPED_FLAG_DELETE_RE = new RegExp(`delete\\s+process\\.env\\.(${FLAG_KEYS_RE})\\b`, 'g')
 
 /**
- * Strip scoped batch-flag writes (see `BATCH_ENV_FLAGS`). Returns the flag keys written and the
- * residual source; `invalid` when a flag is assigned a literal other than its batch value.
+ * Strip scoped profile-flag writes (see `PROFILE_ENV_FLAGS`). Returns the flag keys written and the
+ * residual source; `invalid` when a flag is assigned a literal other than its profile value.
  */
-export function extractScopedEnvFlagWrites(source) {
+function extractScopedEnvFlagWrites(source) {
   const text = String(source ?? '')
   const keys = new Set()
   let invalid = false
   let residual = text.replace(SCOPED_FLAG_WRITE_RE, (_m, key, _q, literal) => {
-    if (literal !== undefined && literal !== BATCH_ENV_FLAGS[key]) invalid = true
+    if (literal !== undefined && literal !== PROFILE_ENV_FLAGS[key]) invalid = true
     keys.add(key)
     return ''
   })
@@ -181,24 +149,10 @@ export function extractScopedEnvFlagWrites(source) {
   return { keys: [...keys].sort(), invalid, residual }
 }
 
-/** Env to preset in a batch child for `envProfile` (only `BATCH_ENV_FLAGS` keys are pinned). */
-export function batchEnvForProfile(envProfile) {
-  const env = {}
-  for (const entry of String(envProfile || '').split(',')) {
-    const eq = entry.indexOf('=')
-    if (eq <= 0) continue
-    const key = entry.slice(0, eq)
-    if (Object.prototype.hasOwnProperty.call(BATCH_ENV_FLAGS, key)) env[key] = entry.slice(eq + 1)
-  }
-  return env
-}
-
 /**
- * Root-level temp-dir cleanup hooks batch: `after(() => rmSync(<binding>, { recursive: true, force: true }))` or the
- * same over `<list>.forEach(d => rmSync(d, ...))`, one whole line at column 0. Under `--test-isolation=none` a root
- * `after` runs once when the batch ends instead of when its file ends, which only delays removing directories no
- * sibling references (an isolated run already keeps them across its own file). Every other root hook (before /
- * beforeEach / afterEach, or an `after` that does anything else) still isolates as `root-hook`.
+ * Root-level temp-dir cleanup hooks: `after(() => rmSync(<binding>, { recursive: true, force: true }))` or the same
+ * over `<list>.forEach(d => rmSync(d, ...))`, one whole line at column 0. They remove only the file's own directories,
+ * so they are not reported as `root-hook` (every other root hook is).
  */
 const RM_TREE_ARGS = String.raw`\s*,\s*\{\s*recursive:\s*true,\s*force:\s*true\s*\}\s*\)`
 const ROOT_TMP_CLEANUP_RE = new RegExp(
@@ -218,162 +172,70 @@ export function scanGlobalMutation(source) {
 }
 
 /**
- * Classify one fast test file.
- * Missing `seedMs` (file not in the checked-in timing seed yet) no longer isolates on its own.
- * `quarantined: true` requests whole-file isolation (legacy); the runner instead passes
- * `quarantinedCases` (count of per-case QUARANTINE.json entries), which never isolates on its own.
- * @param {{
- *   file: string, source?: string|null, quarantined?: boolean, quarantinedCases?: number,
- *   seedMs?: number, slowMs?: number, repoGuard?: boolean,
- * }} input
- * @returns {{ mode: 'batch'|'isolated', reason: string, envProfile: string, quarantinedCases?: number, repoGuard?: true }}
+ * A file's env profile (`WarmEnvFact`, `fast-test-worker-pool.mts`): its module-scope env constants plus its scoped
+ * profile-flag writes pinned to their flag value, and the mutation ids of the source without those writes.
+ * `conflicting` when one key gets two values or a flag is written with a non-profile literal.
+ * @param {string | null | undefined} source
  */
-export function classifyFastTestFile({
-  file, source, quarantined = false, quarantinedCases = 0, seedMs, slowMs = BATCH_SLOW_MS, repoGuard = false,
-}) {
-  /** @param {string} reason */
-  const isolated = reason => ({ mode: /** @type {const} */ ('isolated'), reason, envProfile: '' })
-  const header = source === null || source === undefined ? null : parseIsolatedHeader(source)
-  if (header) return isolated(header.reason ? `header:@isolated: ${header.reason}` : 'header:@isolated')
-  if (quarantined) return isolated('quarantined')
-  const pathMatch = isolatePathMatch(file)
-  if (pathMatch) return isolated(`path:${pathMatch}`)
-  // Unseeded (new) files are judged on source alone; only a measured slow seed isolates on timing.
-  const seeded = typeof seedMs === 'number' && Number.isFinite(seedMs)
-  const slow = seeded && seedMs > slowMs
-  if (slow && !repoGuard) return isolated(`slow:${seedMs}ms`)
-  if (source === null || source === undefined) return isolated('unreadable')
-  const { envProfile: moduleProfile, conflicting, residual } = extractModuleEnvProfile(source)
-  if (conflicting) return isolated('global:env-profile-conflict')
-  const scoped = extractScopedEnvFlagWrites(residual)
-  if (scoped.invalid) return isolated('global:env-flag-value')
-  const entries = new Set(moduleProfile ? moduleProfile.split(',') : [])
+function warmEnvProfile(source) {
+  if (source === null || source === undefined) return { kind: /** @type {const} */ ('unreadable') }
+  const conflicting = reason => ({ kind: /** @type {const} */ ('conflicting'), reason })
+  const mod = extractModuleEnvProfile(source)
+  if (mod.conflicting) return conflicting('env-profile-conflict')
+  const scoped = extractScopedEnvFlagWrites(mod.residual)
+  if (scoped.invalid) return conflicting('env-flag-value')
+  const env = { ...mod.env }
   for (const key of scoped.keys) {
-    const pinned = `${key}=${BATCH_ENV_FLAGS[key]}`
-    if (!entries.has(pinned) && [...entries].some(e => e.startsWith(`${key}=`))) return isolated('global:env-profile-conflict')
-    entries.add(pinned)
+    if (Object.prototype.hasOwnProperty.call(env, key) && env[key] !== PROFILE_ENV_FLAGS[key])
+      return conflicting('env-profile-conflict')
+    env[key] = PROFILE_ENV_FLAGS[key]
   }
-  const hits = scanGlobalMutation(scoped.residual)
-  if (hits.length > 0) return isolated(`global:${hits[0]}`)
-  const envProfile = [...entries].sort().join(',')
-  const reason = scoped.keys.length > 0 ? 'env-flag' : envProfile ? 'env-profile' : 'pure'
-  // Guard workers admit only files without scoped env overrides or test-context mutation of shared state.
-  const readOnlyGuard = repoGuard && reason === 'pure' &&
-    !/\bwithEnv\b|helpers\/with-env\b|\.\s*mock\s*\.\s*(?:method|property|getter|setter|timers)\b/.test(source)
-  if (slow && !readOnlyGuard) return isolated(`slow:${seedMs}ms`)
-  const cls = {
-    mode: /** @type {const} */ ('batch'), reason, envProfile,
-    ...(readOnlyGuard ? { repoGuard: /** @type {const} */ (true) } : {}),
-  }
-  return quarantinedCases > 0 ? { ...cls, quarantinedCases } : cls
+  return { kind: /** @type {const} */ ('profile'), env, mutations: scanGlobalMutation(scoped.residual) }
 }
 
-/** Parse `KOVO_FAST_TEST_BATCH_SIZE` (empty → default, 0/1/off → batching disabled). */
-export function resolveBatchSize(raw, fallback = DEFAULT_FAST_TEST_BATCH_SIZE) {
-  const s = String(raw ?? '').trim().toLowerCase()
-  if (s === '') return fallback
-  if (s === 'off' || s === 'false' || s === 'no') return 0
-  const n = Number(s)
-  if (!Number.isFinite(n) || n < 0) return fallback
-  const int = Math.floor(n)
-  if (int <= 1) return 0
-  return Math.min(int, MAX_FAST_TEST_BATCH_SIZE)
-}
+/** Scoped env overrides or test-context mocks of shared state: such a repo guard keeps its own program. */
+const GUARD_SHARED_STATE_RE = /\bwithEnv\b|helpers\/with-env\b|\.\s*mock\s*\.\s*(?:method|property|getter|setter|timers)\b/
 
-function chunkBatchable(files, expectedMs, batchSize, budgetMs) {
-  const sorted = [...files].sort((a, b) => expectedMs(b) - expectedMs(a) || a.localeCompare(b))
-  // Round-robin heavy files across ceil(n/batchSize) bins, then split any bin over budget, so
-  // batches stay balanced instead of one batch holding every heavy file.
-  const binCount = Math.max(1, Math.ceil(sorted.length / batchSize))
-  const bins = Array.from({ length: binCount }, () => ({ files: /** @type {string[]} */ ([]), ms: 0 }))
-  for (const f of sorted) {
-    let best = bins[0]
-    for (const bin of bins) {
-      if (bin.files.length >= batchSize) continue
-      if (best.files.length >= batchSize || bin.ms < best.ms) best = bin
-    }
-    best.files.push(f)
-    best.ms += expectedMs(f)
+/**
+ * The source-derived `WarmAdmissionFacts` of one file (`warmEligibility` in `fast-test-worker-pool.mts`); the runner
+ * adds the UI tier, kernel/critical, and learned-interference facts. `repoGuard` holds only for a `fastTestRepoGuards`
+ * member with no env profile, no process-global mutation, no scoped env override, and no test-context mock.
+ * @param {{ file: string, source: string | null, repoGuardMember: boolean }} input
+ */
+export function warmSourceFacts({ file, source, repoGuardMember }) {
+  const env = warmEnvProfile(source)
+  const pure = env.kind === 'profile' && Object.keys(env.env).length === 0 && env.mutations.length === 0
+  return {
+    file,
+    isolatedHeader: source !== null && parseIsolatedHeader(source) !== null,
+    isolatePath: isolatePathMatch(file),
+    env,
+    repoGuard: repoGuardMember && pure && !GUARD_SHARED_STATE_RE.test(String(source)),
   }
-  const out = []
-  for (const bin of bins) {
-    let cur = []
-    let ms = 0
-    for (const f of bin.files) {
-      const fm = expectedMs(f)
-      if (cur.length > 0 && ms + fm > budgetMs) {
-        out.push(cur)
-        cur = []
-        ms = 0
-      }
-      cur.push(f)
-      ms += fm
-    }
-    if (cur.length > 0) out.push(cur)
-  }
-  return out
 }
 
 /**
- * Build the ordered execution queue.
+ * Build the ordered execution queue: one unit per file (`classOf(file)` fields plus `files`, `expectedMs`,
+ * `affected`), affected units first (fail fast), then longest-expected-first (LPT); stable tie-break by path.
+ * @template {{ kind: string }} C
  * @param {{
  *   files: string[],
- *   classOf: (file: string) => { mode: 'batch'|'isolated', envProfile?: string, repoGuard?: true },
+ *   classOf: (file: string) => C,
  *   expectedMs: (file: string) => number,
- *   batchSize: number,
- *   budgetMs?: number,
  *   affected?: Iterable<string>,
  * }} input
- * @returns {Array<{
- *   kind: 'isolated'|'batch', files: string[], expectedMs: number, affected: boolean, envProfile?: string, repoGuard?: true,
- * }>}
+ * @returns {Array<C & { files: string[], expectedMs: number, affected: boolean }>}
  */
-export function planFastTestUnits({ files, classOf, expectedMs, batchSize, budgetMs = DEFAULT_BATCH_BUDGET_MS, affected = [] }) {
+export function planFastTestUnits({ files, classOf, expectedMs, affected = [] }) {
   const affectedSet = new Set(affected)
-  const units = []
-  const pushIsolated = (file, isAffected) =>
-    units.push({ kind: 'isolated', files: [file], expectedMs: expectedMs(file), affected: isAffected })
-  const groups = [
-    { affected: true, files: files.filter(f => affectedSet.has(f)) },
-    { affected: false, files: files.filter(f => !affectedSet.has(f)) },
-  ]
-  for (const group of groups) {
-    // Batchable files are bucketed by env profile: only identical profiles may share a process.
-    const byProfile = new Map()
-    for (const f of group.files) {
-      const cls = classOf(f) || { mode: 'isolated' }
-      if (batchSize >= 2 && cls.mode === 'batch') {
-        const key = cls.repoGuard ? null : cls.envProfile || ''
-        if (!byProfile.has(key)) byProfile.set(key, [])
-        byProfile.get(key).push(f)
-      } else {
-        pushIsolated(f, group.affected)
-      }
-    }
-    for (const profile of [...byProfile.keys()].sort()) {
-      for (const chunk of chunkBatchable(byProfile.get(profile), expectedMs, Math.max(2, batchSize), budgetMs)) {
-        if (chunk.length === 1) {
-          pushIsolated(chunk[0], group.affected)
-        } else {
-          units.push({
-            kind: 'batch',
-            files: [...chunk].sort(),
-            expectedMs: chunk.reduce((n, f) => n + expectedMs(f), 0),
-            affected: group.affected,
-            envProfile: profile ?? '',
-            ...(profile === null ? { repoGuard: /** @type {const} */ (true) } : {}),
-          })
-        }
-      }
-    }
-  }
-  // Affected units first (fail fast), then longest-expected-first (LPT); stable tie-break by path.
-  return units.sort(
-    (a, b) =>
-      Number(b.affected) - Number(a.affected) ||
-      b.expectedMs - a.expectedMs ||
-      a.files[0].localeCompare(b.files[0]),
-  )
+  return files
+    .map(f => ({ ...classOf(f), files: [f], expectedMs: expectedMs(f), affected: affectedSet.has(f) }))
+    .sort(
+      (a, b) =>
+        Number(b.affected) - Number(a.affected) ||
+        b.expectedMs - a.expectedMs ||
+        a.files[0].localeCompare(b.files[0]),
+    )
 }
 
 /**
@@ -513,67 +375,6 @@ export function detectAffectedTestFiles(changedPaths, testFiles, { max = DEFAULT
     .map(([f]) => f)
 }
 
-/** Parse the JSONL produced by the default-export reporter into ordered top-level events. */
-export function parseBatchEventsJsonl(text) {
-  const out = []
-  for (const line of String(text || '').split(/\r?\n/)) {
-    if (!line.trim()) continue
-    try {
-      const ev = JSON.parse(line)
-      if (ev && typeof ev.file === 'string') {
-        out.push({ file: ev.file, ok: ev.ok === true, durationMs: Number(ev.durationMs) || 0 })
-      }
-    } catch {
-      return null
-    }
-  }
-  return out
-}
-
-/**
- * Split a batched child's TAP stream into per-file TAP segments using the reporter's ordered
- * top-level events (both reporters observe the same event stream, so the k-th depth-0 TAP result
- * belongs to events[k].file). Returns null on any mismatch or truncated stream (missing final plan),
- * which callers must treat as "re-run the whole batch isolated".
- * @param {string} tapText
- * @param {Array<{ file: string }>} events
- * @returns {Map<string, string>|null}
- */
-export function splitBatchTapByFile(tapText, events) {
-  if (!Array.isArray(events)) return null
-  const lines = String(tapText || '').split(/\r?\n/)
-  const ends = []
-  /** @type {number | null} */
-  let plan = null
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]
-    if (/^(?:ok|not ok) \d+(?:\s|$)/.test(line)) {
-      let end = i + 1
-      if (lines[end] === '  ---') {
-        end += 1
-        while (end < lines.length && lines[end] !== '  ...') end += 1
-        if (end >= lines.length) return null
-        end += 1
-      }
-      ends.push(end)
-      i = end - 1
-      continue
-    }
-    const pm = /^1\.\.(\d+)$/.exec(line)
-    if (pm) plan = Number(pm[1])
-  }
-  if (plan === null || plan !== ends.length || ends.length !== events.length) return null
-  const segments = new Map()
-  let start = 0
-  for (let k = 0; k < ends.length; k += 1) {
-    const seg = lines.slice(start, ends[k]).join('\n')
-    const file = events[k].file
-    segments.set(file, segments.has(file) ? `${segments.get(file)}\n${seg}` : seg)
-    start = ends[k]
-  }
-  return segments
-}
-
 /** SIGTERM → SIGKILL grace of the OS wall clock (`timeout --kill-after`). */
 export const OS_TIMEOUT_KILL_AFTER_MS = 5000
 /** `timeout(1)` exit status when the wall clock fired and the child then exited. */
@@ -595,11 +396,11 @@ export function resolveOsTimeoutBin(env = process.env, exec = isExecutableFile) 
 }
 
 /**
- * Hard OS wall clock for one `node --test` child (FIX-LOCAL-CODEX-INNER-CPU c). Under `--test-isolation=none`
- * tests run inside the runner process, whose SIGTERM handler is JS: a synchronous hang never yields, so both
- * `--test-timeout` and execFile's `timeout` SIGTERM are ignored and the child spins forever. `timeout
- * --signal=TERM --kill-after` (own process group) escalates to SIGKILL. `wallMs` is the caller's existing
- * per-file / per-batch budget; the execFile `timeoutMs` stays as a backstop after the OS kill. Without
+ * Hard OS wall clock for one isolated `node --test` child (FIX-LOCAL-CODEX-INNER-CPU c). Under
+ * `--test-isolation=none` tests run inside the runner process, whose SIGTERM handler is JS: a synchronous hang never
+ * yields, so both `--test-timeout` and execFile's `timeout` SIGTERM are ignored and the child spins forever. `timeout
+ * --signal=TERM --kill-after` (own process group) escalates to SIGKILL. `wallMs` is the caller's per-file budget;
+ * the execFile `timeoutMs` stays as a backstop after the OS kill. Without
  * `timeout` on PATH the command is returned unwrapped (`wrapped: false`, the caller warns).
  */
 export function osWallClockCommand(file, args, wallMs, opts = {}) {
@@ -620,35 +421,10 @@ export function isWallClockTimeout(err, wrapped) {
   return wrapped === true && (err.code === OS_TIMEOUT_EXIT_CODE || err.signal === 'SIGKILL')
 }
 
-/**
- * `node --test` reporter (loaded via `--test-reporter=<this file>` in batched children): one JSON
- * line per top-level result with its owning file, in event order.
- */
-export default async function* fastTestFileReporter(source) {
-  for await (const event of source) {
-    if (event.type !== 'test:pass' && event.type !== 'test:fail') continue
-    const data = event.data || {}
-    if (data.nesting !== 0) continue
-    yield `${JSON.stringify({
-      file: typeof data.file === 'string' ? data.file : '',
-      ok: event.type === 'test:pass',
-      durationMs: Number(data.details?.duration_ms) || 0,
-    })}\n`
-  }
-}
-
 const REPO_GUARD_PRELOAD = 'scripts/lib/fast-test-shared-program-hook.mts'
 
-export function batchTestFlags({ repoRoot, repoGuard, tapPath, eventsPath, reporterPath, caseTimeoutMs }) {
-  return [
-    `--test-timeout=${caseTimeoutMs}`,
-    '--test-force-exit',
-    `--test-reporter-destination=${tapPath}`,
-    `--test-reporter=${reporterPath}`,
-    `--test-reporter-destination=${eventsPath}`,
-    ...(repoGuard ? [`--import=${pathToFileURL(join(repoRoot, REPO_GUARD_PRELOAD)).href}`] : []),
-  ]
-}
+/** `--import` specifier of the shared TypeScript program hook a `repo-guard` warm process preloads. */
+export const repoGuardPreloadHref = repoRoot => pathToFileURL(join(repoRoot, REPO_GUARD_PRELOAD)).href
 
 /** Use the same derived guard universe as pre-enqueue. Partial runner fixtures may lack the analyzer or preload. */
 export async function fastTestRepoGuards(root) {
@@ -661,14 +437,15 @@ export async function fastTestRepoGuards(root) {
 }
 
 /**
- * Static scheduling census (`node scripts/lib/fast-test-batches.mjs [--json] [--list]`): classify every
- * fast-discovered test file exactly as `run-fast-tests.sh` does from checked-in inputs (EXCLUDE_SPECS,
- * tests/QUARANTINE.json, scripts/fast-test-timings.json) and print isolated/batched counts by reason.
- * Host-side learned interference isolation is intentionally ignored (it is per-host and expires).
+ * Static scheduling census (`node scripts/lib/fast-test-batches.mjs [--json] [--list]`): admit every fast-discovered
+ * test file exactly as `run-fast-tests.sh` does from checked-in inputs (EXCLUDE_SPECS, test tiers/tags, repo guards)
+ * and print warm/isolated counts by reason and warm affinity. Host-side learned interference isolation is
+ * intentionally ignored (it is per-host and expires).
  */
 async function runCensusCli(argv) {
   const { readFileSync, readdirSync } = await import('node:fs')
-  const { join } = await import('node:path')
+  const { warmEligibility } = await import('./fast-test-worker-pool.mts')
+  const { isKernelOrCriticalTestFile, readTestFileTags } = await import('../test-tiers.ts')
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
   const read = rel => readFileSync(join(repoRoot, rel), 'utf8')
   const excluded = new Set([...read('scripts/run-fast-tests.sh').matchAll(/^\s*"[\w-]+\|(tests\/[^|"]+)\|/gm)].map(m => m[1]))
@@ -679,49 +456,44 @@ async function runCensusCli(argv) {
     for (const n of names) if (n.endsWith('.test.ts') && !excluded.has(`${dir}/${n}`)) files.push(`${dir}/${n}`)
   }
   files.sort()
-  const quarantinedCases = new Map()
-  try {
-    for (const e of JSON.parse(read('tests/QUARANTINE.json')).entries || []) quarantinedCases.set(e.file, (quarantinedCases.get(e.file) || 0) + 1)
-  } catch { /* none */ }
-  let seed = {}
-  try { seed = JSON.parse(read('scripts/fast-test-timings.json')).files || {} } catch { /* none */ }
   const repoGuards = await fastTestRepoGuards(repoRoot)
   const byReason = new Map()
+  const byAffinity = new Map()
   const isolatedFiles = []
-  let batchedQuarantined = 0
-  let batchedEnvFlag = 0
   for (const file of files) {
     /** @type {string | null} */
     let source = null
-    try { source = read(file) } catch { /* unreadable */ }
-    const cls = classifyFastTestFile({
-      file, source, quarantinedCases: quarantinedCases.get(file) || 0, seedMs: seed[file], repoGuard: repoGuards.has(file),
+    try { source = read(file) } catch { /* unreadable: warmEligibility isolates it */ }
+    const w = warmEligibility({
+      ...warmSourceFacts({ file, source, repoGuardMember: repoGuards.has(file) }),
+      uiTier: false,
+      kernelOrCritical: isKernelOrCriticalTestFile(file) || readTestFileTags(join(repoRoot, file), repoRoot).kernel,
+      learnedIsolate: false,
     })
-    if (cls.mode !== 'isolated') {
-      if (cls.quarantinedCases) batchedQuarantined += 1
-      if (cls.reason === 'env-flag') batchedEnvFlag += 1
+    if (w.kind === 'warm') {
+      byAffinity.set(w.affinity.kind, (byAffinity.get(w.affinity.kind) || 0) + 1)
       continue
     }
-    const bucket = cls.reason.replace(/^(slow|path):.*/, '$1').replace(/^(header:@isolated):.*/, '$1')
+    const bucket = w.reason.replace(/^(path):.*/, '$1').replace(/^(header:@isolated):.*/, '$1')
     byReason.set(bucket, (byReason.get(bucket) || 0) + 1)
-    isolatedFiles.push({ file, reason: cls.reason })
+    isolatedFiles.push({ file, reason: w.reason })
   }
+  const sortedCounts = m => Object.fromEntries([...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])))
   const summary = {
     fastFiles: files.length,
     isolated: isolatedFiles.length,
-    batched: files.length - isolatedFiles.length,
-    batchedWithQuarantinedCases: batchedQuarantined,
-    batchedViaEnvFlagProfile: batchedEnvFlag,
-    byReason: Object.fromEntries([...byReason].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))),
+    warm: files.length - isolatedFiles.length,
+    warmByAffinity: sortedCounts(byAffinity),
+    byReason: sortedCounts(byReason),
   }
   if (argv.includes('--json')) {
     console.log(JSON.stringify(argv.includes('--list') ? { ...summary, isolatedFiles } : summary, null, 2))
     return
   }
   const pct = files.length ? Math.round((100 * isolatedFiles.length) / files.length) : 0
+  const affinities = Object.entries(summary.warmByAffinity).map(([k, n]) => `${n} ${k}`).join(', ')
   console.log(
-    `fast-test census: ${files.length} fast files, ${isolatedFiles.length} isolated (${pct}%), ${summary.batched} batchable ` +
-      `(${batchedQuarantined} with case-level quarantine, ${batchedEnvFlag} via env-flag profile)`,
+    `fast-test census: ${files.length} fast files, ${isolatedFiles.length} isolated (${pct}%), ${summary.warm} warm (${affinities})`,
   )
   for (const [reason, n] of Object.entries(summary.byReason)) console.log(`  ${String(n).padStart(4)}  ${reason}`)
   if (argv.includes('--list')) for (const { file, reason } of isolatedFiles) console.log(`${reason}\t${file}`)

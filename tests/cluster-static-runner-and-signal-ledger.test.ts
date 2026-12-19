@@ -1,9 +1,9 @@
 // @isolated: subprocess-heavy static-check runner and bug-museum mutation canary (~6s combined)
 /**
- * Static-check runner, parse cache, fast-test batching, and test-signal ledger suite.
+ * Static-check runner, parse cache, fast-test warm admission, and test-signal ledger suite.
  *
  * Consolidates former Test-Suite v2 files (single-process static-check runner and shared parse cache, fast-test
- * batching, bug-museum canary and unwired-reachability signal ledger guards).
+ * warm admission, bug-museum canary and unwired-reachability signal ledger guards).
  * Each former file lives in its own `describe` block with its original cases and assertions unchanged.
  */
 
@@ -36,6 +36,7 @@ import { createSourceFileCache } from '../scripts/run-static-checks.ts'
 import { parseStaticCheckSpecs, specId, supportsInProcess } from '../scripts/lib/static-check-specs.mts'
 import type * as CheckTestShape from '../scripts/check-test-shape.ts'
 import { main as adtBoundaryBansMain } from '../scripts/check-adt-boundary-bans.mts'
+import { warmEligibility, type WarmAdmissionFacts } from '../scripts/lib/fast-test-worker-pool.mts'
 import { main as kernelEvidenceFirewallMain } from '../scripts/check-kernel-evidence-firewall.ts'
 import { main as proseCoachingMain } from '../scripts/check-prose-coaching-ratchet.mts'
 import {
@@ -51,7 +52,7 @@ import { LEDGER_ROWS } from './scenarios/ledger.ts'
 // Consolidated from tests/t2-ast-and-batch.test.ts.
 // Cases are independent (own temp dirs, no process-global writes): concurrent, so the real-process runner/gate/fast-test
 // children overlap each other and the test-shape worker walk instead of blocking the event loop one spawnSync at a time.
-describe('static-check runner, parse cache, and fast-test batching', { concurrency: true }, async () => {
+describe('static-check runner, parse cache, and fast-test warm admission', { concurrency: true }, async () => {
   /**
    * Test-Suite v2 Phase 0c + 1a (`t2-p1-ast-and-batch`):
    *
@@ -62,35 +63,16 @@ describe('static-check runner, parse cache, and fast-test batching', { concurren
    *  2. `scripts/worker-gate.sh --print-static-checks` — the gate's check registry is the runner's input.
    *  3. `scripts/check-test-shape.ts` — `.includes()` / regex source-text probe ratchet + ticket-prefixed
    *     filename ratchet (new files fail, baselines hold, the active wave prefix is exempt).
-   *  4. `scripts/lib/fast-test-batches.mjs` — `KOVO_ALLOW_LOCAL_LAB=1` batch env-flag profile,
-   *     case-level quarantine batching, explicit isolated-header opt-in.
-   *  5. `scripts/run-fast-tests.sh` — batches with quarantined failing cases pass with exact counts, the
-   *     flag profile is pinned in the batch env, and a first-run failure is NEVER silently retried green.
+   *  4. `scripts/lib/fast-test-batches.mjs` `warmSourceFacts` + `warmEligibility` — `KOVO_ALLOW_LOCAL_LAB=1`
+   *     env-profile affinity, kernel purity, repo-guard affinity, explicit isolated-header opt-in.
+   *  5. `scripts/run-fast-tests.sh` — warm files with quarantined failing cases pass with exact counts, the
+   *     flag profile is preset in the file env, and a first-run failure is NEVER silently retried green.
    */
 
-  interface FileClass {
-    mode: 'batch' | 'isolated'
-    reason: string
-    envProfile: string
-    quarantinedCases?: number
-  }
+  type SourceFacts = Pick<WarmAdmissionFacts, 'file' | 'isolatedHeader' | 'isolatePath' | 'env' | 'repoGuard'>
   interface BatchesModule {
-    BATCH_ENV_FLAGS: Readonly<Record<string, string>>
-    classifyFastTestFile(input: {
-      file: string
-      source?: string | null
-      quarantined?: boolean
-      quarantinedCases?: number
-      seedMs?: number
-    }): FileClass
+    warmSourceFacts(input: { file: string; source: string | null; repoGuardMember: boolean }): SourceFacts
     parseIsolatedHeader(source: string): { reason: string } | null
-    batchEnvForProfile(envProfile: string): Record<string, string>
-    planFastTestUnits(input: {
-      files: string[]
-      classOf: (file: string) => { mode: 'batch' | 'isolated'; envProfile?: string }
-      expectedMs: (file: string) => number
-      batchSize: number
-    }): Array<{ kind: 'isolated' | 'batch'; files: string[]; envProfile?: string }>
   }
 
   const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -320,10 +302,21 @@ describe('static-check runner, parse cache, and fast-test batching', { concurren
   })
 
   // ============================================================================
-  // 4. fast-test-batches.mjs classification
+  // 4. fast-test-batches.mjs warmSourceFacts + fast-test-worker-pool.mts warmEligibility
   // ============================================================================
 
-  test('batch classifier: scoped KOVO_ALLOW_LOCAL_LAB set/restore joins the LOCAL_LAB=1 profile; other writes stay isolated', () => {
+  const admit = (file: string, source: string, extra: Partial<WarmAdmissionFacts> & { repoGuardMember?: boolean } = {}) => {
+    const { repoGuardMember = false, ...facts } = extra
+    return warmEligibility({
+      ...B.warmSourceFacts({ file, source, repoGuardMember }),
+      uiTier: false,
+      kernelOrCritical: false,
+      learnedIsolate: false,
+      ...facts,
+    })
+  }
+
+  test('warm admission: scoped KOVO_ALLOW_LOCAL_LAB set/restore and the module constant share one env-profile affinity', () => {
     const scoped = [
       `const prev = ${PENV}.KOVO_ALLOW_LOCAL_LAB`,
       "test('x', () => {",
@@ -331,52 +324,53 @@ describe('static-check runner, parse cache, and fast-test batching', { concurren
       `  try { } finally { if (prev === undefined) delete ${PENV}.KOVO_ALLOW_LOCAL_LAB; else ${PENV}.KOVO_ALLOW_LOCAL_LAB = prev }`,
       '})',
     ].join('\n')
-    const cls = B.classifyFastTestFile({ file: 'tests/lab.test.ts', source: scoped })
-    assert.deepEqual(cls, { mode: 'batch', reason: 'env-flag', envProfile: 'KOVO_ALLOW_LOCAL_LAB=1' })
-    // Same bucket as the module-scope constant profile, so they share one batch.
-    const moduleProfile = B.classifyFastTestFile({ file: 'tests/mod.test.ts', source: `${PENV}.KOVO_ALLOW_LOCAL_LAB = '1'\n${PURE_SRC}` })
-    assert.equal(moduleProfile.envProfile, cls.envProfile)
-    const units = B.planFastTestUnits({
-      files: ['tests/lab.test.ts', 'tests/mod.test.ts'],
-      classOf: f => (f === 'tests/lab.test.ts' ? cls : moduleProfile),
-      expectedMs: () => 100,
-      batchSize: 24,
-    })
-    assert.deepEqual(units.map(u => [u.kind, u.files, u.envProfile]), [['batch', ['tests/lab.test.ts', 'tests/mod.test.ts'], 'KOVO_ALLOW_LOCAL_LAB=1']])
-    assert.deepEqual(B.batchEnvForProfile('KOVO_ALLOW_LOCAL_LAB=1,OTHER=x'), { KOVO_ALLOW_LOCAL_LAB: '1' })
-    assert.equal(B.BATCH_ENV_FLAGS.KOVO_ALLOW_LOCAL_LAB, '1')
+    const lab = { kind: 'warm', affinity: { kind: 'env-profile', env: { KOVO_ALLOW_LOCAL_LAB: '1' } } }
+    assert.deepEqual(admit('tests/lab.test.ts', scoped), lab)
+    // Same affinity as the module-scope constant profile, so they may share one warm process.
+    assert.deepEqual(admit('tests/mod.test.ts', `${PENV}.KOVO_ALLOW_LOCAL_LAB = '1'\n${PURE_SRC}`), lab)
+    assert.deepEqual(admit('tests/p.test.ts', PURE_SRC), { kind: 'warm', affinity: { kind: 'plain' } })
 
     const indented = (line: string) => `test('x', () => {\n  ${line}\n})\n`
-    assert.equal(B.classifyFastTestFile({ file: 'tests/a.test.ts', source: indented(`${PENV}.KOVO_ALLOW_LOCAL_LAB = '0'`) }).reason, 'global:env-flag-value')
-    assert.equal(B.classifyFastTestFile({ file: 'tests/a.test.ts', source: indented(`${PENV}.KOVO_ALLOW_LOCAL_LAB = pick()`) }).mode, 'isolated')
-    assert.equal(B.classifyFastTestFile({ file: 'tests/a.test.ts', source: `${scoped}\n${indented(`${PENV}.KOVO_DATA_DIR = '/x'`)}` }).mode, 'isolated')
-    assert.equal(
-      B.classifyFastTestFile({ file: 'tests/a.test.ts', source: `${PENV}.KOVO_ALLOW_LOCAL_LAB = '0'\n${scoped}` }).reason,
-      'global:env-profile-conflict',
-    )
+    assert.deepEqual(admit('tests/a.test.ts', indented(`${PENV}.KOVO_ALLOW_LOCAL_LAB = '0'`)), {
+      kind: 'isolated',
+      reason: 'global:env-flag-value',
+    })
+    assert.deepEqual(admit('tests/a.test.ts', `${PENV}.KOVO_ALLOW_LOCAL_LAB = '0'\n${scoped}`), {
+      kind: 'isolated',
+      reason: 'global:env-profile-conflict',
+    })
+    // Other env writes are contained per file by the driver (diffed, flagged, restored): still warm in the profile.
+    assert.deepEqual(admit('tests/a.test.ts', `${scoped}\n${indented(`${PENV}.KOVO_DATA_DIR = '/x'`)}`), lab)
+    // State the driver cannot restore stays isolated.
+    const consoleWrite = `${['console', 'log'].join('.')} = () => {}`
+    assert.deepEqual(admit('tests/a.test.ts', indented(consoleWrite)), { kind: 'isolated', reason: 'global:console-assign' })
   })
 
-  test('batch classifier: case-level quarantine batches; explicit isolated header isolates with its reason', () => {
-    assert.deepEqual(B.classifyFastTestFile({ file: 'tests/q.test.ts', source: PURE_SRC, quarantinedCases: 2 }), {
-      mode: 'batch',
-      reason: 'pure',
-      envProfile: '',
-      quarantinedCases: 2,
-    })
-    assert.equal(B.classifyFastTestFile({ file: 'tests/q.test.ts', source: PURE_SRC, quarantined: true }).reason, 'quarantined')
-    // Still isolated when something else requires it.
-    assert.equal(B.classifyFastTestFile({ file: 'tests/q.test.ts', source: PURE_SRC, quarantinedCases: 1, seedMs: 9000 }).mode, 'isolated')
+  test('warm admission: kernel suites run warm only when statically pure; read-only repo guards share the guard affinity', () => {
+    const rootHook = `before(() => {})\n${PURE_SRC}`
+    assert.deepEqual(admit('tests/kernel-x.test.ts', PURE_SRC), { kind: 'warm', affinity: { kind: 'plain' } })
+    assert.deepEqual(admit('tests/kernel-x.test.ts', rootHook), { kind: 'isolated', reason: 'kernel-or-critical' })
+    assert.deepEqual(admit('tests/k.test.ts', rootHook, { kernelOrCritical: true }), { kind: 'isolated', reason: 'kernel-or-critical' })
+    assert.deepEqual(admit('tests/x.test.ts', rootHook), { kind: 'warm', affinity: { kind: 'plain' } })
+    assert.deepEqual(admit('tests/g.test.ts', PURE_SRC, { repoGuardMember: true }), { kind: 'warm', affinity: { kind: 'repo-guard' } })
+    const scopedEnv = `import { withEnv } from './helpers/with-env.ts'\n${PURE_SRC}`
+    assert.deepEqual(admit('tests/g.test.ts', scopedEnv, { repoGuardMember: true }), { kind: 'warm', affinity: { kind: 'plain' } })
+    assert.deepEqual(admit('tests/g.test.ts', PURE_SRC, { learnedIsolate: true }), { kind: 'isolated', reason: 'learned-interference' })
+    assert.deepEqual(admit('tests/sim/s.test.ts', PURE_SRC), { kind: 'isolated', reason: 'path:/sim/' })
+  })
 
-    assert.equal(B.classifyFastTestFile({ file: 'tests/h.test.ts', source: `// ${HDR}: binds a fixed port\n${PURE_SRC}` }).reason, `header:${HDR}: binds a fixed port`)
-    assert.equal(B.classifyFastTestFile({ file: 'tests/h.test.ts', source: `/**\n * Suite.\n * ${HDR}\n */\n${PURE_SRC}` }).reason, `header:${HDR}`)
+  test('warm admission: explicit isolated header isolates the file', () => {
+    assert.deepEqual(admit('tests/h.test.ts', `// ${HDR}: binds a fixed port\n${PURE_SRC}`), { kind: 'isolated', reason: 'header:@isolated' })
+    assert.deepEqual(admit('tests/h.test.ts', `/**\n * Suite.\n * ${HDR}\n */\n${PURE_SRC}`), { kind: 'isolated', reason: 'header:@isolated' })
     assert.deepEqual(B.parseIsolatedHeader(`/* ${HDR} */\n`), { reason: '' })
+    assert.deepEqual(B.parseIsolatedHeader(`// ${HDR}: binds a fixed port\n`), { reason: 'binds a fixed port' })
     // Only the header counts: a mention deep in a test body or inside a string is not an opt-in.
     assert.equal(B.parseIsolatedHeader(`${'// filler\n'.repeat(500)}// ${HDR}\n`), null)
-    assert.equal(B.classifyFastTestFile({ file: 'tests/h.test.ts', source: `const s = '${HDR}'\n${PURE_SRC}` }).mode, 'batch')
+    assert.equal(admit('tests/h.test.ts', `const s = '${HDR}'\n${PURE_SRC}`).kind, 'warm')
   })
 
   // ============================================================================
-  // 5. run-fast-tests.sh: case-level quarantine in batches, flag env, no silent retry
+  // 5. run-fast-tests.sh: case-level quarantine on the warm pool, flag env, no silent retry
   // ============================================================================
 
   // The runner treats its own checkout root (`cd "$(dirname BASH_SOURCE)/.."`, logical path) as `repoRoot` and fails `ok`
@@ -411,8 +405,8 @@ describe('static-check runner, parse cache, and fast-test batching', { concurren
     return { status: res.status ?? 1, stdout: res.stdout, stderr: res.stderr, parsed }
   }
 
-  test('runner e2e: a quarantined failing case runs batched with exact counts; LOCAL_LAB flag is pinned for the batch', async t => {
-    const dir = makeTempDir(t, 't2-batch-')
+  test('runner e2e: a quarantined failing case runs warm with exact counts; LOCAL_LAB flag is preset for its profile', async t => {
+    const dir = makeTempDir(t, 't2-warm-')
     const testsDir = join(dir, 'tests')
     // AUTO-QUARANTINE: b: only pure tooling suites are quarantinable, so seed the policy facts the classifier reads.
     for (const sub of ['tests', 'scripts', '.agents/rules']) mkdirSync(join(dir, sub), { recursive: true })
@@ -424,10 +418,10 @@ describe('static-check runner, parse cache, and fast-test batching', { concurren
     const qHead = `${head}import { tool } from '../scripts/tool.mts'\n`
     writeFileSync(join(testsDir, 'q-cases.test.ts'), `${qHead}test('known quarantined failure', () => { assert.equal(1, 2) })\ntest('passes', () => { assert.equal(tool, 1) })\n`)
     writeFileSync(join(testsDir, 'pure-a.test.ts'), `${head}test('a', () => { assert.equal(1, 1) })\n`)
-    // Scoped flag writer: sees the pinned flag BEFORE its own write (preset by the batch env).
+    // Scoped flag writer: sees the pinned flag BEFORE its own write (preset in its env-profile file env).
     writeFileSync(join(testsDir, 'flag-scoped.test.ts'), [
       head.trimEnd(),
-      "test('flag pinned for the whole batch', () => {",
+      "test('flag preset for the env profile', () => {",
       `  const prev = ${PENV}.KOVO_ALLOW_LOCAL_LAB`,
       "  assert.equal(prev, '1')",
       `  ${PENV}.KOVO_ALLOW_LOCAL_LAB = '1'`,
@@ -451,12 +445,15 @@ describe('static-check runner, parse cache, and fast-test batching', { concurren
     assert.equal(p.totalPass, 4)
     const modes = Object.fromEntries((p.files as Array<{ file: string; mode: string }>).map(f => [f.file, f.mode]))
     assert.deepEqual(modes, {
-      'tests/flag-module.test.ts': 'batch',
-      'tests/flag-scoped.test.ts': 'batch',
-      'tests/pure-a.test.ts': 'batch',
-      'tests/q-cases.test.ts': 'batch',
+      'tests/flag-module.test.ts': 'warm',
+      'tests/flag-scoped.test.ts': 'warm',
+      'tests/pure-a.test.ts': 'warm',
+      'tests/q-cases.test.ts': 'warm',
     })
-    assert.deepEqual((p.batching as { fallbacks: unknown[] }).fallbacks, [], 'no batch may fall back to isolated re-runs')
+    const scheduling = p.scheduling as { interference: unknown[]; warmPool: Record<string, number> }
+    assert.deepEqual(scheduling.interference, [], 'no warm file may fall back to an isolated re-run')
+    assert.equal(scheduling.warmPool['fast_tests.warm_fallbacks'], 0)
+    assert.equal(scheduling.warmPool['fast_tests.isolation_required'], 0)
   })
 
   test('runner e2e: a first-run failure is never silently retried green (flake masker removed)', async t => {

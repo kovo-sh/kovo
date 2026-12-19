@@ -98,7 +98,6 @@ describe('run-fast-tests: GHA gets 2x test timeouts', () => {
       assert.equal(b.caseTimeoutMs, 50_000)
       assert.equal(b.fileTimeoutMs, 110_000)
       assert.equal(b.uiCaseTimeoutMs, 360_000)
-      assert.equal(b.batchTimeoutCapMs, 360_000)
     }
   })
 })

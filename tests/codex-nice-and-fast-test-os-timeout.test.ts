@@ -2,8 +2,8 @@
  * Workstation headroom for local work (FIX-LOCAL-CODEX-INNER-CPU b + c):
  *  b) scripts/lib/dispatch-codex.mjs spawns local codex under `nice -n 10` (inherited by its tsc / node --test
  *     children), pins the worker fast-test cap + a default libuv pool, and asks for `--test-concurrency=4`.
- *  c) scripts/run-fast-tests.sh wraps every `node --test` child in an OS `timeout --kill-after` wall clock, so a
- *     synchronous hang (which swallows SIGTERM under `--test-isolation=none`) is SIGKILLed instead of spinning.
+ *  c) scripts/run-fast-tests.sh wraps every isolated `node --test` child in an OS `timeout --kill-after` wall clock, so
+ *     a synchronous hang (which swallows SIGTERM under `--test-isolation=none`) is SIGKILLed instead of spinning.
  * Real processes only: a fake codex binary, a `timeout` PATH shim, the real runner, temp dirs. $0, < 5s.
  */
 import { describe, it } from 'node:test'
@@ -204,7 +204,8 @@ describe(
       const shimDir = join(dir, 'bin')
       mkdirSync(testsDir)
       mkdirSync(shimDir)
-      writeFileSync(join(testsDir, 'hang.test.ts'), HANG_TEST)
+      // `@isolated`: the hang rides the isolated path's OS wall clock (a warm process is SIGKILLed by the pool).
+      writeFileSync(join(testsDir, 'hang.test.ts'), `// ${['@', 'isolated'].join('')}: sync hang\n${HANG_TEST}`)
       writeFileSync(join(testsDir, 'ok.test.ts'), PASS_TEST)
       const q = join(dir, 'QUARANTINE.json')
       writeFileSync(q, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
@@ -266,7 +267,7 @@ describe(
         out.failedFiles.map(f => [f.file, f.reason]),
         [['tests/hang.test.ts', '<timeout> — TIMEOUT (>55s)']],
       )
-      // Both wrapped call sites: the shared batch (budget 55s + 2x seed, timed out) then each file isolated (55s).
+      // The one wrapped call site: the isolated hang file at its 55s per-file budget (ok.test.ts runs warm).
       const calls = readFileSync(log, 'utf8').trim().split('\n')
       const budgets = calls.map(c => {
         const m =
@@ -274,8 +275,7 @@ describe(
         assert.ok(m && m[2] === process.execPath, c)
         return Number(m[1])
       })
-      assert.equal(budgets.length, 3, calls.join('\n'))
-      assert.deepEqual([budgets[0] > 55, budgets[1], budgets[2]], [true, 55, 55], calls.join('\n'))
+      assert.deepEqual(budgets, [55], calls.join('\n'))
     })
   },
 )

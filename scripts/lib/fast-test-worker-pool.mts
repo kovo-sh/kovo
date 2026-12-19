@@ -23,11 +23,16 @@
  *   - Recycling: after every file the driver reports its heap; above `heapRecycleBytes`, or when the file left a
  *     handle referenced, the process (and its process group) is killed and the next file starts on a fresh one
  *     (`fast_tests.worker_recycles`).
- *   - Admission (`warmEligibility`, the runner's default executor for files the shared-batch classifier isolates):
- *     only files whose every static process-global mutation is contained per file by the driver
- *     (`WARM_CONTAINED_MUTATIONS`); `@isolated` headers, isolate paths (`sim/`, UI, perf), kernel/critical suites
- *     (R3-05: `kernel-*`, tiers-classified, `@kernel`-tagged),
- *     module env profiles, learned interference, and every other mutation class stay on the isolated path.
+ *   - Admission (`warmEligibility`; the runner's ONE default executor, `run-fast-tests.sh`): every file whose static
+ *     process-global mutations are all contained per file by the driver (`WARM_CONTAINED_MUTATIONS`) runs warm;
+ *     `@isolated` headers, isolate paths (`sim/`, UI, perf), learned interference, conflicting env profiles, every
+ *     other mutation class, and kernel/critical suites (R3-05: `kernel-*`, tiers-classified, `@kernel`-tagged) with
+ *     any static mutation at all stay on the isolated path.
+ *   - Affinity (`WarmAffinity`): a process only ever runs files of one affinity. Env-profile files (module-scope
+ *     constant env writes, scoped `KOVO_ALLOW_LOCAL_*` flag writes) get the profile preset in their file env, so the
+ *     modules the process caches were all loaded under the same env; read-only repo guards share a process whose
+ *     driver preloads the shared TypeScript program hook. A run needing a fresh process retires the oldest idle
+ *     process of another affinity first, so live processes never exceed the peak number of concurrent runs.
  */
 import { type ChildProcess, fork, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -94,7 +99,13 @@ export type WarmFileResult =
       cpuMs: number | null
       heapUsedBytes: number
       violations: IsolationViolation[]
+      /** Failing cases (`name: cause`), each attributed in `tap`. */
       failures: string[]
+      /**
+       * File-level failures no TAP case carries: the file's import / wrapper test failing outside its subtests, and
+       * late async errors after its last result. Non-empty means the TAP alone cannot judge the file.
+       */
+      fileErrors: string[]
       /** Handles still referenced after the leak settle (the process is retired). */
       leakedHandles: string[]
       /** The file's TAP, shaped like an isolated `node --test --test-reporter=tap <file>` run. */
@@ -149,6 +160,8 @@ export interface FastTestPoolTelemetry {
   'fast_tests.warm_fallbacks': number
   'fast_tests.isolation_required': number
   'fast_tests.worker_recycles': number
+  /** Idle processes retired so a run of another affinity could start a fresh one. */
+  'fast_tests.affinity_evictions': number
 }
 
 export interface FastTestWorkerPoolOptions {
@@ -205,9 +218,13 @@ function assertNever(x: never): never {
   throw new Error(`fast-test-worker-pool: unhandled variant ${JSON.stringify(x)}`)
 }
 
-/** How a warm result routes: green, trap-routed to an authoritative isolated run, or a red warm failure. */
+/**
+ * How a warm result routes: `attributed` (completed untrapped, and every failure, if any, is a TAP case: the caller
+ * judges the cases, e.g. against case-level quarantine), trap-routed to an authoritative isolated run, or a red warm
+ * failure (lost process or a file-level error).
+ */
 export type WarmVerdict =
-  | { kind: 'pass'; warm: Extract<WarmFileResult, { kind: 'completed' }> }
+  | { kind: 'attributed'; warm: Extract<WarmFileResult, { kind: 'completed' }> }
   | { kind: 'isolation_required'; violations: IsolationViolation[] }
   | { kind: 'warm_failed'; why: string }
 
@@ -215,8 +232,9 @@ export function warmVerdict(warm: WarmFileResult): WarmVerdict {
   if (warm.kind === 'worker_lost')
     return { kind: 'warm_failed', why: `${warm.reason}: ${warm.detail}` }
   if (warm.violations.length > 0) return { kind: 'isolation_required', violations: warm.violations }
-  if (warm.ok) return { kind: 'pass', warm }
-  return { kind: 'warm_failed', why: `case failures: ${warm.failures.join('; ')}` }
+  if (warm.fileErrors.length > 0)
+    return { kind: 'warm_failed', why: `file errors: ${warm.fileErrors.join('; ')}` }
+  return { kind: 'attributed', warm }
 }
 
 export const formatIsolationRequired = (file: string, violations: readonly IsolationViolation[]) =>
@@ -244,6 +262,34 @@ const WARM_CONTAINED_MUTATIONS: ReadonlySet<string> = new Set([
   'process.env-assign-object',
 ])
 
+/** A file's static env facts (`fast-test-batches.mjs` `warmEnvProfile`). */
+export type WarmEnvFact =
+  | { kind: 'unreadable' }
+  /** Order-dependent or non-flag-value env constants: no stable profile to preset. */
+  | { kind: 'conflicting'; reason: string }
+  /** Env the file's constant writes pin (empty: none); `mutations` are scanned over the source without them. */
+  | { kind: 'profile'; env: Readonly<Record<string, string>>; mutations: readonly string[] }
+
+/** Which warm processes may run a file: only files of one affinity ever share a process. */
+export type WarmAffinity =
+  | { kind: 'plain' }
+  /** Preset in the file env, so the module-scope / scoped constant writes are no-ops and cached modules agree. */
+  | { kind: 'env-profile'; env: Readonly<Record<string, string>> }
+  /** Read-only repo guard: its process preloads the shared TypeScript program hook (`repoGuardImports`). */
+  | { kind: 'repo-guard' }
+
+function affinityKey(a: WarmAffinity): string {
+  switch (a.kind) {
+    case 'plain':
+    case 'repo-guard':
+      return a.kind
+    case 'env-profile':
+      return `env:${JSON.stringify(Object.entries(a.env).sort(([x], [y]) => x.localeCompare(y)))}`
+    default:
+      return assertNever(a)
+  }
+}
+
 /** The static facts `warmEligibility` decides on (the runner reads them through `fast-test-batches.mjs`). */
 export interface WarmAdmissionFacts {
   /** Repo-relative test path. */
@@ -256,35 +302,42 @@ export interface WarmAdmissionFacts {
   readonly isolatePath: string | null
   /** `isKernelOrCriticalTestFile` or a `@kernel` header tag: kernel / core-gate / schema-authority suites. */
   readonly kernelOrCritical: boolean
-  /** Failed warm or batched but passed isolated within the learned-isolate TTL. */
+  /** Failed warm but passed isolated within the learned-isolate TTL. */
   readonly learnedIsolate: boolean
-  /** Source unreadable (null) or its module-scope env profile (`extractModuleEnvProfile`): non-empty isolates. */
-  readonly moduleEnvProfile: string | null
-  /** `scanGlobalMutation` ids over the source. */
-  readonly mutations: readonly string[]
+  readonly env: WarmEnvFact
+  /** A read-only repo guard (`fastTestRepoGuards` member, no scoped env / test-context mocks) of the shared program. */
+  readonly repoGuard: boolean
 }
 
-export type WarmEligibility = { kind: 'warm' } | { kind: 'isolated'; reason: string }
+export type WarmEligibility =
+  | { kind: 'warm'; affinity: WarmAffinity }
+  | { kind: 'isolated'; reason: string }
 
 export function warmEligibility(f: WarmAdmissionFacts): WarmEligibility {
   const isolated = (reason: string): WarmEligibility => ({ kind: 'isolated', reason })
   if (f.uiTier) return isolated('ui-tier')
   if (f.isolatedHeader) return isolated('header:@isolated')
   if (f.isolatePath !== null) return isolated(`path:${f.isolatePath}`)
-  // R3-05: kernel verification suites (`kernel-*`, tiers-classified or tagged) keep the authoritative isolated path.
-  if (f.kernelOrCritical || basename(f.file).startsWith('kernel-'))
-    return isolated('kernel-or-critical')
   if (f.learnedIsolate) return isolated('learned-interference')
-  if (f.moduleEnvProfile === null) return isolated('unreadable')
-  if (f.moduleEnvProfile !== '') return isolated('module-env-profile')
-  const uncontained = f.mutations.find(m => !WARM_CONTAINED_MUTATIONS.has(m))
-  return uncontained === undefined ? { kind: 'warm' } : isolated(`global:${uncontained}`)
+  if (f.env.kind === 'unreadable') return isolated('unreadable')
+  if (f.env.kind === 'conflicting') return isolated(`global:${f.env.reason}`)
+  const { env, mutations } = f.env
+  // R3-05: kernel verification suites (`kernel-*`, tiers-classified or tagged) run warm only when statically pure
+  // (no process-global mutation at all, contained or not); every other kernel suite keeps the isolated path.
+  if (mutations.length > 0 && (f.kernelOrCritical || basename(f.file).startsWith('kernel-')))
+    return isolated('kernel-or-critical')
+  const uncontained = mutations.find(m => !WARM_CONTAINED_MUTATIONS.has(m))
+  if (uncontained !== undefined) return isolated(`global:${uncontained}`)
+  if (Object.keys(env).length > 0) return { kind: 'warm', affinity: { kind: 'env-profile', env } }
+  return { kind: 'warm', affinity: f.repoGuard ? { kind: 'repo-guard' } : { kind: 'plain' } }
 }
 
 // --- Parent side ---
 
 interface WorkerSlot {
   id: number
+  /** `affinityKey` of the only files this process runs. */
+  key: string
   child: ChildProcess
   /** Set by the slot's permanent listeners once the process died (possibly while idle, from a stray async error). */
   dead: string | null
@@ -307,6 +360,8 @@ export interface WarmRunnerPoolOptions {
   bootTimeoutMs: number
   /** Parent dir for per-file hermetic sandboxes (`prepareHermeticTestDir`). */
   sandboxRoot: string
+  /** `--import` specifiers a `repo-guard` affinity process preloads (the shared TypeScript program hook). */
+  repoGuardImports: readonly string[]
 }
 
 export interface WarmRunRequest {
@@ -316,6 +371,8 @@ export interface WarmRunRequest {
   extraEnv: NodeJS.ProcessEnv
   /** Wall budget for the file, from the process being ready; over it the process is SIGKILLed (`worker_lost: timeout`). */
   timeoutMs: number
+  /** Only processes of this affinity run the file (`warmEligibility`). */
+  affinity: WarmAffinity
 }
 
 export interface WarmRunnerPool {
@@ -326,7 +383,11 @@ export interface WarmRunnerPool {
   readonly telemetry: FastTestPoolTelemetry
 }
 
-/** A demand-sized set of warm runner processes: one per concurrent `run`, idle ones reused (LIFO, warmest first). */
+/**
+ * A demand-sized set of warm runner processes: one per concurrent `run`, idle ones of the run's affinity reused (LIFO,
+ * warmest first). A run with no idle process of its affinity retires the oldest idle process of another affinity
+ * before starting a fresh one, so live processes never exceed the peak number of concurrent runs.
+ */
 export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPool {
   const scratchDir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-ftp-'))
   const telemetry: FastTestPoolTelemetry = {
@@ -334,6 +395,7 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
     'fast_tests.warm_fallbacks': 0,
     'fast_tests.isolation_required': 0,
     'fast_tests.worker_recycles': 0,
+    'fast_tests.affinity_evictions': 0,
   }
   const idle: WorkerSlot[] = []
   const all = new Set<WorkerSlot>()
@@ -348,13 +410,26 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
     telemetry,
     async run(req) {
       if (closed) throw new Error('warm runner pool is closed')
-      const slot = idle.pop() ?? startWorker(scratchDir, (nextWorkerId += 1))
+      const key = affinityKey(req.affinity)
+      const reuse = idle.findLastIndex(s => s.key === key)
+      let slot: WorkerSlot
+      if (reuse >= 0) [slot] = idle.splice(reuse, 1)
+      else {
+        const stale = idle.shift()
+        if (stale !== undefined) {
+          telemetry['fast_tests.affinity_evictions'] += 1
+          await retire(stale)
+        }
+        const imports = req.affinity.kind === 'repo-guard' ? opts.repoGuardImports : []
+        slot = startWorker(scratchDir, (nextWorkerId += 1), key, imports)
+      }
       all.add(slot)
       const sandbox = prepareHermeticTestDir(opts.sandboxRoot, 'kw-')
       let warm: WarmFileResult
       try {
         telemetry['fast_tests.warm_process_executions'] += 1
-        const env = buildHermeticTestEnv(sandbox, { extraEnv: req.extraEnv })
+        const profileEnv = req.affinity.kind === 'env-profile' ? req.affinity.env : {}
+        const env = buildHermeticTestEnv(sandbox, { extraEnv: { ...req.extraEnv, ...profileEnv } })
         const bootLost = await awaitWorkerReady(slot, opts.bootTimeoutMs)
         warm =
           bootLost ?? (await runWarmFile(slot, req.file, env, (nextTaskId += 1), req.timeoutMs))
@@ -381,12 +456,17 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
 /** An isolated child's `node --test` exec flags (`buildHermeticNodeTestArgs` minus the file): the driver's identity. */
 const isolatedTestExecArgv = (): string[] => buildHermeticNodeTestArgs('').slice(0, -1)
 
-function startWorker(scratchDir: string, id: number): WorkerSlot {
+function startWorker(
+  scratchDir: string,
+  id: number,
+  key: string,
+  imports: readonly string[],
+): WorkerSlot {
   // `--test` after the script: the driver's /proc cmdline marks it a test runner for helpers it spawns (see the driver).
   // The marker tells the velocity watchdog this long-lived driver is not a hung `node --test` runner.
   const child = fork(DRIVER_URL, ['--test', WARM_TEST_DRIVER_ARGV_MARKER], {
-    // Production flags only: no inherited `--test`/`--import` (no lazy node:test root, no preload hooks).
-    execArgv: [...PRODUCTION_NODE_FLAGS],
+    // Production flags (+ the affinity's preloads) only: no inherited `--test`/`--import` (no lazy node:test root).
+    execArgv: [...PRODUCTION_NODE_FLAGS, ...imports.map(spec => `--import=${spec}`)],
     env: {
       ...poolEnv(),
       KOVO_FAST_TEST_DRIVER_SCRATCH: scratchDir,
@@ -403,6 +483,7 @@ function startWorker(scratchDir: string, id: number): WorkerSlot {
   let markReady = (): void => {}
   const slot: WorkerSlot = {
     id,
+    key,
     child,
     dead: null,
     exited: new Promise<void>(r => (markExited = r)),
@@ -519,6 +600,9 @@ function runWarmFile(
   })
 }
 
+const warmFailureWhy = (v: WarmVerdict): string =>
+  v.kind === 'attributed' ? `case failures: ${v.warm.failures.join('; ')}` : v.kind === 'warm_failed' ? v.why : v.kind
+
 async function settleFile(
   opts: FastTestWorkerPoolOptions,
   telemetry: FastTestPoolTelemetry,
@@ -527,7 +611,8 @@ async function settleFile(
   warm: WarmFileResult,
 ): Promise<FastTestFileOutcome> {
   const verdict = warmVerdict(warm)
-  if (verdict.kind === 'pass') return { kind: 'warm_pass', file, workerId, warm: verdict.warm }
+  if (verdict.kind === 'attributed' && verdict.warm.ok)
+    return { kind: 'warm_pass', file, workerId, warm: verdict.warm }
   if (verdict.kind === 'isolation_required' && warm.kind === 'completed') {
     telemetry['fast_tests.isolation_required'] += 1
     console.error(formatIsolationRequired(file, verdict.violations))
@@ -544,9 +629,7 @@ async function settleFile(
   const isolated = await opts.isolate(file)
   if (!isolatedOk(isolated)) return { kind: 'fail', file, workerId, warm, isolated }
   telemetry['fast_tests.warm_fallbacks'] += 1
-  console.error(
-    formatWarmFallback(file, verdict.kind === 'warm_failed' ? verdict.why : verdict.kind),
-  )
+  console.error(formatWarmFallback(file, warmFailureWhy(verdict)))
   return { kind: 'warm_fallback', file, workerId, warm, isolated }
 }
 
@@ -564,6 +647,7 @@ export async function runFastTestWorkerPool(
     heapRecycleBytes: opts.heapRecycleBytes,
     bootTimeoutMs: opts.bootTimeoutMs,
     sandboxRoot: tmpdir(),
+    repoGuardImports: [],
   })
   const queue = [...opts.files]
   const out = new Map<string, FastTestFileOutcome>()
@@ -573,6 +657,7 @@ export async function runFastTestWorkerPool(
         file,
         extraEnv: {},
         timeoutMs: opts.fileTimeoutMs,
+        affinity: { kind: 'plain' },
       })
       out.set(file, await settleFile(opts, warmPool.telemetry, file, workerId, warm))
     }
