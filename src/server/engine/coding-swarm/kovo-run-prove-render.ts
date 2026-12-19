@@ -9,7 +9,10 @@ import type {
   ProveRejectionFactsWire,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ErrorCardKind } from '../../verify/coding-prove/kovo-sdk-error-cards/card.ts'
-import { KOVO_SDK_ERROR_DOCS } from '../../verify/coding-prove/kovo-sdk-error-cards/index.ts'
+import {
+  KOVO_SDK_ERROR_DOCS,
+  rejectCodeCardOf,
+} from '../../verify/coding-prove/kovo-sdk-error-cards/index.ts'
 import {
   oracleModeContractsOf,
   resolveOracleRoute,
@@ -76,9 +79,12 @@ export class KovoRunRecipeCards {
     return renderOracleRecipe(route.canonical, m)
   }
 
-  /** The rejection's error card: its full text on the session's first hit of the family, the pointer alone after. */
+  /**
+   * The rejection's error card (its exact `reasonCode`'s card, else its witness family's): its full text on the
+   * session's first hit, the pointer alone after.
+   */
   errorCardOf(out: ProofScriptOutcome): ProveErrorCardRef {
-    const card = errorCardKindOf(out.rejectionFacts)
+    const card = rejectCodeCardOf(out.reasonCode) ?? errorCardKindOf(out.rejectionFacts)
     if (card === null) return { kind: 'none' }
     if (this.seenErrorCards.has(card)) return { kind: 'repeat', card }
     this.seenErrorCards.add(card)

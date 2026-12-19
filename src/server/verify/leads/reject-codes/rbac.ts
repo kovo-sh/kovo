@@ -98,6 +98,9 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     write_only_route_unproven: 'flash_suppliable',
     read_route_scope_dropped: 'premise_gap',
     refused_write_echoed: 'inconclusive',
+    // dj-w0 G4: no readback field binds the probe's marker (a bodyless `204` write, or an after-read that never serves
+    // the probe's field): the effect was never observed, an ambiguity the kernel never judged, never a refutation.
+    missing_readback_field: 'inconclusive',
   },
   host: {
     // intra_tenant_rbac settlement (`prove-rbac-settlement.ts`): no member-role probe exchange; never judged.
@@ -122,7 +125,6 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     markup_readback_leaf_mismatch: true,
     markup_readback_shape_mismatch: true,
     invalid_capability_unlock_premise: true,
-    missing_readback_field: true,
     non_monotonic_sibling_effect_rank: true,
     page_gate_member_not_denied: true,
     page_gate_owner_not_ok: true,
