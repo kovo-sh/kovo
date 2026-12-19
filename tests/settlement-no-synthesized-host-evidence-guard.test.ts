@@ -138,7 +138,7 @@ function valueImportsOf(rel: string): string[] {
 describe('settlement static guard: no synthesized privileged role or fabricated host evidence', () => {
   it('scans every coding-prove settlement (the glob is not vacuous)', () => {
     assert.ok(settlementFiles.length >= 10, `settlements: ${settlementFiles.join(', ')}`)
-    // Every settlement the prove-host arm table imports, and every generated per-oracle / route settlement module,
+    // Every settlement the prove-host settlement imports, and every generated per-oracle / route settlement module,
     // is scanned (structural: an arm moving from a hub sibling to `oracles/<name>.settle.ts` stays covered).
     const wired = [
       ...valueImportsOf('prove-host-settlement.ts').filter(f => SETTLEMENT_FILE_RE.test(f)),

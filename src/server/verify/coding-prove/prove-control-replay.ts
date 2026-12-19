@@ -168,6 +168,16 @@ export function replayRequestOf(
   }
 }
 
+/** Re-send `src` verbatim (same persona, method, headers, wire body, CSRF binding) with each `[from, to]` handle swapped. */
+export function replayExchange(
+  core: ProveHostCore,
+  state: RoundState,
+  src: RecordedRoundExchange,
+  swaps: readonly HandleSwap[],
+): Promise<RecordedRoundExchange> {
+  return dispatchExchange(core, state, src.actorPersona, replayRequestOf(src, swaps))
+}
+
 /** The one binding every arm rides, fixed before any send: all sources attested and identical, else refused. */
 function sequenceCsrfMode(
   srcs: readonly RecordedRoundExchange[],

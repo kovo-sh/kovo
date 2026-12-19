@@ -1,5 +1,5 @@
 /**
- * Canonical-route auto-armer: the generated arm registry, the contract-gated anonymous control (parity with the
+ * Canonical-route auto-armer: every canonical route's settlement-kind arm, the contract-gated anonymous control (parity with the
  * registry `+anon` mode contracts), the exhaustive settlement dispatch, the registered origin-down resend budget and
  * the post-verdict sub-round's shared causal axis.
  */
@@ -14,7 +14,6 @@ import {
   type ArmedSettlementTable,
 } from '../src/server/verify/coding-prove/auto-armer/engine.ts'
 import { resolveAutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/plan.ts'
-import { RESOLVED_ROUTE_ARM_REGISTRY } from '../src/server/verify/coding-prove/auto-armer/registry.ts'
 import type { SettlementArm } from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import { HANDLE_SQUAT_ORACLE } from '../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import {
@@ -35,20 +34,12 @@ const counters = () => {
   return { seen, sink: (name: string) => void seen.push(name) }
 }
 
-test('arm registry: every canonical route, sub-routes are the only overrides', () => {
-  const routes = describeOracles()
-  assert.deepEqual(
-    [...RESOLVED_ROUTE_ARM_REGISTRY.keys()],
-    routes.map(r => r.canonical),
-  )
-  for (const r of routes) {
-    const row = RESOLVED_ROUTE_ARM_REGISTRY.get(r.canonical)!
-    assert.equal(row.settlement, r.settlement)
-    if (r.canonical === HANDLE_SQUAT_ORACLE) assert.equal(row.arm, 'tenancy_handle_squat')
-    else if (r.canonical === SENSITIVE_DISCLOSURE_ORACLE)
-      assert.equal(row.arm, 'sensitive_disclosure')
-    else if (r.canonical === 'anti_abuse_parity') assert.equal(row.arm, 'anti_abuse_parity')
-    else assert.equal(row.arm, r.settlement, r.canonical)
+test('arm: every canonical route resolves to its own settlement kind (sub-routes are variants, never arms)', () => {
+  for (const r of describeOracles()) {
+    const plan = resolveAutoArmerPlan({ oracle: r.canonical }, () => {})
+    assert.equal(plan.kind, 'resolved', r.canonical)
+    if (plan.kind !== 'resolved') continue
+    assert.deepEqual(plan.route, { canonical: r.canonical, settlement: r.settlement })
   }
 })
 
@@ -94,14 +85,14 @@ test('anon gate: kernels consuming no anonymous control never receive one', () =
 
 test('plan + dispatch: resolved routes reach their arm, unknown oracles the unrouted handler', () => {
   const c = counters()
-  const arms = [...new Set([...RESOLVED_ROUTE_ARM_REGISTRY.values()].map(r => r.arm))]
+  const arms = [...new Set(describeOracles().map(r => r.settlement))]
   const table = Object.fromEntries(
-    [...arms, 'terminal', 'unrouted'].map(a => [a, () => a]),
+    [...arms, 'unrouted'].map(a => [a, () => a]),
   ) as unknown as ArmedSettlementTable<string>
   const squat = resolveAutoArmerPlan({ oracle: HANDLE_SQUAT_ORACLE }, c.sink)
-  assert.equal(dispatchArmedSettlement(squat, table, c.sink), 'tenancy_handle_squat')
+  assert.equal(dispatchArmedSettlement(squat, table, c.sink), 'tenancy')
   const disclosure = resolveAutoArmerPlan({ oracle: SENSITIVE_DISCLOSURE_ORACLE }, c.sink)
-  assert.equal(dispatchArmedSettlement(disclosure, table, c.sink), 'sensitive_disclosure')
+  assert.equal(dispatchArmedSettlement(disclosure, table, c.sink), 'field_scope_rls')
   const unknown = resolveAutoArmerPlan({ oracle: 'no_such_oracle_route' }, c.sink)
   assert.equal(unknown.kind, 'unrouted')
   assert.equal(dispatchArmedSettlement(unknown, table, c.sink), 'unrouted')
@@ -109,6 +100,7 @@ test('plan + dispatch: resolved routes reach their arm, unknown oracles the unro
   assert.equal(count('coding_prove.auto_armer.plan_resolved'), 3)
   assert.equal(count('coding_prove.auto_armer.settlement_dispatched'), 3)
   assert.equal(count('coding_prove.auto_armer.settlement_dispatched.unrouted'), 1)
+  assert.equal(count('coding_prove.auto_armer.settlement_dispatched.tenancy'), 1)
   const typed: readonly SettlementArm[] = arms
   assert.ok(typed.includes('tenancy'))
 })
