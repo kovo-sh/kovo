@@ -24,6 +24,7 @@ import {
   serviceStates,
   unreachableHint,
 } from './lab-boot.mjs'
+import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -90,10 +91,23 @@ export function loopbackPortOpen(port) {
 }
 
 /**
- * Restart the recorded lab project and wait until its origin answers inside Kovo again.
+ * Restart the recorded lab project and wait until its origin answers inside Kovo again. Like a boot, the result lists
+ * the repo's `.kovo/lab.json` external services and carries no `.kovo/.env` value.
  * @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
  */
 export async function labRestore(ctx, input) {
+  const manifest = readLabManifest(input.repo)
+  if (manifest.kind === 'invalid')
+    return { kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint: manifest.reason }
+  const result = await restoreLab(ctx, input, manifest.externalServices)
+  return scrubLabSecrets(result, readLabSecrets(input.repo))
+}
+
+/**
+ * @param {Clock} ctx @param {LabRestoreInput} input
+ * @param {import('./lab-repo-config.mjs').ExternalService[]} externalServices @returns {Promise<LabBootResult>}
+ */
+async function restoreLab(ctx, input, externalServices) {
   const { engine } = input
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
@@ -139,5 +153,5 @@ export async function labRestore(ctx, input) {
     return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail }], hint)
   }
   const services = readyServices(await serviceStates(lab))
-  return { kind: 'ready', origin: record.origin, projectId: record.projectId, services }
+  return { kind: 'ready', origin: record.origin, projectId: record.projectId, services, externalServices }
 }

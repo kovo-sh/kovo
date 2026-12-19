@@ -486,7 +486,14 @@ export function labData(result) {
         services: result.services.map(({ name, healthy }) => ({ name, healthy })),
       }
       if (result.kind === 'ready')
-        return { health, logs: [], origin: result.origin, projectId: result.projectId, hostPorts: result.hostPorts }
+        return {
+          health,
+          logs: [],
+          origin: result.origin,
+          projectId: result.projectId,
+          hostPorts: result.hostPorts,
+          externalServices: result.externalServices,
+        }
       return {
         health,
         logs: result.services.map(({ name, logTail }) => ({ name, lines: logTail })),

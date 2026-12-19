@@ -231,9 +231,172 @@ If the app needs a lab file, write `<repo>/.kovo/lab.compose.yml`: a Docker Comp
 its dependencies (database, cache). Read the repo's README, Dockerfile and existing compose files to write it.
 Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).
 
+### The lab lives in the repo
+
+Write the whole lab setup into `<repo>/.kovo/`, so the user or a teammate can boot the same lab again from a fresh
+clone:
+
+- `lab.compose.yml`: the lab file (committed).
+- Seed files the lab file runs, such as `seed.sql` or `seed.sh` for test data (committed).
+- `emulate/Dockerfile` and `emulate.config.json`: the Emulate sidecar, if the app uses one (committed; see below).
+- `lab.json`: the real external services the app still needs (committed; see below).
+- `.env.example`: the variable names from `.env` with empty values, so the next person knows what to fill in
+  (committed).
+- `.env`: secrets and test-mode keys, and nothing else. **Never committed.**
+
+Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env` on the services that need
+them (relative to `.kovo/`), or `${NAME}`. Never paste a secret value into any other file. Use test-mode keys only
+(for example `sk_test_...`), never live keys, and never point the lab at an account where a test could destroy data.
+
 Variables like `${DATABASE_URL}` in the lab file come only from the repo's own `.env.example` and `.env` (in the
-repo root; `.env` wins). Kovo never passes the host's environment to the lab, so a variable that is not in those
-files is empty. Put lab-only values directly in the lab file instead of asking the user to export them.
+repo root) and from `.kovo/.env`, in that order (later files win). Kovo never passes the host's environment to the
+lab, so a variable that is not in those files is empty. Put lab-only values that are not secrets directly in the lab
+file instead of asking the user to export them.
+
+On every `kovo lab boot`, Kovo:
+
+- writes `.kovo/.gitignore` with a `.env` line if it has none (the repo's root `.gitignore` is never touched);
+- never copies `.kovo/.env` into Kovo's copy of the code, and replaces its values with `[NAME from .kovo/.env]` in
+  everything it reports;
+- refuses to boot (`data.stage` `validate`, `data.fixBy` `compose_file`) when a file under `.kovo/` that git would
+  commit contains a value from `.kovo/.env`. `message` names the variable and the file: remove the value from
+  that file and reference the variable instead. If the value is not a secret, move it out of `.kovo/.env`;
+- refuses to boot when git tracks `.kovo/.env` itself. Ask the user to run `git rm --cached .kovo/.env`.
+
+### External services
+
+Never let the lab call a real third-party service when a fake can answer. Try these in order, per service:
+
+1. **Sign-in and email: Kovo's own fakes.** Kovo runs its own OpenID Connect sign-in provider (issuer
+   `http://mock-idp:8080`) and mail catcher (SMTP `mock-smtp:2525`), and its proofs rely on their records. Point
+   the app's OIDC sign-in (for example a Google, Microsoft or Okta login through an OIDC library) and its outgoing
+   email at those names. Never add Emulate, Mailpit or any other fake for sign-in or email: one fake per service.
+2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
+   inside the lab. Use it for services Kovo does not fake, such as Stripe, GitHub (REST API and OAuth apps), Slack,
+   Twilio, AWS, Linear, Shopify, Clerk, Vercel, MongoDB Atlas and AI APIs. Use it only when the app's SDK can be
+   pointed at it with config or env alone (a base URL or host setting); never patch app code.
+3. **Anything else local: a stand-in container**, such as a database or object store, when neither Kovo nor
+   Emulate covers it.
+4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
+   `.kovo/lab.json`. Never use anything a test could damage.
+
+#### Emulate
+
+There is no official Emulate image, so the lab builds a pinned one from `.kovo/emulate/Dockerfile`:
+
+```dockerfile
+FROM node:22-bookworm-slim
+RUN npm install -g --ignore-scripts emulate@0.15.0 && npm cache clean --force
+USER node
+WORKDIR /cfg
+ENTRYPOINT ["emulate"]
+```
+
+Add it to `lab.compose.yml` next to the app. Name the service `emulate`, list in `--service` only the services the
+app uses, and mount the seed read-only:
+
+```yaml
+services:
+  emulate:
+    build: ./emulate
+    command:
+      [
+        'start',
+        '--host',
+        '0.0.0.0',
+        '--seed',
+        '/cfg/emulate.config.json',
+        '--service',
+        'github,stripe',
+      ]
+    volumes:
+      - ./emulate.config.json:/cfg/emulate.config.json:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4001/rate_limit').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 2s
+      retries: 30
+  app:
+    build: ..
+    env_file: .env
+    environment:
+      GITHUB_API_URL: http://emulate:4001
+      STRIPE_API_URL: http://emulate:4009
+    depends_on:
+      emulate: { condition: service_healthy }
+```
+
+Write the seed as JSON in `.kovo/emulate.config.json`. Kovo checks this file; it has no YAML parser, so a YAML seed is
+refused. In it, **every service sets `"strict_scopes": true`**, a pinned `port` and `"baseUrl": "http://emulate:<port>"`.
+Stripe also needs `api_keys` set to the fake key the app uses. Without `strict_scopes`, Emulate answers an unknown or
+bogus token as its first seeded user. That fabricates cross-account access, which would be a false finding, so
+`kovo lab boot` refuses such a lab. Seed at least two users per service (two personas), give Stripe objects
+explicit ids, and set OAuth `redirect_uris` to the app's exact `http://app:<port>/...` callbacks. Every value in
+the seed is a made-up fake, never a real credential:
+
+```json
+{
+  "github": {
+    "port": 4001,
+    "baseUrl": "http://emulate:4001",
+    "strict_scopes": true,
+    "users": [
+      { "login": "alice", "name": "Alice Owner", "email": "alice@example.test" },
+      { "login": "mallory", "name": "Mallory Other", "email": "mallory@example.test" }
+    ],
+    "oauth_apps": [
+      {
+        "client_id": "Iv1.labclient",
+        "client_secret": "lab_fake_secret",
+        "name": "Lab App",
+        "redirect_uris": ["http://app:3000/callback/github"]
+      }
+    ]
+  },
+  "stripe": {
+    "port": 4009,
+    "baseUrl": "http://emulate:4009",
+    "strict_scopes": true,
+    "api_keys": ["sk_test_emulated"],
+    "products": [{ "id": "prod_lab", "name": "Lab Widget" }],
+    "prices": [
+      { "id": "price_lab", "product_name": "Lab Widget", "currency": "usd", "unit_amount": 1500 }
+    ]
+  }
+}
+```
+
+Point the app at Emulate through its own settings: Octokit `baseUrl`, the OAuth authorize and token URLs, or the
+SDK's base URL env var. stripe-node has no base-URL env var; it needs its `host`, `port` and `protocol` constructor
+options, so use Emulate for Stripe only if the app already passes those from config. Emulate also seeds extra
+default users (`admin`, `ghost`); they are not app data. Do not alias real vendor host names (`api.stripe.com`,
+`github.com`) on the lab network: Kovo's server joins that network and would resolve them too. If the app hardcodes
+a vendor host with no setting to change it, use step 4 for that service.
+
+Restarting or recreating `emulate` resets all its data and tokens: sign every user in again afterwards. Do not
+rebuild or restart it while Kovo is scanning (`docker compose up --build app` recreates it too; add `--no-deps`).
+
+#### Real services in test mode
+
+List every real host the lab app still calls in `.kovo/lab.json`. Keys go in `.kovo/.env` only:
+
+```json
+{ "externalServices": [{ "name": "Maps", "host": "maps.example.com", "mode": "test" }] }
+```
+
+`mode` must be `"test"`. `kovo lab boot --json` returns the list in `data.externalServices`. The lab network can
+reach the internet today: Kovo does not yet limit lab traffic to the listed hosts, so list every one of them. Kovo's
+own probes only ever target the app.
+
+### Boot the lab
 
 Kovo checks the file before it starts anything, and refuses:
 
@@ -241,6 +404,9 @@ Kovo checks the file before it starts anything, and refuses:
 - any mount of the Docker socket (`docker.sock`);
 - bind mounts, build contexts and env files outside the repo;
 - `external` volumes or networks (the lab gets its own);
+- an `emulate` service (or one built from `.kovo/emulate/`) without `--host 0.0.0.0`, without `--service`, or not
+  seeded from a read-only `.kovo/emulate.config.json` in which every service sets `strict_scopes: true` (see
+  "Emulate" above);
 - published ports bound to anything but `127.0.0.1` (write `"127.0.0.1:3000:3000"`, not `"3000:3000"`). Kovo
   reaches the app over the lab network, so the app does not need a published port at all; `expose` is enough.
   On the Linux Kovo VM, Kovo forwards each `127.0.0.1` port from this computer's `127.0.0.1`, so
@@ -282,6 +448,9 @@ The lab always runs inside Kovo's sandbox, never directly on the host. Do not ru
 yourself. `kovo lab down --json` stops the lab and removes its containers, network and volumes.
 
 When `kovo lab boot --json` returns `ok` (with `data.health` and no `data.job`), run `kovo setup --json` again.
+
+Then suggest that the user commit the lab setup. Ask, and never commit for them: "Kovo's lab setup is in `.kovo/`.
+Do you want to commit it so anyone can boot the same lab? Secrets stay in `.kovo/.env`, which git ignores."
 
 **What the user will see:** one question about which app to test. Then you working on the lab file, if needed. The
 app starts empty: Kovo does not add test data to it yet (that comes in a later version).
