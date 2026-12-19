@@ -730,9 +730,11 @@ export async function runJobDone(argv, deps = {}) {
     // A conflict, tsc error, or impacted-test failure becomes a merge-failed row for --auto-repair.
     const failPre = pre => {
       if (!pre || pre.ok) return
-      // Only a recovered recheck ledgers a pass the train admits; anything else (incl. capacity-timeout) is a
-      // repairable merge-failed row: a same-head enqueue would be refused on the ledgered FAIL and dropped.
-      if (recheckFlake(pre).kind !== 'recovered') mergeFailedRow(pre)
+      // Only a recovered recheck (a ledgered pass) or a load flake (a ledgered merge-gate deferral) enqueues; anything
+      // else (incl. capacity-timeout) is a repairable merge-failed row: a same-head enqueue would be refused on the
+      // ledgered FAIL and dropped.
+      const { kind } = recheckFlake(pre)
+      if (kind !== 'recovered' && kind !== 'load-flake') mergeFailedRow(pre)
     }
     const mergeFailedRow = pre =>
       Object.assign(result, {
@@ -773,6 +775,7 @@ export async function runJobDone(argv, deps = {}) {
           break
         case 'passed':
         case 'recovered-after-flake': // a recovered recheck was reviewed like a first-try pass
+        case 'load-flake-deferred': // a wall-cap load flake was reviewed; the merge gate re-gates its tests
           failPre(both.pre)
           const memoKept = reviewMemoPreservedLine(
             job.stream,
