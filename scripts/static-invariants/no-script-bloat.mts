@@ -18,7 +18,11 @@
  *   4. Each list is shrink-only: `scripts/check-zero-contention-registries.ts` holds its entry ceiling.
  */
 import ts from 'typescript-v6'
-import type { FixtureFiles, RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import type {
+  FixtureFiles,
+  RepoInvariant,
+  RepoInvariantContext,
+} from '../check-repo-invariants.mts'
 
 const NEW_CHECK_REMEDY =
   'Add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script.'
@@ -179,7 +183,10 @@ function inLoop(node: ts.Node): boolean {
     )
       return true
     if (ts.isForStatement(p) && (p.condition === child || p.incrementor === child)) return true
-    if ((ts.isWhileStatement(p) || ts.isDoStatement(p)) && (p.statement === child || p.expression === child))
+    if (
+      (ts.isWhileStatement(p) || ts.isDoStatement(p)) &&
+      (p.statement === child || p.expression === child)
+    )
       return true
     if (
       ts.isCallExpression(p) &&
@@ -269,7 +276,9 @@ function check(ctx: RepoInvariantContext): string[] {
     const pin = pinned.get(key) ?? 0
     if (n > pin) out.push(`${rule}: ${rel} has ${n} hit(s) (pinned ${pin}): ${REMEDY[rule]}`)
     else if (n < pin)
-      out.push(`${rule}: ${rel} shrank to ${n} hit(s): lower its AST_DEBT pin from ${pin} (shrink-only)`)
+      out.push(
+        `${rule}: ${rel} shrank to ${n} hit(s): lower its AST_DEBT pin from ${pin} (shrink-only)`,
+      )
   }
   return out
 }

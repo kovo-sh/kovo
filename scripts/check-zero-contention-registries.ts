@@ -92,16 +92,41 @@ function noScriptBloatAllowlists(): RegistrySpec[] {
   const list = (id: string, file: string, anchor: string, ceiling: number, remediation: string) =>
     ({ id, file, kind: 'array_literal_elements', anchor, ceiling, remediation }) as const
   return [
-    list('standalone-check-scripts', plugin, 'STANDALONE_CHECK_SCRIPTS', 70,
-      'add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script'),
-    list('baseline-jsons', plugin, 'BASELINE_JSONS', 26,
-      'pin the ratchet structurally (per-item fixtures or a static-invariants plugin) instead of a new *-baseline.json'),
-    list('typechecker-bedrock', plugin, 'TYPECHECKER_BEDROCK', 4,
-      'reuse the shared per-tree program (StaticCheckContext.programs) instead of a new ts.createProgram'),
-    list('script-ast-debt', plugin, 'AST_DEBT', 4,
-      'batch the spawn / precompile the RegExp / read ctx instead of pinning new AST debt'),
-    list('spawn-ceiling-debt', 'scripts/lib/static-check-spawn-meter.mts', 'SPAWN_CEILING_DEBT', 8,
-      'batch per-commit / per-file child processes into one call instead of exempting the check'),
+    list(
+      'standalone-check-scripts',
+      plugin,
+      'STANDALONE_CHECK_SCRIPTS',
+      70,
+      'add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script',
+    ),
+    list(
+      'baseline-jsons',
+      plugin,
+      'BASELINE_JSONS',
+      26,
+      'pin the ratchet structurally (per-item fixtures or a static-invariants plugin) instead of a new *-baseline.json',
+    ),
+    list(
+      'typechecker-bedrock',
+      plugin,
+      'TYPECHECKER_BEDROCK',
+      4,
+      'reuse the shared per-tree program (StaticCheckContext.programs) instead of a new ts.createProgram',
+    ),
+    list(
+      'script-ast-debt',
+      plugin,
+      'AST_DEBT',
+      4,
+      'batch the spawn / precompile the RegExp / read ctx instead of pinning new AST debt',
+    ),
+    list(
+      'spawn-ceiling-debt',
+      'scripts/lib/static-check-spawn-meter.mts',
+      'SPAWN_CEILING_DEBT',
+      8,
+      'batch per-commit / per-file child processes into one call instead of exempting the check',
+    ),
   ]
 }
 
@@ -214,7 +239,10 @@ function countArrayLiteralElements(sf: ts.SourceFile, name: string): CountOutcom
   const spread = init.elements.find(e => ts.isSpreadElement(e) || ts.isOmittedExpression(e))
   if (spread) {
     const { line } = sf.getLineAndCharacterOfPosition(spread.getStart(sf))
-    return { kind: 'uncountable', error: `line ${line + 1}: \`${name}\` element is a spread or hole` }
+    return {
+      kind: 'uncountable',
+      error: `line ${line + 1}: \`${name}\` element is a spread or hole`,
+    }
   }
   return { kind: 'counted', count: init.elements.length }
 }

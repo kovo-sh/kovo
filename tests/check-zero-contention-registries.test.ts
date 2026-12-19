@@ -262,6 +262,12 @@ test('the NO-SCRIPT-BLOAT allowlists are shrink-only: one more standalone check 
   write(root, rel, grown)
   const res = run(['--root', root])
   assert.equal(res.status, 1)
-  assert.match(res.stderr, /FAIL standalone-check-scripts \d+\/\d+ .*STANDALONE_CHECK_SCRIPTS has \d+ entries/)
-  assert.match(res.stderr, /static-invariants\/\*\.mts instead of a new standalone scripts\/check-\* script/)
+  assert.match(
+    res.stderr,
+    /FAIL standalone-check-scripts \d+\/\d+ .*STANDALONE_CHECK_SCRIPTS has \d+ entries/,
+  )
+  assert.match(
+    res.stderr,
+    /static-invariants\/\*\.mts instead of a new standalone scripts\/check-\* script/,
+  )
 })

@@ -121,8 +121,14 @@ test('a deleted snapshot entry must leave the shrink-only list in the same diff'
 test('pinned AST debt is exact: one more hit fails, a shrink demands a lower pin', () => {
   const rel = 'scripts/check-v8-contamination.ts'
   const pinned = invariant.fixtures.clean[rel]!
-  assert.match(violations({ [rel]: `${pinned}for (const w of ws) new RegExp(w)\n` })[0]!, /has 2 hit/)
-  assert.match(violations({ [rel]: 'export function main() {}\n' })[0]!, /shrank to 0 hit\(s\): lower its AST_DEBT pin from 1/)
+  assert.match(
+    violations({ [rel]: `${pinned}for (const w of ws) new RegExp(w)\n` })[0]!,
+    /has 2 hit/,
+  )
+  assert.match(
+    violations({ [rel]: 'export function main() {}\n' })[0]!,
+    /shrank to 0 hit\(s\): lower its AST_DEBT pin from 1/,
+  )
 })
 
 test('the spawn meter counts live ESM named bindings and resets per take()', () => {
@@ -158,7 +164,10 @@ test('the parse-key monitor flags a jsDoc / parent-pointer divergence, never a p
   monitor.setCheck('parentless')
   parse(ts.ScriptTarget.Latest, false)
   monitor.setCheck('jsdoc')
-  parse({ languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone }, true)
+  parse(
+    { languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone },
+    true,
+  )
   assert.deepEqual(
     monitor.divergences().map(d => [d.check, d.file]),
     [['jsdoc', '/r/a.ts']],
