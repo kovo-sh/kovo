@@ -2,8 +2,9 @@ import { useNavigate, useRouter } from '@tanstack/react-router'
 import { Popover } from '@base-ui/react/popover'
 import { useEffect, useId, useRef, useState } from 'react'
 import { createRun } from '../../actions.ts'
-import type { ApprovalPolicy, CapabilityTier, PublicPersona } from '../../domain.ts'
+import type { ApprovalPolicy, BudgetPresetName, CapabilityTier, PublicPersona } from '../../domain.ts'
 import {
+  budgetPresets,
   defaultBudgetRequests,
   maxBudgetRequests,
   maxRpsPerOriginCeiling,
@@ -90,7 +91,7 @@ const SCAN_MODES: Record<ScanMode, ScanModePreset> = {
 }
 
 const SCAN_MODE_ORDER: readonly ScanMode[] = ['passive', 'supervised', 'autonomous']
-const BUDGET_CHIPS = [10, 25, 50] as const
+const BUDGET_CHIPS = (Object.keys(budgetPresets) as BudgetPresetName[]).map(name => ({ name, usd: budgetPresets[name] }))
 
 const MODE_ICON: Record<ScanMode, 'search' | 'shield' | 'play'> = {
   passive: 'search',
@@ -819,11 +820,11 @@ export function ProjectNewRunSheet({
                     <div className="text-[11.5px] text-fg-subtle">Hard stop when spend reaches limit</div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {BUDGET_CHIPS.map(v => {
+                    {BUDGET_CHIPS.map(({ name, usd: v }) => {
                       const on = limits.budgetUsd === v
                       return (
                         <button
-                          key={v}
+                          key={name}
                           type="button"
                           aria-pressed={on}
                           className={cn(
@@ -834,7 +835,7 @@ export function ProjectNewRunSheet({
                           )}
                           onClick={() => editBudget(String(v))}
                         >
-                          ${v}
+                          <span className="capitalize">{name}</span> ${v}
                         </button>
                       )
                     })}

@@ -291,7 +291,11 @@ app starts empty: Kovo does not add test data to it yet (that comes in a later v
 When `kovo setup --json` returns `ok`, the Kovo dashboard is open in the browser, already signed in. Tell the user:
 "Kovo is installed and your app is running in its lab. The dashboard is open."
 
-Next, the user can start a scan from the dashboard. To fix findings with you, add Kovo's MCP server (`kovo mcp`) to
+Next, the user can start a scan from the dashboard. Before the first scan, tell the user its spend cap in plain words:
+"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it." Use their
+answer: pick the matching `Quick`, `Standard` or `Deep` budget chip in the dashboard, or pass
+`--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never with `--budget`). The
+`kovo scan --json` output reports the choice in `budget` (`preset` and `usd`). To fix findings with you, add Kovo's MCP server (`kovo mcp`) to
 this coding agent; it lists findings and re-checks each fix.
 
 **What the user will see:** the Kovo dashboard, signed in, with their app ready to scan.
