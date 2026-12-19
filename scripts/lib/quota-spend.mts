@@ -207,7 +207,8 @@ export function windowSpend(readings: readonly SpendReading[], now: number): Win
     sparePct = nearResetFull ? 100 : leftPct
     bufferPct = SPEND_BUFFER_MIN_PCT
   }
-  const dry = pace !== null && sparePct - bufferPct < 0
+  // An empty window is dry whatever its pace (no history / too few readings still leaves nothing to spend).
+  const dry = leftPct <= 0 || (pace !== null && sparePct - bufferPct < 0)
   return {
     group: last.group,
     window: last.window,
@@ -308,7 +309,7 @@ export function spendFromLeft(leftPct: number | null | undefined): SpendSummary 
   const h = WINDOW_H.weekly!
   return {
     ...NONE,
-    status: 'unknown',
+    status: left <= 0 ? 'dry' : 'unknown', // nothing left is dry, pace unknown or not
     score: (left - SPEND_BUFFER_MIN_PCT) / h,
     leftPct: left,
     sparePct: left,

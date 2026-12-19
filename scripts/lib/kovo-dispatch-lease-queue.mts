@@ -501,6 +501,8 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
       })
       if (busy || owner !== null) quietSince.delete(b)
       else if (!quietSince.has(b)) quietSince.set(b, now())
+      // Any sighting (in flight, claim-held, or a ref present) ends the missing stretch: a later miss restarts the grace.
+      if (busy || owner !== null || landing.kind !== 'missing') missingSince.delete(b)
       if (busy) pending.push(`branch:${b}(in-flight:${busy.runId})`)
       else if (owner !== null) pending.push(`branch:${b}(claim-held:pid=${owner})`)
       else if (landing.kind === 'pending' && landing.reason === 'stale_tip') {

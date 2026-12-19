@@ -473,3 +473,34 @@ test('privacy: nodeAccounts account values never reach the placement, its reason
   assert.ok(!surfaced.includes('private.invalid'))
   assert.deepEqual(candidatesOf(out), ['kovo-worker-1'])
 })
+
+// ── qa bughunt P2: an account at 0% left is dry whatever its pace (it used to stay `unknown`, rank tier 0) ──
+const zeroReading = (agoMin: number, remainingPct: number): SpendReading => ({
+  at: iso(NOW - agoMin * 60_000),
+  group: 'Gemini Models',
+  window: 'weekly',
+  remainingPct,
+  resetAt: iso(NOW + 48 * H),
+})
+
+test('0% left with fewer than 3 readings (pace unknown) is dry', () => {
+  const s = accountSpend([zeroReading(30, 0.5), zeroReading(5, 0)], NOW)
+  assert.equal(s.pacePctPerHour, null)
+  assert.equal(s.status, 'dry')
+  assert.equal(accountSpend([zeroReading(5, 0)], NOW).status, 'dry')
+})
+
+test('0% left with no history (spendFromLeft) is dry; a non-empty one stays unknown', () => {
+  assert.equal(spendFromLeft(0).status, 'dry')
+  assert.equal(spendFromLeft(40).status, 'unknown')
+})
+
+test('a 0% unknown-pace account ranks after a no-reading account, never first', () => {
+  const empty = { name: 'empty', spend: accountSpend([zeroReading(5, 0)], NOW) }
+  const none = { name: 'none', spend: null }
+  const fresh = { name: 'fresh', spend: accountSpend([zeroReading(5, 60)], NOW) }
+  assert.deepEqual(
+    rankBySpend([empty, none, fresh]).map(c => c.name),
+    ['fresh', 'none', 'empty'],
+  )
+})
