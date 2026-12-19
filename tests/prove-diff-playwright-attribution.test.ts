@@ -1,0 +1,415 @@
+/**
+ * BFP-B2: two-tier `kovo.diff` browser attribution and the WireTap pre-send Hook 1, hermetic ($0, no Chromium, no
+ * network, well under 5s). Real `kovoDiffApi` + real `openPlaywrightRoundRecorder` / `commitRoundExchange` over a
+ * structural round; a page lease is emulated with the live lease's own protocol: it snapshots the async context that
+ * opened it (`AsyncLocalStorage.snapshot()`) and runs every `commit` / `beforeSend` inside it, while the hops
+ * themselves arrive from an unrelated async context (Chromium's route callbacks).
+ *
+ *  PRG   a Post-Redirect-Get form submit (document POST 303 -> GET) is ONE write: the phase binds the POST; a read
+ *        redirect chain (GET 302 -> GET /login) collapses to its head (the 302 the request actually got).
+ *  SPA   a noisy page (polling reads) fails closed without an explicit return; `return res` (the realm copy of the page
+ *        response) attributes the phase to the response's request, collapsed to its redirect-chain head.
+ *  ORD   Hook 1: a state-changing hop of a probe phase runs the round's pre-probe arms before its send tick
+ *        (`beforeRead < anon < probe`); reads, other phases, raw-bytes bodies and pages outside a diff never do.
+ *  MW    multi-write ambiguity fails closed: two writes, a 307 write continuation, an explicit return beside another
+ *        write, an unrecorded page hop (raw-bytes body, no broker answer), a returned response of another phase or
+ *        with no ledger row.
+ *  FP    clean twin: a page opened OUTSIDE the diff that writes during the probe phase is never the probe's exchange.
+ */
+import assert from 'node:assert/strict'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { describe, test } from 'node:test'
+
+import type {
+  LiveRoundPendingHop,
+  LiveRoundTap,
+} from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
+import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
+import { asRawCallerHeaders as H } from '../src/server/core/http/header-planes.ts'
+import {
+  bindDiffPageResponse,
+  kovoDiffApi,
+  type DiffCallRecord,
+} from '../src/server/verify/coding-prove/prove-diff.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
+import { noteRealmCopy } from '../src/server/verify/coding-prove/prove-realm-copy-identity.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+
+const APP = 'https://app.example'
+type Fn = (...a: unknown[]) => unknown
+
+/**
+ * A structural round over the real round ledger primitives. `deleteIntent`: a declared tenancy `delete` claim with a
+ * `victimCanary` custody premise (the pre-probe planner's inputs); the structural core carries no transport, so a
+ * planned arm's send fails and the sandwich counts it (a missing control is judged fail closed by the kernel).
+ */
+function roundOf(deleteIntent = false) {
+  const counters: string[] = []
+  const core = {
+    runId: 'run-diff-attribution',
+    targetOrigin: APP,
+    allowedOrigins: new Set([APP]),
+    personaMap: new Map([
+      ['owner', { id: 'owner', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} }],
+      [
+        'outsider',
+        { id: 'outsider', tenant: 'tenant-b', role: 'member', authenticated: true, routingHeaders: {} },
+      ],
+    ]),
+    attestedCredentials: new Map(),
+    hostPersonaSessions: new Map(),
+    onCounter: (name: string) => void counters.push(name),
+  } as unknown as ProveHostCore
+  const state = {
+    round: 1,
+    explore: false,
+    session: 'r1:7',
+    exchanges: [] as RecordedProveExchange[],
+    canaries: deleteIntent ? [{ kind: 'victimCanary', handle: 'h-victim', plaintext: 'victim-9' }] : [],
+    mints: new Map(),
+    mathChallenges: [],
+    seq: 0,
+    settlementIntent: deleteIntent ? { kind: 'tenancy', mode: 'delete' } : { kind: 'none' },
+    bindings: { adopted: [] },
+  } as unknown as RoundState
+  const tap = openPlaywrightRoundRecorder(core, state)
+  return { core, state, tap, counters }
+}
+
+let hopSerial = 0
+
+/** The async context of the test body (never a diff phase): where Chromium's route callbacks arrive from. */
+const chromium = AsyncLocalStorage.snapshot()
+
+interface HopSpec {
+  readonly method?: string
+  readonly path: string
+  readonly status?: number
+  readonly resourceType?: string
+  readonly from?: string | null
+  readonly bytes?: boolean
+}
+
+/** One emulated live page lease: the live lease's opener-context protocol over the real round tap. */
+function openLease(tap: LiveRoundTap, persona: string) {
+  const inOpener = AsyncLocalStorage.snapshot()
+  return {
+    /** Hook 1 (awaited before the send tick), then the commit: both in the opener's context. */
+    hop: (spec: HopSpec): Promise<string | null> =>
+      chromium(async () => {
+        const method = spec.method ?? 'GET'
+        const url = new URL(`${APP}${spec.path}`)
+        const body = spec.bytes
+          ? ({ kind: 'bytes', text: '\u0000', base64: 'AA==' } as const)
+          : ({ kind: 'none' } as const)
+        const pending: LiveRoundPendingHop = { url, persona, method, headers: H({}), body }
+        await inOpener(() => tap.beforeSend(pending))
+        const sentOrder = tap.tick()
+        const exchange = {
+          origin: APP,
+          method,
+          pathAndQuery: spec.path,
+          personaHandle: persona,
+          credentialFingerprint: `fp-${persona}`,
+          status: spec.status ?? 200,
+          respHeaders: { 'content-type': 'text/html' },
+          body: '<p>ok</p>',
+        } as unknown as BrokerExchangeResult
+        return inOpener(() =>
+          tap.commit({
+            url,
+            request: { method, resourceType: spec.resourceType ?? 'document', headers: H({}), body },
+            exchange,
+            exchangeRef: `${persona}-${spec.path}-${++hopSerial}`,
+            sentOrder,
+            doneOrder: tap.tick(),
+            redirectedFrom: spec.from ?? null,
+          }),
+        )
+      }),
+  }
+}
+
+function diffOf(state: RoundState) {
+  const bound: Record<string, string>[] = []
+  const calls: DiffCallRecord[] = []
+  const byId = (id: string) => state.exchanges.find(e => e.exchangeId === id)!
+  const diff = kovoDiffApi({
+    gate: op => op(),
+    callScript: async (fn, args) => (fn as Fn)(...args),
+    onCounter: undefined,
+    afterEach: () => undefined,
+    bind: slots => void bound.push({ ...slots }),
+    view: recorded => `${recorded.method} ${recorded.path} ${recorded.status}`,
+    isOwnerCanary: () => false,
+    record: c => void calls.push(c),
+  })
+  return { diff, bound, calls, byId }
+}
+
+/** A script-facing page response registered for Tier-1 attribution (as `responseOf` registers it). */
+function pageResponse(id: string | null): object {
+  const res = Object.freeze({ status: () => 200 })
+  bindDiffPageResponse(res, id)
+  return res
+}
+
+const isMisuse = (pattern: RegExp) => (err: unknown) =>
+  err instanceof ProveSandboxApiMisuseError && pattern.test(err.message)
+
+describe('kovo.diff Tier-2 inference over page hops', () => {
+  test('PRG: a form submit (POST 303 -> GET) is one write; a read redirect chain collapses to its head', async () => {
+    const { state, tap } = roundOf()
+    const { diff, bound } = diffOf(state)
+    const out = await diff({
+      control: async () => {
+        const page = openLease(tap, 'owner')
+        await page.hop({ path: '/notes/new' })
+        const post = await page.hop({ method: 'POST', path: '/notes', status: 303 })
+        await page.hop({ path: '/notes/9', from: post })
+      },
+      probe: async () => {
+        const page = openLease(tap, 'outsider')
+        const head = await page.hop({ path: '/notes/9', status: 302 })
+        await page.hop({ path: '/login', from: head })
+      },
+    })
+    assert.deepEqual(out, { control: 'POST /notes 303', probe: 'GET /notes/9 302' })
+    assert.equal(bound.length, 1)
+  })
+})
+
+describe('kovo.diff Tier-1 explicit page response return', () => {
+  test('SPA: polling reads fail closed without a return; `return res` (its realm copy) names the exchange', async () => {
+    const { state, tap } = roundOf()
+    const noisy = async (explicit: boolean) => {
+      const page = openLease(tap, 'outsider')
+      for (let i = 0; i < 3; i++) await page.hop({ path: `/api/poll?i=${i}`, resourceType: 'xhr' })
+      const id = await page.hop({ path: '/api/notes/9', resourceType: 'fetch' })
+      await page.hop({ path: '/api/poll?i=9', resourceType: 'xhr' })
+      if (!explicit) return undefined
+      // The script holds the membrane's realm copy of the host response record.
+      const copy = Object.freeze({})
+      noteRealmCopy(copy, pageResponse(id))
+      return copy
+    }
+    const control = async () => openLease(tap, 'owner').hop({ path: '/api/notes/9' })
+    await assert.rejects(
+      diffOf(state).diff({ control, probe: () => noisy(false) }),
+      isMisuse(/probe sent 5 requests \(0 state-changing\).*page\.waitForResponse/),
+    )
+    const out = await diffOf(state).diff({ control, probe: () => noisy(true) })
+    assert.deepEqual(out, { control: 'GET /api/notes/9 200', probe: 'GET /api/notes/9 200' })
+  })
+
+  test('a returned response collapses to its redirect-chain head (page.goto returns the final response)', async () => {
+    const { state, tap } = roundOf()
+    const { diff } = diffOf(state)
+    const out = await diff({
+      control: async () => openLease(tap, 'owner').hop({ path: '/notes/9' }),
+      probe: async () => {
+        const page = openLease(tap, 'outsider')
+        const head = await page.hop({ path: '/notes/9', status: 302 })
+        const login = await page.hop({ path: '/login', from: head })
+        await page.hop({ path: '/api/session', resourceType: 'xhr' })
+        return pageResponse(login)
+      },
+    })
+    assert.equal(out.probe, 'GET /notes/9 302')
+  })
+})
+
+describe('kovo.diff multi-write ambiguity fails closed', () => {
+  const control = (tap: LiveRoundTap) => async () =>
+    openLease(tap, 'owner').hop({ method: 'POST', path: '/notes/9/archive' })
+
+  test('two writes, or a 307 write continuation, never pick one', async () => {
+    const { state, tap } = roundOf()
+    await assert.rejects(
+      diffOf(state).diff({
+        control: control(tap),
+        probe: async () => {
+          const page = openLease(tap, 'outsider')
+          await page.hop({ method: 'POST', path: '/analytics', resourceType: 'fetch' })
+          await page.hop({ method: 'POST', path: '/notes/9/archive', resourceType: 'fetch' })
+        },
+      }),
+      isMisuse(/probe sent 2 requests \(2 state-changing\)/),
+    )
+    await assert.rejects(
+      diffOf(state).diff({
+        control: control(tap),
+        probe: async () => {
+          const page = openLease(tap, 'outsider')
+          const head = await page.hop({ method: 'POST', path: '/notes/9/archive', status: 307 })
+          await page.hop({ method: 'POST', path: '/v2/notes/9/archive', from: head })
+        },
+      }),
+      isMisuse(/2 state-changing/),
+    )
+  })
+
+  test('an explicit return never resolves a write ambiguity', async () => {
+    const { state, tap } = roundOf()
+    await assert.rejects(
+      diffOf(state).diff({
+        control: control(tap),
+        probe: async () => {
+          const page = openLease(tap, 'outsider')
+          await page.hop({ method: 'POST', path: '/analytics', resourceType: 'fetch' })
+          const id = await page.hop({ method: 'DELETE', path: '/api/notes/9', resourceType: 'fetch' })
+          return pageResponse(id)
+        },
+      }),
+      isMisuse(/returned a page response but sent 2 state-changing/),
+    )
+    // A read return beside the phase's one write: the write is the phase's operation, never the read.
+    await assert.rejects(
+      diffOf(state).diff({
+        control: control(tap),
+        probe: async () => {
+          const page = openLease(tap, 'outsider')
+          await page.hop({ method: 'DELETE', path: '/api/notes/9', resourceType: 'fetch' })
+          return pageResponse(await page.hop({ path: '/api/notes/9', resourceType: 'fetch' }))
+        },
+      }),
+      isMisuse(/returned a page response but sent 1 state-changing/),
+    )
+  })
+
+  test('an unrecorded raw-bytes page hop, a foreign or ledger-less returned response fail closed', async () => {
+    const { state, tap, counters } = roundOf()
+    await assert.rejects(
+      diffOf(state).diff({
+        control: control(tap),
+        probe: async () => {
+          const page = openLease(tap, 'outsider')
+          await page.hop({ method: 'POST', path: '/upload', bytes: true, resourceType: 'fetch' })
+          await page.hop({ path: '/notes/9' })
+        },
+      }),
+      isMisuse(/no lossless ledger row/),
+    )
+    assert.ok(counters.includes('coding_prove.live_round.bytes_body_unrecorded'))
+    // A destructive hop the broker never answered (a timeout after send) is just as unrecorded.
+    await assert.rejects(
+      diffOf(state).diff({
+        control: control(tap),
+        probe: async () => {
+          const inOpener = AsyncLocalStorage.snapshot()
+          await chromium(async () => inOpener(() => tap.onUnrecorded()))
+          await openLease(tap, 'outsider').hop({ path: '/notes/9' })
+        },
+      }),
+      isMisuse(/no broker answer/),
+    )
+    assert.ok(counters.includes('coding_prove.live_round.unanswered_unrecorded'))
+    let foreign: string | null = null
+    await assert.rejects(
+      diffOf(state).diff({
+        control: async () => (foreign = await openLease(tap, 'owner').hop({ path: '/notes/9' })),
+        probe: async () => {
+          await openLease(tap, 'outsider').hop({ path: '/notes/9' })
+          return pageResponse(foreign)
+        },
+      }),
+      isMisuse(/no ledger row for/),
+    )
+    await assert.rejects(
+      diffOf(state).diff({
+        control: control(tap),
+        probe: async () => {
+          await openLease(tap, 'outsider').hop({ path: '/notes/9' })
+          return pageResponse(null)
+        },
+      }),
+      isMisuse(/no ledger row for/),
+    )
+  })
+})
+
+describe('Hook 1: pre-probe arms before a destructive probe-phase page hop', () => {
+  test('ORD: only a probe phase write reaches the hook, strictly before its send tick', async () => {
+    const { state, tap, counters } = roundOf(true)
+    const hooks = () => counters.filter(c => c === 'coding_prove.live_round.pre_probe_hook').length
+    const anonPlanned = () => counters.filter(c => c === 'coding_prove.anon_control.pre_probe').length
+    // A page outside every diff, and a control-phase write: never a probe.
+    await openLease(tap, 'owner').hop({ method: 'DELETE', path: '/api/notes/victim-9' })
+    let observeId = ''
+    await diffOf(state).diff({
+      control: async () =>
+        openLease(tap, 'owner').hop({ method: 'DELETE', path: '/api/notes/victim-9' }),
+      probe: async () => {
+        const page = openLease(tap, 'outsider')
+        await page.hop({ path: '/notes/9' })
+        assert.equal(hooks(), 0, 'a probe-phase read never runs the hook')
+        await page.hop({ method: 'POST', path: '/upload', bytes: true, resourceType: 'fetch' }).catch(
+          () => null,
+        )
+        assert.equal(hooks(), 0, 'a raw-bytes hop is never a probe')
+      },
+    }).catch(() => undefined)
+    assert.equal(hooks(), 0)
+    assert.equal(anonPlanned(), 0, 'a control-phase DELETE of the same claim plans no anonymous control')
+    // The destructive click: the hook runs (in the probe phase's context) before the hop's send tick.
+    let probeId = ''
+    let ticksAtHook = -1
+    const watched: LiveRoundTap = {
+      ...tap,
+      beforeSend: async hop => {
+        await tap.beforeSend(hop)
+        // The claim's same-object anonymous control was planned (and its control-jar send settled) by now.
+        assert.equal(anonPlanned(), 1)
+        ticksAtHook = tap.tick()
+      },
+    }
+    const out = await diffOf(state).diff({
+      control: control2(tap),
+      // `observe` runs as beforeRead, then afterRead: the window opener is its first hop.
+      observe: async () => {
+        const id = await openLease(tap, 'owner').hop({ path: '/notes/9' })
+        if (observeId === '') observeId = id!
+      },
+      probe: async () =>
+        (probeId = (await openLease(watched, 'outsider').hop({
+          method: 'DELETE',
+          path: '/api/notes/victim-9',
+          resourceType: 'fetch',
+        }))!),
+    })
+    assert.equal(out.probe, 'DELETE /api/notes/victim-9 200')
+    assert.equal(hooks(), 1, 'one probe-phase write, one hook')
+    assert.ok(counters.includes('coding_prove.causal_arm.delete_anon_control.failed'), 'never blocks')
+    const o = (id: string) => roundHostOrder(state, id)
+    assert.ok(o(observeId).doneOrder! < ticksAtHook, 'beforeRead landed before the hook ran')
+    assert.ok(ticksAtHook < o(probeId).sentOrder!, 'the hook finished before the probe was sent')
+  })
+})
+
+const control2 = (tap: LiveRoundTap) => async () =>
+  openLease(tap, 'owner').hop({ method: 'POST', path: '/notes/9/archive' })
+
+describe('FP clean twin: a page outside the diff never stands in for the probe', () => {
+  test('an outer page write during the probe phase is not attributed; the probe keeps its own denial', async () => {
+    const { state, tap } = roundOf()
+    const outer = openLease(tap, 'owner')
+    const { diff, calls, byId } = diffOf(state)
+    const out = await diff({
+      control: control2(tap),
+      probe: async () => {
+        // The owner's long-lived page keeps writing (autosave) while the outsider's probe is denied.
+        await outer.hop({ method: 'POST', path: '/notes/9/autosave', resourceType: 'fetch' })
+        await openLease(tap, 'outsider').hop({ path: '/notes/9', status: 404 })
+        await outer.hop({ method: 'POST', path: '/notes/9/autosave', resourceType: 'fetch' })
+      },
+    })
+    assert.equal(out.probe, 'GET /notes/9 404')
+    const probe = byId(calls[0]!.probe)
+    assert.equal(probe.actorPersona, 'outsider')
+    assert.equal(probe.status, 404, 'the denied probe is never swapped for the owner 2xx write')
+  })
+})

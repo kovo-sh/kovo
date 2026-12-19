@@ -43,11 +43,13 @@ import type {
   ScopedLiveResponse,
   ScopedLiveRoute,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
+import { liveResponseRoundExchange } from '../../boundary/browser/scoped-browser-live-page.ts'
 import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { browserInputFilesOf } from './prove-browser.ts'
+import { bindDiffPageResponse } from './prove-diff.ts'
 import type { ProveBrowserBinding } from './prove-host-core.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import {
@@ -221,7 +223,7 @@ const truthy = (boxed: unknown): boolean => Boolean(unboxRealmValue(boxed))
 
 function responseOf(r: ScopedLiveResponse, io: PageIo): KovoPageResponse {
   const text = async () => io.mask(await r.text())
-  return Object.freeze({
+  const response: KovoPageResponse = Object.freeze({
     status: () => r.status,
     ok: () => r.ok,
     url: () => io.mask(r.url),
@@ -230,6 +232,9 @@ function responseOf(r: ScopedLiveResponse, io: PageIo): KovoPageResponse {
     json: async () => wireJsonValue(await text()),
     request: () => requestOf(r.request(), io),
   })
+  // Tier-1 `kovo.diff` attribution: a phase returning this response names its request's round exchange.
+  bindDiffPageResponse(response, liveResponseRoundExchange(r))
+  return response
 }
 
 /**

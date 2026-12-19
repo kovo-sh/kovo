@@ -41,6 +41,7 @@ import {
 import { tryParseJson } from './prove-handle-subst.ts'
 import { installProveDomRealm } from './prove-dom-linkedom.ts'
 import { parseMethodAndUrl } from './prove-request-targets.ts'
+import { noteRealmCopy } from './prove-realm-copy-identity.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   encodeRequestBody,
@@ -770,6 +771,7 @@ function createRealmMembrane(tk: RealmToolkit, drainRealm: () => void, shims: Se
         unguarded.set(guarded, out as object)
         out = guarded
       }
+      noteRealmCopy(out as object, v)
     }
     seen.set(v, out)
     return out

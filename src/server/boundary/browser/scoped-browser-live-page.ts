@@ -12,7 +12,9 @@
  * refused request (stamped with Chromium's own `Page.frameRequestedNavigation` classification of root attempts) and
  * every delivered submit (`xhr` / `fetch`, non-read) response on the lease clock.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes } from 'node:crypto'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
@@ -21,6 +23,8 @@ import {
   newHardenedBrowserContext,
   type PlaywrightBrowserContext as BrowserContext,
   type PlaywrightLivePage as Page,
+  type PlaywrightRequest,
+  type PlaywrightResponse,
 } from './launch.ts'
 import {
   attachPassiveDialogObserver,
@@ -44,7 +48,9 @@ import {
 import type {
   LivePageRequest,
   LivePageSession,
+  LiveRoundPendingHop,
   ScopedLivePage,
+  ScopedLiveResponse,
 } from './scoped-browser-live-page-types.ts'
 import { validateSafeSelector, wireTapDeps } from './scoped-browser-request-policy.ts'
 import {
@@ -62,7 +68,11 @@ import {
   type WireTapContext,
   type WireTapSite,
 } from './wire-tap.ts'
-import { isStaticResourceType } from './wire-tap-resource-types.ts'
+import {
+  browserForwardedHeaders,
+  isStaticResourceType,
+  tappedBodyOf,
+} from './wire-tap-resource-types.ts'
 import { admitVisitSecrets } from './wire-tap-page-response.ts'
 import { alignSeedCookieDomain, toPlaywrightSeedCookie } from './session-seed.ts'
 import { openCdpEventSession } from './subresource-initiator-tally.ts'
@@ -83,6 +93,45 @@ const LIVE_NAV_ROOT_ATTEMPT_RECORDED = 'coding_prove.live_nav.root_attempt_recor
 const LIVE_NAV_CDP_UNAVAILABLE = 'coding_prove.live_nav.cdp_unavailable'
 /** Run event: the root page's CDP session never disabled Chromium's HTTP cache (the WireTap still strips validators). */
 const LIVE_CACHE_DISABLE_UNAVAILABLE = 'coding_prove.live_page.cache_disable_unavailable'
+
+/**
+ * The Playwright request the WireTap is handling in the current interception (set around every context route call), so
+ * a round lease reads the hop's Chromium request at its pre-send point and its record point.
+ */
+const hopRequestStore = new AsyncLocalStorage<PlaywrightRequest>()
+
+/**
+ * Round exchange id of the request each round-bound live response answered (Tier-1 `kovo.diff` attribution: an arm
+ * that returns a page response names its exchange explicitly). Weak: dropped with the response object.
+ */
+const LIVE_RESPONSE_ROUND_EXCHANGE = new WeakMap<ScopedLiveResponse, string>()
+
+/** The round exchange id of the request `response` answered; `null` when it has no round ledger row. */
+export function liveResponseRoundExchange(response: ScopedLiveResponse): string | null {
+  return LIVE_RESPONSE_ROUND_EXCHANGE.get(response) ?? null
+}
+
+/**
+ * The pre-send view of an operation-bearing hop (`null`: a passive static resource, or a body Chromium does not
+ * expose losslessly, which the WireTap refuses before the broker). Headers are credential-less.
+ */
+function pendingRoundHopOf(
+  request: PlaywrightRequest | undefined,
+  persona: string | null,
+): LiveRoundPendingHop | null {
+  if (request === undefined || isStaticResourceType(request.resourceType())) return null
+  const url = URL.parse(request.url())
+  if (url === null) return null
+  const method = request.method().toUpperCase()
+  const raw = asRawCallerHeaders(request.headers())
+  const body = tappedBodyOf(method, raw, request)
+  if (body.kind === 'unavailable') return null
+  const headers = browserForwardedHeaders(raw, {
+    assetHydration: false,
+    principal: 'credentialless',
+  })
+  return { url, persona, method, headers, body }
+}
 
 /** The last script-requested, scope-checked navigation: the WireTap's page origin and read-only primary href. */
 interface LiveNavigation {
@@ -127,7 +176,9 @@ function tapContextOf(context: BrowserContext, entry: LiveEntryCustody): WireTap
       await context.addInitScript(script)
     },
     route: async (url, handler) => {
-      await context.route(url, route => entry.route(route, handler))
+      await context.route(url, route =>
+        hopRequestStore.run(route.request(), () => entry.route(route, handler)),
+      )
     },
     addCookies: cookies => context.addCookies(cookies),
     clearCookies: filter => context.clearCookies(filter),
@@ -216,6 +267,11 @@ export async function openIsolatedLivePage(
   // A `lease` jar: a per-lease broker session handle (`[a-z0-9_-]{1,32}`), cloned from the persona baseline on first
   // use and never shared with a sibling arm. A `round` jar: the round's own session handle (the round releases it).
   const round = req.jar.jar === 'round' ? req.jar.tap : null
+  // A round lease's hops commit (and run their pre-send hook) in the async context that opened the lease: the opener's
+  // `kovo.diff` phase owns the page (it closes with the phase), so the round attributes its hops to that phase.
+  const inOpener = AsyncLocalStorage.snapshot()
+  // The round exchange id of every committed hop, keyed by its Chromium request (redirect links, response attribution).
+  const committedHops = new WeakMap<PlaywrightRequest, string>()
   const jarSession = round !== null ? round.scopeRef : `lp_${randomBytes(12).toString('hex')}`
   // A round-bound hop's send tick, keyed by the hop's own admission object (one fresh object per hop).
   const sentTicks = new WeakMap<BrowserHopQuiesce, number>()
@@ -224,7 +280,12 @@ export async function openIsolatedLivePage(
   const quiesceOf: BrowserQuiesceOf = async origin => {
     const admitted: BrowserHopQuiesce = { ...(await req.quiesceOf(origin)) }
     hopAssignments.set(origin, admitted.kind === 'round_lease' ? admitted.hold.workerId : undefined)
-    if (round !== null) sentTicks.set(admitted, round.tick())
+    if (round !== null) {
+      // Hook 1: the round's pre-probe arms land strictly before this hop's send tick.
+      const pending = pendingRoundHopOf(hopRequestStore.getStore(), req.persona)
+      if (pending !== null) await inOpener(() => round.beforeSend(pending))
+      sentTicks.set(admitted, round.tick())
+    }
     return admitted
   }
   const entry = openLiveEntryCustody(
@@ -311,7 +372,13 @@ export async function openIsolatedLivePage(
       },
       onRecord: (record, event) => {
         const exchange = event.exchange
-        if (exchange === null || event.assetHydration) return
+        if (event.assetHydration) return
+        if (exchange === null) {
+          // An admitted operation-bearing round hop the broker never answered may still have reached the wire.
+          if (round !== null && event.hop.admission !== null && !isStaticResourceType(record.resourceType))
+            inOpener(() => round.onUnrecorded())
+          return
+        }
         const exchangeRef = req.onExchange?.(exchange) ?? null
         // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
         const sentOrder =
@@ -323,14 +390,19 @@ export async function openIsolatedLivePage(
         ) {
           const { method, resourceType, headers, body } = event.hop
           const request = { method, resourceType, headers, body }
-          round.commit({
+          const chromium = hopRequestStore.getStore()
+          const from = chromium?.redirectedFrom() ?? null
+          const hop = {
             url: event.url,
             request,
             exchange,
             exchangeRef,
             sentOrder,
             doneOrder: round.tick(),
-          })
+            redirectedFrom: from === null ? null : (committedHops.get(from) ?? null),
+          }
+          const committed = inOpener(() => round.commit(hop))
+          if (committed !== null && chromium !== undefined) committedHops.set(chromium, committed)
         }
         if (isTopLevelDocumentExchange(exchange) && commitsDocument(exchange.status)) {
           witness.noteRootDocument(event.url.href, exchange.status)
@@ -412,8 +484,14 @@ export async function openIsolatedLivePage(
         ...guards,
         activate: root ? () => navLedger.stampUserActivation() : () => undefined,
       }
-      const respond = (r: Awaited<ReturnType<Page['goto']>>) =>
-        r === null ? null : liveResponse(r, g)
+      // A response the round committed carries its request's round exchange id (Tier-1 attribution).
+      const attributed = (r: PlaywrightResponse): ScopedLiveResponse => {
+        const scoped = liveResponse(r, g)
+        const id = committedHops.get(r.request())
+        if (id !== undefined) LIVE_RESPONSE_ROUND_EXCHANGE.set(scoped, id)
+        return scoped
+      }
+      const respond = (r: Awaited<ReturnType<Page['goto']>>) => (r === null ? null : attributed(r))
       const scoped: ScopedLivePage = {
         ...livePageLocators(page, g),
         goto: async (url, options) => {
@@ -442,7 +520,7 @@ export async function openIsolatedLivePage(
             typeof matcher === 'function'
               ? (r: Parameters<typeof liveResponse>[0]) => matcher(liveResponse(r, g))
               : matcher
-          return liveResponse(await latch.run(() => page.waitForResponse(native, options)), g)
+          return attributed(await latch.run(() => page.waitForResponse(native, options)))
         },
         waitForEvent: async (event, options) => {
           if (event === 'close') {
