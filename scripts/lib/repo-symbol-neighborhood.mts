@@ -12,9 +12,11 @@
  *      Maps live under `~/.cache/kovo/symbol-maps/<sha>.json` (never `/tmp`); the directory is an LRU over the last
  *      `SYMBOL_MAP_RETAINED_SHAS` SHAs (a hit refreshes mtime; writes prune the oldest and report what they pruned).
  *   2. `formatTurn0SymbolNeighborhood` renders `## Turn-0 Symbol & Caller Neighborhood` for the concrete leased
- *      source files: exported symbols (parser-only AST of the leased file), direct in-repo imports, direct reverse
- *      importers (callers) and direct importers under `tests/`. Lists are sorted and bounded per file; every
- *      truncation is rendered as an explicit `+N more` tail, never silently dropped.
+ *      source files: a one-line-per-declaration outline with exact line ranges (`turn0-symbol-outline.mts`,
+ *      parser-only AST of the leased file; `[new file]` when absent), direct in-repo imports, direct reverse
+ *      importers (callers) and direct importers under `tests/`, then the exact `node --test` command over the leased
+ *      and companion `*.test.*` files. Edge lists are sorted and bounded per file; every truncation is rendered as an
+ *      explicit `+N more` tail, never silently dropped.
  *
  * Errors (git failure, unreadable cache directory) throw: the dispatch-side wrapper in
  * `dispatch-lease-prompt-inject.mts` turns them into a structured `unavailable` outcome so dispatch never blocks.
@@ -45,6 +47,11 @@ import {
   resolutionCandidates,
   type ResolverConfig,
 } from './ts-imports.ts'
+import {
+  formatNodeTestCommand,
+  outlineTopLevelSymbols,
+  renderOutlineEntry,
+} from './turn0-symbol-outline.mts'
 
 export const TURN0_NEIGHBORHOOD_HEADING = '## Turn-0 Symbol & Caller Neighborhood'
 const SYMBOL_MAP_SCHEMA = 'kovo-symbol-map-v1'
@@ -54,9 +61,6 @@ export const SYMBOL_MAP_RETAINED_SHAS = 5
 /** Per-list render bound so the prompt section stays compact; the overflow is rendered as `+N more`. */
 // kovo-cap: render:lane=turn0-symbol-neighborhood
 const RENDER_ITEMS_PER_LIST = 12
-/** Exported-symbol render bound per leased file; the overflow is rendered as `+N more`. */
-// kovo-cap: render:lane=turn0-symbol-neighborhood
-const RENDER_EXPORTS_PER_FILE = 24
 // kovo-cap: physical: `git ls-tree` / `git cat-file --batch` stdout buffer for the whole repo at one SHA.
 const GIT_OBJECT_BUFFER_BYTES = 512 << 20
 const SOURCE_FILE_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
@@ -268,75 +272,6 @@ export function loadOrBuildSymbolMap({
   return { map, cachePath, cache, elapsedMs: Math.round(performance.now() - started), pruned }
 }
 
-type ExportGroups = Record<
-  'fn' | 'class' | 'type' | 'const' | 'enum' | 'namespace' | 'reexport',
-  string[]
->
-
-function bindingNames(name: ts.BindingName): string[] {
-  if (ts.isIdentifier(name)) return [name.text]
-  return name.elements.flatMap(el => (ts.isOmittedExpression(el) ? [] : bindingNames(el.name)))
-}
-
-function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
-  return (
-    (ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined)?.some(m => m.kind === kind) ??
-    false
-  )
-}
-
-/** Top-level exported symbol names of one source text, grouped by declaration kind (parser-only AST). */
-function exportedSymbols(text: string, fileRel: string): ExportGroups {
-  const groups: ExportGroups = {
-    fn: [],
-    class: [],
-    type: [],
-    const: [],
-    enum: [],
-    namespace: [],
-    reexport: [],
-  }
-  const sf = ts.createSourceFile(fileRel, text, ts.ScriptTarget.Latest, false)
-  for (const stmt of sf.statements) {
-    if (ts.isExportDeclaration(stmt)) {
-      const from =
-        stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)
-          ? stmt.moduleSpecifier.text
-          : null
-      const clause = stmt.exportClause
-      if (!clause) groups.reexport.push(`* from '${from}'`)
-      else if (ts.isNamespaceExport(clause)) groups.reexport.push(`* as ${clause.name.text}`)
-      else
-        for (const el of clause.elements)
-          (from === null
-            ? stmt.isTypeOnly || el.isTypeOnly
-              ? groups.type
-              : groups.const
-            : groups.reexport
-          ).push(el.name.text)
-      continue
-    }
-    if (ts.isExportAssignment(stmt)) {
-      groups.const.push('default')
-      continue
-    }
-    if (!hasModifier(stmt, ts.SyntaxKind.ExportKeyword)) continue
-    const isDefault = hasModifier(stmt, ts.SyntaxKind.DefaultKeyword)
-    const named = (node: { name?: ts.Identifier | ts.ModuleName }) =>
-      isDefault ? 'default' : node.name ? node.name.text : 'default'
-    if (ts.isFunctionDeclaration(stmt)) groups.fn.push(named(stmt))
-    else if (ts.isClassDeclaration(stmt)) groups.class.push(named(stmt))
-    else if (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt))
-      groups.type.push(stmt.name.text)
-    else if (ts.isEnumDeclaration(stmt)) groups.enum.push(stmt.name.text)
-    else if (ts.isModuleDeclaration(stmt)) groups.namespace.push(stmt.name.text)
-    else if (ts.isVariableStatement(stmt))
-      groups.const.push(...stmt.declarationList.declarations.flatMap(d => bindingNames(d.name)))
-  }
-  for (const list of Object.values(groups)) list.sort()
-  return groups
-}
-
 function bounded(items: readonly string[], limit: number, code: boolean): string {
   const shown = items.slice(0, limit).map(item => (code ? `\`${item}\`` : item))
   const more = items.length - shown.length
@@ -357,12 +292,14 @@ function concreteSourceFiles(lease: readonly string[]): string[] {
   return [...new Set(files)].sort()
 }
 
+type RenderedFile = { readonly lines: string[]; readonly tests: readonly string[] }
+
 function renderFile(
   file: string,
   repoDir: string,
   map: RepoSymbolMap,
   reverse: readonly number[][],
-): string[] {
+): RenderedFile {
   const lines = [`### \`${file}\``]
   const index = map.files.indexOf(file)
   let text: string | null = null
@@ -372,27 +309,24 @@ function renderFile(
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
   if (text === null && index < 0) {
-    lines.push(
-      '- not present at this HEAD or in the worktree (new file): no static neighborhood yet',
-    )
-    return lines
+    lines.push('- [new file]: not present at this HEAD or in the worktree; no outline or neighborhood yet')
+    return { lines, tests: [] }
   }
+  const self = isTestPath(file) ? [file] : []
   if (text !== null) {
-    const groups = exportedSymbols(text, file)
-    const exported = Object.entries(groups)
-      .filter(([, names]) => names.length > 0)
-      .flatMap(([kind, names]) => names.map(name => `${kind} ${name}`))
+    const outline = outlineTopLevelSymbols(text, file)
     lines.push(
-      exported.length
-        ? `- exports (${exported.length}): ${bounded(exported, RENDER_EXPORTS_PER_FILE, true)}`
-        : '- exports: none',
+      outline.length
+        ? `- outline (${outline.length} top-level declarations, 1-based line ranges):`
+        : '- outline: no top-level declarations',
+      ...outline.map(renderOutlineEntry),
     )
   } else {
-    lines.push('- exports: deleted in the worktree (graph below is from HEAD)')
+    lines.push('- outline: deleted in the worktree (graph below is from HEAD)')
   }
   if (index < 0) {
     lines.push('- not tracked at this HEAD (untracked new file): no reverse importers yet')
-    return lines
+    return { lines, tests: self }
   }
   const imports = map.imports[index]!.map(i => map.files[i]!)
   const importers = reverse[index]!.map(i => map.files[i]!)
@@ -401,7 +335,7 @@ function renderFile(
   const list = (label: string, items: readonly string[]) =>
     `- ${label} (${items.length})${items.length ? `: ${bounded(items, RENDER_ITEMS_PER_LIST, true)}` : ''}`
   lines.push(list('imports', imports), list('callers', callers), list('tests', tests))
-  return lines
+  return { lines, tests: [...self, ...tests] }
 }
 
 /** Render the Turn-0 neighborhood section for the concrete leased source files (empty when none qualify). */
@@ -422,13 +356,30 @@ export function formatTurn0SymbolNeighborhood({
   map.imports.forEach((targets, from) => {
     for (const target of targets) reverse[target]!.push(from)
   })
+  const rendered = files.map(file => renderFile(file, repoDir, map, reverse))
+  const command = formatNodeTestCommand(rendered.flatMap(r => r.tests))
   const markdown = [
     TURN0_NEIGHBORHOOD_HEADING,
     '',
     `Static 1-hop map at HEAD \`${map.headSha.slice(0, 12)}\`: direct edges only (static/dynamic import, ` +
       'export-from, require). Use it instead of a repo-wide `rg` sweep; widen only for transitive impact.',
     '',
-    ...files.flatMap((file, i) => [...(i ? [''] : []), ...renderFile(file, repoDir, map, reverse)]),
+    ...rendered.flatMap((r, i) => [...(i ? [''] : []), ...r.lines]),
+    '',
+    '### Exact verification command',
+    '',
+    ...(command
+      ? [
+          'Leased `*.test.*` files plus the direct test importers of the leased files (run with `node --test`):',
+          '',
+          '```sh',
+          command,
+          '```',
+        ]
+      : [
+          'No leased or directly importing `*.test.*` file exists yet: add a focused `tests/<name>.test.ts` and ' +
+            'run it with `node --test <file>`.',
+        ]),
   ].join('\n')
   return { kind: 'rendered', markdown, files, load }
 }
