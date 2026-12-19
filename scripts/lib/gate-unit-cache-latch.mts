@@ -15,12 +15,14 @@
  * Shadow telemetry: every write is fail-safe (one `GATE_UNIT_SHADOW_FAULT` line, never a throw); an unreadable latch
  * file reads as latched (fail closed: the consult stays off).
  */
+import { randomUUID } from 'node:crypto'
 import {
   existsSync,
   linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -80,6 +82,42 @@ export function readConsultLatch(env: NodeJS.ProcessEnv): ConsultLatch {
 }
 
 /**
+ * Publish the latch body `tmp` at `path`. `linkSync` never replaces an existing latch (a concurrent sweep-state write
+ * can never overwrite a regression); on EEXIST the held reason is re-read and only a regression replaces a sweep-state
+ * latch. A latch released between the link and the re-read is linked again, so a regression is never lost.
+ */
+function commitLatch(tmp: string, path: string, reason: LatchReason): void {
+  for (;;) {
+    try {
+      linkSync(tmp, path)
+      return
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err
+    }
+    let text: string
+    try {
+      text = readFileSync(path, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') continue // released meanwhile: link again
+      throw err
+    }
+    let held: unknown = null
+    try {
+      held = (JSON.parse(text) as { reason?: unknown }).reason
+    } catch {
+      held = null // an unreadable latch file reads as latched: keep it (fail closed)
+    }
+    if (
+      typeof held === 'string' &&
+      SWEEP_STATE_REASONS.has(held) &&
+      !SWEEP_STATE_REASONS.has(reason)
+    )
+      renameSync(tmp, path)
+    return
+  }
+}
+
+/**
  * Latch every consult off; logs `GATE_UNIT_CACHE_UNSOUND`. Never throws. The first reason sticks, except that a
  * regression supersedes a sweep-state latch (so releasing that sweep-state latch never drops the regression).
  */
@@ -91,14 +129,13 @@ export function latchConsult(
   try {
     const dir = gateUnitCustodyDir(env)
     const path = join(dir, LATCH_FILE)
-    const held = existsSync(path) ? latchFileReason(path) : null
-    const supersede =
-      held !== null && SWEEP_STATE_REASONS.has(held) && !SWEEP_STATE_REASONS.has(o.reason)
-    if (!existsSync(path) || supersede) {
-      mkdirSync(dir, { recursive: true, mode: 0o700 })
-      const tmp = `${path}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify({ ...o, at: new Date().toISOString() }), { mode: 0o600 })
-      renameSync(tmp, path)
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`
+    writeFileSync(tmp, JSON.stringify({ ...o, at: new Date().toISOString() }), { mode: 0o600 })
+    try {
+      commitLatch(tmp, path, o.reason)
+    } finally {
+      rmSync(tmp, { force: true })
     }
     log(
       `GATE_UNIT_CACHE_UNSOUND latch=${path} reason=${o.reason} sha=${o.sha} (consult off until removed)`,
