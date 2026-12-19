@@ -558,7 +558,9 @@ export function runBatch(opts, deps = {}) {
           failUnplaceable(job, decision)
           continue
         }
-        const wait = !node && { offline: offlineEligibleNodes(decision), rejected: decision.rejected }
+        // `eligible` (not `view`): a decision over a partial view (reserved / board-contested nodes) never opens the streak.
+        const names = eligible.map((n) => n.name)
+        const wait = !node && { offline: offlineEligibleNodes(decision), rejected: decision.rejected, eligible: names }
         const offline = wait && nodesOfflineRefusal(job, wait, Date.now(), poolNodesOfflineDeadlineMs(env))
         if (offline) {
           failUnplaceable(job, offline)

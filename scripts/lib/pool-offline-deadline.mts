@@ -10,6 +10,9 @@
  *  - "Every eligible node offline": pool-headroom `offlineEligibleNodes` (the transient-refusal classifier's owner).
  *    Nodes refused permanently (missing capability, `headless_only`) are not eligible; a node that is up but busy
  *    (`disk_low`, `containers_saturated`, ...) or a capacity wait ends the streak.
+ *  - Complete view only: the decision must have judged EVERY eligible node (`wait.eligible`). A node held back from
+ *    the decision (reserved by an earlier blocked job, contested on the priority board) may be up and merely busy, so
+ *    a partial all-offline view is ambiguous and ends the streak (fail closed: never refuse on a partial view).
  *  - Deadline: `KOVO_POOL_NODES_OFFLINE_DEADLINE_MS` (operator / tests), default 10 minutes.
  */
 export const POOL_NODES_OFFLINE = 'POOL_NODES_OFFLINE'
@@ -29,17 +32,23 @@ export function poolNodesOfflineDeadlineMs(env: Env): number {
 }
 
 /**
- * Record one wait of `job` (`wait.offline`: pool-headroom `offlineEligibleNodes` of its decision): an all-offline
+ * Record one wait of `job` (`wait.offline`: pool-headroom `offlineEligibleNodes` of its decision; `wait.eligible`:
+ * every eligible node name, each of which the decision must have rejected): an all-offline
  * wait opens (or extends) its offline streak, any other wait ends it. Returns the POOL_NODES_OFFLINE refusal once the
  * streak has reached `deadlineMs`, else null.
  */
 export function nodesOfflineRefusal(
   job: DeadlineJob,
-  wait: { readonly offline: readonly string[] | null; readonly rejected?: readonly Rejection[] },
+  wait: {
+    readonly offline: readonly string[] | null
+    readonly rejected?: readonly Rejection[]
+    readonly eligible: readonly string[]
+  },
   nowMs: number,
   deadlineMs: number,
 ): { reason: typeof POOL_NODES_OFFLINE; rejected: readonly Rejection[]; line: string } | null {
-  const nodes = wait.offline
+  const judged = new Set((wait.rejected ?? []).map(r => r.node))
+  const nodes = wait.offline && wait.eligible.every(n => judged.has(n)) ? wait.offline : null
   if (!nodes) {
     delete job.offlineSince
     return null
