@@ -120,7 +120,9 @@ export async function runPlanOverlap(o: {
       checks.kill()
       await checks.done
       if (got !== null && typeof got !== 'string' && !got.plan) return 0
-      o.out(`PRE_ENQUEUE_PLAN_FAULT exit=${exitStatus(planExit)} ${typeof got === 'string' ? got : ''}`)
+      o.out(
+        `PRE_ENQUEUE_PLAN_FAULT exit=${exitStatus(planExit)} ${typeof got === 'string' ? got : ''}`,
+      )
       return PLAN_FAULT_EXIT
     }
     return exitStatus(await checks.done)

@@ -142,7 +142,12 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   process.on('SIGINT', cancel)
 
   /** `tree --test-only` over `files` (streamed when `stream`), or (`null`) shard 1's plan + checks overlap. */
-  const spawnTree = (node: Node, files: readonly string[] | null, stream: string | null, log: string) => {
+  const spawnTree = (
+    node: Node,
+    files: readonly string[] | null,
+    stream: string | null,
+    log: string,
+  ) => {
     const clean = process.env.KOVO_NO_TSC_CACHE === '1' || process.env.KOVO_TSC_INCREMENTAL === '0'
     const range = `--main ${req.main} --tip ${req.tip}`
     const tree = files
@@ -311,13 +316,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       say(
         `pre-enqueue fanout: no peer placed yet; ${req.primary.node} starts, ${slots} late-join slot(s)`,
       )
-    const plan = planPreEnqueueStream(
-      tests,
-      start.capacities,
-      slots,
-      verifyExactCover,
-      req.repo,
-    )
+    const plan = planPreEnqueueStream(tests, start.capacities, slots, verifyExactCover, req.repo)
     const gate = newStreamGateId()
     const shards: StreamShard[] = [req.primary, ...placed.picks].map((node, i) => ({
       node: { node: node.node, host: node.host },
@@ -393,7 +392,8 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       )
       const fallback = await run(req.primary, remaining)
       if (fallback.kind === 'inconclusive') return fallback
-      if (!fallback.value.ok) return conclusive({ plan: selected, result: { ...fallback.value, sharded } })
+      if (!fallback.value.ok)
+        return conclusive({ plan: selected, result: { ...fallback.value, sharded } })
       attested.push(fallback.value.ran ?? [])
     }
     const checked1 = await checks

@@ -103,7 +103,10 @@ test('real fanout CLI: an off-contract invocation fails, never printing a verdic
 test('real fanout CLI: with no shard peer it starts no fanout (conclusive null)', () => {
   const r = spawnSync(process.execPath, [CLI, 'pre-enqueue-fanout'], {
     input: JSON.stringify(range),
-    env: { ...fanoutEnv(), KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'primary', host: 'primary.invalid' }] }) },
+    env: {
+      ...fanoutEnv(),
+      KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'primary', host: 'primary.invalid' }] }),
+    },
     encoding: 'utf8',
   })
   assert.equal(r.status, 0, r.stderr)

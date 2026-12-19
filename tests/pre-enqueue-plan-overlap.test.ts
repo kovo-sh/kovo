@@ -99,7 +99,10 @@ test('coordinator side: the plan line is read from the live log; no line or off-
     let exited = false
     const arrival = awaitPlanLine({ logPath: log, exited: () => exited, signal, pollMs: 5 })
     setTimeout(() => {
-      appendFileSync(log, `${formatPlanLine({ plan: { tests: TESTS, selection: 'graph' }, planMs: 9 })}\n`)
+      appendFileSync(
+        log,
+        `${formatPlanLine({ plan: { tests: TESTS, selection: 'graph' }, planMs: 9 })}\n`,
+      )
     }, 20)
     assert.deepEqual(await arrival, {
       kind: 'planned',
@@ -132,5 +135,8 @@ test('real plan CLI: an off-contract invocation exits 2 with its usage', () => {
     encoding: 'utf8',
   })
   assert.equal(r.status, 2, r.stderr)
-  assert.match(r.stdout, /usage: scripts\/lib\/pre-enqueue-remote-plan\.mts --main <sha> --tip <sha> \[--checks\]/)
+  assert.match(
+    r.stdout,
+    /usage: scripts\/lib\/pre-enqueue-remote-plan\.mts --main <sha> --tip <sha> \[--checks\]/,
+  )
 })
