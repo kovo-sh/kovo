@@ -104,7 +104,10 @@ export class LiveExecAttestation {
   #unarmed: LiveWitnessUnarmedReason | null
   #page: Page | null = null
   /** Every window of the lease the binding was installed on (root + popups), with its install outcome. */
-  readonly #windows = new Map<Page, { done: Promise<boolean>; state: 'pending' | 'armed' | 'failed' }>()
+  readonly #windows = new Map<
+    Page,
+    { done: Promise<boolean>; state: 'pending' | 'armed' | 'failed' }
+  >()
   #sealed: Promise<LiveExecWitnessSnapshot> | null = null
   readonly #scrub: (text: string) => string
   readonly #signal: AbortSignal
@@ -165,7 +168,10 @@ export class LiveExecAttestation {
   #install(attestor: ShortAliasHostExecutionAttestor, page: Page): Promise<boolean> {
     const known = this.#windows.get(page)
     if (known !== undefined) return known.done
-    const entry = { done: Promise.resolve(false), state: 'pending' as 'pending' | 'armed' | 'failed' }
+    const entry = {
+      done: Promise.resolve(false),
+      state: 'pending' as 'pending' | 'armed' | 'failed',
+    }
     entry.done = attestor.attachToPage(page).then(
       ok => {
         entry.state = ok ? 'armed' : 'failed'

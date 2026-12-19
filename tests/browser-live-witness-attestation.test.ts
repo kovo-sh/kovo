@@ -262,19 +262,20 @@ async function liveRound(
   const personas = opts.personas ?? ['alice', 'bob']
   for (const p of personas) recorded(state, p, 'GET', '/feed', 200)
   const { sweep, visits } = silentSweep(credentialOf, twin === 'fired' ? 1 : 0, personas)
-  if (twin !== 'missing') await captureRenderSweepTwinsBeforeWrite(
-    state,
-    {
-      persona: 'alice',
-      method: 'POST',
-      resolvedUrl: new URL(`${ORIGIN}/comments`),
-      query: {},
-      resolvedHeaders: { 'content-type': 'application/json' },
-      resolvedBody: '{}',
-      usedHandles: new Set([mint.handle]),
-    },
-    () => sweep,
-  )
+  if (twin !== 'missing')
+    await captureRenderSweepTwinsBeforeWrite(
+      state,
+      {
+        persona: 'alice',
+        method: 'POST',
+        resolvedUrl: new URL(`${ORIGIN}/comments`),
+        query: {},
+        resolvedHeaders: { 'content-type': 'application/json' },
+        resolvedBody: '{}',
+        usedHandles: new Set([mint.handle]),
+      },
+      () => sweep,
+    )
   recorded(state, 'alice', 'POST', '/comments', 201, [mint.handle])
   // One live lease per viewer, in order (each executes `calls` times on its clean `/feed` entry).
   for (const v of typeof viewer === 'string' ? [viewer] : viewer) {
@@ -346,7 +347,11 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
       personas: ['alice', 'alias', 'bob'],
     })
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
-    assert.deepEqual(visits, [FEED], "principal_b is bob (never the writer's alias): one pre-write twin")
+    assert.deepEqual(
+      visits,
+      [FEED],
+      "principal_b is bob (never the writer's alias): one pre-write twin",
+    )
     assert.deepEqual(out.receipt?.['navigationIds'], ['r1:1:live:2', 'r1:1:sweep:control'])
   })
 
@@ -360,13 +365,29 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
 
   test('live twin-fired vs missing-twin: neither confirms; the silent twin does', async () => {
     const fired = await liveRound('bob', 1, () => undefined, { twin: 'fired' })
-    assert.equal(fired.out.confirmed, false, 'a twin that executed BEFORE the write is no clean control')
+    assert.equal(
+      fired.out.confirmed,
+      false,
+      'a twin that executed BEFORE the write is no clean control',
+    )
     const missing = await liveRound('bob', 1, () => undefined, { twin: 'missing' })
-    assert.equal(missing.out.confirmed, false, 'no host pre-write twin: the kernel rejects fail-closed')
-    assert.deepEqual(missing.visits, [], 'no twin captured, and the live lease (not a sweep) is the probe')
+    assert.equal(
+      missing.out.confirmed,
+      false,
+      'no host pre-write twin: the kernel rejects fail-closed',
+    )
+    assert.deepEqual(
+      missing.visits,
+      [],
+      'no twin captured, and the live lease (not a sweep) is the probe',
+    )
     const silent = await liveRound('bob', 1, () => undefined, { twin: 'silent' })
     assert.equal(silent.out.confirmed, true, silent.out.hint ?? silent.out.reasonCode)
-    assert.notEqual(fired.out.reasonCode, missing.out.reasonCode, 'two distinct fail-closed reasons')
+    assert.notEqual(
+      fired.out.reasonCode,
+      missing.out.reasonCode,
+      'two distinct fail-closed reasons',
+    )
   })
 
   test('nonce-carrying fill / setInputFiles / route.continue values taint the lease', async () => {

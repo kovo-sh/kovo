@@ -117,10 +117,7 @@ describe('live lease arms every window with the host C-8 binding (real Chromium,
   }
 
   const popupOf = async (live: ScopedLivePage): Promise<ScopedLivePage> => {
-    const [popup] = await Promise.all([
-      live.waitForEvent('popup'),
-      live.locator('#open').click(),
-    ])
+    const [popup] = await Promise.all([live.waitForEvent('popup'), live.locator('#open').click()])
     await popup.waitForLoadState('load')
     return popup
   }
@@ -139,7 +136,11 @@ describe('live lease arms every window with the host C-8 binding (real Chromium,
       assert.equal(snap.attestation.callbacks[0]?.runtimeOrigin, origin)
       assert.match(snap.attestation.callbacks[0]?.frameUrl ?? '', /\/feed$/)
       assert.deepEqual(snap.taints, [])
-      assert.deepEqual(snap.committedUrls, [`${origin}/opener`], 'the root page stays the lease entry')
+      assert.deepEqual(
+        snap.committedUrls,
+        [`${origin}/opener`],
+        'the root page stays the lease entry',
+      )
     } finally {
       await live.close()
     }
