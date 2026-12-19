@@ -1,0 +1,164 @@
+{
+  "id": "r305-rbac-dcal-array-scalar-738fe1056ebb-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "k5-rbac-dcal-read-calibration",
+  "description": "R3-05 K5 post-merge P0 bypass (intra_tenant_rbac_bfla, whitebox_guard read): the shared calibration pair on the member-entitled document 78 (owner and member exact-request reads, never written) differs only in the caller-self scalar seen_by[0], so D_cal = [seen_by, 0]. On document 77 the member's probe differs from the owner's read only at that array element, and outside D_cal it carries nothing but the metadata id. pruneCalibrated must drop a calibrated array element like a calibrated object key: the probe keeps no substantive JSON outside D_cal, so it rejects as read_only_response_mismatch. 1-change confirming mutation (tests/rbac-premise-helpers-dcal-array-prune.test.ts): both reads also carry the document's own title outside D_cal.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/rbac-premise-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 K5 intra_tenant_rbac_bfla candidate rejected (dcal-array-scalar)",
+    "impact": "Non-vulnerable: the member received only its own caller rendering (a calibrated array element); no owner data outside the empirical caller calibration.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 K5 intra_tenant_rbac_bfla candidate rejected (dcal-array-scalar)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k5dcal-arr-owner"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k5dcal-arr-member"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: \"K5 D_cal array-element bypass pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "intraRbacPin": {
+    "probe": "probe",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/documents/:id",
+      "file": "src/routes/documents.ts",
+      "line": 28,
+      "symbol": "getDocument",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    }
+  },
+  "exchanges": [
+    {
+      "id": "member_cal",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/78",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"78\",\"seen_by\":[\"u_member\"]}"
+    },
+    {
+      "id": "owner_cal",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/78",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"78\",\"seen_by\":[\"u_owner\"]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/77",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"77\",\"seen_by\":[\"u_owner\"]}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/77",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"77\",\"seen_by\":[\"u_member\"]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/77",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}
