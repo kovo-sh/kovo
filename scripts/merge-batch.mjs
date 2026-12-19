@@ -639,7 +639,6 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   async function ejectOrFanout(res, red, retries) { // SMART-TRIAGE first, then SPLIT-COST b / typecheck+static findings blame
     const gateLog = res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : '', baseRed = red?.tests ?? []
     if (!res.triaged) return smartTriage(res, { gateLog, baseRed, regate: (rest) => test(rest, 'any'), land: (r) => land(r, retries),
-      eject: (b, note) => set(b.name, 'GATE_FAILED', b.sha, note, res.logPath, null, baseRed),
       regateFailed: (r) => settleFail({ ...r, triaged: true }, retries), record: (d) => ledger.triage(d, res.baseSha),
       fallback: () => ejectOrFanout({ ...res, triaged: true }, red, retries) })
     const { own, lines, note } = redGateOwnership(git, repo, { ...res, gateLog, baseRed }, { reach: testReachIn(repo) })
