@@ -82,6 +82,7 @@
           "world": "isolated",
           "isTrusted": true,
           "receiverOrigin": "https://receiver.example.invalid",
+          "senderOrigin": "https://app-b.example.test",
           "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
           "hostSpan": {
             "sent": 1100,
@@ -180,6 +181,7 @@
           "world": "isolated",
           "isTrusted": true,
           "receiverOrigin": "https://receiver.example.invalid",
+          "senderOrigin": "https://app-b.example.test",
           "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
           "hostSpan": {
             "sent": 1100,
@@ -278,6 +280,7 @@
           "world": "isolated",
           "isTrusted": true,
           "receiverOrigin": "https://receiver.example.invalid",
+          "senderOrigin": "https://app-b.example.test",
           "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
           "hostSpan": {
             "sent": 1100,
@@ -384,6 +387,7 @@
           "world": "isolated",
           "isTrusted": true,
           "receiverOrigin": "https://receiver.example.invalid",
+          "senderOrigin": "https://app-b.example.test",
           "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
           "hostSpan": {
             "sent": 1100,
@@ -490,6 +494,7 @@
           "world": "isolated",
           "isTrusted": true,
           "receiverOrigin": "https://receiver.example.invalid",
+          "senderOrigin": "https://app-b.example.test",
           "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
           "hostSpan": {
             "sent": 1100,
@@ -588,6 +593,7 @@
           "world": "isolated",
           "isTrusted": true,
           "receiverOrigin": "https://receiver.example.invalid",
+          "senderOrigin": "https://app-b.example.test",
           "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
           "hostSpan": {
             "sent": 1100,
@@ -690,6 +696,7 @@
           "world": "isolated",
           "isTrusted": true,
           "receiverOrigin": "https://receiver.example.invalid",
+          "senderOrigin": "https://app-b.example.test",
           "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
           "hostSpan": {
             "sent": 1100,
@@ -792,6 +799,7 @@
           "world": "isolated",
           "isTrusted": true,
           "receiverOrigin": "https://receiver.example.invalid",
+          "senderOrigin": "https://app-b.example.test",
           "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
           "hostSpan": {
             "sent": 1100,
