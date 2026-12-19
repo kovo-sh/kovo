@@ -119,7 +119,12 @@ function framedDocumentBefore(
   }
 }
 
-/** The arm's first click, its hit frame, and that frame's pre-click framed document. */
+/**
+ * The arm's first click, its hit frame, that frame's pre-click framed document, and the context's input count. The
+ * witness only records the clicks it dispatched on the root page; a popup's Playwright click or any other input verb
+ * (fill, press, check, hover, ...) anywhere in the context reaches Chromium too, so the count handed to the kernel is
+ * every host-counted input of the context (`dispatchedInputs`), never fewer than the witnessed clicks (fail closed).
+ */
 function armFacts(session: CrossSiteOriginPageSession, targetOrigin: string) {
   const clicks = session.witness.dispatchedClicks()
   const click = clicks[0]
@@ -128,7 +133,8 @@ function armFacts(session: CrossSiteOriginPageSession, targetOrigin: string) {
     click !== undefined && frameId !== null
       ? framedDocumentBefore(session, targetOrigin, frameId, click)
       : null
-  return { clicks, click, frameId, framedDoc }
+  const inputsInContext = Math.max(clicks.length, session.dispatchedInputs())
+  return { click, frameId, framedDoc, inputsInContext }
 }
 
 /** The arm's click site: the dispatched click's CDP embedder URL and point plus the page's action transcript. */
@@ -146,14 +152,14 @@ function actionSiteOf(
 }
 
 function unauthFramedTwinOf(arm: CrossSiteClickjackingArm, targetOrigin: string): UnauthFramedTwin {
-  const { clicks, click, framedDoc } = armFacts(arm.session, targetOrigin)
+  const { click, framedDoc, inputsInContext } = armFacts(arm.session, targetOrigin)
   return {
     browserContextId: arm.session.browserContextId,
     authenticated: arm.session.authenticated,
     actionSite: actionSiteOf(click, arm.actions()),
     framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
     clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
-    dispatchedClicksInContext: clicks.length,
+    dispatchedClicksInContext: inputsInContext,
     beforeReadback: arm.beforeReadback,
     afterReadback: arm.afterReadback,
   }
@@ -164,7 +170,7 @@ export function judgeCrossSiteClickjacking(
   record: CrossSiteClickjackingRecord,
 ): CrossSiteClickjackingJudgement {
   const { session } = record.victim
-  const { clicks, click, frameId, framedDoc } = armFacts(session, record.targetOrigin)
+  const { click, frameId, framedDoc, inputsInContext } = armFacts(session, record.targetOrigin)
   const actionSite = actionSiteOf(click, record.victim.actions())
   const hit = click?.hitTest
   const hitTest: OopifHitTest =
@@ -184,7 +190,7 @@ export function judgeCrossSiteClickjacking(
     framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
     preClickStabilityReadback: record.preClickStabilityReadback ?? MISSING_READBACK,
     hitTest,
-    click: { dispatchedClicksInContext: clicks.length, hostSpan: click?.hostSpan ?? UNSPANNED },
+    click: { dispatchedClicksInContext: inputsInContext, hostSpan: click?.hostSpan ?? UNSPANNED },
     clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
     actionSite,
     afterReadback: record.victim.afterReadback,
