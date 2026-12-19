@@ -60,10 +60,11 @@ const opus = (await import(
 
 export const SMART_TRIAGE_TAG = 'SMART_TRIAGE'
 
-/** One batch member as merge-batch.mjs carries it. */
+/** One batch member as merge-batch.mjs carries it; `carry` (origin's own landings riding first) is never ejectable. */
 export interface TriageMember {
   readonly name: string
   readonly sha: string
+  readonly carry?: boolean
 }
 
 interface VerdictFields {
@@ -304,6 +305,21 @@ export type TriagePlan<M extends TriageMember> =
     }
   | { readonly kind: 'fallback'; readonly reason: string }
 
+/**
+ * The carried base members (`origin/<base>`) the reply names culprit: like blame and split, triage never ejects the
+ * base, so `planTriage` drops them and `runSmartTriage` ledgers each as `refused_base_member`. Pure.
+ */
+function refusedBaseMembers<M extends TriageMember>(
+  group: readonly M[],
+  reply: TriageReply,
+): ReadonlyArray<{ readonly member: M; readonly verdict: CulpritVerdict }> {
+  if (reply.kind !== 'verdicts') return []
+  return group.flatMap(m => {
+    const v = m.carry ? reply.members.find(x => x.branch === m.name) : undefined
+    return v?.verdict === 'culprit' ? [{ member: m, verdict: v }] : []
+  })
+}
+
 export function planTriage<M extends TriageMember>(
   group: readonly M[],
   reply: TriageReply,
@@ -317,6 +333,7 @@ export function planTriage<M extends TriageMember>(
     case 'verdicts': {
       const named = new Map<string, CulpritVerdict>()
       for (const v of reply.members) if (v.verdict === 'culprit') named.set(v.branch, v)
+      for (const r of refusedBaseMembers(group, reply)) named.delete(r.member.name)
       const culprits = group.flatMap(m => {
         const verdict = named.get(m.name)
         return verdict ? [{ member: m, verdict }] : []
@@ -374,6 +391,13 @@ export async function runSmartTriage<M extends TriageMember, R>(
   const reply = await io.triage(group)
   if (reply.kind === 'verdicts')
     for (const v of reply.members) io.record({ kind: 'triage_verdict', batch: io.batch, ...v })
+  for (const r of refusedBaseMembers(group, reply))
+    io.record({
+      kind: 'refused_base_member',
+      batch: io.batch,
+      branch: r.member.name,
+      evidence: r.verdict.evidence,
+    })
   const plan = planTriage(group, reply)
   switch (plan.kind) {
     case 'fallback':

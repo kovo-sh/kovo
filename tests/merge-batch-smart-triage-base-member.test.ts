@@ -1,0 +1,78 @@
+/**
+ * SMART-TRIAGE never ejects the carried `origin/<base>` member (QA f13de8358): blame and split refuse to, so triage
+ * drops a model-named base culprit before planning and ledgers it as `refused_base_member`.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  type TriageReply,
+  planTriage,
+  runSmartTriage,
+} from '../scripts/lib/merge-batch-smart-triage.mts'
+import type { TriageDecision } from '../scripts/lib/merge-batch-decision-ledger.mts'
+
+const base = { name: 'origin/main', sha: '0', carry: true }
+const a = { name: 'a', sha: '1' }
+const b = { name: 'b', sha: '2' }
+const culprits = (...names: string[]): TriageReply => ({
+  kind: 'verdicts',
+  members: names.map(branch => ({
+    branch,
+    verdict: 'culprit' as const,
+    confidence: 'high' as const,
+    evidence: `${branch} broke it`,
+  })),
+})
+
+test('planTriage never ejects the carried base member', () => {
+  const plan = planTriage([base, a, b], culprits('origin/main', 'a'))
+  assert.equal(plan.kind, 'eject')
+  if (plan.kind !== 'eject') return
+  assert.deepEqual(
+    plan.culprits.map(c => c.member.name),
+    ['a'],
+  )
+  assert.deepEqual(
+    plan.rest.map(m => m.name),
+    ['origin/main', 'b'],
+  )
+  assert.deepEqual(planTriage([base, a], culprits('origin/main')), {
+    kind: 'fallback',
+    reason: 'no culprit named',
+  })
+})
+
+test('runSmartTriage ledgers the refused base member and re-gates it with the rest', async () => {
+  const rows: TriageDecision[] = []
+  const calls: string[] = []
+  await runSmartTriage([base, a, b], {
+    batch: 'tip',
+    triage: async () => culprits('origin/main', 'a'),
+    regate: async members => {
+      calls.push(members.map(m => m.name).join(','))
+      return true
+    },
+    isPass: r => r,
+    land: async () => {},
+    regateFailed: async () => {},
+    fallback: async () => void calls.push('fallback'),
+    record: row => void rows.push(row),
+    say: () => {},
+  })
+  assert.deepEqual(calls, ['origin/main,b', 'a'])
+  assert.deepEqual(
+    rows.filter(r => r.kind === 'refused_base_member'),
+    [
+      {
+        kind: 'refused_base_member',
+        batch: 'tip',
+        branch: 'origin/main',
+        evidence: 'origin/main broke it',
+      },
+    ],
+  )
+  assert.deepEqual(
+    rows.flatMap(r => (r.kind === 'triage_eject' ? [r.branch] : [])),
+    ['a'],
+  )
+})
