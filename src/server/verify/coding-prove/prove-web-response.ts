@@ -10,26 +10,21 @@
  * Pure and read-only: nothing here touches the wire, the verdict, or custody.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
+import type { HeaderBag } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { RuntimeResponseBinaryCustody } from '../../core/ports/kovo-scan-runtime.ts'
-
-/**
- * Host-reserved response header marking a body the broker truncated at its response-size cap (hosted runtime and the
- * live seam bridge set it); surfaced to scripts as `bodyTruncated`.
- */
-const PROVE_BODY_TRUNCATED_HEADER = 'x-kovo-truncated'
+import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 
 /** The reserved truncation header for a transport response (empty when the body arrived whole). */
 export function bodyTruncatedMark(res: {
   readonly bodyTruncated?: boolean | undefined
 }): Readonly<Record<string, string>> {
-  return res.bodyTruncated === true ? { [PROVE_BODY_TRUNCATED_HEADER]: '1' } : {}
+  return res.bodyTruncated === true ? { [BROKER_CUT_MARK_HEADER]: '1' } : {}
 }
 
 /** True when a transport response carries the reserved truncation header (the broker cut its body). */
 export function carriesBodyTruncatedMark(headers: HeaderBag): boolean {
-  return headerCI(headers, PROVE_BODY_TRUNCATED_HEADER) !== ''
+  return carriesBrokerCutMark(headers)
 }
 
 declare const proveResponseHeadersBrand: unique symbol

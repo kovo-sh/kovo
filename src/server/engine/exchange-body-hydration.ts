@@ -14,9 +14,7 @@ import {
   type SealedBodyTruncationReason,
   type SealedStoredBodyRow,
 } from '../core/http/sealed-stored-body.ts'
-
-/** Reserved broker cut mark (the same name every custody plane reads, any case). */
-const BODY_TRUNCATED_HEADER = 'x-kovo-truncated'
+import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
 
 /** One backfill row's catalog body input: the body text plus the response headers it rides with. */
 export interface BackfillBodyInput {
@@ -50,7 +48,7 @@ export class BackfillBodyHydration {
     this.truncated.set(sealed.reason, (this.truncated.get(sealed.reason) ?? 0) + 1)
     return {
       responseBody: sealed.preview.clippedText,
-      responseHeaders: { ...responseHeaders, [BODY_TRUNCATED_HEADER]: '1' },
+      responseHeaders: { ...responseHeaders, [BROKER_CUT_MARK_HEADER]: '1' },
     }
   }
 
@@ -67,7 +65,7 @@ export class BackfillBodyHydration {
       const rows = [...this.truncated.values()].reduce((a, b) => a + b, 0)
       event(
         'v9.worldstate.backfill_body_truncated',
-        `Backfill fed ${rows} stored body preview(s) marked ${BODY_TRUNCATED_HEADER}: sealed blob unverifiable.`,
+        `Backfill fed ${rows} stored body preview(s) marked ${BROKER_CUT_MARK_HEADER}: sealed blob unverifiable.`,
         { rows, reasons },
       )
     }

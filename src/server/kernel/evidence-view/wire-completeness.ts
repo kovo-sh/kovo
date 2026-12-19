@@ -25,6 +25,7 @@ import type {
   WireHeaderLines,
   WireScalar,
 } from './types.ts'
+import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 
 // kovo-cap: physical:BROKER_RESPONSE_BODY_HARD_MAX_BYTES — a body at the registered broker capture ceiling may be cut.
 const ENVELOPE_CEILING_BYTES = 4 * 1024 * 1024
@@ -95,8 +96,6 @@ export interface ResponseFrame {
   readonly responseHeaders: WireHeaderLines | null
 }
 
-/** Host-reserved broker mark of a response body cut at its size cap (`prove-response-helpers.ts`; any case, any value). */
-const BROKER_TRUNCATED_HEADER = 'x-kovo-truncated'
 /** Method-override carriers (BH4-02): the verb the app acted on is unknowable, so the request line frames nothing. */
 // @syntactic-regex: protocol header names of the method-override convention (wire syntax, not app vocabulary).
 const METHOD_OVERRIDE_HEADERS: ReadonlySet<string> = new Set([
@@ -170,7 +169,7 @@ export function frameResponseWireBody(
     return preParsed === undefined || preParsed === null ? NO_CONTENT : LOSSY_BODY
   const wireBytes = Buffer.byteLength(text, 'utf8')
   const captureTruncated =
-    captureFlagged || headerValues(frame.responseHeaders, BROKER_TRUNCATED_HEADER).length > 0
+    captureFlagged || headerValues(frame.responseHeaders, BROKER_CUT_MARK_HEADER).length > 0
   const framing = bodyFramingOf(frame)
   if (framing === null) {
     const declaredBytes = declaredBodyBytes(frame.responseHeaders)

@@ -1,24 +1,33 @@
 /**
- * WC-W1-A frame-budget horizon of a raw broker WebSocket script (`broker-ws.ts`): a script that stopped reading because
- * it received `maxFrames` messages has not seen the server end the conversation. One registered quiet window
- * (`STREAM_CAPTURE_BUDGETS.ws.replyQuietMs`, the same silence that settles every raw probe) tells the two apart:
- *  - the server stays silent, or the socket is already closed: the conversation settled, the capture is whole;
- *  - another message arrives (counted uncaptured, never logged past `maxFrames`), or no time is left to listen on an
- *    open socket: unread frames may follow, so the capture is a cut (`captureTruncated`), never a silent clean settle.
+ * WC-W1-A stream stop of a raw broker WebSocket script (`broker-ws.ts`), in the shared stream-horizon vocabulary
+ * (`core/http/stream-horizon.ts`): only a conversation the script saw settle is `eof`; every other stop is a cut.
+ *  - `event_budget`: the script stopped reading because it received `maxFrames` messages, and one registered quiet
+ *    window (`STREAM_CAPTURE_BUDGETS.ws.replyQuietMs`, the same silence that settles every raw probe) either drew
+ *    another message (counted uncaptured, never logged past `maxFrames`) or had no time left on an open socket;
+ *  - `duration_window`: the caller deadline (`timeoutMs`) ran out on a still-open socket before the conversation
+ *    settled (a quiet window the deadline clipped is no settle either), so unread frames may follow;
+ *  - `eof`: the socket is closed, or the server stayed silent for a full quiet window inside the deadline.
  */
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import type { StreamCaptureStop } from '../../core/http/stream-horizon.ts'
 import type { BrokerWsSession } from './broker-ws-session.ts'
 
-/** True when the script's `maxFrames` stop cut a still-talking conversation (module doc). */
-export async function wsFrameBudgetCut(
+/** How a raw script that returned without error stopped reading (module doc); never `byte_budget` / `idle_window`. */
+export async function wsScriptStop(
   session: BrokerWsSession,
   maxFrames: number,
   endsAt: number,
   signal: AbortSignal,
-): Promise<boolean> {
+): Promise<StreamCaptureStop> {
+  if (!session.isOpen) return 'eof'
   const received = session.log.frames.filter(f => f.direction === 'received').length
-  if (received < maxFrames || !session.isOpen) return false
   const remaining = endsAt - Date.now()
-  if (remaining <= 0 || signal.aborted) return true
-  return session.recvUncaptured(Math.min(remaining, STREAM_CAPTURE_BUDGETS.ws.replyQuietMs))
+  if (received >= maxFrames) {
+    if (remaining <= 0 || signal.aborted) return 'event_budget'
+    const talking = await session.recvUncaptured(
+      Math.min(remaining, STREAM_CAPTURE_BUDGETS.ws.replyQuietMs),
+    )
+    return talking ? 'event_budget' : 'eof'
+  }
+  return remaining <= 0 || signal.aborted ? 'duration_window' : 'eof'
 }

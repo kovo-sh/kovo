@@ -19,7 +19,6 @@ import { hasAmbiguousQuerySyntax, wireJsonHasCaseCollision } from '../support/ca
 import { foldTranscriptEntryOutcome } from '../support/typed-outcome.ts'
 import { binaryExportCarries } from '../support/response-leaves.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import { brokerCutMarked } from '../fact-graph/oracle-fact-adapter.ts'
 import { evaluateObligationTree, need, quiet, type ObligationResult } from '../primitives/index.ts'
 import type {
   TenancyCanaryEvidence,
@@ -90,6 +89,7 @@ import {
   touchRefutesTargetCredit,
   valueMatchesId,
 } from '../support/tenancy-response-leaf-primitives.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 
 /** C69-W1-K1-FLOORS-AND-VSI: the entity-id floors live in the k2 leaf; re-exported for zero caller churn. */
 export { hasPeriodicBody, isHighEntropyTenancyCanary, isValidBaselineObjectId }
@@ -202,7 +202,7 @@ const binaryExportCredits = (
   isHttp2xx(fact.status) &&
   fact.semanticOutcome === 'ok' &&
   !fact.hasTypedDenialError &&
-  !brokerCutMarked(ex.responseHeaders) &&
+  !carriesBrokerCutMark(ex.responseHeaders) &&
   binaryExportCarries(ex.responseBinary, canary, ex.actorTenant)
 /**
  * QA-1bca17393 p2 (the `6142e24a3a94` miss for CSV / plain text): the C-7 attacker-tenant-marked carrier veto reads only

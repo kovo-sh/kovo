@@ -28,6 +28,7 @@ import type {
 } from './kernel/evidence-view/types.ts'
 import { frameResponseWireBody } from './kernel/evidence-view/wire-completeness.ts'
 import { verifyHostRecordSignature } from './kernel/invariants/crypto-forgery.ts'
+import { BROKER_CUT_MARK_HEADER } from './core/http/stream-horizon.ts'
 
 /** Why a rebuilt exchange stays a claim. */
 export type HostFactClaimReason =
@@ -94,8 +95,6 @@ function assertNeverCustody(c: never): never {
 const isHostClockStamp = (stamp: number | undefined): boolean =>
   typeof stamp === 'number' && Number.isFinite(stamp) && stamp > 0
 
-/** Host-reserved broker mark of a response body cut at its size cap (`prove-response-helpers.ts`; any case, any value). */
-const BROKER_TRUNCATED_HEADER = 'x-kovo-truncated'
 const EMPTY_HEADERS: WireHeaderLines = Object.freeze([])
 
 /**
@@ -224,7 +223,7 @@ export function assessHostFactCredit(sealed: SealedHostFactEvidence, exchangeId:
   const envelope = sealed.view.envelope(ref)
   if (envelope.kind === 'truncated') return false
   if (envelope.kind === 'pre_parsed_lossy') {
-    const marks = sealed.view.wireHeaders(ref, 'response', BROKER_TRUNCATED_HEADER)
+    const marks = sealed.view.wireHeaders(ref, 'response', BROKER_CUT_MARK_HEADER)
     if (!Array.isArray(marks) || marks.length > 0) return false
   }
   return true

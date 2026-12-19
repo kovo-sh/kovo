@@ -7,6 +7,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import { redact } from '../../redact.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
+import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 
 const PLACEHOLDER = '[redacted]'
 const shieldToken = (i: number): string => `KISCANARYSHIELD${i}X`
@@ -137,7 +138,7 @@ function declaredLengthPatch(
     response &&
     before >= BROKER_RESPONSE_BODY_HARD_MAX_BYTES &&
     after < BROKER_RESPONSE_BODY_HARD_MAX_BYTES &&
-    !entries.some(([k]) => named(k, 'x-kovo-truncated'))
+    !carriesBrokerCutMark(headers)
   const coded = entries
     .filter(([k]) => named(k, 'content-encoding'))
     .flatMap(([, v]) => valuesOf(v).flatMap(x => x.split(',').map(c => c.trim().toLowerCase())))
@@ -176,7 +177,7 @@ export function syncHeaderRecordLength(
       contentLength !== null && named(k, 'content-length') ? contentLength : v,
     ]),
   )
-  return markCut ? { ...out, 'x-kovo-truncated': 'kis-sanitized' } : out
+  return markCut ? { ...out, [BROKER_CUT_MARK_HEADER]: 'kis-sanitized' } : out
 }
 
 /** {@link declaredLengthPatch} applied to wire headers (multi-valued entries keep their arity). */
@@ -199,5 +200,5 @@ export function syncWireHeadersLength(
           : contentLength,
     ]),
   )
-  return markCut ? { ...out, 'x-kovo-truncated': 'kis-sanitized' } : out
+  return markCut ? { ...out, [BROKER_CUT_MARK_HEADER]: 'kis-sanitized' } : out
 }
