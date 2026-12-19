@@ -38,7 +38,7 @@ Give every seat the **byte-identical** Step 1 raw-facts brief and this single op
 ### 5-Seat, 4-Family Dispatch & Neutral Attempt-1 Framing
 
 - **Framing:** per [`council-plan/reference.md` §3](../council-plan/reference.md#3-dual-register-framing-by-model-family) on byte-identical brief + question; Claude/Astra prompts end with _"print your complete strategic response as your final stdout answer"_.
-- **Claude + Astra (`scratch/trajectory-audit-<slug>.jobs.json`):** ONE `node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/trajectory-audit-<slug>.jobs.json" --pool remote --allow-proactive-cyber --timeout-sec 3600` call; models, cyber fallback, Astra `local` split and retries per [council-plan Step 2a](../council-plan/reference.md#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson). Manifest = council-plan Step 2a's three entries with `ta<N>-` streams and `trajectory-audit-<slug>-<seat>.prompt.md` / `.md` names.
+- **Claude + Astra (`scratch/trajectory-audit-<slug>.jobs.json`):** ONE `node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/trajectory-audit-<slug>.jobs.json" --pool remote --timeout-sec 3600` call; models, cyber fallback, Astra `local` split and retries per [council-plan Step 2a](../council-plan/reference.md#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson). Manifest = council-plan Step 2a's three entries with `ta<N>-` streams and `trajectory-audit-<slug>-<seat>.prompt.md` / `.md` names.
 
 - **Gemini seats:** spawn `ta<N>-carbon` / `ta<N>-neon` in the same turn per [council-plan Step 2b](../council-plan/reference.md#step-2b--gemini-parallel-spawns-always-seated-regardless-of-quota), writing ONLY `scratch/trajectory-audit-<slug>-{carbon,neon}.md`.
 
