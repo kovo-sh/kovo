@@ -694,7 +694,10 @@ describe('ABN R7 kernel: Rule 8 on the live seam (stripped Cookie, absent x-csrf
           ...prb,
           wireAuthCustody: {
             ...c,
-            setCookieTransitions: [...c.setCookieTransitions, { kind: 'cleared', name: 'csrftoken' }],
+            setCookieTransitions: [
+              ...c.setCookieTransitions,
+              { kind: 'cleared', name: 'csrftoken' },
+            ],
           },
         },
       }),

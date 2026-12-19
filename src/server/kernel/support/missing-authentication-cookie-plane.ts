@@ -144,9 +144,7 @@ export function responseMayMint(e: Entry, plane: CookiePlane, v: string): boolea
     t = e.wireAuthCustody?.setCookieTransitions
   if (plane === 'atoms') return !t || t.some(x => x.kind === 'minted' && x.valueHmac === v)
   const plain = (setCookiePairs(e.step) ?? []).filter(([, x]) => x && !isRedacted(x)).length
-  return (
-    lines.some(l => l.includes(v)) || (t?.filter(x => x.kind === 'minted').length ?? 0) > plain
-  )
+  return lines.some(l => l.includes(v)) || (t?.filter(x => x.kind === 'minted').length ?? 0) > plain
 }
 
 /** Every non-empty cookie `e`'s response issues on `plane`; null on a folded, empty or deleting `Set-Cookie`. */
@@ -194,7 +192,10 @@ export function hostMirrorHeader(e: Entry, earlier: readonly Entry[]): HostMirro
     header = lowerName(b?.headerName ?? ''),
     wire = e.wireCredentialProvenance
   if (!n || !header || header === 'cookie' || isRfcCredentialsField(header)) return null
-  if (namesHeader(wire?.vaultHeaderNames, header) || namesHeader(wire?.callerAuthHeaderNames, header))
+  if (
+    namesHeader(wire?.vaultHeaderNames, header) ||
+    namesHeader(wire?.callerAuthHeaderNames, header)
+  )
     return null
   const atoms = e.wireAuthCustody?.wireCredentialAtoms ?? []
   if (atoms.some(a => a.carrier !== 'cookie' && lowerName(a.name) === header)) return null

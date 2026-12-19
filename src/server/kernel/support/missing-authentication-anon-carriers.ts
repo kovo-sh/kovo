@@ -265,10 +265,17 @@ function walk(c: Ctx, pool: ReadonlySet<Entry>): Walk {
     anon = new Set<Entry>(),
     sync = new Map<Entry, ReadonlySet<string>>()
   // A value on one cookie plane (plaintext, or a custody HMAC) is matched on that plane only (`requestMayCarry`).
-  const carriedBefore = (end: number, plane: CookiePlane, v: string, skipIssuers: boolean): boolean =>
+  const carriedBefore = (
+    end: number,
+    plane: CookiePlane,
+    v: string,
+    skipIssuers: boolean,
+  ): boolean =>
     c.entries.some(
       (x, j) =>
-        j < end && !(skipIssuers && c.issuer[j]) && requestMayCarry(x, c.planes[j] ?? null, plane, v),
+        j < end &&
+        !(skipIssuers && c.issuer[j]) &&
+        requestMayCarry(x, c.planes[j] ?? null, plane, v),
     )
   const mintKey = (o: string, plane: CookiePlane, n: string, v: string): string =>
     pairKey(o, pairKey(plane, pairKey(n, v)))
@@ -295,7 +302,8 @@ function walk(c: Ctx, pool: ReadonlySet<Entry>): Walk {
     if (!issues && i !== c.probeAt) return
     // Rule 8 judges what the anonymous-session probe itself mints: later carriers continue its session (never a taint).
     for (const [plane, n, v] of mintsOf(e))
-      if (v && !carriedBefore(issues ? i : i + 1, plane, v, false)) minted.add(mintKey(o, plane, n, v))
+      if (v && !carriedBefore(issues ? i : i + 1, plane, v, false))
+        minted.add(mintKey(o, plane, n, v))
     if (!issues) return
     for (const [n, v] of hiddenInputs(e.step.body ?? '')) served.add(pairKey(o, pairKey(n, v)))
   })
