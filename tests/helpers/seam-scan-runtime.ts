@@ -26,8 +26,10 @@ import {
   type SeamCodingSwarmRuntime,
 } from '../../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
+import { assertNever } from '../../src/shared/run-status.ts'
 import { Store } from '../../src/server/store.ts'
 import { STORE_SCRATCH_ROOT } from './store-scratch-root.ts'
+import { openPrimedStore } from './store-template.ts'
 
 /** Inert `$0` loopback profile: the seam requires one enabled model profile; no test turn ever reaches it. */
 const INERT_PROFILE = {
@@ -83,6 +85,75 @@ export interface SeamScanRuntime extends SeamCodingSwarmRuntime {
   dispose(): Promise<void>
 }
 
+/**
+ * A suite-shared Store (primed, inert profile saved once) + a started CanaryBroker, created once in `before()` and
+ * reused by every `createSeamScanRuntimeOnHost({ kind: 'shared', host }, ...)` cell. Each cell still owns its own
+ * project, run, RequestBroker, persona custody and bridge; `dispose()` here stops the listener and removes the Store.
+ */
+export interface SeamScanSharedHost {
+  readonly storage: Store
+  readonly canaryBroker: CanaryBroker
+  dispose(): Promise<void>
+}
+
+/** Where a cell's Store + CanaryBroker come from: minted per call (and torn down with it), or a suite-shared host. */
+export type SeamScanHostChoice =
+  | { readonly kind: 'fresh' }
+  | { readonly kind: 'shared'; readonly host: SeamScanSharedHost }
+
+/** Mint one shared host: a primed Store with the inert profile and a CanaryBroker whose listener is already running. */
+export async function createSeamScanSharedHost(): Promise<SeamScanSharedHost> {
+  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  const dataDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-seam-scan-shared-'))
+  const storage = openPrimedStore(dataDir)
+  const canaryBroker = new CanaryBroker({ storage })
+  const dispose = async (): Promise<void> => {
+    try {
+      await canaryBroker.stopListener()
+      canaryBroker.closeOob()
+    } finally {
+      storage.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  }
+  try {
+    await saveModelProfile(INERT_PROFILE, storage, { skipConnectionCheck: true })
+    await canaryBroker.startListener({ host: '127.0.0.1', port: 0 })
+  } catch (err) {
+    await dispose()
+    throw err
+  }
+  return { storage, canaryBroker, dispose }
+}
+
+/** The cell's Store + CanaryBroker for `choice`, and the teardown it owns (none for a shared host). */
+async function cellHost(
+  choice: SeamScanHostChoice,
+  canaryOverride: CanaryBroker | undefined,
+): Promise<{ storage: Store; canaryBroker: CanaryBroker; release: () => void }> {
+  switch (choice.kind) {
+    case 'shared':
+      return { ...choice.host, release: () => {} }
+    case 'fresh': {
+      const dataDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-seam-scan-'))
+      const storage = openPrimedStore(dataDir)
+      const release = (): void => {
+        storage.close()
+        rmSync(dataDir, { recursive: true, force: true })
+      }
+      try {
+        await saveModelProfile(INERT_PROFILE, storage, { skipConnectionCheck: true })
+      } catch (err) {
+        release()
+        throw err
+      }
+      return { storage, canaryBroker: canaryOverride ?? new CanaryBroker({ storage }), release }
+    }
+    default:
+      return assertNever(choice, 'SeamScanHostChoice')
+  }
+}
+
 function personaConfig(id: string, wire: SeamScanPersonaWire): InProcessPersonaConfig {
   const headers = Object.entries(wire.headers ?? {})
   const cookies = Object.entries(wire.cookies ?? {})
@@ -111,24 +182,27 @@ function personaConfig(id: string, wire: SeamScanPersonaWire): InProcessPersonaC
   return { ...principal, authKind: 'header', headerName: name, secret: value, ...extraHeaders }
 }
 
-/** Bind one real in-process seam + bridge runtime over `opts.target` (callers MUST `dispose()` it). */
+/** Bind one real in-process seam + bridge runtime over `opts.target` on a fresh Store (callers MUST `dispose()` it). */
 export async function createSeamScanRuntime(
   opts: SeamScanRuntimeOptions,
 ): Promise<SeamScanRuntime> {
+  return await createSeamScanRuntimeOnHost({ kind: 'fresh' }, opts)
+}
+
+/** {@link createSeamScanRuntime} with an explicit Store / CanaryBroker source (callers MUST `dispose()` it). */
+export async function createSeamScanRuntimeOnHost(
+  choice: SeamScanHostChoice,
+  opts: SeamScanRuntimeOptions,
+): Promise<SeamScanRuntime> {
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-  const dataDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-seam-scan-'))
-  const storage = new Store(dataDir)
-  const canaryBroker = opts.canaryBroker ?? new CanaryBroker({ storage })
-  const removeStore = (): void => {
-    storage.close()
-    rmSync(dataDir, { recursive: true, force: true })
-  }
+  if (choice.kind === 'shared' && opts.canaryBroker)
+    throw new Error('seam-scan-runtime: a shared host already owns its CanaryBroker')
+  const { storage, canaryBroker, release: removeStore } = await cellHost(choice, opts.canaryBroker)
   let cell: InProcessExecutionSeam
   // Caller-composed (not cell-owned): the warm pooled Chromium lives until this runtime closes it.
   let browser: ScopedBrowser | null = null
   const closeBrowser = async (): Promise<void> => await browser?.close()
   try {
-    await saveModelProfile(INERT_PROFILE, storage, { skipConnectionCheck: true })
     const broker = new RequestBroker({
       storage,
       canaryBroker,

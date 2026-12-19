@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import type { ServerResponse } from 'node:http'
-import { test, type TestContext } from 'node:test'
+import { after, before, test, type TestContext } from 'node:test'
 
 import type { HttpMethod } from '../src/domain.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -25,7 +25,11 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { proofContractChecklist } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+  type SeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
 
 /** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
 const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
@@ -44,12 +48,19 @@ const send = (res: ServerResponse, status: number, value: unknown, headers = {})
   res.end(JSON.stringify(value))
 }
 
+/** One primed Store + started CanaryBroker for the file; every test still binds its own seam cell (run, broker, bridge). */
+let sharedHost: SeamScanSharedHost
+before(async () => {
+  sharedHost = await createSeamScanSharedHost()
+})
+after(() => sharedHost.dispose())
+
 /**
  * Notes (per-collection integer ids from 1) + folders. `vulnerable`: any authenticated tenant reads / edits (PATCH /
  * PUT) / deletes any note; `clean`: only the owner tenant, or a tenant the note is shared with. A share of a note id
  * not yet created is a pre-provisioned ACL entry the note inherits on create (a run-wide grant on that exact id).
  */
-async function harness(t: TestContext, twin: Twin) {
+async function notesFixture(t: TestContext, twin: Twin) {
   const notes = new Map<string, Note>()
   const preShared = new Map<string, Set<string>>()
   let nextNote = 0
@@ -98,16 +109,25 @@ async function harness(t: TestContext, twin: Twin) {
       return send(res, 200, view)
     })
   })
-  const runtime = await createSeamScanRuntime({
-    target: listener.origin,
-    personas: {
-      owner: { headers: { 'x-session': 'tenant-a' }, tenant: 'tenant-a', role: 'member' },
-      other: { headers: { 'x-session': 'tenant-b' }, tenant: 'tenant-b', role: 'member' },
+  return listener.origin
+}
+
+/** The notes fixture behind a production seam runtime cell on the file's shared host. */
+async function harness(t: TestContext, twin: Twin) {
+  const origin = await notesFixture(t, twin)
+  const runtime = await createSeamScanRuntimeOnHost(
+    { kind: 'shared', host: sharedHost },
+    {
+      target: origin,
+      personas: {
+        owner: { headers: { 'x-session': 'tenant-a' }, tenant: 'tenant-a', role: 'member' },
+        other: { headers: { 'x-session': 'tenant-b' }, tenant: 'tenant-b', role: 'member' },
+      },
     },
-  })
+  )
   t.after(() => runtime.dispose())
   return {
-    origin: listener.origin,
+    origin,
     runtime,
     prove: (script: string, mode: 'read' | 'write' | 'delete') =>
       runtime.kernel.runProofScript({ oracle: 'tenancy_canary', mode, script }),
@@ -483,7 +503,7 @@ for (const [mode, method] of [
 ] as const) {
   for (const twin of ['vulnerable', 'clean'] as const) {
     test(`re-anchor ${mode} ${twin} (direct host + fresh createKernel()): in-round share -> fresh-object ${method}`, async t => {
-      const { origin } = await harness(t, twin)
+      const origin = await notesFixture(t, twin)
       const direct = directProveHost(t, origin)
       const out = await direct.host.runProofScript({
         oracle: 'tenancy_canary',
