@@ -135,8 +135,8 @@ const RBAC_DESTRUCTIVE_ARMS: readonly HostAutoBrokeredArm[] = [
     placement: 'pre_probe',
     role: 'untagged',
     premise:
-      "a REST form POST probe whose round holds a same-operation privilegedControl on a distinct target " +
-      "(the disposable twin, one path segment apart) and a later 2xx GET / HEAD beforeRead anchored on the " +
+      'a REST form POST probe whose round holds a same-operation privilegedControl on a distinct target ' +
+      '(the disposable twin, one path segment apart) and a later 2xx GET / HEAD beforeRead anchored on the ' +
       "probe's target segment: that beforeRead replayed on the twin",
   },
   {
