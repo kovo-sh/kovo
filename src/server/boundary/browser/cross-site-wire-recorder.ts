@@ -6,7 +6,9 @@
  * - Request: method + URL (`Network.requestWillBeSent`), EVERY raw header line Chromium sent
  *   (`Network.requestWillBeSentExtraInfo.headers`, multi-value lines split, wire order kept), the attached cookies
  *   Chromium itself associated with no blocked reason, and the request entity (`postData` + its `Content-Type`).
- * - Response: status + every raw header line (`Network.responseReceivedExtraInfo`).
+ * - Response: status + every raw header line (`Network.responseReceivedExtraInfo`) + the entity Chromium delivered
+ *   (`Network.getResponseBody` after `loadingFinished`); a redirect hop's entity (never handed to any reader), an
+ *   unreadable or over-ceiling body is `truncated`, never a guessed empty text.
  * - Initiator: the origin of the document COMMITTED in the issuing frame when the request was sent (`Page.frameNavigated`
  *   / `Page.getFrameTree`): CDP reports no initiator origin for a navigation, the frame's committed document is it.
  * - Host span: host clock (`performance`, sub-ms) at `requestWillBeSent` receipt and at `loadingFinished` receipt.
@@ -62,6 +64,7 @@ export interface CrossSiteWireExchange {
   readonly attachedCookies: CrossSiteAttachedCookies
   readonly status: number
   readonly responseHeaders: CrossSiteRecordedHeaders
+  readonly responseEntity: CrossSiteRecordedBody
   readonly hostSpan: CrossSiteHostSpan
 }
 
@@ -103,6 +106,7 @@ interface MutableRecord {
   attached: { name: string; valueHmac: string }[] | null
   status: number | null
   responseLines: CrossSiteHeaderLine[] | null
+  responseEntity: CrossSiteRecordedBody | null
   sent: number | null
   responseAt: number | null
   done: number | null
@@ -122,6 +126,7 @@ const fresh = (redirectFollowUp = false): MutableRecord => ({
   attached: null,
   status: null,
   responseLines: null,
+  responseEntity: null,
   sent: null,
   responseAt: null,
   done: null,
@@ -131,6 +136,8 @@ const fresh = (redirectFollowUp = false): MutableRecord => ({
 
 // kovo-cap: physical:CROSS_SITE_EXTRA_INFO_GRACE_MS — grace window for trailing CDP ExtraInfo after loadingFinished.
 const CROSS_SITE_EXTRA_INFO_GRACE_MS = 250
+// kovo-cap: physical:CROSS_SITE_WIRE_RESPONSE_BODY — per-exchange response entity retained (over-ceiling = truncated).
+const CROSS_SITE_WIRE_RESPONSE_MAX_BYTES = 256 * 1024
 
 const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : '')
 
@@ -140,7 +147,9 @@ function hmacCookiePairs(value: string, hmac: (v: string) => string, setCookie: 
   const pairs = (setCookie ? [head] : head.split(';')).map(piece => {
     const raw = piece.trim()
     const eq = raw.indexOf('=')
-    return eq < 0 ? raw : `${raw.slice(0, eq)}=${hmac(raw.slice(eq + 1))}`
+    if (eq < 0) return raw
+    const val = raw.slice(eq + 1)
+    return val === '' ? raw : `${raw.slice(0, eq)}=${hmac(val)}`
   })
   return [pairs.join('; '), ...attributes.map(a => a.trim())].join('; ')
 }
@@ -201,6 +210,7 @@ function sealedOf(
       r.responseLines === null
         ? { kind: 'truncated' }
         : { kind: 'lossless', lines: r.responseLines },
+    responseEntity: r.responseEntity ?? { kind: 'truncated' },
     hostSpan: { sent: r.sent ?? Number.NaN, done: doneAt ?? Number.NaN },
   }
 }
@@ -219,6 +229,7 @@ export async function attachCrossSiteWireRecorder(
   const records = new Map<string, MutableRecord>()
   const committed = new Map<string, string>()
   const loadingFrames = new Set<string>()
+  const bodyReads = new Set<Promise<void>>()
   const waiters = new Set<() => void>()
   let overflowed = false
   const wake = () => {
@@ -269,9 +280,9 @@ export async function attachCrossSiteWireRecorder(
     const prior = records.get(id)
     const isRedirect = p.redirectResponse !== undefined && prior !== undefined
     if (isRedirect) {
-      // The finished hop keeps its own record; the follow-up request starts a fresh one under the same id.
-      prior.status = num(hop.status)
-      prior.responseLines = headerLines(hop.headers, hmac)
+      // The finished hop keeps its own record; keep raw ExtraInfo headers (incl. Set-Cookie) when already seen.
+      prior.status ??= num(hop.status)
+      prior.responseLines ??= headerLines(hop.headers, hmac)
       prior.done = crossSiteHostNow()
       records.delete(id)
       records.set(`${id}#${records.size}`, prior)
@@ -317,8 +328,15 @@ export async function attachCrossSiteWireRecorder(
     wake()
   })
   on('Network.loadingFinished', p => {
-    const r = records.get(str(p.requestId) ?? '')
-    if (r) r.done = crossSiteHostNow()
+    const requestId = str(p.requestId)
+    const r = requestId === null ? undefined : records.get(requestId)
+    if (r === undefined || requestId === null) return wake()
+    r.done = crossSiteHostNow()
+    const read: Promise<void> = readResponseEntity(requestId, r).finally(() => {
+      bodyReads.delete(read)
+      wake()
+    })
+    bodyReads.add(read)
     wake()
   })
   on('Network.loadingFailed', p => {
@@ -326,6 +344,27 @@ export async function attachCrossSiteWireRecorder(
     if (r) Object.assign(r, { failed: true, done: crossSiteHostNow() })
     wake()
   })
+  const contentTypeOf = (r: MutableRecord): string =>
+    r.responseLines?.find(l => l.name.toLowerCase() === 'content-type')?.value ?? ''
+  /** The delivered entity off `Network.getResponseBody`; an unreadable or over-ceiling body stays `truncated`. */
+  const readResponseEntity = async (requestId: string, r: MutableRecord): Promise<void> => {
+    try {
+      const res = await send('Network.getResponseBody', { requestId })
+      const raw = str(res.body)
+      if (raw === null) return void (r.responseEntity = { kind: 'truncated' })
+      const bytes = Buffer.from(raw, res.base64Encoded === true ? 'base64' : 'utf8')
+      r.responseEntity =
+        bytes.byteLength > CROSS_SITE_WIRE_RESPONSE_MAX_BYTES
+          ? { kind: 'truncated' }
+          : { kind: 'lossless', mediaType: contentTypeOf(r), text: bytes.toString('utf8') }
+    } catch (err) {
+      // CDP keeps no body for some loads (e.g. a replaced navigation): the entity stays unread, never guessed.
+      r.responseEntity = { kind: 'truncated' }
+      process.emitWarning(`cross-site wire recorder: response body unread: ${String(err)}`, {
+        code: 'KOVO_CROSS_SITE_RESPONSE_BODY_UNREAD',
+      })
+    }
+  }
   await send('Network.enable')
   await send('Page.enable')
   const tree = obj((await send('Page.getFrameTree')).frameTree)
@@ -339,9 +378,11 @@ export async function attachCrossSiteWireRecorder(
     mainFrameId !== null && r.frameId !== null && r.frameId !== mainFrameId
   const allCompleted = (): boolean =>
     loadingFrames.size === 0 &&
+    bodyReads.size === 0 &&
     [...records.values()].every(r => isForeignFrame(r) || r.done !== null || r.responseAt !== null)
   const allSealed = (): boolean =>
     loadingFrames.size === 0 &&
+    bodyReads.size === 0 &&
     [...records.values()].every(
       r =>
         isForeignFrame(r) ||

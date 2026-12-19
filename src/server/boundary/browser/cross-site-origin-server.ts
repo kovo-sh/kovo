@@ -337,7 +337,8 @@ export async function openCrossSiteOriginServer(
  * - `goto` admits only the virtual cross-site origin or origins granted by `grant.canRead`;
  * - `route()` always fails closed (`cross_site_page_route_forbidden`, Mode 2 never intercepts);
  * - `waitForEvent('popup')` wraps the popup under the same guards and invokes `onPopup` before returning;
- * - locator `click()` goes through `click` (the root page: the CDP witness's host-dispatched click; a popup: Playwright).
+ * - locator `click()` goes through `click` (the root page: the CDP witness's host-dispatched click; a popup: Playwright);
+ * - every input verb (locator inputs, `keyboardPress`) on the page or a popup calls `onInput` before it dispatches.
  */
 export function wrapCrossSiteLivePage(deps: {
   readonly page: Page
@@ -349,8 +350,10 @@ export function wrapCrossSiteLivePage(deps: {
   readonly observers: WeakMap<Page, PassiveDialogObserver>
   readonly latch: LiveFailureLatch
   readonly click: LocatorClickDispatch
+  readonly onInput: () => void
 }): ScopedLivePage {
   const { page, root, crossSiteOrigin, grant, onPopup, closeRoot, observers, latch, click } = deps
+  const { onInput } = deps
   const secrets = personaSecrets(grant.personas ?? new Map())
   const scrub = (text: string): string => (secrets.length > 0 ? redact(text, secrets) : text)
   const observe = (p: Page): PassiveDialogObserver => {
@@ -391,7 +394,7 @@ export function wrapCrossSiteLivePage(deps: {
     screenSelector: selector => validateSafeSelector(selector, crossSiteOrigin, grant),
     screenUrl,
     screenFiles: files => screenedInputFilePayloads(files, () => false),
-    activate: () => undefined,
+    activate: onInput,
     intervene: () => undefined,
     latch,
   }
@@ -442,9 +445,11 @@ export function wrapCrossSiteLivePage(deps: {
         observers,
         latch,
         click: playwrightClick,
+        onInput,
       })
     },
     keyboardPress: async key => {
+      onInput()
       await latch.run(() => page.keyboard.press(key))
     },
     route: async () => {
@@ -492,6 +497,8 @@ export interface CrossSiteOriginPageSession {
   readonly witness: CrossSiteCdpWitness
   /** Every CDP wire exchange observed on this page (and any popup in its context), sealed when complete. */
   exchanges(): readonly CrossSiteRecordedWireExchange[]
+  /** Input verbs dispatched anywhere in this context (every page and popup, any origin), counted before dispatch. */
+  dispatchedInputs(): number
   /**
    * Install (or clear with `null`) the host step run after the pre-click drain and immediately before each root-page
    * locator click dispatches (`kovo.diff`'s pre-click stability readback).
@@ -575,7 +582,7 @@ export async function openCrossSiteOriginPage(deps: {
       const deadline = AbortSignal.timeout(CROSS_SITE_PAGE_DRAIN_MS)
       const waitSignal =
         drainSignal !== undefined
-          ? AbortSignal.any([deps.originSignal, drainSignal, deadline])
+          ? AbortSignal.any([drainSignal, deadline])
           : AbortSignal.any([deps.originSignal, deadline])
       if (!rootPage.isClosed()) {
         // Flush one renderer task turn so any synchronous form.submit() / location.assign() enters CDP.
@@ -615,6 +622,7 @@ export async function openCrossSiteOriginPage(deps: {
     const observers = new WeakMap<Page, PassiveDialogObserver>()
     const latch = new LiveFailureLatch()
     let beforeClick: (() => Promise<void>) | null = null
+    let inputs = 0
     // Scroll the (attached, stable) target into view, then ONE host-dispatched click at its box centre, so the witness
     // owns the click's host span, hit test and activation facts. Never Playwright's `trial` click: on an `<iframe>` it
     // still delivers a click into the frame.
@@ -636,6 +644,9 @@ export async function openCrossSiteOriginPage(deps: {
       observers,
       latch,
       click: witnessedClick,
+      onInput: () => {
+        inputs += 1
+      },
     })
 
     const session: CrossSiteOriginPageSession = {
@@ -646,6 +657,7 @@ export async function openCrossSiteOriginPage(deps: {
       page: scoped,
       witness,
       exchanges: () => recorders.flatMap(r => r.exchanges()),
+      dispatchedInputs: () => inputs,
       setBeforeClickHook: hook => {
         beforeClick = hook
       },

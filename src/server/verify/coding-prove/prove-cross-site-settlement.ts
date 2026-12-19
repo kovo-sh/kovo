@@ -1,9 +1,9 @@
 /**
  * Cross-site browser settlement (`layer: verify`): judges the host-sealed Mode 2 recordings `kovo.crossSite(routes?)`
  * captures in a round (`boundary/browser/cross-site-browser-session.ts`) through the untouched browser-stack kernel
- * oracles `evaluateBrowserCsrf` and `evaluateBrowserClickjacking` (`prove-cross-site-clickjacking.ts`), and implements
- * the `browser_csrf` and `browser_clickjacking` routes' round settlement (the terminal arm's per-oracle handler, never
- * a new settlement arm).
+ * oracles `evaluateBrowserCsrf`, `evaluateBrowserClickjacking` (`prove-cross-site-clickjacking.ts`), and
+ * `evaluateBrowserSso` (`prove-cross-site-sso.ts`), and implements the `browser_csrf`, `browser_clickjacking`, and
+ * `browser_sso` routes' round settlement (the terminal arm's per-oracle handler, never a new settlement arm).
  *
  * Kernel input: the recording's facts verbatim (victim custody + sealed CDP exchange + host-stamped readbacks, and the
  * credential-free twin as `unauthTwin`). The session cookie is never chosen by the script: each persona cookie whose
@@ -25,10 +25,16 @@ import type {
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { spec as BROWSER_CLICKJACKING_ROUTE } from './oracles/browser_clickjacking.route.ts'
 import { spec as BROWSER_CSRF_ROUTE } from './oracles/browser_csrf.route.ts'
+import { spec as BROWSER_SSO_ROUTE } from './oracles/browser_sso.route.ts'
 import {
   judgeCrossSiteClickjacking,
   type CrossSiteClickjackingRecord,
 } from './prove-cross-site-clickjacking.ts'
+import {
+  judgeCrossSiteSso3A,
+  judgeCrossSiteSso3B,
+  type SsoJudgedOutcome,
+} from './prove-cross-site-sso.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -51,6 +57,14 @@ const CLICKJACKING_HINT =
   'Open one kovo.crossSite(routes?) origin framing the target in an <iframe> and run kovo.diff({ observe, control, ' +
   'probe }) where control opens xs.newPage(anon) and probe opens xs.newPage(owner), each clicking the framed control ' +
   'once, and observe reads the victim state.'
+const BROWSER_SSO_ORACLE = BROWSER_SSO_ROUTE.route[0]
+const SSO_HINT =
+  'Open one kovo.crossSite(routes?) origin with real Chromium pages and host-minted victimCanary markers: for ' +
+  'sso_credential_leak (3A) run the anonymous baseline before the cross-site callback and redeem anonymously after; ' +
+  'for sso_login_csrf (3B) deliver the attacker callback cross-site to a fresh unauthenticated victim context ' +
+  'bracketed by identical readbacks plus a third isolated tampered-callback control context.'
+// kovo-cap: physical:CROSS_SITE_SSO_SETTLE_DRAIN_MS — upper bound draining open cross-site pages before SSO settlement.
+const CROSS_SITE_SSO_SETTLE_DRAIN_MS = 2_000
 
 export interface CrossSiteStateReadback {
   readonly lossless: boolean
@@ -479,18 +493,80 @@ export function judgeCrossSiteCsrf(record: CrossSiteCsrfRecord): CrossSiteJudgem
 /** True when the round's oracle is a cross-site browser-stack route (the terminal arm hands it to this module). */
 export function settlesCrossSite(input: Pick<ProofScriptInput, 'oracle'>): boolean {
   const canonical = resolveOracleRoute(input.oracle)?.canonical
-  return canonical === BROWSER_CSRF_ORACLE || canonical === BROWSER_CLICKJACKING_ORACLE
+  return (
+    canonical === BROWSER_CSRF_ORACLE ||
+    canonical === BROWSER_CLICKJACKING_ORACLE ||
+    canonical === BROWSER_SSO_ORACLE
+  )
 }
 
-/** Settle a cross-site round through its route's kernel oracle (`browser_clickjacking`, else `browser_csrf`). */
-export function settleCrossSiteRound(
+/** Settle a cross-site round through its route's kernel oracle (`browser_clickjacking`, `browser_sso`, or `browser_csrf`). */
+export async function settleCrossSiteRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
-): RoundExecutionResult {
-  return resolveOracleRoute(input.oracle)?.canonical === BROWSER_CLICKJACKING_ORACLE
-    ? settleClickjackingRound(core, state, input)
-    : settleCsrfRound(core, state, input)
+): Promise<RoundExecutionResult> {
+  const canonical = resolveOracleRoute(input.oracle)?.canonical
+  if (canonical === BROWSER_CLICKJACKING_ORACLE) return settleClickjackingRound(core, state, input)
+  if (canonical === BROWSER_SSO_ORACLE) return settleSsoRound(core, state, input)
+  return settleCsrfRound(core, state, input)
+}
+
+/** `browser_sso`: drain open cross-site pages and judge recorded 3A / 3B facts through `evaluateBrowserSso`. */
+async function settleSsoRound(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): Promise<RoundExecutionResult> {
+  const stage = BROWSER_SSO_ORACLE
+  const count = (name: string) => core.onCounter?.(`coding_prove.browser_sso.${name}`)
+  const pages = roundPages.get(state) ?? []
+  await Promise.allSettled(
+    pages.map(p => p.session.drain(AbortSignal.timeout(CROSS_SITE_SSO_SETTLE_DRAIN_MS))),
+  )
+  const requested = input.mode ?? (input.oracle === BROWSER_SSO_ORACLE ? undefined : input.oracle)
+  const want3A = requested !== 'sso_login_csrf'
+  const want3B = requested !== 'sso_credential_leak'
+  const outcomes: SsoJudgedOutcome[] = []
+  if (want3A) {
+    const o = judgeCrossSiteSso3A(core, state, pages, exchangeHostSpanOf)
+    if (o !== null) outcomes.push(o)
+  }
+  if (want3B) {
+    const o = judgeCrossSiteSso3B(core, state, pages)
+    if (o !== null) outcomes.push(o)
+  }
+  const settled = outcomes.find(o => o.judgement.confirmed) ?? outcomes[0] ?? null
+  if (settled === null) {
+    count('rejected.cross_site_sso_missing_evidence')
+    const path = inferPathTemplate(input, state.exchanges)
+    return rejectedSettlement(
+      path,
+      'cross_site_sso_missing_evidence',
+      `No SSO callback / redemption or login-CSRF evidence recorded in the round. ${SSO_HINT}`,
+      stage,
+    )
+  }
+  const { judgement } = settled
+  const path = settled.path ?? inferPathTemplate(input, state.exchanges)
+  if (!judgement.confirmed) {
+    count(`rejected.${judgement.reasonCode}`)
+    const code = machineCode('custody_oracle_rejected', judgement.reasonCode)
+    return rejectedSettlement(path, code, `${judgement.reason}. ${SSO_HINT}`, stage)
+  }
+  const vulnClass = judgement.vulnClass ?? 'sso_credential_leak'
+  count(`confirmed.${vulnClass}`)
+  return confirmedSettlement(true, path, judgement.reasonCode, {
+    oracle: stage,
+    mode: vulnClass,
+    vulnClass,
+    evidence: {
+      targetOrigin: core.targetOrigin,
+      vulnClass,
+      reason: judgement.reason,
+    },
+    exchangeIds: settled.exchangeIds,
+  })
 }
 
 /** `browser_clickjacking`: the round's ONE framed-click recording -> `evaluateBrowserClickjacking` (relayed unchanged). */
