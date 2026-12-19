@@ -1,0 +1,298 @@
+/**
+ * GATE-CACHE-S2 guards (`scripts/lib/gate-unit-cache-store.mts`, the `remote-gate-memo.mts` unit transport): the
+ * coordinator store, its key custody and dispatch ledger, and a seed / pull round trip. Loopback: the coordinator and
+ * each gate "node" are separate dirs, and each node gate is a real traced unit (`runTracedUnit`, the unit tracer
+ * preloaded) recording into its own store. The generated sh lines run under a real `sh` in tests/remote-gate-memo.test.ts.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { gateToolchain } from '../scripts/lib/gate-tree-cache.mts'
+import {
+  ENTRY_VERSION,
+  gateUnitCustodyDir,
+  gateUnitRoleOfLane,
+  lookupReplica,
+  openCoordinatorStore,
+  producerOf,
+  unitIndexDigest,
+} from '../scripts/lib/gate-unit-cache-store.mts'
+import { openGateUnitSession, runTracedUnit } from '../scripts/lib/gate-unit-cache.mts'
+import {
+  openRemoteGateUnit,
+  REMOTE_GATE_UNIT_MARKER,
+  takeRemoteGateUnitLine,
+} from '../scripts/lib/remote-gate-memo.mts'
+
+const LIB = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'lib')
+const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-s2-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+const repo = join(scratch, 'repo')
+mkdirSync(repo)
+const toolchain = gateToolchain(repo)
+
+let n = 0
+/** A fresh coordinator: its own data (custody) and cache (store) dirs, outside `repo`. */
+function coordinator() {
+  const dir = join(scratch, `coord-${n++}`)
+  const env = { KOVO_DATA_DIR: join(dir, 'data'), KOVO_CACHE_DIR: join(dir, 'cache') }
+  const lines: string[] = []
+  const store = openCoordinatorStore({ env, repoDir: repo, log: l => lines.push(l) })
+  return { env, lines, store }
+}
+
+const hex = (c: string) => c.repeat(64)
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
+/** A node PASS body as Slice 1 writes it. */
+function body(producer: object, over: Record<string, unknown> = {}) {
+  return JSON.stringify({
+    v: ENTRY_VERSION,
+    verdict: 'PASS',
+    unit: 'test:tests/a.test.ts',
+    key: hex('a'),
+    index: hex('b'),
+    toolchain,
+    producer,
+    reads: [{ kind: 'absent', path: 'x.json' }],
+    cpuMs: 7,
+    recordedAt: '2026-12-19T00:00:00.000Z',
+    ...over,
+  })
+}
+const merge = (runId: string) => ({ kind: 'dispatched', runId, role: 'merge' })
+const records = (root: string) =>
+  existsSync(root)
+    ? readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(f =>
+        /\/[0-9a-f]{64}\.json$/.test(f),
+      )
+    : []
+
+test('forged MAC: a tampered record is rejected (reason=mac), a corrupt one is unreadable; neither is seeded', () => {
+  const c = coordinator()
+  c.store.recordDispatch('run-1', 'merge')
+  assert.equal(c.store.admit(body(merge('run-1'))), 'installed')
+  const [rec] = records(c.store.root)
+  assert.ok(rec)
+  const path = join(c.store.root, rec)
+  const signed = readFileSync(path, 'utf8')
+  assert.equal(c.store.seedRecords().length, 1)
+
+  writeFileSync(path, signed.replace('"cpuMs":7', '"cpuMs":8'))
+  assert.deepEqual(c.store.seedRecords(), [])
+  assert.match(c.lines.at(-1)!, /^GATE_UNIT_REJECT reason=mac entry=\S+\.json$/)
+
+  writeFileSync(path, signed.replace(/"mac":"[0-9a-f]{64}"/, `"mac":"${hex('0')}"`))
+  assert.deepEqual(c.store.seedRecords(), [])
+  assert.match(c.lines.at(-1)!, /^GATE_UNIT_REJECT reason=mac /)
+
+  writeFileSync(path, signed.slice(0, 20))
+  assert.deepEqual(c.store.seedRecords(), [])
+  assert.match(c.lines.at(-1)!, /^GATE_UNIT_REJECT reason=unreadable /)
+
+  // A signed record moved under another index is not that index's entry.
+  writeFileSync(path, signed)
+  const moved = join(c.store.root, hex('c'), rec.split('/')[1]!)
+  mkdirSync(dirname(moved))
+  writeFileSync(moved, signed)
+  assert.equal(c.store.seedRecords().length, 1)
+  assert.match(c.lines.at(-1)!, /^GATE_UNIT_REJECT reason=misfiled /)
+})
+
+test('foreign runId: only a dispatch-ledger run under its ledger role is admitted (fail closed)', () => {
+  const c = coordinator()
+  c.store.recordDispatch('run-2', 'pre-enqueue')
+  assert.equal(c.store.admit(body(merge('run-foreign'))), 'producer')
+  assert.match(
+    c.lines.at(-1)!,
+    /^GATE_UNIT_REJECT reason=producer entry=pull run=run-foreign role=merge ledger=absent$/,
+  )
+  assert.equal(
+    c.store.admit(body(merge('run-2'))),
+    'producer',
+    'claimed role differs from the ledger role',
+  )
+  assert.equal(c.store.admit(body({ kind: 'local' })), 'producer')
+  assert.equal(c.store.admit(body(merge('run-2'), { v: 'gate-unit-v1' })), 'unrecognized')
+  assert.equal(c.store.admit('{"v":'), 'unreadable')
+  assert.deepEqual(records(c.store.root), [])
+  assert.equal(
+    c.store.admit(body({ kind: 'dispatched', runId: 'run-2', role: 'pre-enqueue' })),
+    'installed',
+  )
+  assert.equal(records(c.store.root).length, 1)
+  // The stderr hook: a marker line is admitted, any other line is not a unit line.
+  assert.equal(
+    takeRemoteGateUnitLine(`${REMOTE_GATE_UNIT_MARKER}${body(merge('nope'))}`, c.store),
+    'producer',
+  )
+  assert.equal(takeRemoteGateUnitLine('worker-gate: PASS', c.store), null)
+})
+
+test('key custody: mode 0600 outside the repo; a widened key or a key dir inside the repo fails closed', () => {
+  const c = coordinator()
+  const key = join(gateUnitCustodyDir(c.env), 'hmac.key')
+  assert.equal(statSync(key).mode & 0o777, 0o600)
+  assert.equal(statSync(dirname(key)).mode & 0o077, 0)
+  assert.ok(!c.store.root.startsWith(dirname(key)))
+  chmodSync(key, 0o644)
+  assert.throws(
+    () => openCoordinatorStore({ env: c.env, repoDir: repo, log: () => {} }),
+    /must be 0600/,
+  )
+  const inside = { KOVO_DATA_DIR: join(repo, '.data'), KOVO_CACHE_DIR: join(scratch, 'x') }
+  assert.throws(
+    () => openCoordinatorStore({ env: inside, repoDir: repo, log: () => {} }),
+    /inside the repo/,
+  )
+  const lines: string[] = []
+  const unit = openRemoteGateUnit({
+    role: 'merge',
+    runId: 'run-3',
+    repoDir: repo,
+    env: inside,
+    log: l => lines.push(l),
+  })
+  assert.equal(unit, null)
+  assert.match(
+    lines[0]!,
+    /^GATE_UNIT_STORE_UNAVAILABLE role=merge run=run-3 error=.*inside the repo/,
+  )
+  assert.throws(() => producerOf({ KOVO_GATE_UNIT_PRODUCER: 'merge:bad id' }), /<role>:<runId>/)
+  assert.deepEqual(producerOf({}), { kind: 'local' })
+  assert.equal(gateUnitRoleOfLane('landing'), 'merge')
+  assert.equal(gateUnitRoleOfLane('advisory'), 'pre-enqueue')
+})
+
+test('toolchain skew: a replica recorded under another node reports miss reason=toolchain:node', () => {
+  const dir = join(scratch, 'replica', hex('b'))
+  mkdirSync(dir, { recursive: true })
+  const skewed = JSON.parse(body(merge('run-4'), { toolchain: { ...toolchain, node: 'v0.0.0' } }))
+  writeFileSync(join(dir, `${hex('d')}.json`), JSON.stringify({ body: skewed, mac: hex('e') }))
+  const lines: string[] = []
+  const want = { unit: 'test:tests/a.test.ts', key: hex('a'), toolchain }
+  assert.deepEqual(
+    lookupReplica(dir, want, l => lines.push(l)),
+    { kind: 'skew', reason: 'toolchain:node' },
+  )
+  assert.deepEqual(lines, ['GATE_UNIT miss unit=test:tests/a.test.ts reason=toolchain:node'])
+  const fresh = JSON.parse(body(merge('run-4')))
+  writeFileSync(join(dir, `${hex('f')}.json`), JSON.stringify({ body: fresh, mac: hex('e') }))
+  const hit = lookupReplica(dir, want, () => {})
+  assert.equal(hit.kind, 'entries')
+  writeFileSync(join(dir, `${hex('9')}.json`), '{')
+  lookupReplica(dir, want, l => lines.push(l))
+  assert.match(lines.at(-1)!, /^GATE_UNIT_REJECT reason=unreadable /)
+})
+
+/** The checkout every node gates (`app-a`): the unit tracer (type-stripped once), the unit, its fixture. */
+const tracer = join(repo, 'scripts', 'lib', 'test-import-trace.mjs')
+mkdirSync(dirname(tracer), { recursive: true })
+writeFileSync(
+  tracer,
+  stripTypeScriptTypes(readFileSync(join(LIB, 'test-import-trace.mts'), 'utf8')),
+)
+writeFileSync(
+  join(repo, 'unit.mjs'),
+  `import { readFileSync } from 'node:fs'\nreadFileSync('fixture.json', 'utf8')\n`,
+)
+writeFileSync(join(repo, 'fixture.json'), '{"a":1}')
+
+/** One node gate: a shadow session as the gate script's env sets it (producer, node cache) over one traced unit. */
+function runNode(name: string, producer: string) {
+  const cache = join(scratch, `${name}-cache`)
+  const lines: string[] = []
+  const env = {
+    KOVO_GATE_UNIT_CACHE: 'shadow',
+    KOVO_GATE_UNIT_PRODUCER: producer,
+    KOVO_CACHE_DIR: cache,
+    KOVO_TMPDIR: scratch,
+  }
+  const session = openGateUnitSession({
+    lane: 'rt',
+    root: repo,
+    jobs: 1,
+    env,
+    log: l => lines.push(l),
+  })
+  assert.ok(session)
+  const unitEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin' }
+  const u = session.begin({
+    name: 'unit',
+    argv: ['unit.mjs'],
+    env: unitEnv,
+    tempRoots: [],
+    inputs: [],
+  })
+  const run = { tracer, execArgv: [], script: 'unit.mjs', args: [], cwd: repo, env: unitEnv }
+  const r = runTracedUnit(u, run)
+  assert.equal(r.status, 0, lines.join('\n'))
+  const store = join(cache, 'gate-unit-cache')
+  // What `remoteGateUnitPullLines` prints after the gate (its real sh runs in tests/remote-gate-memo.test.ts).
+  const pulled = readdirSync(store)
+    .filter(f => /^[0-9a-f]{64}\.json$/.test(f))
+    .map(f => `${REMOTE_GATE_UNIT_MARKER}${readFileSync(join(store, f), 'utf8')}`)
+  return { lookup: r.lookup, lines, store, pulled }
+}
+
+test('seed / pull round trip: a node PASS rides back signed and is a replica hit on another node', () => {
+  const c = coordinator()
+  const say: string[] = []
+  const open = (role: 'merge' | 'pre-enqueue', runId: string) =>
+    openRemoteGateUnit({ role, runId, repoDir: repo, env: c.env, log: l => say.push(l) })
+  const first = open('merge', 'run-a')
+  assert.ok(first, say.join('\n'))
+  assert.ok(first.seedLines.includes('export KOVO_GATE_UNIT_CACHE=shadow'))
+  assert.ok(first.seedLines.includes("export KOVO_GATE_UNIT_PRODUCER='merge:run-a'"))
+  const a = runNode('node-a', 'merge:run-a')
+  assert.deepEqual(a.lookup, { would: 'miss', reason: 'no_entry' })
+  assert.equal(a.pulled.length, 1)
+  const pass = JSON.parse(a.pulled[0]!.slice(REMOTE_GATE_UNIT_MARKER.length))
+  assert.deepEqual(pass.producer, { kind: 'dispatched', runId: 'run-a', role: 'merge' })
+  assert.equal(pass.index, unitIndexDigest('rt:unit', 'unit.mjs', sha256('')))
+  assert.deepEqual(pass.toolchain, toolchain)
+  assert.equal(first.take(a.pulled[0]!), true)
+  assert.equal(first.take('unrelated'), false)
+  assert.equal(first.summary(), 'GATE_UNIT_TRANSPORT role=merge run=run-a shipped=0 pulled=1')
+
+  const second = open('pre-enqueue', 'run-b')
+  assert.ok(second)
+  assert.match(second.summary(), /shipped=1 pulled=0$/)
+  // What `remoteGateUnitSeedLines` writes on the node: each signed record under <store>/<index>/<digest>.json.
+  const [seed] = c.store.seedRecords()
+  assert.ok(seed && second.seedLines.some(l => l.includes(`/${seed.index}/${seed.digest}.json`)))
+  mkdirSync(join(scratch, 'node-b-cache', 'gate-unit-cache', seed.index), { recursive: true })
+  writeFileSync(
+    join(scratch, 'node-b-cache', 'gate-unit-cache', seed.index, `${seed.digest}.json`),
+    seed.text,
+  )
+  const b = runNode('node-b', 'pre-enqueue:run-b')
+  assert.equal(b.lookup.would, 'hit', b.lines.join('\n'))
+  // node-b re-records the PASS under run-b: admitted under its own ledger role, one more signed record.
+  assert.equal(second.take(b.pulled[0]!), true)
+  assert.equal(records(c.store.root).length, 2)
+  // A PASS claiming a run the coordinator never dispatched is rejected, never signed.
+  const forged = runNode('node-c', 'merge:run-never-dispatched')
+  assert.equal(second.take(forged.pulled[0]!), true)
+  assert.match(second.summary(), /pulled=1 rejected=\[producer\]$/)
+  assert.equal(records(c.store.root).length, 2)
+  assert.match(
+    say.at(-1)!,
+    /^GATE_UNIT_REJECT reason=producer entry=pull run=run-never-dispatched role=merge ledger=absent$/,
+  )
+})

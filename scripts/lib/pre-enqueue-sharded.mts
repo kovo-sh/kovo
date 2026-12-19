@@ -151,6 +151,8 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
         'main',
         '--gate-cmd',
         command,
+        '--gate-role',
+        'pre-enqueue',
         '--json',
       ],
       log,

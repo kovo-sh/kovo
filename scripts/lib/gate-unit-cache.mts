@@ -28,9 +28,17 @@ import fs, {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { constants, homedir, tmpdir } from 'node:os'
+import { constants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { gateToolchain, type GateToolchain } from './gate-tree-cache.mts'
+import {
+  ENTRY_VERSION,
+  gateUnitStoreRoot,
+  lookupReplica,
+  producerOf,
+  unitIndexDigest,
+  type Producer,
+} from './gate-unit-cache-store.mts'
 import {
   envSetDigest,
   envValueDigest,
@@ -48,7 +56,6 @@ import {
 } from './test-import-trace.mts'
 
 export const GATE_UNIT_CACHE_ENV = 'KOVO_GATE_UNIT_CACHE'
-const ENTRY_VERSION = 'gate-unit-v1'
 
 declare const unitIdBrand: unique symbol
 /** `<lane>:<name>`, e.g. `test:tests/foo.test.ts`, `static:--shard 1/4`, `tsc:--gate`. */
@@ -96,6 +103,11 @@ export interface UnitEntry {
   readonly verdict: 'PASS'
   readonly unit: UnitId
   readonly key: string
+  /** The coordinator store index (`gate-unit-cache-store.mts` `unitIndexDigest`: the key minus the toolchain). */
+  readonly index: string
+  readonly toolchain: Toolchain
+  /** The dispatched gate run that recorded it (only those are admitted into the coordinator store). */
+  readonly producer: Producer
   readonly reads: readonly Read[]
   readonly cpuMs: number
   readonly recordedAt: string
@@ -384,7 +396,8 @@ export function openGateUnitSession(o: {
   if (gateUnitCacheMode(env) === 'off') return null
   const log = o.log ?? ((line: string) => process.stderr.write(`${line}\n`))
   const root = resolve(o.root)
-  const store = join(env.KOVO_CACHE_DIR || join(homedir(), '.cache', 'kovo'), 'gate-unit-cache')
+  const store = gateUnitStoreRoot(env)
+  const producer = producerOf(env)
   mkdirSync(store, { recursive: true })
   const manifestPath = join(root, KERNEL_MANIFEST)
   const kernel = existsSync(manifestPath)
@@ -420,9 +433,9 @@ export function openGateUnitSession(o: {
         const inputs = sha256(spec.inputs.join('\0'))
         const digest = sha256(JSON.stringify([ENTRY_VERSION, id, argv, toolchain, inputs]))
         const key: IndexKey = { unit: id, argv, toolchain, inputs, digest }
+        const index = unitIndexDigest(id, argv, inputs)
         const ctx: UnitCtx = { env: spec.env, tempRoots: spec.tempRoots }
-        const pre =
-          bedrockFresh(spec) ?? lookupEntry(h, join(store, `${key.digest}.json`), key.digest, ctx)
+        const pre = bedrockFresh(spec) ?? lookupEntry(h, store, key, index, ctx, log)
         const traceDir = mkdtempSync(join(env.KOVO_TMPDIR || tmpdir(), 'kovo-unit-'))
         const rootToken = randomUUID()
         let finished = false
@@ -453,6 +466,9 @@ export function openGateUnitSession(o: {
                 verdict: 'PASS',
                 unit: id,
                 key: key.digest,
+                index,
+                toolchain,
+                producer,
                 reads: trace.reads,
                 cpuMs: trace.cpuMs,
                 recordedAt: new Date().toISOString(),
@@ -506,15 +522,38 @@ function bedrockFresh(spec: GateUnitSpec): Lookup | null {
   return null
 }
 
-function lookupEntry(h: HostFacts, path: string, key: string, ctx: UnitCtx): Lookup {
-  if (!existsSync(path)) return { would: 'miss', reason: 'no_entry' }
-  const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
-  if (!isEntry(parsed, key)) return { would: 'miss', reason: 'entry_unrecognized' }
-  for (const r of parsed.reads) {
-    const changed = readChanged(h, r, ctx)
-    if (changed !== null) return { would: 'miss', reason: changed }
+/**
+ * This host's own PASS (`<store>/<key>.json`) and the coordinator-seeded replica (`<store>/<index>/`, Slice 2): a hit
+ * when any entry's reads all re-derive; else the first entry's changed read, the replica's toolchain skew, or no entry.
+ */
+function lookupEntry(
+  h: HostFacts,
+  store: string,
+  key: IndexKey,
+  index: string,
+  ctx: UnitCtx,
+  log: (line: string) => void,
+): Lookup {
+  const candidates: UnitEntry[] = []
+  let reason = 'no_entry'
+  const own = join(store, `${key.digest}.json`)
+  if (existsSync(own)) {
+    const parsed: unknown = JSON.parse(readFileSync(own, 'utf8'))
+    if (isEntry(parsed, key.digest)) candidates.push(parsed)
+    else reason = 'entry_unrecognized'
   }
-  return { would: 'hit', entry: key }
+  const want = { unit: key.unit, key: key.digest, toolchain: key.toolchain }
+  const replica = lookupReplica(join(store, index), want, log)
+  if (replica.kind === 'entries') candidates.push(...replica.entries)
+  else if (replica.kind === 'skew' && reason === 'no_entry') reason = replica.reason
+  let changedReason: string | null = null
+  for (const c of candidates) {
+    let changed: string | null = null
+    for (const r of c.reads) if ((changed = readChanged(h, r, ctx)) !== null) break
+    if (changed === null) return { would: 'hit', entry: key.digest }
+    changedReason ??= changed
+  }
+  return { would: 'miss', reason: changedReason ?? reason }
 }
 
 /** Pre-run bedrock > would-hit > the run's own trace (taint / kernel read) > the lookup's miss. */
