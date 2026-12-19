@@ -11,8 +11,10 @@
  *    credentialed outsider read, wire-denied): only its arms' credential custody is checked here; it never discharges
  *    alone, since the evaluator pairs it with the `existing_entity_anon_mutation` entitlement that binds both denials to
  *    the owner's canonical read in `./anon-mutation-entitlement.ts`.
- *  - `cross_tenant`: `peer_denied` (another tenant's principal, wire-`403`/`404`-denied on the same request; an
- *    unsafe-method denial only on the peer's own `ForgeryPlaneCustody`, `./principal-echo.ts`).
+ *  - `cross_tenant`: the controls of `./cross-tenant-control.ts` (canary-less custody W1b): `peer_denied` (another
+ *    tenant's principal, wire-`403`/`404`-denied on the same request; an unsafe-method denial only on the peer's own
+ *    `ForgeryPlaneCustody`, `./principal-echo.ts`), its capability-witnessed `canonical_op_denied`, and the 2-tenant
+ *    `scope_partition` tiers, which never discharge (the Bedrock `2t_shared_workspace_ambiguous` hold).
  *  - `intra_tenant_role` (CT5: a peer or anonymous denial never proves a role boundary): `role_denied` (a same-tenant
  *    principal denied the same request), `sibling_op_denied` (the probe's own principal wire-`403`-denied a sibling
  *    operation on the same origin and request plane), wire-witnessed `capability_dominance` (another same-tenant principal served an
@@ -44,7 +46,6 @@ import {
   type DenialPremiseGap,
   type FactEvidenceProjection,
   type ProbeAcceptanceMode,
-  type ReArmedCarrier,
 } from '../support/typed-outcome.ts'
 import {
   isCreditedForbidden,
@@ -53,10 +54,13 @@ import {
   type PolicyToggleWitness,
 } from './policy-toggle.ts'
 import {
-  assessForgeryPlaneCustody,
-  needsForgeryPlaneCustody,
-  type ForgeryPlaneCode,
-} from './principal-echo.ts'
+  classifyCrossTenantControl,
+  type CrossTenantCode,
+  type CrossTenantControl,
+  type CrossTenantReject,
+  type PersonaTenancy,
+  type TwoTenantTier,
+} from './cross-tenant-control.ts'
 import type { SameRequestWithheldControl } from './role-entitlement.ts'
 import type { AnonReadDeniedControl } from './anon-mutation-entitlement.ts'
 import {
@@ -73,8 +77,7 @@ import {
 
 /** The security boundary a finding claims was crossed. */
 export type BoundaryDimension = 'authn' | 'cross_tenant' | 'intra_tenant_role'
-/** Host persona custody: the control principal's tenant relative to the probe principal's. */
-export type PersonaTenancy = 'same_tenant' | 'cross_tenant'
+export type { PersonaTenancy } from './cross-tenant-control.ts'
 
 /** A finding's boundary claim: the served probe and the one dimension it claims. */
 export interface Claim<D extends BoundaryDimension> {
@@ -99,11 +102,7 @@ export interface NegControlsByDimension {
   readonly authn:
     | { readonly kind: 'anon_denied'; readonly ctrl: CustodyArm }
     | AnonReadDeniedControl<CustodyArm>
-  readonly cross_tenant: {
-    readonly kind: 'peer_denied'
-    readonly ctrl: CustodyArm
-    readonly tenancy: PersonaTenancy
-  }
+  readonly cross_tenant: CrossTenantControl<CustodyArm>
   readonly intra_tenant_role:
     | { readonly kind: 'role_denied'; readonly ctrl: CustodyArm; readonly tenancy: PersonaTenancy }
     | { readonly kind: 'sibling_op_denied'; readonly ctrl: CustodyArm }
@@ -162,6 +161,7 @@ export type NegControlCode =
   | CodesOf<typeof TOGGLED_PROBE_FIRST>
   | CodesOf<typeof TOGGLED_PROBE_LATER>
   | SameTenantCode
+  | CrossTenantCode
 
 /** Why a control does not discharge (first failing check; every reject fails closed). */
 export type NegControlReject =
@@ -177,7 +177,8 @@ export type NegControlReject =
   | { readonly reason: 'dominance_unwitnessed' }
   | { readonly reason: 'obligation_unsat'; readonly unsat: ObligationUnsat<NegControlCode> }
   | { readonly reason: 'policy_toggle'; readonly toggle: PolicyToggleReject }
-  | { readonly reason: ForgeryPlaneCode }
+  | CrossTenantReject
+  | { readonly reason: '2t_shared_workspace_ambiguous'; readonly tier: TwoTenantTier }
 
 export type NegControlResult<D extends BoundaryDimension> =
   | { readonly ok: true; readonly dimension: D; readonly control: NegControlKind }
@@ -197,6 +198,8 @@ function dimensionOf(kind: NegControlKind): BoundaryDimension {
     case 'anon_read_denied':
       return 'authn'
     case 'peer_denied':
+    case 'canonical_op_denied':
+    case 'scope_partition':
       return 'cross_tenant'
     case 'role_denied':
     case 'sibling_op_denied':
@@ -272,35 +275,23 @@ function anonDenied(
     : no({ reason: 'control_not_denied', gap: 'not_denied' })
 }
 
-/**
- * `peer_denied`: host tenancy agrees, a credentialed bound denial, principal contradicted. Gap 2A H1: an unsafe-method
- * denial counts only on the peer's own forgery plane (`./principal-echo.ts`), else a forgery-plane refusal.
- */
-function peerDenied(
+/** A cross-tenant control (`./cross-tenant-control.ts`): a 2-tenant Bedrock hold never discharges. */
+function crossTenant(
   p: FactEvidenceProjection,
-  ctrl: CustodyArm,
+  control: CrossTenantControl,
   probe: CustodyArm,
-  tenancy: PersonaTenancy,
   acceptance: ProbeAcceptanceMode,
 ): Rejected | null {
-  if (!p.owns(ctrl)) return no({ reason: 'arm_foreign' })
-  if (tenancy !== 'cross_tenant') return no({ reason: 'custody_mismatch', tenancy })
-  const contrast = () => evaluate(PRINCIPAL_CONTRAST, p, probe, ctrl)
-  if (!needsForgeryPlaneCustody(p, ctrl))
-    return boundDenial(p, ctrl, probe, acceptance) ?? contrast()
-  const custody = assessForgeryPlaneCustody(p, ctrl, probe)
-  // The denial is judged on the control's plane first: a request drifting beyond its carrier keeps its own gap.
-  const onPlane = (carrier: ReArmedCarrier | null): Rejected | null =>
-    premiseMiss(assessBoundDenialControl(p, ctrl, probe, carrier, acceptance))
-  switch (custody.kind) {
-    case 'unproven':
-      return onPlane(custody.carrier) ?? no({ reason: custody.code })
-    case 'session_plane':
-      return onPlane(null) ?? contrast()
-    case 'form_plane':
-      return onPlane(custody.plane) ?? contrast()
+  const v = classifyCrossTenantControl(p, control, probe, acceptance)
+  switch (v.kind) {
+    case 'discharged':
+      return null
+    case 'held':
+      return no({ reason: v.hold, tier: v.tier })
+    case 'rejected':
+      return no(v.reject)
     default:
-      return assertNeverControl(custody)
+      return assertNeverControl(v)
   }
 }
 
@@ -434,7 +425,9 @@ function contrast(
     case 'anon_read_denied':
       return anonReadControl(p, control)
     case 'peer_denied':
-      return peerDenied(p, control.ctrl, probe, control.tenancy, acceptance)
+    case 'canonical_op_denied':
+    case 'scope_partition':
+      return crossTenant(p, control, probe, acceptance)
     case 'role_denied':
       return roleDenied(p, control.ctrl, probe, control.tenancy)
     case 'sibling_op_denied':
