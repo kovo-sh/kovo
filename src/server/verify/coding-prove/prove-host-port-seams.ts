@@ -3,7 +3,10 @@
  * cross-site, WebSocket, kernel snapshot tap, origin quiesce) `CodingProveHostOptions` carries. Re-exported by
  * `prove-host-core.ts`.
  */
-import type { RbacGuardAnchorListing, RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  RbacGuardAnchorListing,
+  RuntimeRoundCaller,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   CausalProofFacadeResult,
   CausalProofRequest,

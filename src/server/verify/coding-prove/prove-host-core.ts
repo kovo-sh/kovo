@@ -8,9 +8,7 @@ import type {
   RuntimeHttpRequest,
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import type {
-  BoundKernel,
-} from '../../kernel/index.ts'
+import type { BoundKernel } from '../../kernel/index.ts'
 import { defaultHostMintedOracle, type HostMintedOracle } from '../../proof-receipt.ts'
 import type {
   OriginQuiesceLeaseSnapshot,
