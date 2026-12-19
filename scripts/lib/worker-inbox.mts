@@ -264,7 +264,8 @@ export const formatInboxMarker = (f: WorkerInboxFacts): string =>
 
 /** Typed field readers over one parsed JSON object (null = the field is absent or mistyped). */
 function fieldsOf(v: unknown) {
-  const o: Record<string, unknown> = v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+  const o: Record<string, unknown> =
+    v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
   const str = (k: string): string | null => (typeof o[k] === 'string' ? (o[k] as string) : null)
   return {
     str,
@@ -272,21 +273,46 @@ function fieldsOf(v: unknown) {
     nullable: (k: string) => ({ ok: o[k] === null || typeof o[k] === 'string', value: str(k) }),
     int: (k: string): number | null => (Number.isSafeInteger(o[k]) ? (o[k] as number) : null),
     backend: (): WorkerBackend | null => (isWorkerBackend(o.backend) ? o.backend : null),
-    state: (): 'running' | 'exited' | null => (o.state === 'running' || o.state === 'exited' ? o.state : null),
+    state: (): 'running' | 'exited' | null =>
+      o.state === 'running' || o.state === 'exited' ? o.state : null,
   }
 }
 
 function parseFacts(v: unknown): WorkerInboxFacts | null {
   const f = fieldsOf(v)
-  const [stream, node, worktreeDir, inboxPath, updatedAt] = ['stream', 'node', 'worktreeDir', 'inboxPath', 'updatedAt'].map(f.str)
+  const [stream, node, worktreeDir, inboxPath, updatedAt] = [
+    'stream',
+    'node',
+    'worktreeDir',
+    'inboxPath',
+    'updatedAt',
+  ].map(f.str)
   const host = f.nullable('host')
   const sessionId = f.nullable('sessionId')
   const backend = f.backend()
   const pid = f.int('pid')
   const state = f.state()
-  if (stream === null || node === null || worktreeDir === null || inboxPath === null || updatedAt === null) return null
+  if (
+    stream === null ||
+    node === null ||
+    worktreeDir === null ||
+    inboxPath === null ||
+    updatedAt === null
+  )
+    return null
   if (!host.ok || !sessionId.ok || backend === null || pid === null || state === null) return null
-  return { stream, backend, node, host: host.value, worktreeDir, inboxPath, sessionId: sessionId.value, pid, state, updatedAt }
+  return {
+    stream,
+    backend,
+    node,
+    host: host.value,
+    worktreeDir,
+    inboxPath,
+    sessionId: sessionId.value,
+    pid,
+    state,
+    updatedAt,
+  }
 }
 
 /** The LAST well-formed WORKER_INBOX marker for `stream` in a job log (a later marker supersedes the start one). */
@@ -365,7 +391,13 @@ export function readDispatchedRecord(stream: string, env: Env = process.env): Re
   const worktreeDir = f.nullable('worktreeDir')
   const sessionId = f.nullable('sessionId')
   const jobLog = f.nullable('jobLog')
-  if (f.str('stream') !== stream || backend === null || pid === null || jobLogDir === null || updatedAt === null)
+  if (
+    f.str('stream') !== stream ||
+    backend === null ||
+    pid === null ||
+    jobLogDir === null ||
+    updatedAt === null
+  )
     return { kind: 'corrupt', reason: 'record shape mismatch' }
   if (state === null || !worktreeDir.ok || !sessionId.ok || !jobLog.ok)
     return { kind: 'corrupt', reason: 'record shape mismatch' }
