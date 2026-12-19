@@ -720,11 +720,33 @@ async function runStep(
 
 // ------------------------------------------------------------------------------------------------ entry
 
-function assertPinMatches(recipePin: SeedRecipePin, observed: SeedRecipePin): void {
+/**
+ * The pin fields an apply compares. A work-tree pin (`baseTreeSha256`, optional patch overlay) must equal the
+ * observation key for key, so an observation without a work-tree hash can never satisfy it. A `lab_inputs` pin (a
+ * recipe committed inside the repo it seeds) compares only the compose bytes and registry image digests every
+ * observation carries: tree drift is re-verified by the verification triad on every apply, never refused.
+ */
+function pinFieldsCompared(
+  recipePin: SeedRecipePin,
+  observed: SeedRecipePin,
+): ReadonlyArray<readonly [key: string, declared: unknown, observed: unknown]> {
+  if ('scope' in recipePin)
+    return [
+      ['composeSha256', recipePin.composeSha256, observed.composeSha256],
+      [
+        'registryBaseImageDigests',
+        recipePin.registryBaseImageDigests,
+        observed.registryBaseImageDigests,
+      ],
+    ]
   const keys = new Set([...Object.keys(recipePin), ...Object.keys(observed)])
-  for (const key of [...keys].sort()) {
-    const a: unknown = Reflect.get(recipePin, key)
-    const b: unknown = Reflect.get(observed, key)
+  return [...keys]
+    .sort()
+    .map(key => [key, Reflect.get(recipePin, key), Reflect.get(observed, key)] as const)
+}
+
+function assertPinMatches(recipePin: SeedRecipePin, observed: SeedRecipePin): void {
+  for (const [key, a, b] of pinFieldsCompared(recipePin, observed)) {
     if (canonicalJson(a) !== canonicalJson(b))
       throw seedDrift(
         'pin',

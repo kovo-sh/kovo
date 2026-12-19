@@ -4,7 +4,8 @@
  * Every flag is declared once with the subcommands that accept it; an unknown flag, a flag on a subcommand that does
  * not use it, a repeated single-value flag, or a missing value is a usage error. No flag carries a target password,
  * cookie, header, or token: personas are minted by the recipe, and an `--origin` with userinfo, a query, or a
- * fragment is rejected. The per-apply HMAC key comes from `--apply-key` or a mode-`0600` `--apply-key-file`.
+ * fragment is rejected. The per-apply HMAC key is never on argv: it lives in the mode-`0600` `--apply-key-file`, which
+ * `apply` generates on the host on first use (never printed) and `verify` must find already present.
  */
 import { resolve } from 'node:path'
 
@@ -17,9 +18,13 @@ export interface SeedComposeTarget {
   readonly composeNetwork: string | null
 }
 
+/**
+ * Where the per-apply HMAC key lives (never argv): `apply` reuses the 0600 key file or, when it is absent, generates a
+ * fresh host key into it; `verify` re-checks a published generation, so its key file must already exist.
+ */
 export type SeedApplyKeySource =
-  | { readonly kind: 'argv'; readonly key: string }
-  | { readonly kind: 'file'; readonly path: string }
+  | { readonly kind: 'host_generated_file'; readonly path: string }
+  | { readonly kind: 'existing_file'; readonly path: string }
 
 /** Operator wall-clock bound for `apply` / `verify` (always combined with the operator abort signal). */
 export type SeedCliTimeout =
@@ -83,7 +88,6 @@ const FLAGS: Readonly<Record<string, FlagSpec>> = {
   '--origin': { value: 'string', repeatable: false, commands: ['apply', 'verify'] },
   '--recipe': { value: 'string', repeatable: false, commands: ['apply', 'verify'] },
   '--out-dir': { value: 'string', repeatable: false, commands: ALL },
-  '--apply-key': { value: 'string', repeatable: false, commands: ['apply', 'verify'] },
   '--apply-key-file': { value: 'string', repeatable: false, commands: ['apply', 'verify'] },
   '--allow-exec': { value: 'string', repeatable: true, commands: ['synthesize', 'apply'] },
   '--json': { value: 'boolean', repeatable: false, commands: ALL },
@@ -101,11 +105,11 @@ export function formatSeedCliHelp(): string {
     '  kovo seed synthesize --repo <dir> --compose-file <path> --out-dir <dir> --budget-usd <n> --timeout-sec <n>',
     '                       [--compose-network <name>] [--brief <text>] [--allow-exec <service>]... [--json]',
     '  kovo seed apply --replay --repo <dir> --compose-file <path> --recipe <path> --out-dir <generation-dir>',
-    '                  (--apply-key <key> | --apply-key-file <0600 file>) [--allow-exec <service>]... [--timeout-sec <n>] [--json]',
+    '                  --apply-key-file <0600 file> [--allow-exec <service>]... [--timeout-sec <n>] [--json]',
     '  kovo seed apply --origin <url> --repo <dir> --compose-file <path> --recipe <path> --out-dir <generation-dir>',
-    '                  (--apply-key <key> | --apply-key-file <0600 file>) [--allow-exec <service>]... [--timeout-sec <n>] [--json]',
+    '                  --apply-key-file <0600 file> [--allow-exec <service>]... [--timeout-sec <n>] [--json]',
     '  kovo seed verify --origin <url> --recipe <path> --out-dir <generation-dir>',
-    '                   (--apply-key <key> | --apply-key-file <0600 file>) [--timeout-sec <n>] [--json]',
+    '                   --apply-key-file <0600 file> [--timeout-sec <n>] [--json]',
     '',
     'synthesize  LLM-backed: writes a secret-free seed-recipe.json (plus SEEDING_NEEDS.md when a need is declared)',
     '            only after a clean-room fresh-stack $0 replay verifies it.',
@@ -114,6 +118,7 @@ export function formatSeedCliHelp(): string {
     'verify      $0 non-interfering re-check of an already seeded running target from a published generation.',
     'Drift exits 2 with a structured SEED_RECIPE_DRIFT JSON error and writes zero files.',
     'Target passwords / cookies / tokens are never accepted on argv; personas are minted from the apply key.',
+    'The apply key is never on argv either: apply generates it into --apply-key-file (0600) when the file is absent.',
     'Recipe browser steps run in a fresh sandboxed headless Chromium per step, reaching only the lab origins;',
     'without Playwright Chromium on the host they fail closed (BROWSER_UNAVAILABLE / BROWSER_FAILED).',
     '',
@@ -201,17 +206,11 @@ function composeTarget(flags: RawFlags, command: SeedCliCommand): SeedComposeTar
   }
 }
 
-function applyKeySource(flags: RawFlags, command: SeedCliCommand): SeedApplyKeySource {
-  const inline = one(flags, '--apply-key')
-  const file = one(flags, '--apply-key-file')
-  if (inline !== null && file !== null)
-    throw new SeedCliUsageError('Pass exactly one of --apply-key or --apply-key-file.')
-  if (inline !== null) {
-    if (inline.trim().length === 0) throw new SeedCliUsageError('--apply-key must be non-empty.')
-    return { kind: 'argv', key: inline }
-  }
-  if (file !== null) return { kind: 'file', path: resolve(file) }
-  throw new SeedCliUsageError(`kovo seed ${command} requires --apply-key or --apply-key-file.`)
+function applyKeySource(flags: RawFlags, command: 'apply' | 'verify'): SeedApplyKeySource {
+  const path = resolve(required(flags, command, '--apply-key-file'))
+  return command === 'apply'
+    ? { kind: 'host_generated_file', path }
+    : { kind: 'existing_file', path }
 }
 
 function allowExec(flags: RawFlags): string[] {

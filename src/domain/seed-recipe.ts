@@ -199,6 +199,22 @@ const basePinSchema = z
   })
   .strict()
 
+/**
+ * Lab-inputs pin for a recipe committed inside the repo it seeds (`<repo>/.kovo/seed-recipe.json`): it pins the lab
+ * compose bytes and the registry image digests only. A whole-tree pin cannot hold there (the recipe would change the
+ * very hash it pins, and so would every later source edit), so tree drift is not refused: every apply re-runs the
+ * verification triad (distinct non-anonymous whoami principals, owner canary readback, shared audience) before a
+ * generation is published, minting stays `HMAC(applyKey, recipeSha256, …)` (pin-independent clean-twin
+ * disjointness), and the published manifest stays bound to the live boot generation.
+ */
+const labInputsPinSchema = z
+  .object({
+    scope: z.literal('lab_inputs'),
+    composeSha256: sha256Hex,
+    registryBaseImageDigests: z.record(z.string().min(1), registryImageDigest),
+  })
+  .strict()
+
 const whoamiSchema = z
   .object({
     method: httpMethod,
@@ -313,14 +329,17 @@ const seedStepSchema = z.discriminatedUnion('kind', [
 const seedRecipeSchema = z
   .object({
     version: z.literal(1),
-    pin: basePinSchema
-      .extend({
-        patchOverlay: z
-          .object({ basePin: basePinSchema, patchDiffSha256: sha256Hex })
-          .strict()
-          .optional(),
-      })
-      .strict(),
+    pin: z.union([
+      basePinSchema
+        .extend({
+          patchOverlay: z
+            .object({ basePin: basePinSchema, patchDiffSha256: sha256Hex })
+            .strict()
+            .optional(),
+        })
+        .strict(),
+      labInputsPinSchema,
+    ]),
     boot: z
       .object({
         env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/), z.string().max(8192)),
