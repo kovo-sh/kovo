@@ -90,12 +90,7 @@ describe('check-no-new-mjs.mts (real process)', () => {
 
 describe('tsconfig.scripts.json checkJs ratchet (real process)', () => {
   it('check-strict-scope passes the zero-error scripts lane', () => {
-    const r = run([
-      STRICT_SCOPE,
-      '--json',
-      '--config',
-      'tsconfig.scripts.json',
-    ])
+    const r = run([STRICT_SCOPE, '--json', '--config', 'tsconfig.scripts.json'])
     assert.equal(r.status, 0, r.stderr)
     const report = JSON.parse(r.stdout)
     assert.equal(report.ok, true, report.output)

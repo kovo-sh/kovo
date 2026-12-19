@@ -6,7 +6,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { COMMIT_TRAILER_GUARDS, trailerGuardPhase } from '../scripts/lib/pre-enqueue-trailer-guards.mts'
+import {
+  COMMIT_TRAILER_GUARDS,
+  trailerGuardPhase,
+} from '../scripts/lib/pre-enqueue-trailer-guards.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const gate = readFileSync(join(ROOT, 'scripts', 'worker-gate.sh'), 'utf8')
@@ -14,9 +17,15 @@ const gate = readFileSync(join(ROOT, 'scripts', 'worker-gate.sh'), 'utf8')
 test('every pre-enqueue trailer guard script ships and the gate registers it under the same label', () => {
   assert.ok(COMMIT_TRAILER_GUARDS.length > 0)
   const missing = COMMIT_TRAILER_GUARDS.filter(g => !existsSync(join(ROOT, g.script)))
-  assert.ok(!missing.length, `retired guard(s) still listed: ${missing.map(g => g.script).join(', ')}`)
+  assert.ok(
+    !missing.length,
+    `retired guard(s) still listed: ${missing.map(g => g.script).join(', ')}`,
+  )
   for (const g of COMMIT_TRAILER_GUARDS) {
-    assert.ok(gate.includes(`static_check "${g.label}" node ${g.script}`), `worker-gate.sh must run ${g.script}`)
+    assert.ok(
+      gate.includes(`static_check "${g.label}" node ${g.script}`),
+      `worker-gate.sh must run ${g.script}`,
+    )
     assert.equal(trailerGuardPhase(g.reason), `static: ${g.label}`)
   }
 })

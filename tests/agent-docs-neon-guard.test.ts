@@ -1,13 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -286,5 +279,4 @@ describe('agent-docs Neon-only guard', { concurrency: true }, () => {
     const legacy = { ...job } as typeof job & { model: string }
     assert.equal(checkAgentDocsDispatch(legacy, deps)?.ok, false)
   })
-
 })

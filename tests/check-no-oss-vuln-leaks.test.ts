@@ -17,7 +17,8 @@ const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTE
 function repo(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'oss-leaks-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, env: ENV, encoding: 'utf8' }).trim()
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: dir, env: ENV, encoding: 'utf8' }).trim()
   git('init', '-q', '-b', 'main')
   git('config', 'user.name', 'Leak Test')
   git('config', 'user.email', 'leak@example.invalid')
@@ -25,7 +26,11 @@ function repo(t: TestContext) {
   git('add', '-A')
   git('commit', '-q', '-m', 'base')
   const run = () =>
-    spawnSync(process.execPath, [SCRIPT, '--base', 'main'], { cwd: dir, env: ENV, encoding: 'utf8' })
+    spawnSync(process.execPath, [SCRIPT, '--base', 'main'], {
+      cwd: dir,
+      env: ENV,
+      encoding: 'utf8',
+    })
   return { dir, git, run }
 }
 
@@ -48,7 +53,10 @@ test('every commit message in the branch range is scanned, not only HEAD', t => 
   const r = run()
   assert.equal(r.status, 1, r.stdout)
   const sha = git('rev-parse', 'HEAD~1').slice(0, 12)
-  assert.match(r.stderr, new RegExp(`FAIL commit ${sha} message line 1: disclosure-id ${CASE_ID.slice(2)}`))
+  assert.match(
+    r.stderr,
+    new RegExp(`FAIL commit ${sha} message line 1: disclosure-id ${CASE_ID.slice(2)}`),
+  )
   assert.doesNotMatch(r.stderr, new RegExp(`commit ${git('rev-parse', 'HEAD').slice(0, 12)}`))
 })
 

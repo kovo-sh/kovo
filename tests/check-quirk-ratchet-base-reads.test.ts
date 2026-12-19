@@ -18,28 +18,46 @@ const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTE
 
 type Report = {
   ok: boolean
-  inventories: { root: string; count: number; baseCount: number; added: string[]; removed: string[] }[]
+  inventories: {
+    root: string
+    count: number
+    baseCount: number
+    added: string[]
+    removed: string[]
+  }[]
   violations: { kind: string; keys: string[] }[]
 }
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'quirk-ratchet-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, env: ENV, encoding: 'utf8' }).trim()
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: dir, env: ENV, encoding: 'utf8' }).trim()
   git('init', '-q', '-b', 'main')
   git('config', 'user.name', 'Quirk Test')
   git('config', 'user.email', 'quirk@example.invalid')
   cpSync(join(ROOT, OPEN_FN), join(dir, OPEN_FN), { recursive: true })
-  const records = git('ls-files', '--others', '-z', '--', OPEN_FN).split('\0').filter(Boolean).sort()
+  const records = git('ls-files', '--others', '-z', '--', OPEN_FN)
+    .split('\0')
+    .filter(Boolean)
+    .sort()
   assert.ok(records.length >= 2, 'the repo ships open-fn records to copy')
   const identity = (path: string) => {
     const t = parseOpenFnTarget(basename(path, '.json'), readFileSync(join(dir, path), 'utf8'))
     return `${t.shard}/${t.defect}/${t.wire}`
   }
   const run = (base: string) => {
-    const r = spawnSync(process.execPath, [SCRIPT, '--base', base, '--json'], { cwd: dir, env: ENV, encoding: 'utf8' })
+    const r = spawnSync(process.execPath, [SCRIPT, '--base', base, '--json'], {
+      cwd: dir,
+      env: ENV,
+      encoding: 'utf8',
+    })
     const report = JSON.parse(r.stdout) as Report
-    return { status: r.status, report, openFn: report.inventories.find(i => i.root === `${OPEN_FN}/`)! }
+    return {
+      status: r.status,
+      report,
+      openFn: report.inventories.find(i => i.root === `${OPEN_FN}/`)!,
+    }
   }
   return { dir, git, records, identity, run }
 }

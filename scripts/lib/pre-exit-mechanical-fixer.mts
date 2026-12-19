@@ -20,10 +20,7 @@ import { childVerdict, closeExit, type ChildExit } from './merge-infra-verdict.m
 
 export const PRE_EXIT_MECH_FIX_TAG = 'PRE_EXIT_MECH_FIX'
 
-export type PreExitCheckName =
-  | 'test-rename'
-  | 'check-unwired'
-  | 'check-contract-change'
+export type PreExitCheckName = 'test-rename' | 'check-unwired' | 'check-contract-change'
 
 export type PreExitMechAction =
   | { kind: 'test_renamed'; from: string; to: string; toSha: string }

@@ -218,4 +218,3 @@ export function formatPreExitChecklist(): string {
       `(\`${DEFER_UNWIRED_FLAG}\`); \`--promote-main\` and every main merge enforce it strictly.`,
   ].join('\n')
 }
-

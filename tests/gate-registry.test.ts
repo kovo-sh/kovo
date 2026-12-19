@@ -78,6 +78,15 @@ interface GateAllowlistEntry {
  */
 const TICKETED_UNGATED_ALLOWLIST: readonly GateAllowlistEntry[] = []
 
+/**
+ * Checks whose full run lives in a fast suite instead of the static registry (no duplicate gate run): the suite must
+ * import the script, so deleting the suite (or its import) re-flags the check as ungated.
+ */
+const SUITE_WIRED_CHECKS: ReadonlyMap<string, string> = new Map([
+  // Bug-museum canary (8 parallel Node children): the suite runs every exhibit and asserts the N/N kill rate.
+  ['scripts/check-test-signal.ts', 'tests/cluster-static-runner-and-signal-ledger.test.ts'],
+])
+
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 function listCheckScripts(scriptsDir: string): string[] {
@@ -120,6 +129,13 @@ describe('R3-09 Gate Registry: every scripts/check-*.ts is wired into worker-gat
       for (const m of readFileSync(join(REPO_ROOT, script), 'utf8').matchAll(/from '\.\/(check-[A-Za-z0-9._-]+\.ts)'/g)) {
         gated.add(`scripts/${m[1]}`)
       }
+    }
+
+    for (const [script, suite] of SUITE_WIRED_CHECKS) {
+      assert.ok(!gated.has(script), `${script} is gated again — drop it from SUITE_WIRED_CHECKS`)
+      const suiteSource = existsSync(join(REPO_ROOT, suite)) ? readFileSync(join(REPO_ROOT, suite), 'utf8') : ''
+      assert.ok(suiteSource.includes(`from '../${script}'`), `${suite} must import and run ${script}`)
+      gated.add(script)
     }
 
     const today = new Date().toISOString().slice(0, 10)

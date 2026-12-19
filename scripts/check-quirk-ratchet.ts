@@ -159,7 +159,8 @@ function changedSinceBase(repo: string, base: string): Set<string> {
 function readBaseBlobs(repo: string, base: string, paths: readonly string[]): Map<string, string> {
   const blobs = new Map<string, string>()
   if (!paths.length) return blobs
-  if (paths.some(p => p.includes('\n'))) throw fail(`unsupported newline in a record path at ${base}`)
+  if (paths.some(p => p.includes('\n')))
+    throw fail(`unsupported newline in a record path at ${base}`)
   let out: Buffer
   try {
     out = execFileSync('git', ['-C', repo, 'cat-file', '--batch'], {

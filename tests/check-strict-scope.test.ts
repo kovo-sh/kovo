@@ -71,10 +71,22 @@ function writeLeakFixture(dir: string, leaky: boolean): void {
 }
 
 /** Real process: `node scripts/check-strict-scope.ts --root <fixture> --config tsconfig.strict.json --json`. */
-function runStrict(dir: string): { status: number | null; report: { ok: boolean; leakedFiles: string[]; output: string } } {
+function runStrict(dir: string): {
+  status: number | null
+  report: { ok: boolean; leakedFiles: string[]; output: string }
+} {
   const r = spawnSync(
     process.execPath,
-    [STRICT_SCOPE, '--root', dir, '--config', 'tsconfig.strict.json', '--baseline', 'ignored.json', '--json'],
+    [
+      STRICT_SCOPE,
+      '--root',
+      dir,
+      '--config',
+      'tsconfig.strict.json',
+      '--baseline',
+      'ignored.json',
+      '--json',
+    ],
     { encoding: 'utf8' },
   )
   return { status: r.status, report: JSON.parse(r.stdout) }

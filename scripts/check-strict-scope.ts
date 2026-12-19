@@ -20,7 +20,14 @@ import { parseArgs } from 'node:util'
 
 const TAG = 'check-strict-scope'
 const LANES = ['tsconfig.strict.json', 'tsconfig.scripts.json'] as const
-const TSC = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', 'typescript', 'bin', 'tsc')
+const TSC = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'node_modules',
+  'typescript',
+  'bin',
+  'tsc',
+)
 const WORKER_ANALYZERS_RE = /^worker\/analyzers(?:\.ts$|\/)/
 
 interface LaneReport {
@@ -35,8 +42,20 @@ interface LaneReport {
 function runLane(root: string, config: string): LaneReport {
   const started = Date.now()
   const listFiles = config === LANES[0]
-  const args = [TSC, '-p', config, '--noEmit', '--pretty', 'false', ...(listFiles ? ['--listFiles'] : [])]
-  const res = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', maxBuffer: 256 << 20 })
+  const args = [
+    TSC,
+    '-p',
+    config,
+    '--noEmit',
+    '--pretty',
+    'false',
+    ...(listFiles ? ['--listFiles'] : []),
+  ]
+  const res = spawnSync(process.execPath, args, {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 256 << 20,
+  })
   const out = `${res.stdout ?? ''}${res.stderr ?? ''}`
   const lines = out.split('\n').filter(Boolean)
   const leakedFiles = lines
@@ -44,7 +63,11 @@ function runLane(root: string, config: string): LaneReport {
     .map(line => relative(root, line).replaceAll('\\', '/'))
     .filter(rel => WORKER_ANALYZERS_RE.test(rel))
   const diagnostics = lines.filter(line => !isAbsolute(line))
-  const spawnFailure = res.error ? [`spawn: ${res.error.message}`] : res.signal ? [`killed by ${res.signal}`] : []
+  const spawnFailure = res.error
+    ? [`spawn: ${res.error.message}`]
+    : res.signal
+      ? [`killed by ${res.signal}`]
+      : []
   return {
     config,
     ok: res.status === 0 && !res.error && leakedFiles.length === 0,
@@ -67,14 +90,19 @@ export function main(argv: readonly string[]): number {
     strict: true,
   })
   const root = resolve(values.root ?? process.cwd())
-  const reports = (values.config === undefined ? [...LANES] : [values.config]).map(c => runLane(root, c))
-  if (values.json) console.log(JSON.stringify(values.config === undefined ? reports : reports[0], null, 2))
+  const reports = (values.config === undefined ? [...LANES] : [values.config]).map(c =>
+    runLane(root, c),
+  )
+  if (values.json)
+    console.log(JSON.stringify(values.config === undefined ? reports : reports[0], null, 2))
   else {
     for (const r of reports) {
       for (const file of r.leakedFiles)
         console.log(`FAIL [leak] ${file}: worker/analyzers/** must not enter the strict scope`)
       if (r.status !== 0 && r.output) console.log(r.output)
-      console.log(`strict-scope: ${r.ok ? 'PASS' : 'FAIL'} (config=${r.config}, exit=${r.status}, ${r.elapsedMs}ms)`)
+      console.log(
+        `strict-scope: ${r.ok ? 'PASS' : 'FAIL'} (config=${r.config}, exit=${r.status}, ${r.elapsedMs}ms)`,
+      )
     }
   }
   return reports.every(r => r.ok) ? 0 : 1

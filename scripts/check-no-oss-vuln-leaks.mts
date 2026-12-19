@@ -343,17 +343,26 @@ function scanRepo(root: string, base: string, matcher: TargetMatcher): Scan {
     fileHits.push(...scanBytes(buf, path, matcher))
   }
   // Planning ledgers are never public: an untracked (unignored) `plans/` file fails as hard as a tracked one.
-  for (const path of git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', 'plans/']).split('\0'))
+  for (const path of git(root, [
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+    '-z',
+    '--',
+    'plans/',
+  ]).split('\0'))
     if (path) fileHits.push({ kind: 'plans', where: path, line: 0, text: path })
   const fork = git(root, ['merge-base', base, 'HEAD']).trim()
   // ONE `git log` for every message in fork..HEAD (records `<sha>\0<body>\0`); HEAD itself when the range is empty.
   const fmt = ['-z', '--format=%H%x00%B']
-  const logged = git(root, ['log', ...fmt, `${fork}..HEAD`]) || git(root, ['log', '-1', ...fmt, 'HEAD'])
+  const logged =
+    git(root, ['log', ...fmt, `${fork}..HEAD`]) || git(root, ['log', '-1', ...fmt, 'HEAD'])
   const parts = logged.split('\0')
   const commitHits: Hit[] = []
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const sha = parts[i]!
-    if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new Error(`unparsable git log record near ${JSON.stringify(sha.slice(0, 40))}`)
+    if (!/^[0-9a-f]{40,64}$/.test(sha))
+      throw new Error(`unparsable git log record near ${JSON.stringify(sha.slice(0, 40))}`)
     commitHits.push(...scanBytes(Buffer.from(parts[i + 1]!), `commit ${sha.slice(0, 12)}`, matcher))
   }
   return { fileHits, commitHits, files }
