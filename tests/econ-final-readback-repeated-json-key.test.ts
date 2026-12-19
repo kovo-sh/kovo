@@ -11,7 +11,13 @@ import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-ora
 
 const SIG = 'host-sig-c60-econ-repeated-key'
 let seq = 0
-function entry(id: string, method: string, pq: string, body: string, req?: unknown): HydratableEntry {
+function entry(
+  id: string,
+  method: string,
+  pq: string,
+  body: string,
+  req?: unknown,
+): HydratableEntry {
   seq += 1
   return {
     exchangeId: id,
@@ -90,7 +96,12 @@ test('balance_minting: a repeated-key baseline or final balance read binds no ba
 })
 
 test('balance_minting clean twin: single-reading balance reads bind both maps', () => {
-  const out = hydrate('balance_minting', '{"balance":100}', '{"balance":200}', '/v1/orders/ord_7/credit')
+  const out = hydrate(
+    'balance_minting',
+    '{"balance":100}',
+    '{"balance":200}',
+    '/v1/orders/ord_7/credit',
+  )
   assert.ok(out.balancesBefore)
   assert.ok(out.balancesAfter)
 })

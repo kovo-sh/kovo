@@ -1202,15 +1202,18 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
       grew: 'json-first body identities',
       fix: 'key the body through wireBodyIdentity',
     }),
-    ...ratchetErrors({ ...ratchet, scanned: new Set(identitySources.keys()) }, {
-      ...identityKeySource,
-      file: loadPending(rootDir, identityKeySource, 'empty'),
-      counts: identityKeyCounts,
-      findings: lossyIdentityKeys,
-      outside: 'lossy identity key(s)',
-      grew: 'lossy identity keys',
-      fix: 'read wire spellings; encode or escape every joined part',
-    }),
+    ...ratchetErrors(
+      { ...ratchet, scanned: new Set(identitySources.keys()) },
+      {
+        ...identityKeySource,
+        file: loadPending(rootDir, identityKeySource, 'empty'),
+        counts: identityKeyCounts,
+        findings: lossyIdentityKeys,
+        outside: 'lossy identity key(s)',
+        grew: 'lossy identity keys',
+        fix: 'read wire spellings; encode or escape every joined part',
+      },
+    ),
   )
   return {
     ok: errors.length === 0,

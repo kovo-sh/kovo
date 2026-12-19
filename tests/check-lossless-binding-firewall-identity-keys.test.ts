@@ -158,7 +158,10 @@ describe('rules 13-15 lossy identity keys: real script process', () => {
     writeFileSync(join(root, adapter), `${PLANTED}\n`)
     const r = run(root)
     assert.equal(r.status, 1, r.stderr)
-    assert.ok(r.stderr.includes(`${adapter}: 4 lossy identity key(s) in a file outside the ratchet`), r.stderr)
+    assert.ok(
+      r.stderr.includes(`${adapter}: 4 lossy identity key(s) in a file outside the ratchet`),
+      r.stderr,
+    )
   })
 
   it('passes the migrated twin', () => {

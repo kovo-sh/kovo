@@ -30,7 +30,10 @@ import {
  * (`src/server/verify/**`, `src/server/boundary/**`) is walked for rules 13-15 even outside the firewall's rule 1-12
  * scope, so a parsed fold handed to the kernel is ratcheted like one built inside it.
  */
-export const IDENTITY_KEY_ADAPTER_DIRS: readonly string[] = ['src/server/verify', 'src/server/boundary']
+export const IDENTITY_KEY_ADAPTER_DIRS: readonly string[] = [
+  'src/server/verify',
+  'src/server/boundary',
+]
 /** Rules 13-15 scope: the confirmation kernel trees, the protocol codecs and the kernel-exchange builders. */
 const IDENTITY_KEY_TREES: readonly string[] = [
   'src/server/kernel/',

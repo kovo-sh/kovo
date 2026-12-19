@@ -31,7 +31,11 @@ import { createHash } from 'node:crypto'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { decodeProtocolRequest, type ProtocolTransport } from '../../protocol/operation-ir.ts'
-import { parseWireJsonText, readSpelledLeaf, spelledJsonReading } from '../../core/json/wire-json.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../core/json/wire-json.ts'
 import type { TranscriptStore } from '../../verify-claims.ts'
 
 const FORM_MEDIA_TYPE = 'application/x-www-form-urlencoded'
@@ -110,7 +114,11 @@ function abstractSpelled(v: unknown, abstract: (v: string) => string): unknown {
   if (v === null || typeof v !== 'object') return v
   const out: Record<string, unknown> = {}
   for (const [k, x] of Object.entries(v))
-    Object.defineProperty(out, k, { value: abstractSpelled(x, abstract), enumerable: true, writable: true })
+    Object.defineProperty(out, k, {
+      value: abstractSpelled(x, abstract),
+      enumerable: true,
+      writable: true,
+    })
   return out
 }
 
