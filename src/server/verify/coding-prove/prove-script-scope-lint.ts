@@ -370,7 +370,7 @@ function callShapeFix(call: ts.CallExpression, member: string): string {
   )
     return `kovo.mint(${JSON.stringify(kind.text)}, opts) takes opts ${mints[kind.text]!.opts}`
   if (member === HTTP_REQUEST_MEMBER)
-    return `kovo.${member} options take only: ${[...KOVO_HTTP_OPTION_KEYS].join(', ')} (or the role tags of kovo.d.ts KovoExchangeRole)`
+    return `kovo.${member} options take only: ${[...KOVO_HTTP_OPTION_KEYS].join(', ')} (slots: kovo.diff arms or kovo.bind)`
   return `match the kovo.${member} signature in kovo-sdk/kovo.d.ts (rg -n '${member}' kovo-sdk/kovo.d.ts)`
 }
 

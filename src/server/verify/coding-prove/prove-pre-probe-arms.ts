@@ -13,7 +13,7 @@
  * Every arm rides the shared round-local sandwich (`prove-arm-sandwich.ts`): one dispatch per demand per round, R1/R2
  * isolated, zero numeric cap. Anonymous replays keep the probe's structured wire body (multipart / base64 bytes).
  *
- * The probe hop is a `role: 'probe'` `kovo.http` hop or a `kovo.diff` probe phase's first hop (`claimDiffProbeHop`).
+ * The probe hop is a `kovo.diff` probe phase's first hop (`claimDiffProbeHop`) or a host arm tagged `probe`.
  */
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
