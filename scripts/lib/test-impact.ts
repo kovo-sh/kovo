@@ -211,7 +211,7 @@ function kernelRoots(root: string, kernel: ReadonlySet<string>): string[] {
  * drop-in directory or its sibling `<name>.json` ledger (whose loader merges every drop-in). A flat `scripts/*.json`
  * never takes the `scripts/` directory's walkers (every gate script).
  */
-function dataReaders(
+export function dataReaders(
   graph: ImportGraph,
   reverse: ReadonlyMap<string, readonly string[]>,
   f: string,
