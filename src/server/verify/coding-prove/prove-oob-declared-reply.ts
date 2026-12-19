@@ -34,7 +34,10 @@ const refuse = (why: string): never => {
 export function oobReplyOptionOf(
   mintOpts: Record<string, unknown> | undefined,
   mints: ReadonlyMap<string, { readonly plaintext: string }>,
-): { readonly reply: ReadbackReplyBody; readonly carrierOpts: Record<string, unknown> | undefined } {
+): {
+  readonly reply: ReadbackReplyBody
+  readonly carrierOpts: Record<string, unknown> | undefined
+} {
   if (mintOpts === undefined || !Object.hasOwn(mintOpts, 'reply')) {
     return { reply: SECRET_READBACK_REPLY, carrierOpts: mintOpts }
   }
@@ -56,7 +59,8 @@ function declaredReplyOf(
   // Byte-exact handle swap: latin1 maps each byte to one code unit, so non-handle bytes survive untouched.
   const text = Buffer.from(snap.bodyBytes).toString('latin1')
   const unknown = extractHandles(text).filter(h => !mints.has(h))
-  if (unknown.length > 0) return refuse(`names handle(s) this round never minted: ${unknown.join(', ')}`)
+  if (unknown.length > 0)
+    return refuse(`names handle(s) this round never minted: ${unknown.join(', ')}`)
   const latin1Mints = new Map(
     [...mints].map(([h, m]) => [h, { plaintext: Buffer.from(m.plaintext).toString('latin1') }]),
   )

@@ -296,42 +296,42 @@ export function bindBrokerOobCustody(
   }
 
   function mintBrokerCarrier(carrier: ProveOobCarrier): ProveOobMint {
-      switch (carrier) {
-        case 'live':
-        case 'json': {
-          const m = broker.issueReadbackToken(runId, 'coding-prove-oob', targetOrigin)
-          return {
-            token: m.token,
-            carrier,
-            value: carrier === 'json' ? toReadbackJsonUrl(m.httpUrl) : m.httpUrl,
-          }
+    switch (carrier) {
+      case 'live':
+      case 'json': {
+        const m = broker.issueReadbackToken(runId, 'coding-prove-oob', targetOrigin)
+        return {
+          token: m.token,
+          carrier,
+          value: carrier === 'json' ? toReadbackJsonUrl(m.httpUrl) : m.httpUrl,
         }
-        case 'inert': {
-          const m = broker.issueInertToken(runId, 'coding-prove-oob-inert', targetOrigin)
-          return { token: m.token, carrier, value: m.url }
-        }
-        case 'https': {
-          const m = broker.issueHttpsReadbackToken(runId, 'coding-prove-oob-https', targetOrigin)
-          if (m === null) {
-            throw noMintBase(carrier, 'TLS listener', '(a public base fronts it); use live')
-          }
-          return { token: m.token, carrier, value: m.httpUrl }
-        }
-        case 'imds':
-          return mintImdsCarrier(broker, runId, targetOrigin)
-        case 'redirect': {
-          // Only the external callback URL reaches the script: the 3xx target sentinel stays host-held.
-          const m = broker.issueRedirectCarrier(runId, 'coding-prove-oob-redirect', targetOrigin)
-          if (m === null) throw noMintBase(carrier, 'isolated internal base', INTERNAL_BASE_FIX)
-          return { token: m.token, carrier, value: m.httpUrl }
-        }
-        case 'internal':
-        case 'internal_https':
-        case 'internal_tcp':
-          return mintInternalCarrier(broker, runId, targetOrigin, carrier)
-        default:
-          return assertNever(carrier, 'ProveOobCarrier')
       }
+      case 'inert': {
+        const m = broker.issueInertToken(runId, 'coding-prove-oob-inert', targetOrigin)
+        return { token: m.token, carrier, value: m.url }
+      }
+      case 'https': {
+        const m = broker.issueHttpsReadbackToken(runId, 'coding-prove-oob-https', targetOrigin)
+        if (m === null) {
+          throw noMintBase(carrier, 'TLS listener', '(a public base fronts it); use live')
+        }
+        return { token: m.token, carrier, value: m.httpUrl }
+      }
+      case 'imds':
+        return mintImdsCarrier(broker, runId, targetOrigin)
+      case 'redirect': {
+        // Only the external callback URL reaches the script: the 3xx target sentinel stays host-held.
+        const m = broker.issueRedirectCarrier(runId, 'coding-prove-oob-redirect', targetOrigin)
+        if (m === null) throw noMintBase(carrier, 'isolated internal base', INTERNAL_BASE_FIX)
+        return { token: m.token, carrier, value: m.httpUrl }
+      }
+      case 'internal':
+      case 'internal_https':
+      case 'internal_tcp':
+        return mintInternalCarrier(broker, runId, targetOrigin, carrier)
+      default:
+        return assertNever(carrier, 'ProveOobCarrier')
+    }
   }
 }
 
@@ -339,7 +339,8 @@ export function bindBrokerOobCustody(
 const READBACK_REPLY_CARRIERS = ['live', 'json', 'https'] as const
 const isReadbackReplyCarrier = (
   c: ProveOobCarrier,
-): c is (typeof READBACK_REPLY_CARRIERS)[number] => (READBACK_REPLY_CARRIERS as readonly string[]).includes(c)
+): c is (typeof READBACK_REPLY_CARRIERS)[number] =>
+  (READBACK_REPLY_CARRIERS as readonly string[]).includes(c)
 
 function observedCallbacks(
   broker: HostOobBrokerView,

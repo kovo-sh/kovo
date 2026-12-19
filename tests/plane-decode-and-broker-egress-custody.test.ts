@@ -62,7 +62,12 @@ describe('canary callback Plane-2 encoded-secret custody', () => {
         const hit = capture({
           path: `/cb/${blob}`,
           body: `data=${blob}`,
-          plans: [['tok-a', { mode: 'secret_readback', runId: RUN, secret, reply: SECRET_READBACK_REPLY }]],
+          plans: [
+            [
+              'tok-a',
+              { mode: 'secret_readback', runId: RUN, secret, reply: SECRET_READBACK_REPLY },
+            ],
+          ],
           runId: RUN,
         })
         const planes = new Set((hit.servedSecretEchoes ?? []).map(e => e.plane))
@@ -83,7 +88,12 @@ describe('canary callback Plane-2 encoded-secret custody', () => {
     const secret = freshSecret()
     const hit = capture({
       body: wrapped(secret, 1, 'base64'),
-      plans: [['tok-b', { mode: 'secret_readback', runId: 'other-run', secret, reply: SECRET_READBACK_REPLY }]],
+      plans: [
+        [
+          'tok-b',
+          { mode: 'secret_readback', runId: 'other-run', secret, reply: SECRET_READBACK_REPLY },
+        ],
+      ],
       runId: RUN,
     })
     assert.equal(hit.servedSecretEchoes, undefined)
@@ -95,7 +105,9 @@ describe('canary callback Plane-2 encoded-secret custody', () => {
     const blob = wrapped(freshSecret(), 2, 'base64')
     const hit = capture({
       body: blob,
-      plans: [['tok-c', { mode: 'secret_readback', runId: RUN, secret, reply: SECRET_READBACK_REPLY }]],
+      plans: [
+        ['tok-c', { mode: 'secret_readback', runId: RUN, secret, reply: SECRET_READBACK_REPLY }],
+      ],
       runId: RUN,
     })
     assert.equal(hit.servedSecretEchoes, undefined)

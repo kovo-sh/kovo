@@ -10,7 +10,11 @@
  */
 import { type Context, Script } from 'node:vm'
 
-import { type ProveRealmMembrane, realmBinarySnapshotOf, realmGuard } from './prove-sandbox-binary.ts'
+import {
+  type ProveRealmMembrane,
+  realmBinarySnapshotOf,
+  realmGuard,
+} from './prove-sandbox-binary.ts'
 
 /** Host snapshot of one realm `Response`, taken at construction (later script mutation cannot reach it). */
 export interface RealmResponseSnapshot {

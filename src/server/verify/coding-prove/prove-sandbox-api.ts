@@ -837,7 +837,10 @@ export function buildProveSandboxGlobals(
   sandbox['afterEach'] = membrane.toRealm(scriptGlobals.afterEach)
   const binary = installProveDomRealm(sandbox, membrane, installProveBinaryRealm(sandbox, membrane))
   const classes = { ...tk.globals, ...binary }
-  for (const [name, value] of Object.entries({ ...classes, ...installProveResponseRealm(sandbox, membrane, classes) }))
+  for (const [name, value] of Object.entries({
+    ...classes,
+    ...installProveResponseRealm(sandbox, membrane, classes),
+  }))
     sandbox[name] = value
   for (const g of Object.values(sandbox)) {
     if (typeof g !== 'function' || g.prototype === null || typeof g.prototype !== 'object') continue

@@ -72,7 +72,8 @@ before(async () => {
         const fetchable =
           dtdUrl !== null &&
           /^https?:\/\//.test(dtdUrl) &&
-          (mode === 'two_stage' || (mode === 'readback_echo' && new URL(dtdUrl).pathname.startsWith('/r/')))
+          (mode === 'two_stage' ||
+            (mode === 'readback_echo' && new URL(dtdUrl).pathname.startsWith('/r/')))
         let echoed = ''
         if (fetchable) {
           const arrivedAt = Date.now()
@@ -104,6 +105,7 @@ before(async () => {
 })
 
 after(async () => {
+  target.closeAllConnections()
   await new Promise<void>(resolve => target.close(() => resolve()))
   await broker.stopListener()
   broker.closeOob()
@@ -149,7 +151,11 @@ function loopbackSend(
       } as never,
       { actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
     )
-    return { status: res.status, headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId }, body }
+    return {
+      status: res.status,
+      headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId },
+      body,
+    }
   }
 }
 
@@ -209,7 +215,9 @@ describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
     assert.equal(dtdHits[0]?.responseSecretSha256, undefined)
     // Confirmation rests only on a host-attested internal boundary (the host escalation arms), never the reply.
     assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    const tiers = factLog.listOobEvents().map(e => e.custodyBoundary?.tier)
+    const tiers = factLog
+      .listOobEvents()
+      .map(e => (e as { custodyBoundary?: { tier?: string } }).custodyBoundary?.tier)
     assert.ok(tiers.length > 0)
     for (const tier of tiers) assert.notEqual(tier, 'response_secret_readback')
   })
@@ -236,8 +244,14 @@ describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
   it('fails fast on a reply the host cannot seal', async () => {
     const big = 'x'.repeat(DECLARED_READBACK_REPLY_BUDGETS.maxBodyBytes + 1)
     const cases: readonly [string, RegExp][] = [
-      [`new Response('a', { status: 404, headers: { 'content-type': 'text/plain' } })`, /status must be 200/],
-      [`new Response('a', { headers: { 'content-type': 'text/plain', 'x-a': '1' } })`, /only content-type.*x-a/],
+      [
+        `new Response('a', { status: 404, headers: { 'content-type': 'text/plain' } })`,
+        /status must be 200/,
+      ],
+      [
+        `new Response('a', { headers: { 'content-type': 'text/plain', 'x-a': '1' } })`,
+        /only content-type.*x-a/,
+      ],
       [`new Response(new Uint8Array([1]))`, /needs a content-type/],
       [`new Response('${big}')`, /4097 bytes/],
       [`new Response('__KOVO_MINT_0123456789abcdef__')`, /never minted/],

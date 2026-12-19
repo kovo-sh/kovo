@@ -404,7 +404,10 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
     // The broker records the sentinel root's `internal` custody role; the carrier is a live arm.
     assert.equal(loopback.carrierRoleOf(match[1]!, 'oob-int-shape'), 'internal')
     assert.equal(loopback.carrierRoleOf(m.token, 'oob-int-shape'), 'live')
-    assert.notEqual(INTERNAL_CARRIER_RE.exec(port.mintOobCallback('internal', SECRET_READBACK_REPLY).value)?.[1], match[1])
+    assert.notEqual(
+      INTERNAL_CARRIER_RE.exec(port.mintOobCallback('internal', SECRET_READBACK_REPLY).value)?.[1],
+      match[1],
+    )
   })
 
   it('Tier A: an echoed internal secret on a loopback external base rejects as address-class unattested (0 FP)', async () => {

@@ -103,7 +103,10 @@ test('a declared readback reply is served byte-exact with its own length; the br
   assert.equal(broker.declareReadbackReply(canary.token, run, crlf), false)
   assert.equal(broker.declareReadbackReply(canary.token, run, reply), true)
   // Once per token: a sealed reply is never swapped again.
-  assert.equal(broker.declareReadbackReply(canary.token, run, { ...reply, contentType: 'text/plain' }), false)
+  assert.equal(
+    broker.declareReadbackReply(canary.token, run, { ...reply, contentType: 'text/plain' }),
+    false,
+  )
   for (const url of [canary.httpUrl, `${canary.httpUrl}.json`]) {
     for (const method of ['GET', 'HEAD'] as const) {
       const res = await response(url, method)
