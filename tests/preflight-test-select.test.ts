@@ -137,14 +137,16 @@ test('budget defers the farthest suites with telemetry and always keeps changed 
   assert.deepEqual(tiny.selectedTests, ['tests/c.test.ts'], 'a changed fast test is never deferred')
 })
 
-test('an unresolvable code import reports mode=error instead of a silent empty selection', t => {
+test('an unresolvable code import makes only its file opaque: the rest of the closure is still ranked', t => {
   const root = tempRepo(t, {
     ...GRAPH_FIXTURE,
     'tests/broken.test.ts': "import { x } from './missing.ts'\nvoid x\n",
   })
+  // The merge gate runs the opaque file's reverse reach always-on; preflight stays advisory and ranks the rest.
   const sel = runSelector(root, ['--changed', 'src/a.ts'])
-  assert.equal(sel.mode, 'error')
-  assert.match(sel.reason, /unresolved import '\.\/missing\.ts'/)
+  assert.notEqual(sel.mode, 'error', sel.reason)
+  for (const f of ['tests/a.test.ts', 'tests/b.test.ts'])
+    assert.ok([...sel.selectedTests, ...sel.deferredTests].includes(f), `${f}: ${sel.reason}`)
 })
 
 test('real repo: a kernel diff that widens the merge gate to FULL stays budget-bounded in preflight', () => {

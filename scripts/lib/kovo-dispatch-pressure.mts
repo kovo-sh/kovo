@@ -6,8 +6,9 @@
  * logs one `[kovo-dispatch] PRESSURE_PARK stream=<s> predicted_wait_min=<n> position=<k>` line and re-polls at $0
  * (no LLM, no worker) every --queue-poll-ms until `admit` answers `admit` (a landing released it, the train dropped
  * under target, main went red, ...). The park is bounded by --queue-max-wait-sec (exit QUEUE_WAIT_TIMEOUT_EXIT_CODE)
- * and a SIGINT / SIGTERM wakes it (exit `abortExitCode`: the dispatcher's ABORT_EXIT_CODE); both `release` the parked stream so it never takes a later
- * landing release. An unexpected admission error fails OPEN (one PRESSURE_FAIL_OPEN line, the job proceeds), matching
+ * and a SIGINT / SIGTERM wakes it (exit `abortExitCode`: the dispatcher's ABORT_EXIT_CODE); both `abandon`
+ * the park without granting a release, so it never takes a later landing release and its next dispatch is judged
+ * afresh. An unexpected admission error fails OPEN (one PRESSURE_FAIL_OPEN line, the job proceeds), matching
  * merge-train-pressure.mts's own fail-open rule, so a broken pressure state never deadlocks dispatch.
  *
  * Request: stream, priority = the job's merge lane (`effectiveMergeLane`, default normal), mode, the operator's
@@ -25,7 +26,7 @@ import {
 import { effectiveMergeLane } from './merge-train-drum.mts'
 import {
   admit,
-  release,
+  abandon,
   repairClassOf,
   type AdmitRequest,
   type Decision,
@@ -130,14 +131,14 @@ async function admitOrFailOpen(req: AdmitRequest, env: Env): Promise<Decision> {
   }
 }
 
-function releaseParked(stream: string, env: Env, say: Say, reason: ParkEnd): void {
+function abandonParked(stream: string, env: Env, say: Say, reason: ParkEnd): void {
   let outcome: string
   try {
-    outcome = release(stream, env).kind
+    outcome = abandon(stream, process.pid, env).kind
   } catch (err) {
     outcome = `error:${JSON.stringify(errText(err))}` // the owner-gone drop still frees it once this dispatcher exits
   }
-  say(`[kovo-dispatch] PRESSURE_PARK_END stream=${stream} reason=${reason} release=${outcome}`)
+  say(`[kovo-dispatch] PRESSURE_PARK_END stream=${stream} reason=${reason} park=${outcome}`)
 }
 
 /** Admit one request, parking ($0) while merge-train-pressure answers `park`. */
@@ -176,7 +177,7 @@ export async function awaitPressureAdmission(
           ? 'timeout'
           : await sleep(Math.min(pollMs, left), ac.signal)
       if (outcome !== 'slept') {
-        releaseParked(req.stream, env, say, outcome)
+        abandonParked(req.stream, env, say, outcome)
         return { kind: outcome }
       }
     }

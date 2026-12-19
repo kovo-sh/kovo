@@ -1,6 +1,6 @@
 /**
  * The sharded gate's cross-host retry DECIDES an overloaded-host timeout hand-off (lib/sharded-gate-cross-host-retry.mts
- * `overload_cleared`), hermetic, < 5s, real shard child processes over fake hosts. A shard whose only failures are
+ * `host_cleared`), hermetic, < 5s, real shard child processes over fake hosts. A shard whose only failures are
  * `CONTENDED_RETRY_CROSS_HOST` hand-offs (contended-timeout-retry.mts) re-runs them on another node: all pass there ->
  * the gate is inconclusive (`unavailable`, never a blamed FAIL; its cancelled siblings left the selection unverified,
  * so never a PASS); any fails again -> the conclusive FAIL stands (fail closed). A non-hand-off failure stays
@@ -119,11 +119,11 @@ test('an overload hand-off that passes on another node: the retry decides, gate 
   const log = readFileSync(h.req.logPath, 'utf8')
   assert.match(
     log,
-    /GATE_CROSS_HOST_RETRY shard=1\/2 .* passed=1 failed_again=0 overloaded=1 decides=overload_cleared/,
+    /GATE_CROSS_HOST_RETRY shard=1\/2 .* passed=1 failed_again=0 overloaded=1 timed_out=0 decides=host_cleared/,
   )
   assert.match(
     log,
-    /^\[sharded-gate\] INCONCLUSIVE \(overloaded_host\): shard 1\/2 @ kovo-worker-1 timed out /m,
+    /^\[sharded-gate\] INCONCLUSIVE \(host_timeout\): shard 1\/2 @ kovo-worker-1 timed out /m,
   )
 })
 
@@ -132,7 +132,7 @@ test('an overload hand-off that fails again on the other node: the conclusive FA
   const r = await runShardedRemoteGate(h.req, h.deps)
   assert.deepEqual([r?.ok, r?.unavailable], [false, false])
   const log = readFileSync(h.req.logPath, 'utf8')
-  assert.match(log, /failed_again=1 overloaded=1 decides=fail_stands/)
+  assert.match(log, /failed_again=1 overloaded=1 timed_out=0 decides=fail_stands/)
   assert.doesNotMatch(log, /INCONCLUSIVE/)
 })
 
@@ -142,6 +142,6 @@ test('a hand-off beside a genuine failure: both pass elsewhere, yet the FAIL sta
   assert.deepEqual([r?.ok, r?.unavailable], [false, false])
   assert.match(
     readFileSync(h.req.logPath, 'utf8'),
-    /files=2 passed=2 failed_again=0 overloaded=1 decides=fail_stands/,
+    /files=2 passed=2 failed_again=0 overloaded=1 timed_out=0 decides=fail_stands/,
   )
 })

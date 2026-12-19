@@ -8,9 +8,10 @@
  * Pure operations (`addItem`, `claimItems`, `doneItems`, `rankNext`, `compileDag`) take and return item arrays; the
  * CLI (scripts/coord-backlog.mts) wraps them in `mutateBacklog`. fleet-snapshot.mts reads `summarizeBacklog`.
  */
-import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import { writeFileAtomic } from './atomic-write.mts'
 import { withFileLockSync } from './file-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import { WORKER_SELF_CHECK_VERIFICATION_LINE } from './worker-self-check-contract.mts'
@@ -221,18 +222,8 @@ export function readBacklog(file: string): BacklogItem[] {
   return parseBacklogJsonl(text, file)
 }
 
-/** Publish a whole file with a same-directory temp + rename (store rewrites, DAG manifests, briefs). */
-export function writeFileAtomic(file: string, text: string): void {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  const tmp = join(dirname(file), `.${randomUUID()}.tmp`)
-  try {
-    writeFileSync(tmp, text, { flag: 'wx', mode: 0o600 })
-    renameSync(tmp, file)
-  } catch (err) {
-    rmSync(tmp, { force: true })
-    throw err
-  }
-}
+// Whole-file publishes (store rewrites, DAG manifests, briefs) go through the shared leaf; re-exported for callers.
+export { writeFileAtomic }
 
 /** Read-modify-write under `<file>.lock`; `fn` returning `items: null` leaves the file untouched. */
 export function mutateBacklog<T>(

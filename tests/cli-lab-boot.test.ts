@@ -273,6 +273,7 @@ test('labBoot ready: validate, build, up --wait, connect Kovo, probe, register, 
       { name: 'db', healthy: true },
       { name: 'web', healthy: true },
     ],
+    externalServices: [],
   })
   const dest = `/data/repos/${PROJECT_ID}`
   assert.deepEqual(log, [
@@ -311,6 +312,7 @@ test('labBoot ready: validate, build, up --wait, connect Kovo, probe, register, 
       '5:shop/',
       '5:shop/.kovo/',
       '5:shop/src/',
+      '0:shop/.kovo/.gitignore',
       '0:shop/.kovo/lab.compose.yml',
       '0:shop/src/app.js',
     ],

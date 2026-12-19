@@ -10,8 +10,11 @@
  *     ids), the same facts the rendered note prints.
  *   - `tenancy_topology_gap`: a `same_tenant_not_cross_tenant` pair's attested personas + tenants and its RBAC pivot
  *     (`tenancyTopologyGapOf`, shared with the RBAC settlement's symmetric cross-tenant pivot).
+ * `tenancySettledResult` also relays the kernel's typed `subReason` and the probe's observability, so an absence the
+ * kernel never observed settles as a registered inconclusive host gap, never as the refuted code it rides on.
  */
 import type { KernelCitations } from '../../kernel/primitives/index.ts'
+import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import { isIdSegment } from '../../kernel/oracles/tenancy-created-id-html-read.ts'
 import { normStr } from '../../kernel/support/tenant-identity.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -27,6 +30,7 @@ import type {
 import { citedIdsOf } from './prove-rejection-facts.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { pathSegmentsOf } from './prove-request-targets.ts'
+import { tenancyVerdictResult, type RoundExecutionResult } from './prove-round-state.ts'
 
 type GrantVetoFacts = Extract<RoundRejectFacts, { kind: 'grant_veto' }>
 type ObjectBindingGapFacts = Extract<RoundRejectFacts, { kind: 'object_binding_gap' }>
@@ -196,4 +200,48 @@ export function tenancyRejectFactsOf(
   if (r.rejectedBy === SAME_TENANT_PIVOT.gap)
     return tenancyTopologyGapOf(exchanges, r.probe, SAME_TENANT_PIVOT)
   return grantVetoFactsOf(r.citations, exchanges, r.probe, r.victimTenant, runWide)
+}
+
+/** The registered inconclusive host gap of a kernel tenancy reject whose refuting absence was never observed. */
+export type TenancyUnobservedGap = 'small_int_fk_unproven' | 'canary_absence_unobservable'
+
+/**
+ * The unobserved-absence gap of a rejected tenancy verdict, else null:
+ *   - `small_int_fk_unproven`: the kernel's own typed `subReason` (a small-int FK reject whose only denial pair is a 401
+ *     without its live-session proof, or a 5xx control without its no-persist proof), never parsed from prose;
+ *   - `canary_absence_unobservable`: `canary_absent_from_probe_data` over a probe whose response the broker captured as
+ *     non-UTF-8 bytes (`binaryCustody`): the kernel searched a lossy text decode, so the absence was never observed.
+ */
+export function tenancyUnobservedGapOf(
+  verdict: Pick<TenancyCanaryVerdict, 'confirmed' | 'rejectedBy' | 'subReason'>,
+  probe: Pick<RecordedProveExchange, 'binaryCustody'>,
+): TenancyUnobservedGap | null {
+  if (verdict.confirmed) return null
+  if (verdict.subReason === 'small_int_fk_unproven') return 'small_int_fk_unproven'
+  if (verdict.rejectedBy === 'canary_absent_from_probe_data' && probe.binaryCustody !== undefined)
+    return 'canary_absence_unobservable'
+  return null
+}
+
+/**
+ * A tenancy kernel verdict as a round result: the kernel's machine code, except an unobserved absence
+ * ({@link tenancyUnobservedGapOf}) settles as its inconclusive host gap with the kernel code kept in the hint.
+ */
+export function tenancySettledResult(
+  verdict: TenancyCanaryVerdict,
+  probe: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+): RoundExecutionResult {
+  const result = tenancyVerdictResult(verdict, probe.path, exchanges)
+  const gap = tenancyUnobservedGapOf(verdict, probe)
+  if (gap === null) return result
+  const kernelCode = verdict.subReason
+    ? `${verdict.rejectedBy}/${verdict.subReason}`
+    : verdict.rejectedBy
+  return {
+    ...result,
+    reasonCode: gap,
+    failedStage: gap,
+    hint: `${gap}: kernel ${kernelCode} rests on an absence the round never observed: ${result.hint ?? ''}`,
+  }
 }

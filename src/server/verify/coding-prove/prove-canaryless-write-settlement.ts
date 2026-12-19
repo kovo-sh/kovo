@@ -33,23 +33,23 @@ import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
 import {
-  anonControlOf,
   armCausalTenancyDelta,
   evaluateCausalProofWithKis,
   probeDeltaMint,
   seededCreateOf,
 } from './prove-causal-authz-settlement.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
+import { anonControlOf } from './prove-cross-tenant-control-planner.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { plantedWriteAnchorOf } from './prove-planted-write-anchor.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { selectOwnerReadbacks } from './prove-tenant-choreography.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 
 /** The canary-less settlement of one write round: no causal claim exists, or the kernel-relayed result. */
 export type CanarylessWriteSettlement =

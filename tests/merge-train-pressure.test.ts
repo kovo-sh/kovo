@@ -18,6 +18,11 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import {
+  replay,
+  type LedgerRow,
+  type ParkRow,
+} from '../scripts/lib/merge-train-pressure-ledger.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(REPO_ROOT, 'scripts/lib/merge-train-pressure.mts')
@@ -639,5 +644,52 @@ describe('merge-train-pressure CLI', { concurrency: true }, () => {
       ['hold', 'm3'],
     ])
     assert.equal((await admit(s, 'n2')).json.why.kind, 'released')
+  })
+})
+
+describe('merge-train-pressure ledger replay (abandon / no banking)', () => {
+  const at = '2026-01-01T00:00:00.000Z'
+  const park = (stream: string, ownerPid: number): LedgerRow => ({
+    v: 1,
+    at,
+    kind: 'park',
+    stream,
+    priority: 'normal',
+    mode: 'implement',
+    ownerPid,
+    predictedWaitMin: 90,
+    position: 1,
+    workAhead: { queued: 1, inFlight: 0, preEnqueue: 0, total: 1 } as ParkRow['workAhead'],
+    landingsLastHour: 0,
+  })
+  const op = (stream: string): LedgerRow => ({
+    v: 1,
+    at,
+    kind: 'release',
+    stream,
+    cause: { kind: 'operator' },
+  })
+
+  test('a release for a stream that is not parked is never banked', () => {
+    const st = replay([op('a')])
+    assert.equal(st.streams.has('a'), false)
+    assert.equal(st.lastRelease, null)
+  })
+
+  test('an abandoned park drops without granting a release, and a stale release after it is ignored', () => {
+    const st = replay([
+      park('a', 4242),
+      { v: 1, at, kind: 'drop', stream: 'a', reason: 'abandoned', ownerPid: 4242 },
+      op('a'),
+    ])
+    assert.equal(st.streams.get('a')?.kind, undefined)
+    assert.equal(st.lastRelease, null)
+  })
+
+  test('a released stream remembers the parked owner it freed', () => {
+    const st = replay([park('a', 4242), op('a')])
+    const s = st.streams.get('a')
+    assert.equal(s?.kind, 'released')
+    assert.notEqual(s?.kind === 'released' ? s.ownerPid : -1, 0)
   })
 })

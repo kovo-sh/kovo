@@ -329,6 +329,11 @@ static_checks_declare() {
   fi
   fixture_ships scripts/check-prose-coaching-ratchet.mts &&
     static_check "prose coaching identity ratchet" node scripts/check-prose-coaching-ratchet.mts
+  # Tenet #2 (bitter lesson): per-layer regex / wordlist heuristic counts under src/server never grow past
+  # scripts/bl-heuristic-baseline.json (shrink-only; tighten with --write-baseline).
+  if fixture_ships scripts/check-bl-heuristic-ratchet.mts scripts/bl-heuristic-baseline.json; then
+    static_check "bl-heuristic regex/wordlist ratchet (Tenet #2)" node scripts/check-bl-heuristic-ratchet.mts
+  fi
   # Zero-arbitrary-caps AST guard (Council 7, <2s, parser-only over src/server minus kernel/tests): literal
   # `.slice(0, N)` / `.splice(N)` draws, MAX_/DEFAULT_/_CAP/topN count constants outside run-safety-budgets.ts,
   # literal-limit / unpaged store reads, and engine/discovery word-list regexes, under a per-file down-only
@@ -453,7 +458,7 @@ static_checks_declare() {
       static_check "oxfmt changed-files format gate" node scripts/check-oxfmt-changed.mjs
     fi
   fi
-  if [[ "${SCOPE_MODE:-full}" == "scripts-only" && ${#SCRIPT_LINT_FILES[@]} -gt 0 ]]; then
+  if [[ -n "${SCRIPT_LINT_FILES[*]+set}" ]]; then # scripts-only / graph-lane scripts+tests diff (unset: --print-static-checks)
     local oxlint_bin
     if [[ -x node_modules/.bin/oxlint ]]; then
       oxlint_bin=node_modules/.bin/oxlint
@@ -702,29 +707,16 @@ async function classify() {
     ])].sort();
     if (!changedFiles.length) return full('empty changed-file list', baseRef);
 
-    // Kernel-core fast suites (test-impact `kernel-core`): the changed files' closure + every kernel-manifest importer
-    // + kernel/parity/contract/r305/critical/@kernel suites. Static checks, tsc, unwired, R3-05 review: unchanged.
-    const kernelCore = async (kernelWhy) => {
-      const selector = 'scripts/lib/test-impact.ts';
-      if (!stat(selector) || !stat('scripts/test-tiers.ts'))
-        return full('kernel-core selector not shipped; ' + kernelWhy, baseRef, changedFiles);
-      const { computeImpactedTests } = await import(pathToFileURL(join(root, selector)));
-      const tiers = await import(pathToFileURL(join(root, 'scripts/test-tiers.ts')));
-      const isCoreTest = (t) => tiers.isKernelOrCriticalTestFile(t) || tiers.parseTestFileTags(readFileSync(join(root, t), 'utf8')).kernel;
-      const core = computeImpactedTests(root, changedFiles, { kernelScope: { kind: 'kernel-core', isCoreTest }, maxClosureRatio: 1 });
-      if (core.mode !== 'scoped') return full(core.reason + '; ' + kernelWhy, baseRef, changedFiles);
-      const lane = (process.env.KOVO_MERGE_STREAM_BASE ? 'merge gate ' : 'gate ') + core.reason;
-      return { ...full(lane, baseRef, changedFiles), mode: 'graph', fastTestMode: 'scoped', scopedTestFiles: core.selectedTests,
-        fastTestCount: core.fastTestCount };
-    };
     const testsOrScripts = (f) => /^(?:scripts|tests)\//.test(f);
+    const lintable = (file) => /\.(?:[mc]?[jt]s|[jt]sx)$/.test(file) && stat(file);
     const codePath = /^(?:src|worker|packages|\.github|\.githooks|benchmarks|public|drizzle|local-lab|dist|build|node_modules)\//;
     const config = /(?:^\.|^Dockerfile|^docker-compose|^tsconfig.*\.json$|\.config\.|\.(?:json[5c]?|ya?ml|toml|ini|cfg|conf)$)/i;
-    // The gate's own selection machinery (test-impact `gateMachineryFiles`, the one list) always runs the full lane.
-    // Without the selector shipped, every changed script is hard-protected (nothing can scope it).
+    // The gate runner (test-impact-routes `gateRunnerFiles`, the one list) always runs the full lane; the selector's
+    // own code is graph-scoped (gate-lane-plan.mts unions the base selector). Without the selector shipped, every
+    // changed script is hard-protected (nothing can scope it).
     const machineryPaths = changedFiles.filter((f) => f.startsWith('scripts/') || f === 'docs/reverify-v5.sh');
     const classifierFiles = !machineryPaths.length ? new Set() : !stat('scripts/lib/test-impact.ts') ? new Set(machineryPaths)
-      : (await import(pathToFileURL(join(root, 'scripts/lib/test-impact.ts')))).gateMachineryFiles();
+      : (await import(pathToFileURL(join(root, 'scripts/lib/test-impact.ts')))).gateRunnerFiles();
     // Data JSON routed by test-impact's dataFileRoute (flat scripts/*.json rows, parity corpus/pin-signatures; non-`full`)
     // is a code path for every non-preflight gate's graph selector (its guard suites). Other JSON + parity code: hard.
     // Preflight joins that lane ONLY for a purely additive R3-05 pin diff: every path a flat corpus / pin-signature
@@ -744,35 +736,36 @@ async function classify() {
     const protectedPath = hardPath ?? changedFiles.find((file) => codePath.test(file)) ??
       changedFiles.find((file) => routedJson.has(file));
     const why = 'touches code/config path: ' + protectedPath + (hardPath ? ' (hard-protected)' : '');
-    if (protectedPath && (!graphEligible || hardPath)) return full(why, baseRef, changedFiles);
-    if (protectedPath) {
-      // Code diff: every check still runs; fast suites come from the fail-closed import-graph selector (if shipped).
-      if (!stat('scripts/lib/gate-graph-select.mts')) return full(why + '; graph selector not shipped', baseRef, changedFiles);
-      const { selectMergeGateTests } = await import(pathToFileURL(join(root, 'scripts/lib/gate-graph-select.mts')));
-      const graph = selectMergeGateTests(root, changedFiles, baseRef);
-      // CPU-RADICAL-EFFICIENCY a: a kernel diff (strict manifest verified by the selector) runs closure + kernel core.
-      if (graph.kind !== 'graph' && graph.reason.startsWith('touches confirmation-kernel file: ')) return kernelCore(graph.reason);
-      if (graph.kind !== 'graph') return full(routedJson.has(protectedPath) ? graph.reason + ' (routed data ' + protectedPath +
-        ' alone stays scoped)' : why + '; ' + graph.reason, baseRef, changedFiles);
-      const lane = (process.env.KOVO_MERGE_STREAM_BASE ? 'merge gate ' : 'gate ') + graph.reason;
-      return { ...full(lane, baseRef, changedFiles), mode: 'graph', fastTestMode: 'scoped', scopedTestFiles: graph.selectedTests,
-        fastTestCount: graph.fastTestCount };
-    }
-
+    if (hardPath || (protectedPath && !graphEligible)) return full(why, baseRef, changedFiles);
     const markdown = (file) => /\.md$/i.test(file);
     const docs = changedFiles.every((file) => /^(?:\.agents|docs)\//.test(file) ||
       (!testsOrScripts(file) && markdown(file)));
+    // Every non-preflight diff but a docs-only one (code, routed data, scripts/tests/docs) takes the graph lane: every
+    // check still runs; fast suites come from gate-lane-plan.mts (kernel-core lane for kernel files / modified kernel
+    // tests, base ∪ tip selector for a selector diff). Worker --preflight keeps basename pairing below.
+    if (protectedPath || (process.env.PREFLIGHT !== '1' && !docs)) {
+      const reason = protectedPath ? why : 'script, test and doc paths';
+      const lanePlan = 'scripts/lib/gate-lane-plan.mts';
+      if (!stat(lanePlan)) return full(reason + '; graph selector not shipped', baseRef, changedFiles);
+      const { planGateGraphLane } = await import(pathToFileURL(join(root, lanePlan)));
+      const graph = await planGateGraphLane({ root, changedFiles, baseRef, trustedRef: staticBase });
+      if (graph.kind !== 'graph') return full(routedJson.has(protectedPath) ? graph.reason + ' (routed data ' + protectedPath +
+        ' alone stays scoped)' : reason + '; ' + graph.reason, baseRef, changedFiles);
+      const lane = (process.env.KOVO_MERGE_STREAM_BASE ? 'merge gate ' : 'gate ') + graph.reason;
+      const testsOnly = changedFiles.every((file) => file.startsWith('tests/'));
+      return { ...full(lane, baseRef, changedFiles), mode: 'graph', fastTestMode: 'scoped', scopedTestFiles: graph.selectedTests,
+        fastTestCount: graph.fastTestCount, testsOnly, runStrictScope: !testsOnly || strictScopeInputTouched(changedFiles),
+        scriptLintFiles: changedFiles.every(testsOrScripts) ? changedFiles.filter(lintable) : [] };
+    }
     if (!docs && !changedFiles.every(testsOrScripts)) {
       return full('path outside fast-lane allowlists', baseRef, changedFiles);
     }
 
+    // Preflight / docs only here: a kernel file in a graph-eligible diff took the kernel-core lane above.
     const { loadKernelManifestStrict } = await import(pathToFileURL(join(root, 'scripts/gen-kernel-manifest.ts')));
     const { files: kernel } = loadKernelManifestStrict(root, { manifestPath: 'scripts/kernel-manifest.json' });
     const kernelFile = changedFiles.find((file) => kernel.has(file));
-    if (kernelFile) {
-      const kernelWhy = 'touches confirmation-kernel file: ' + kernelFile;
-      return graphEligible ? kernelCore(kernelWhy) : full(kernelWhy, baseRef, changedFiles);
-    }
+    if (kernelFile) return full('touches confirmation-kernel file: ' + kernelFile, baseRef, changedFiles);
 
     if (docs) {
       // Pre-enqueue skips the static registry for a docs-only plan. Keep that shortcut only after this check passes.
@@ -836,7 +829,7 @@ async function classify() {
       mode: 'scripts-only', fastTestMode: scoped ? 'scoped' : 'full', scopedTestFiles: scoped ? [...selected].sort() : [],
       referenceTestFiles: scoped ? referenceTestFiles : [],
       testsOnly, runStrictScope: !testsOnly || strictScopeInputTouched(changedFiles),
-      scriptLintFiles: changedFiles.filter((file) => /\.(?:[mc]?[jt]s|[jt]sx)$/.test(file) && stat(file)),
+      scriptLintFiles: changedFiles.filter(lintable),
     };
   } catch {
     return full('could not classify Git diff or verify kernel membership', baseRef, changedFiles);

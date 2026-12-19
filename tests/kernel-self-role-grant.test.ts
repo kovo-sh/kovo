@@ -5,7 +5,7 @@
  * (multi-org switch `CT-SG1`, inherited JIT `CT-SG2`, R3-05 own-workspace scope, R3-05 pending async write,
  * R3-05 open self-service join under an unbound overbind premise, R3-05 readback cited off principal_a's own record,
  * R3-05 sanctioned offer accept, its twin-ablation revision, and the twin request-skeleton negative control) replay
- * here too.
+ * here too, as does WRU-K1's owner approve-all `GET` inside the quiesce window (`r305-c113-self-grant-*`).
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -521,13 +521,14 @@ interface C59Pin {
 }
 describe('C59 self role grant: parity corpus c59Pins', () => {
   const cases = readdirSync(CORPUS_DIR)
-    .filter(f => PRESTAGED === f || (f.startsWith('r305-c59-self-grant-') && f.endsWith('.json')))
+    .filter(f => PRESTAGED === f || (/^r305-c\d+-self-grant-/.test(f) && f.endsWith('.json')))
     .map(
       f =>
         JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as { id: string; c59Pins: C59Pin[] },
     )
   test('every C59 corpus case is present', () => {
     assert.deepEqual(cases.map(c => c.id).sort(), [
+      'r305-c113-self-grant-owner-get-approve-in-quiesce-window-fp',
       'r305-c59-prestaged-offer-twin-fp',
       'r305-c59-self-grant-foreign-record-readback-fp',
       'r305-c59-self-grant-inherited-jit-fp',

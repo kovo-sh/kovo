@@ -1,0 +1,488 @@
+/**
+ * Live Playwright browser-execution witness (`scoped-browser-live-attest.ts` -> `prove-browser-exec-live-witness.ts`
+ * -> `settleBrowserExecRoundWithRenderSweep` -> the untouched `browser_exec` kernel).
+ *
+ * Hermetic (<1s): a `user.newPage()` lease bound at its first `goto` supplies the round's probe when the script
+ * recorded no manual `kovo.browser` probe.
+ *   - genuine cross-principal stored execution (writer alice plants, viewer bob's clean page executes, host pre-write
+ *     twin silent) CONFIRMS;
+ *   - same-principal execution (the writer's own page) is REJECTED by the kernel's stored separation;
+ *   - script-surface self-taint (`page.route`, a nonce-carrying URL fragment, a nonce typed via `dialog.accept`) is
+ *     REJECTED before the kernel (`browser_exec_live_witness_self_tainted`);
+ *   - a custody no lease armed reads `unarmed` (no witness, the round settles as before).
+ * Real Chromium (skipped without a Playwright Chromium): the lease auto-arms the host C-8 binding with no script
+ * option, a stored inline payload attests on a clean URL, a fragment-delivered DOM payload and a `page.route` lease are
+ * tainted, the live surface exposes no `addInitScript`, and a lease opened before any mint stays unarmed.
+ */
+import assert from 'node:assert/strict'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, test } from 'node:test'
+
+import {
+  buildPlaywrightChromiumLaunchOptions,
+  launchPlaywrightChromium,
+  type PlaywrightLivePage,
+} from '../src/server/boundary/browser/launch.ts'
+import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import type { BrowserExecutionAttestation } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
+import {
+  LiveExecAttestation,
+  liveExecWitnessOf,
+} from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
+import type { ShortAliasHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
+import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
+import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
+import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { HostMintedOracle } from '../src/server/proof-receipt.ts'
+import { withLiveWitnessEntry } from '../src/server/verify/coding-prove/prove-browser-exec-live-witness.ts'
+import {
+  captureRenderSweepTwinsBeforeWrite,
+  mintBrowserExecNonce,
+  settleBrowserExecRoundWithRenderSweep,
+  type BrowserExecRenderSweep,
+} from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
+import type { RenderSweepBrowserPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
+import { makeLabGrant } from './v4-tier-helpers.ts'
+
+const RUN_ID = 'run-live-witness'
+const ORIGIN = 'http://127.0.0.1:9'
+const FEED = `${ORIGIN}/feed`
+
+function newState(): RoundState {
+  return {
+    round: 1,
+    explore: false,
+    oracle: new HostMintedOracle(),
+    mints: new Map(),
+    canaries: [],
+    mathChallenges: [],
+    booleanPairs: [],
+    booleanOperands: [],
+    exchanges: [],
+    deferred: [],
+    oobMints: [],
+    seq: 0,
+    signal: new AbortController().signal,
+    clock: new ProveRoundClock(),
+    notes: new Map(),
+    console: new ProveConsoleBuffer(t => t),
+    session: 'r1:1',
+    caller: { kind: 'run_session' as const },
+    bindings: newProveRoundBindings({}),
+    ...newRoundExecLedgers(),
+    settlementIntent: { kind: 'none', reason: 'non_tenancy_oracle' },
+    retryAfter: 'honor',
+  }
+}
+
+function recorded(
+  state: RoundState,
+  persona: string,
+  method: string,
+  path: string,
+  status: number,
+  usedHandles: string[] = [],
+): RecordedProveExchange {
+  const ex: RecordedProveExchange = {
+    exchangeId: `ex-${state.exchanges.length + 1}`,
+    seq: ++state.seq,
+    origin: ORIGIN,
+    method,
+    path,
+    pathAndQuery: path,
+    query: {},
+    rawRequestUrl: `${ORIGIN}${path}`,
+    rawRequestHeaders: {},
+    rawRequestBody: method === 'GET' ? undefined : '{}',
+    requestHeaders: method === 'GET' ? {} : { 'content-type': 'application/json' },
+    requestBody: method === 'GET' ? undefined : '{}',
+    requestJson: undefined,
+    status,
+    responseHeaders: {},
+    responseBody: '',
+    responseJson: undefined,
+    actorPersona: persona,
+    actorTenant: 'tenant-a',
+    actorRole: null,
+    credentialFingerprint: `fp-${persona}`,
+    usedHandles,
+  }
+  state.exchanges.push(ex)
+  return ex
+}
+
+/** A sweep port whose visits render the pre-write page silently (no callback): the host's clean twin. */
+function silentSweep(): { sweep: BrowserExecRenderSweep; visits: string[] } {
+  const visits: string[] = []
+  const port: RenderSweepBrowserPort = {
+    visit: async req => {
+      visits.push(req.url)
+      const now = Date.now()
+      return {
+        kind: 'loaded',
+        documentLoad: { finalUrl: req.url, status: 200 },
+        startedAtMs: now,
+        endedAtMs: now,
+        wire: [],
+        finalUrl: req.url,
+        attestation: {
+          renderedMarkupCarriesNonce: false,
+          callback: null,
+          callbackCount: 0,
+          callbacks: [],
+          documentLoad: { url: req.url, finalUrl: req.url, status: 200, hops: [] },
+          rejectedAttempts: 0,
+          shortAlias: { status: 'intact' },
+          priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
+        },
+      }
+    },
+  }
+  const sweep: BrowserExecRenderSweep = {
+    kind: 'bound',
+    port,
+    personas: ['alice', 'bob'],
+    budget: { remainingMs: () => 30_000 },
+    emitCounter: () => undefined,
+  }
+  return { sweep, visits }
+}
+
+/** A host attestor double whose snapshot reports `calls` verified callbacks from the `/feed` frame. */
+function attestorHelper(calls: number) {
+  return {
+    createHostExecutionAttestor: (o: { nonce?: string | undefined }) => {
+      const at = Date.now()
+      const snapshot = (): BrowserExecutionAttestation => ({
+        nonce: o.nonce ?? '',
+        bindingName: '__kovoAttestExecution',
+        verified: calls > 0,
+        callbackCount: calls,
+        rejectedAttempts: 0,
+        attestedSinks: [],
+        sinkTagsOmitted: 0,
+        frameOrigin: calls > 0 ? ORIGIN : null,
+        attestedAt: calls > 0 ? at : null,
+        callbacks: Array.from({ length: calls }, () => ({
+          frameUrl: FEED,
+          runtimeOrigin: ORIGIN,
+          attestedAt: at,
+          channel: 'isolated_binding' as const,
+        })),
+        shortAlias: { status: 'intact' },
+        priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
+      })
+      return {
+        nonce: o.nonce ?? '',
+        bindingName: '__kovoAttestExecution',
+        shortBindingName: null,
+        attachToPage: async () => true,
+        settleShortBinding: async () => undefined,
+        snapshot,
+        verifySinks: () => [],
+      } as ShortAliasHostExecutionAttestor
+    },
+  }
+}
+
+const fakePage = {
+  isClosed: () => false,
+  content: async () => '<html><body><ul><li>stored</li></ul></body></html>',
+  url: () => FEED,
+} as unknown as PlaywrightLivePage
+
+/** A lease's host-only custody double (a script page with no driven action beyond its entry `goto`). */
+const custodyDouble = (): LiveNavCustody =>
+  Object.freeze({ actions: () => Object.freeze([]) }) as unknown as LiveNavCustody
+
+/**
+ * Stored round: both personas read `/feed`, the host captures bob's silent pre-write twin, alice plants the minted
+ * handle, then `viewer`'s live page (armed, executing `calls` times) enters `/feed`; `taint` drives its script surface.
+ */
+async function liveRound(
+  viewer: string,
+  calls: number,
+  taint: (lease: LiveExecAttestation, nonce: string) => Promise<void> | void = () => undefined,
+) {
+  const state = newState()
+  const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+  recorded(state, 'alice', 'GET', '/feed', 200)
+  recorded(state, 'bob', 'GET', '/feed', 200)
+  const { sweep, visits } = silentSweep()
+  await captureRenderSweepTwinsBeforeWrite(
+    state,
+    {
+      persona: 'alice',
+      method: 'POST',
+      resolvedUrl: new URL(`${ORIGIN}/comments`),
+      query: {},
+      resolvedHeaders: { 'content-type': 'application/json' },
+      resolvedBody: '{}',
+      usedHandles: new Set([mint.handle]),
+    },
+    () => sweep,
+  )
+  recorded(state, 'alice', 'POST', '/comments', 201, [mint.handle])
+  const lease = new LiveExecAttestation({
+    nonces: [mint.nonce],
+    helpers: attestorHelper(calls),
+    scrub: t => t,
+    signal: new AbortController().signal,
+  })
+  await lease.attach(fakePage)
+  const custody = custodyDouble()
+  lease.register(custody)
+  await withLiveWitnessEntry(state, async (_p, _c, op) => op())(viewer, custody, async () => {
+    lease.noteUrl(new URL(FEED))
+    lease.noteScriptNavigation()
+    lease.noteRootDocument(FEED, 200)
+    lease.noteCommitted(FEED)
+    await taint(lease, mint.nonce)
+  })
+  const out = await settleBrowserExecRoundWithRenderSweep(
+    state,
+    { oracle: 'xss_stored', script: '' },
+    { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: p => `fp-${p}` },
+    sweep,
+    () => 'low',
+    () => undefined,
+  )
+  return { out, visits }
+}
+
+describe('live witness -> browser_exec settlement (hermetic, untouched kernel)', () => {
+  test('genuine cross-principal stored execution on a clean live page confirms', async () => {
+    const { out, visits } = await liveRound('bob', 1)
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.deepEqual(
+      visits,
+      [FEED],
+      'only the pre-write twin was rendered: the live lease is the probe',
+    )
+    assert.deepEqual(out.receipt?.['navigationIds'], ['r1:1:live:1', 'r1:1:sweep:control'])
+    assert.deepEqual(out.receipt?.['exchangeIds'], ['ex-3'])
+  })
+
+  test("same-principal execution (the writer's own live page) is rejected by the kernel", async () => {
+    const { out } = await liveRound('alice', 1)
+    assert.equal(out.confirmed, false)
+    assert.match(out.reasonCode, /^xss_stored_(same_context|self_render)$/)
+  })
+
+  test('page.route on the executing lease taints it: rejected before the kernel', async () => {
+    const { out } = await liveRound('bob', 1, lease => lease.noteRoute())
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_live_witness_self_tainted')
+    assert.match(out.hint ?? '', /page\.route handler/)
+  })
+
+  test('a nonce-carrying URL fragment taints the lease: rejected', async () => {
+    const { out } = await liveRound('bob', 1, (lease, nonce) => {
+      lease.noteUrl(new URL(`${FEED}#<img src=x onerror=x('${nonce}')>`))
+    })
+    assert.equal(out.reasonCode, 'browser_exec_live_witness_self_tainted')
+    assert.match(out.hint ?? '', /nonce in URL fragment/)
+  })
+
+  test('a nonce typed into the page (dialog.accept / fill) taints the lease: rejected', async () => {
+    const { out } = await liveRound('bob', 1, async (lease, nonce) => {
+      const accepted: string[] = []
+      const dialog = lease.dialogOf({
+        type: () => 'prompt',
+        message: () => '',
+        defaultValue: () => '',
+        accept: async text => void accepted.push(text ?? ''),
+        dismiss: async () => undefined,
+      })
+      await dialog.accept(nonce)
+      assert.deepEqual(accepted, [nonce], 'the real dialog still receives the value')
+      lease.noteValue('unrelated text', 'fill')
+    })
+    assert.equal(out.reasonCode, 'browser_exec_live_witness_self_tainted')
+    assert.match(out.hint ?? '', /nonce typed via dialog\.accept/)
+    assert.doesNotMatch(out.hint ?? '', /via fill/, 'a nonce-free typed value is no taint')
+  })
+
+  test('a silent live lease supplies no probe (the round keeps its sweep path)', async () => {
+    const { out, visits } = await liveRound('bob', 0)
+    assert.equal(out.confirmed, false)
+    assert.equal(
+      out.reasonCode,
+      'xss_no_sink_witness',
+      'the swept (paired, silent) render is judged instead',
+    )
+    assert.equal(visits.length, 2, 'pre-write twin + the post-write sweep render')
+  })
+
+  test('a custody no lease armed reads unarmed', () => {
+    assert.deepEqual(liveExecWitnessOf(custodyDouble()), {
+      kind: 'unarmed',
+      reason: 'no_live_lease',
+    })
+    const lease = new LiveExecAttestation({
+      nonces: [],
+      helpers: attestorHelper(1),
+      scrub: t => t,
+      signal: new AbortController().signal,
+    })
+    const custody = custodyDouble()
+    lease.register(custody)
+    assert.deepEqual(liveExecWitnessOf(custody), { kind: 'unarmed', reason: 'no_minted_nonce' })
+  })
+})
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+const NONCE = 'liveWitnessNonce0123456789abcdefABCDEF'
+const page = (body: string): string =>
+  `<!doctype html><html><head><title>w</title></head><body>${body}</body></html>`
+
+function app(req: IncomingMessage, res: ServerResponse): void {
+  req.resume()
+  const url = new URL(req.url ?? '/', 'http://app.local')
+  const send = (body: string): void =>
+    void res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }).end(body)
+  // A stored payload as the target would serve it to any viewer (no URL input).
+  if (url.pathname === '/feed')
+    return send(page(`<script>__kovoAttestExecution("${NONCE}")</script>`))
+  // A client-side DOM sink fed only by the URL fragment (test code delivers the nonce itself).
+  if (url.pathname === '/hash')
+    return send(
+      page('<script>__kovoAttestExecution(decodeURIComponent(location.hash.slice(1)))</script>'),
+    )
+  return send(page('<p>plain</p>'))
+}
+
+const persona = (origin: string) =>
+  ({
+    id: 'p_viewer',
+    handle: 'viewer',
+    roleLabel: 'viewer',
+    tenantRef: 'org-a',
+    privilege: 'member',
+    originAllowlist: [origin],
+    canaryMarkers: [],
+    authKind: 'cookie',
+    headerName: 'Cookie',
+    secret: 'viewersession=liveWitnessViewerSecret42',
+  }) as unknown as ResolvedPersona
+
+describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app)', () => {
+  const server = createServer(app)
+  let origin = ''
+  let scoped: ScopedBrowser | null = null
+  let runtime: ScopedBrowserRuntime | null = null
+  let gap: string | null = null
+
+  before(async () => {
+    try {
+      const probe = await launchPlaywrightChromium<{ close(): Promise<void> }>(
+        buildPlaywrightChromiumLaunchOptions({ env: process.env }),
+      )
+      await probe.close()
+    } catch (err) {
+      gap = `no Playwright Chromium on this node: ${err instanceof Error ? err.message : String(err)}`
+      return
+    }
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    scoped = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false }))
+    const grant = makeLabGrant(origin, {
+      tier: 3,
+      personas: new Map([['viewer', persona(origin)]]),
+    }) as unknown as Grant
+    runtime = bindLiveSeamBrowser(scoped, grant, [origin], () => 'ex')
+  })
+  after(async () => {
+    await scoped?.close()
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  })
+
+  const open = (nonces: readonly string[]) => {
+    if (runtime === null) throw new Error('runtime unbound')
+    return runtime.openLivePage('viewer', {
+      signal: new AbortController().signal,
+      quiesceOf: HOP_LEASE_ONLY,
+      requestGuard: UNGUARDED_REQUESTS,
+      dialogNonces: nonces,
+      entry: { kind: 'navigate' },
+    })
+  }
+
+  const sealOf = async (custody: LiveNavCustody) => {
+    const witness = liveExecWitnessOf(custody)
+    assert.equal(witness.kind, 'armed')
+    if (witness.kind !== 'armed') throw new Error('unarmed')
+    return witness.seal()
+  }
+
+  test('a stored payload executing on a clean URL attests with zero taint', async t => {
+    if (gap) return t.skip(gap)
+    const live = await open([NONCE])
+    try {
+      await live.goto(`${origin}/feed`)
+      const snap = await sealOf(live.navCustody)
+      assert.equal(snap.attestation.verified, true)
+      assert.ok(snap.attestation.callbackCount >= 1)
+      assert.equal(snap.attestation.callbacks[0]?.runtimeOrigin, origin)
+      assert.deepEqual(snap.taints, [])
+      assert.deepEqual(snap.committedUrls, [`${origin}/feed`])
+      assert.equal(snap.documentLoad?.status, 200)
+      assert.equal('addInitScript' in live, false, 'the live surface exposes no addInitScript')
+      assert.equal('evaluate' in live, false, 'the live surface exposes no evaluate')
+    } finally {
+      await live.close()
+    }
+  })
+
+  test('a fragment-delivered DOM payload executes but the lease is tainted', async t => {
+    if (gap) return t.skip(gap)
+    const live = await open([NONCE])
+    try {
+      await live.goto(`${origin}/hash#${NONCE}`)
+      const snap = await sealOf(live.navCustody)
+      assert.equal(snap.attestation.verified, true, 'self-injected code did execute')
+      assert.deepEqual(snap.taints, [{ kind: 'url', part: 'fragment' }])
+    } finally {
+      await live.close()
+    }
+  })
+
+  test('a page.route lease is tainted; a lease closed by the script keeps its sealed witness', async t => {
+    if (gap) return t.skip(gap)
+    const live = await open([NONCE])
+    await live.route('**/*', route => route.continue())
+    await live.goto(`${origin}/feed`)
+    await live.close()
+    const snap = await sealOf(live.navCustody)
+    assert.equal(snap.attestation.verified, true)
+    assert.deepEqual(snap.taints, [{ kind: 'route' }])
+  })
+
+  test('a lease opened before any browserExecNonce mint stays unarmed', async t => {
+    if (gap) return t.skip(gap)
+    const live = await open([])
+    try {
+      await live.goto(`${origin}/feed`)
+      assert.deepEqual(liveExecWitnessOf(live.navCustody), {
+        kind: 'unarmed',
+        reason: 'no_minted_nonce',
+      })
+    } finally {
+      await live.close()
+    }
+  })
+})

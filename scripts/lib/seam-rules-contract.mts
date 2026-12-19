@@ -156,6 +156,27 @@ export const SEAM_ADVISORY_RULE_IDS: readonly string[] = Object.freeze(
   SEAM_RULES_CONTRACT.filter(r => r.advisory).map(r => r.id),
 )
 
+/** Production modules whose regressions eject clean members, refuse recovered flakes, or tear the train ledgers. */
+export const TRAIN_PRODUCTION_RE =
+  /^scripts\/lib\/(?:merge-train|pre-enqueue|merge-batch)-[^/]+\.(?:m?[jt]s|sh)$/
+
+/**
+ * Async post-merge review clause (rendered by scripts/opus-diff-review.mjs only when a train path is in the diff).
+ * The merge train never blocks on this review; `scripts/check-merge-train-negative-tests.mts` (worker-gate) is the
+ * synchronous half and shares `TRAIN_PRODUCTION_RE` from here.
+ */
+export const TRAIN_ADVERSARIAL_RULE_TEXT = `Merge-train adversarial scope (P0 when proven, report as ruleId "R6"):
+  this diff changes scripts/lib/merge-train-*, scripts/lib/pre-enqueue-* or scripts/lib/merge-batch-* production
+  code. These helper modules are NOT covered by the R6 helper-only allowlist: they drive the live merge train. Trace
+  every changed branch adversarially and prove or falsify each of these failure modes:
+  (a) wrongly-ejected: a clean member is ejected/blamed for a sibling's or infra fault (flake, timeout, lock loss);
+  (b) wrongly-refused: a recovered flake or retried member stays permanently refused/held after its cause cleared;
+  (c) torn state: an append-only ledger/queue/receipt row is half-written, rewritten in place, or read without
+      tolerating a torn trailing row, or a crash between two writes leaves contradictory train state;
+  (d) emergency lane: an emergency/critical claim is blocked, queued behind normal members, or silently downgraded.
+  Also require that the diff's tests/** changes include a negative-path test (wrong ejection/refusal/hold, torn row,
+  or emergency lane) for the changed behavior; scripts/check-merge-train-negative-tests.mts enforces its presence.`
+
 /** Greedy word wrap of `text` behind `prefix`; continuation lines get `indent`. */
 export function wrapContractLine(
   prefix: string,

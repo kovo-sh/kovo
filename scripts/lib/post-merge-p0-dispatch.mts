@@ -117,7 +117,7 @@ import {
 import { p0IdOfBranch, p0Stream } from './post-merge-p0-superseded.mts'
 import { readP0Close } from './post-merge-p0-close-verdict.mts'
 import { defaultScopeProbe, spawnScopedReviewChild } from './post-merge-review-spawn.mts'
-import { parseFixesPostMergeIds } from './post-merge-p0-fixes-line.mts'
+import { claimedP0IdsOfMessage } from './merge-train-claimed-p0s.mts'
 import { groupP0s } from './post-merge-p0-group.mts'
 import {
   type P0HolderSources,
@@ -729,8 +729,8 @@ function groupOne(
 type CloseVia = 'trailer' | 'owner-branch'
 
 /**
- * Close every open finding landed in `base..head`, bound either by a `Fixes-post-merge: <id>` line (`by` = that
- * commit) or by a landed branch named exactly `agents/fix-p0-<id>` (`by` = that branch's pinned landed sha) —
+ * Close every open finding landed in `base..head`, bound either by a `Fixes-post-merge: <id>` line or a
+ * `Closes-post-review: <id>` trailer (`claimedP0IdsOfMessage`; `by` = that commit) or by a landed branch named exactly `agents/fix-p0-<id>` (`by` = that branch's pinned landed sha) —
  * fallback/human commits on the owner branch need not carry the trailer. An id bound both ways closes once; the
  * trailer commit wins.
  */
@@ -761,7 +761,7 @@ export function closeLandedFixes(
   for (const entry of r.stdout.split('\x1e')) {
     const [sha, body] = entry.trim().split('\x1f')
     if (!sha || !body) continue
-    for (const id of parseFixesPostMergeIds(body))
+    for (const id of claimedP0IdsOfMessage(body))
       if (!bindings.has(id)) bindings.set(id, { by: sha, via: 'trailer' })
   }
   for (const b of branches) {

@@ -48,7 +48,7 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
    *  1. Docs-only diff: skips `tsc`, `check-unwired.ts`, and fast test suites while still
    *     running kernel review. Touching `ARCHITECTURE.md` still
    *     runs `check-unwired.ts` while skipping `tsc` and fast tests.
-   *  2. Test-only diff (`tests/some-fast.test.ts` only):
+   *  2. Test-only diff (`tests/some-fast.test.ts` only, graph selector shipped):
    *     runs `tsc` and ONLY that touched test file (skipping unrelated suites).
    *  3. Protected paths, empty diffs, and invalid bases select the full gate.
    *  4. `KOVO_GATE_FULL=1` and `--full` (`worker-gate.sh` & `merge-stream.sh`):
@@ -516,6 +516,9 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
     repo = fx.repo
     cacheFile = join(makeTempDir(scope, 'kovo-testonly-'), 'main.tsbuildinfo')
 
+    // Ship the real graph-lane selector (symlinked: its import closure resolves in the real repo) on main.
+    symlinkSync(join(REPO_ROOT, 'scripts/lib/gate-lane-plan.mts'), join(repo, 'scripts/lib/gate-lane-plan.mts'))
+    git('add', 'scripts/lib/gate-lane-plan.mts')
     // Arm the unrelated sentinel by committing a marker on main? Instead, put a failing unrelated test on main!
     writeFileSync(
       join(repo, 'tests/unrelated-sentinel.test.ts'),
@@ -551,7 +554,7 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
       KOVO_TSC_CACHE_FILE: cacheFile,
     })
     assert.equal(res.status, 0, `test-only gate should pass without running unrelated sentinel:\n${res.stdout}\n${res.stderr}`)
-    assert.ok(res.stdout.includes('mode=scripts-only'), `expected scripts-only mode:\n${res.stdout}`)
+    assert.ok(res.stdout.includes('mode=graph (gate graph-scoped: 1/'), `expected graph-lane mode:\n${res.stdout}`)
     assert.ok(res.stdout.includes('PASS: typecheck'), `expected tsc to run on test-only diff:\n${res.stdout}`)
     assert.ok(res.stdout.includes('Scoped fast-test run: 1/1 file(s) selected'), `expected scoped 1/1 fast-test run:\n${res.stdout}`)
     assert.ok(res.stdout.includes('1/1 files passed, 0 failed'), `expected exactly 1 test file executed:\n${res.stdout}`)

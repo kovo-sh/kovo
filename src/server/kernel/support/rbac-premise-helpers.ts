@@ -305,14 +305,21 @@ const isRedirected = (f: FactExchange): boolean =>
   ['location', 'x-nextjs-redirect', 'x-action-redirect'].some(
     h => (f.responseHeaders[h] ?? '').trim() !== '',
   )
-/** `json` with every `D_cal` subtree removed (what the probe shows outside caller rendering). */
+/**
+ * `json` with every `D_cal` subtree removed (what the probe shows outside caller rendering): a calibrated object key,
+ * array element (scalar or not) or root is dropped alike (`undefined` when the root itself lies in `D_cal`).
+ */
 export function pruneCalibrated(
   json: unknown,
   dcal: CallerCalibration,
   at: JsonPath = [],
 ): unknown {
+  if (withinCalibration(at, dcal)) return undefined
   if (dcal.length === 0 || at.length > 8) return json
-  if (Array.isArray(json)) return json.map((v, i) => pruneCalibrated(v, dcal, [...at, i]))
+  if (Array.isArray(json))
+    return json.flatMap((v, i) =>
+      withinCalibration([...at, i], dcal) ? [] : [pruneCalibrated(v, dcal, [...at, i])],
+    )
   if (!isRecord(json)) return json
   const kept = new Map<string, unknown>()
   for (const [k, v] of Object.entries(json))

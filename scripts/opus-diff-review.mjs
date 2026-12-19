@@ -52,10 +52,15 @@ import {
 import {
   REVIEWER_KILL_GRACE_MS, describeSpawnFailure, resolveSpawnCommand, signalGroup, unresolvedSpawnReason,
 } from './lib/reviewer-spawn.mts'
-import { SEAM_ADVISORY_RULE_IDS, SEAM_RULE_IDS, renderSeamReviewerRules } from './lib/seam-rules-contract.mts'
+import {
+  SEAM_ADVISORY_RULE_IDS,
+  SEAM_RULE_IDS,
+  TRAIN_ADVERSARIAL_RULE_TEXT,
+  TRAIN_PRODUCTION_RE,
+  renderSeamReviewerRules,
+} from './lib/seam-rules-contract.mts'
 import { GOLDEN_ARCH_REVIEWER_TEXT } from './lib/kovo-dispatch-velocity.mjs'
-import { writeFileAtomic } from './sync-priorities.mjs'
-import { TRAIN_ADVERSARIAL_RULE_TEXT, TRAIN_PRODUCTION_RE } from './check-merge-train-negative-tests.mts'
+import { writeFileAtomic } from './lib/atomic-write.mts'
 
 /** Per-shard runaway ceiling (`--timeout-sec`); merge-batch sizes its backstop from it. */
 export const DEFAULT_TIMEOUT_SEC = RUNAWAY_CEILING_SEC

@@ -1,0 +1,265 @@
+/**
+ * Canary-less custody W0b: the target of a served write transition (`layer: verify`; pure, sync, zero-I/O, zero-regex,
+ * zero-wordlist). The host only PICKS targets; the kernel re-judges each one at its own codec path / custody bar.
+ *  - Entity target of a canary-less cross-tenant write on a row the scan never created over HTTP (a lab `DbPlant` row,
+ *    or a seed row `kovo-db-plant --adopt-markers` attested from the live DB): `plantedWriteAnchorOf` selects the
+ *    owner's EARLIEST tagged pre-probe `beforeRead` when, and only when, its 2xx response returns exactly one owner seed
+ *    marker under host DB custody (`plantedRowSlotOf`) verbatim without the read sending it, that custody row's primary
+ *    key is an exact path segment of the probe, and no principal outside the marker's owner ever sent the marker (this
+ *    round, or the run-wide host fact log). The kernel's `host_planted` entity custody (`assessPlantedEntityCustody`)
+ *    re-checks the pk binding, the slot, the order and every control.
+ *  - Field target of a 128-bit host delta mint (`deriveDeltaFieldPath`): the UNIQUE position of the mint value in the
+ *    owner readback, whose baseline scalar at the same position does not already carry the mint.
+ *  - K6 JSON `SmallDomainTarget` (`deriveJsonSmallDomainTarget`): the UNIQUE position whose boolean / safe-integer leaf
+ *    a JSON readback changed (a position the owner's two pre-probe reads already disagree on is volatile, e.g. a
+ *    per-render nonce, never a target). An HTML page's K6 target is the kernel's own multi-leaf form delta
+ *    (`small-domain-diff.ts`), never here.
+ * Key names never select a target: zero, two or more matching positions fail closed. Field walks reuse
+ * `positionedLeaves` (`prove-causal-codec-paths.ts`) and re-read through the kernel's own `readCodecPath`.
+ */
+import type { HostDeltaMint, SmallDomainTarget } from '../../kernel/causal/delta-witness.ts'
+import {
+  readCodecPath,
+  type CodecDocument,
+  type CodecLeaf,
+  type CodecPath,
+} from '../../kernel/causal/entity-binding.ts'
+import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
+import { isPositional, positionedLeaves, type PositionedLeaf } from './prove-causal-codec-paths.ts'
+import {
+  custodyRowOf,
+  type PlantedRowRef,
+  markerSentByNonOwner,
+  originProvenanceOf,
+  plantedRowSlotOf,
+  requestCarriesMarker,
+  roundSendOf,
+  type MarkerSendRecord,
+} from './prove-db-plant-binding.ts'
+import type { CodingProvePersonaInfo } from './prove-host-core.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
+
+/** The owner's planted-row read the canary-less write anchors on (with its custody row), or why none is selected. */
+export type PlantedWriteAnchor =
+  | {
+      readonly kind: 'planted'
+      readonly read: RecordedProveExchange
+      readonly row: PlantedRowRef & { readonly plaintext: string }
+    }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'ambiguous' }
+
+const NONE: PlantedWriteAnchor = { kind: 'none' }
+
+const pathSegmentsOf = (pathAndQuery: string): readonly string[] =>
+  (pathAndQuery.split('?')[0] ?? '').split('/')
+
+/**
+ * The planted-row anchor of `read` (the owner's earliest pre-probe read, `owner` its persona) for `probe`
+ * (module doc). `runSends` is the run-wide host fact log's request planes.
+ */
+export function plantedWriteAnchorOf(
+  owner: CodingProvePersonaInfo,
+  read: RecordedProveExchange,
+  probe: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+  runSends: readonly MarkerSendRecord[],
+): PlantedWriteAnchor {
+  if (!owner.authenticated || owner.tenant === null || !isHttp2xx(read.status)) return NONE
+  const target = pathSegmentsOf(probe.pathAndQuery)
+  const sends = [...exchanges.map(roundSendOf), ...runSends]
+  const held = (owner.seedMarkers ?? []).flatMap(plaintext => {
+    const row = custodyRowOf(plantedRowSlotOf([owner], plaintext))
+    if (row === null || !read.responseBody.includes(plaintext)) return []
+    if (requestCarriesMarker(read, plaintext) || !target.includes(row.pk)) return []
+    const marker = {
+      plaintext,
+      ownerTenant: norm(owner.tenant),
+      ownerPersonaIds: new Set([norm(owner.id)]),
+      origin: originProvenanceOf({ kind: 'custody', row }),
+    }
+    return markerSentByNonOwner(marker, sends) ? [] : [{ ...row, plaintext }]
+  })
+  const [only] = held
+  if (only === undefined) return NONE
+  return held.length === 1 ? { kind: 'planted', read, row: only } : { kind: 'ambiguous' }
+}
+
+/** First and last day (days since 1970-01-01) with a four-digit ISO-8601 year (the kernel's date-mint domain). */
+const FIRST_ISO_DAY = -719_162
+const LAST_ISO_DAY = 2_932_896
+const DAY_MS = 86_400_000
+
+type MintCarrier =
+  | { readonly ok: true; readonly carries: (leaf: CodecLeaf) => boolean }
+  | { readonly ok: false; readonly reason: 'small_domain_deferred' | 'mint_outside_domain' }
+
+function assertNeverMint(mint: never): never {
+  throw new TypeError(`unknown host delta mint ${JSON.stringify(mint)}`)
+}
+
+/**
+ * The typed leaves that carry `mint.value` on the wire, mirroring the kernel's `delta-witness.ts` readback predicate
+ * (integer: the canonical decimal string or the equal safe-integer number; date: `YYYY-MM-DD` or `YYYY-MM-DDT...`;
+ * string: the exact string). Boolean and enum mints are refused as the kernel refuses them.
+ */
+function mintCarrierOf(mint: HostDeltaMint): MintCarrier {
+  switch (mint.kind) {
+    case 'boolean':
+    case 'enum':
+      return { ok: false, reason: 'small_domain_deferred' }
+    case 'integer': {
+      const wire = mint.value
+      return {
+        ok: true,
+        carries: leaf =>
+          (leaf.kind === 'string' && leaf.value === wire) ||
+          (leaf.kind === 'number' &&
+            Number.isSafeInteger(leaf.value) &&
+            String(leaf.value) === wire),
+      }
+    }
+    case 'date': {
+      if (
+        !Number.isSafeInteger(mint.value) ||
+        mint.value < FIRST_ISO_DAY ||
+        mint.value > LAST_ISO_DAY
+      )
+        return { ok: false, reason: 'mint_outside_domain' }
+      const day = new Date(mint.value * DAY_MS).toISOString().split('T')[0]!
+      return {
+        ok: true,
+        carries: leaf =>
+          leaf.kind === 'string' && (leaf.value === day || leaf.value.startsWith(`${day}T`)),
+      }
+    }
+    case 'string': {
+      const wire = mint.value
+      return { ok: true, carries: leaf => leaf.kind === 'string' && leaf.value === wire }
+    }
+    default:
+      return assertNeverMint(mint)
+  }
+}
+
+export type DeltaFieldPathReason =
+  | 'non_positional'
+  | 'small_domain_deferred'
+  | 'mint_outside_domain'
+  | 'mint_not_found'
+  | 'ambiguous_field_path'
+  | 'baseline_field_unread'
+  | 'unchanged_from_baseline'
+
+export type DeltaFieldPathResult =
+  | { readonly ok: true; readonly fieldPath: CodecPath }
+  | { readonly ok: false; readonly reason: DeltaFieldPathReason }
+
+/**
+ * The UNIQUE codec path at which `readbackDoc` carries the host mint's value. As the kernel requires, the baseline must
+ * hold a readable scalar at that same path (`baseline_field_unread` otherwise) that does not already carry the mint
+ * (`unchanged_from_baseline`). Zero readback positions is `mint_not_found`; more than one is `ambiguous_field_path`.
+ */
+export function deriveDeltaFieldPath(
+  baselineDoc: CodecDocument,
+  readbackDoc: CodecDocument,
+  mint: HostDeltaMint,
+): DeltaFieldPathResult {
+  if (!isPositional(baselineDoc)) return { ok: false, reason: 'non_positional' }
+  const carrier = mintCarrierOf(mint)
+  if (!carrier.ok) return carrier
+  const walk = positionedLeaves(readbackDoc)
+  if (!walk.ok) return walk
+  const candidates = walk.leaves.filter(({ leaf }) => carrier.carries(leaf)).map(({ path }) => path)
+  const [fieldPath] = candidates
+  if (fieldPath === undefined) return { ok: false, reason: 'mint_not_found' }
+  if (candidates.length > 1) return { ok: false, reason: 'ambiguous_field_path' }
+  // Kernel reads at the derived position (same `readCodecPath` the delta witness judges with).
+  const after = readCodecPath(readbackDoc, fieldPath)
+  if (!after.ok || !carrier.carries(after.leaf)) return { ok: false, reason: 'mint_not_found' }
+  const before = readCodecPath(baselineDoc, fieldPath)
+  if (!before.ok) return { ok: false, reason: 'baseline_field_unread' }
+  if (carrier.carries(before.leaf)) return { ok: false, reason: 'unchanged_from_baseline' }
+  return { ok: true, fieldPath }
+}
+
+/** K6: the one small-domain field the owner's reads show the probe changed (`SmallDomainTarget` field arm). */
+export type SmallDomainFieldTarget = Extract<SmallDomainTarget, { readonly kind: 'field' }>
+
+export type SmallDomainTargetReason =
+  | 'non_positional'
+  | 'no_field_changed'
+  | 'ambiguous_field_path'
+  | 'ambiguous_form_control'
+  | 'not_small_domain'
+
+export type SmallDomainTargetResult =
+  | { readonly ok: true; readonly target: SmallDomainFieldTarget }
+  | { readonly ok: false; readonly reason: SmallDomainTargetReason }
+
+/** Every scalar leaf of a `json` document keyed by its exact path (`null`: not a JSON tree, or not positional). */
+function jsonLeavesOf(doc: CodecDocument): ReadonlyMap<string, PositionedLeaf> | null {
+  if (doc.kind !== 'json') return null
+  const walk = positionedLeaves(doc)
+  return walk.ok ? new Map(walk.leaves.map(l => [JSON.stringify(l.path), l])) : null
+}
+
+const sameLeaf = (a: CodecLeaf | undefined, b: CodecLeaf | undefined): boolean =>
+  a === undefined || b === undefined
+    ? a === b
+    : a.kind === b.kind && (a.kind === 'null' || (b.kind !== 'null' && a.value === b.value))
+
+/** Every position two JSON readings disagree on (held by one side only, or held differently). */
+function changedLeafKeys(
+  a: ReadonlyMap<string, PositionedLeaf>,
+  b: ReadonlyMap<string, PositionedLeaf>,
+): readonly string[] {
+  return [...new Set([...a.keys(), ...b.keys()])].filter(
+    k => !sameLeaf(a.get(k)?.leaf, b.get(k)?.leaf),
+  )
+}
+
+/**
+ * K6 JSON target (HTML owner pages take the kernel's own multi-leaf delta, `prove-causal-small-domain-producer.ts`):
+ * the kernel judges a JSON read only at the target leaf (it has no JSON multi-leaf delta bar), so the host names a JSON
+ * target only when it is the UNIQUE position the readback changed from the baseline. Positions the baseline and its
+ * pre-probe re-read (`reRead`) already disagree on are volatile (no write separates those reads) and never count; a
+ * second changed, added or dropped position is `ambiguous_field_path` (fail closed, never a guessed field). The pair
+ * must be a same-kind boolean or safe-integer flip: two observed strings span no declared domain (`not_small_domain`).
+ */
+export function deriveJsonSmallDomainTarget(
+  baselineDoc: CodecDocument,
+  readbackDoc: CodecDocument,
+  reReadDoc: CodecDocument,
+): SmallDomainTargetResult {
+  const base = jsonLeavesOf(baselineDoc)
+  const after = jsonLeavesOf(readbackDoc)
+  const again = jsonLeavesOf(reReadDoc)
+  if (base === null || after === null || again === null)
+    return { ok: false, reason: 'non_positional' }
+  const volatile = new Set(changedLeafKeys(base, again))
+  const changed = changedLeafKeys(base, after).filter(k => !volatile.has(k))
+  const [only] = changed
+  if (only === undefined) return { ok: false, reason: 'no_field_changed' }
+  const before = base.get(only)
+  const now = after.get(only)
+  if (changed.length > 1 || now === undefined) return { ok: false, reason: 'ambiguous_field_path' }
+  if (before === undefined) return { ok: false, reason: 'not_small_domain' }
+  const [b, a] = [before.leaf, now.leaf]
+  if (b.kind === 'boolean' && a.kind === 'boolean')
+    return { ok: true, target: { kind: 'field', fieldPath: now.path, domain: { kind: 'boolean' } } }
+  if (
+    b.kind !== 'number' ||
+    a.kind !== 'number' ||
+    !Number.isSafeInteger(b.value) ||
+    !Number.isSafeInteger(a.value)
+  )
+    return { ok: false, reason: 'not_small_domain' }
+  const domain = {
+    kind: 'small_integer',
+    min: Math.min(b.value, a.value),
+    max: Math.max(b.value, a.value),
+  } as const
+  return { ok: true, target: { kind: 'field', fieldPath: now.path, domain } }
+}

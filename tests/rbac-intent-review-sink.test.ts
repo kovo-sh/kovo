@@ -103,12 +103,13 @@ describe('intra_tenant_rbac premise gap: observed allow sinks as an inconclusive
     assert.ok(counters.includes('coding_prove.rbac.intent_review.recorded'))
   })
 
-  test('a probe the target denied settles earlier and records no cell', async () => {
+  test('a probe the target denied reaches the kernel and records no cell (no observed allow)', async () => {
     const { out } = await settle([
       mk('x1', 'lead', 1, ok),
       mk('x2', 'reader', 2, { status: 403, body: { error: 'no' } }, { roleTag: 'probe' }),
     ])
-    assert.equal(out.failedStage, 'probe_denied_by_target')
+    assert.equal(out.confirmed, false)
+    assert.notEqual(out.failedStage, 'probe_denied_by_target')
     assert.equal(out.intentReview, undefined)
   })
 })

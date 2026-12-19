@@ -3,7 +3,8 @@
  * rest member conflicts on base, the train's regen setup faults, or the rest is a NOOP). test() then returns a bare
  * `{ group: [], pass: false }` with no `outcome`; its members are already settled. The run must finish with those
  * verdicts (rest CONFLICT_DEFERRED, culprit GATE_FAILED on its own solo gate) instead of dying in settleFail on
- * `res.outcome.kind`.
+ * `res.outcome.kind`. The culprit's own gate after a GREEN rest landing hits the same empty result (pmr-d1483bbfc122):
+ * it conflicts with the landed rest (CONFLICT_DEFERRED) or is already in the new base (NOOP), never GATE_FAILED.
  * Hermetic: real temp git repo + real runMergeBatch; injected fake model + fake gate. No network, no real LLM.
  */
 import { test } from 'node:test'
@@ -28,19 +29,25 @@ const GIT_ENV = {
 }
 const FAILING = 'tests/shared.test.ts'
 
-test('an empty smart-triage re-gate (rest conflicts on base) settles instead of crashing the run', async t => {
+type Git = (...args: string[]) => string
+type Commit = (files: Record<string, string>, msg: string) => void
+type GateFn = (req: { branches: string[] }) => Promise<Record<string, unknown>>
+type Row = { branch: string; status: string }
+
+/** Temp repo on `main` (root commit: src/lib.ts + the failing test) + a state dir, both removed after the test. */
+function scratchRepo(t: { after: (fn: () => void) => void }) {
   const repo = mkdtempSync(join(tmpdir(), 'kovo-triage-empty-repo-'))
   const stateDir = mkdtempSync(join(tmpdir(), 'kovo-triage-empty-state-'))
   t.after(() => {
     rmSync(repo, { recursive: true, force: true })
     rmSync(stateDir, { recursive: true, force: true })
   })
-  const git = (...args: string[]) => {
+  const git: Git = (...args) => {
     const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV })
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
     return r.stdout.trim()
   }
-  const commit = (files: Record<string, string>, msg: string) => {
+  const commit: Commit = (files, msg) => {
     for (const [f, text] of Object.entries(files)) {
       mkdirSync(dirname(join(repo, f)), { recursive: true })
       writeFileSync(join(repo, f), text)
@@ -50,6 +57,64 @@ test('an empty smart-triage re-gate (rest conflicts on base) settles instead of 
   }
   git('init', '-q', '-b', 'main')
   commit({ 'src/lib.ts': 'export const v = 1\n', [FAILING]: 'import "../src/lib.ts"\n' }, 'root')
+  return { repo, stateDir, git, commit }
+}
+
+/** A red gate log naming FAILING (the model's evidence) at `stateDir/gate-<n>.log`. */
+const redLog = (stateDir: string, n: number) => {
+  const logPath = join(stateDir, `gate-${n}.log`)
+  writeFileSync(logPath, `FAIL ${FAILING}\n  AssertionError: expected 1 got 2\n`)
+  return logPath
+}
+
+/** The triage model's reply: `culprit` named culprit (high confidence), `rest` safe. */
+const culpritModel = async () => ({
+  ok: true,
+  text: JSON.stringify({
+    members: [
+      {
+        branch: 'culprit',
+        verdict: 'culprit',
+        confidence: 'high',
+        evidence: `${FAILING} fails on culprit`,
+      },
+      { branch: 'rest', verdict: 'safe', confidence: 'high', evidence: '' },
+    ],
+  }),
+})
+
+/** Real runMergeBatch over [culprit, rest] with the injected gate + model; stderr muted. */
+async function runBatch(repo: string, stateDir: string, gate: GateFn) {
+  const realWrite = process.stderr.write
+  process.stderr.write = (() => true) as typeof process.stderr.write
+  try {
+    const s = await mb.runMergeBatch(
+      {
+        repo,
+        branches: ['culprit', 'rest'],
+        base: 'main',
+        remoteGate: 'off',
+        stateDir,
+        opusReview: false,
+      },
+      {
+        gate,
+        kernelReview: () => ({ ok: true }),
+        landingChecks: async () => ({ ok: true, reason: '' }),
+        skipSync: true,
+        rerunOnBase: async () => ({ kind: 'conclusive', value: {} }),
+        rerunChecksOnBase: async () => ({ kind: 'conclusive', value: { failing: new Map() } }),
+        smartTriageModel: culpritModel,
+      },
+    )
+    return { s, status: (b: string) => s.results.find((r: Row) => r.branch === b)?.status }
+  } finally {
+    process.stderr.write = realWrite
+  }
+}
+
+test('an empty smart-triage re-gate (rest conflicts on base) settles instead of crashing the run', async t => {
+  const { repo, stateDir, git, commit } = scratchRepo(t)
   // `rest` edits the line main later edits too: it conflicts with main on its own.
   git('checkout', '-q', '-b', 'rest')
   commit({ 'src/lib.ts': 'export const v = 2\n' }, 'rest')
@@ -65,53 +130,11 @@ test('an empty smart-triage re-gate (rest conflicts on base) settles instead of 
   git('checkout', '-q', 'main')
 
   const gated: string[][] = []
-  const gate = async ({ branches }: { branches: string[] }) => {
+  const gate: GateFn = async ({ branches }) => {
     gated.push(branches)
-    const logPath = join(stateDir, `gate-${gated.length}.log`)
-    writeFileSync(logPath, `FAIL ${FAILING}\n  AssertionError: expected 1 got 2\n`)
-    return { ok: false, logPath }
+    return { ok: false, logPath: redLog(stateDir, gated.length) }
   }
-  const model = async () => ({
-    ok: true,
-    text: JSON.stringify({
-      members: [
-        {
-          branch: 'culprit',
-          verdict: 'culprit',
-          confidence: 'high',
-          evidence: `${FAILING} fails on culprit`,
-        },
-        { branch: 'rest', verdict: 'safe', confidence: 'high', evidence: '' },
-      ],
-    }),
-  })
-  const realWrite = process.stderr.write
-  process.stderr.write = (() => true) as typeof process.stderr.write
-  let s
-  try {
-    s = await mb.runMergeBatch(
-      {
-        repo,
-        branches: ['culprit', 'rest'],
-        base: 'main',
-        remoteGate: 'off',
-        stateDir,
-        opusReview: false,
-      },
-      {
-        gate,
-        kernelReview: () => ({ ok: true }),
-        skipSync: true,
-        rerunOnBase: async () => ({ kind: 'conclusive', value: {} }),
-        rerunChecksOnBase: async () => ({ kind: 'conclusive', value: { failing: new Map() } }),
-        smartTriageModel: model,
-      },
-    )
-  } finally {
-    process.stderr.write = realWrite
-  }
-  type Row = { branch: string; status: string }
-  const status = (b: string) => s.results.find((r: Row) => r.branch === b)?.status
+  const { s, status } = await runBatch(repo, stateDir, gate)
   // The empty rest re-gate never reaches the gate; the culprit then gates on its own (a verdict from a gate it rode).
   assert.deepEqual(
     gated,
@@ -121,4 +144,64 @@ test('an empty smart-triage re-gate (rest conflicts on base) settles instead of 
   assert.deepEqual(s.merged, [])
   assert.equal(status('culprit'), 'GATE_FAILED')
   assert.equal(status('rest'), 'CONFLICT_DEFERRED')
+})
+
+test('rest lands green, then the culprit conflicts with the landed base: CONFLICT_DEFERRED, no crash', async t => {
+  const { repo, stateDir, git, commit } = scratchRepo(t)
+  // `culprit` and `rest` touch disjoint files: they compose cleanly on main for the first (red) gate.
+  git('checkout', '-q', '-b', 'culprit')
+  commit({ 'src/culprit.ts': 'export const c = 1\n' }, 'culprit')
+  git('checkout', '-q', '-b', 'rest', 'main')
+  commit({ 'src/rest.ts': 'export const r = 1\n' }, 'rest')
+  // The rest's green gate lands its exact gated tip (`gatedTip`), here one that also rewrites the culprit's file,
+  // so the culprit's own compose on the new base conflicts.
+  commit({ 'src/culprit.ts': 'export const c = 2\n' }, 'landed tip rewrites culprit.ts')
+  const landedTip = git('rev-parse', 'HEAD')
+  git('reset', '-q', '--hard', 'HEAD~1')
+  git('checkout', '-q', 'main')
+
+  const gated: string[][] = []
+  const gate: GateFn = async ({ branches }) => {
+    gated.push(branches)
+    const logPath = redLog(stateDir, gated.length)
+    return branches.join(',') === 'rest'
+      ? { ok: true, logPath, gatedTip: landedTip }
+      : { ok: false, logPath }
+  }
+  const { s, status } = await runBatch(repo, stateDir, gate)
+  assert.deepEqual(
+    gated,
+    [['culprit', 'rest'], ['rest']],
+    'the conflicting culprit never reaches its own gate',
+  )
+  assert.deepEqual(s.merged, ['rest'])
+  assert.equal(git('rev-parse', 'main'), landedTip)
+  assert.equal(status('rest'), 'MERGED')
+  assert.equal(status('culprit'), 'CONFLICT_DEFERRED')
+})
+
+test('rest lands green, then the culprit is already in the landed base: NOOP, no crash', async t => {
+  const { repo, stateDir, git, commit } = scratchRepo(t)
+  // `rest` builds on `culprit`: landing the rest lands the culprit's commits too.
+  git('checkout', '-q', '-b', 'culprit')
+  commit({ 'src/culprit.ts': 'export const c = 1\n' }, 'culprit')
+  git('checkout', '-q', '-b', 'rest')
+  commit({ 'src/rest.ts': 'export const r = 1\n' }, 'rest')
+  git('checkout', '-q', 'main')
+
+  const gated: string[][] = []
+  const gate: GateFn = async ({ branches }) => {
+    gated.push(branches)
+    return { ok: branches.join(',') === 'rest', logPath: redLog(stateDir, gated.length) }
+  }
+  const { s, status } = await runBatch(repo, stateDir, gate)
+  assert.deepEqual(
+    gated,
+    [['culprit', 'rest'], ['rest']],
+    'the already-landed culprit never reaches its own gate',
+  )
+  assert.deepEqual(s.merged, ['rest'])
+  assert.equal(git('rev-parse', 'main'), git('rev-parse', 'rest'))
+  assert.equal(status('rest'), 'MERGED')
+  assert.equal(status('culprit'), 'NOOP')
 })

@@ -22,30 +22,15 @@ import { createRequire } from 'node:module'
 import { basename, join, posix, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type * as TS from 'typescript-v6'
+import { TRAIN_ADVERSARIAL_RULE_TEXT, TRAIN_PRODUCTION_RE } from './lib/seam-rules-contract.mts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
 
-/** Production modules whose regressions eject clean members, refuse recovered flakes, or tear the train ledgers. */
-export const TRAIN_PRODUCTION_RE =
-  /^scripts\/lib\/(?:merge-train|pre-enqueue|merge-batch)-[^/]+\.(?:m?[jt]s|sh)$/
+// The train scope + its reviewer clause live in the shared seam contract (the Opus reviewer reads them there).
+export { TRAIN_ADVERSARIAL_RULE_TEXT, TRAIN_PRODUCTION_RE }
+
 const TRAIN_TEST_NAME_RE =
   /^tests\/(?:[^/]+\/)*[^/]*(?:merge-train|pre-enqueue|merge-batch|merge-queue)[^/]*\.test\.m?[jt]s$/
 const TEST_FILE_RE = /^tests\/.+\.test\.m?[jt]s$/
-
-/**
- * Async post-merge review clause (rendered by scripts/opus-diff-review.mjs only when a train path is in the diff).
- * The merge train never blocks on this review; this guard's worker-gate check is the synchronous half.
- */
-export const TRAIN_ADVERSARIAL_RULE_TEXT = `Merge-train adversarial scope (P0 when proven, report as ruleId "R6"):
-  this diff changes scripts/lib/merge-train-*, scripts/lib/pre-enqueue-* or scripts/lib/merge-batch-* production
-  code. These helper modules are NOT covered by the R6 helper-only allowlist: they drive the live merge train. Trace
-  every changed branch adversarially and prove or falsify each of these failure modes:
-  (a) wrongly-ejected: a clean member is ejected/blamed for a sibling's or infra fault (flake, timeout, lock loss);
-  (b) wrongly-refused: a recovered flake or retried member stays permanently refused/held after its cause cleared;
-  (c) torn state: an append-only ledger/queue/receipt row is half-written, rewritten in place, or read without
-      tolerating a torn trailing row, or a crash between two writes leaves contradictory train state;
-  (d) emergency lane: an emergency/critical claim is blocked, queued behind normal members, or silently downgraded.
-  Also require that the diff's tests/** changes include a negative-path test (wrong ejection/refusal/hold, torn row,
-  or emergency lane) for the changed behavior; scripts/check-merge-train-negative-tests.mts enforces its presence.`
 
 const FIX_MESSAGE = `MERGE_TRAIN_NEGATIVE_TEST_MISSING: merge-train / pre-enqueue / merge-batch production code changed without a
 negative-path test. Add or modify a test(...) / it(...) block in tests/*merge-train* | *pre-enqueue* | *merge-batch* |

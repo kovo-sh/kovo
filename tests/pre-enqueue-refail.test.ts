@@ -2,11 +2,10 @@
  * Re-enqueue refail check (scripts/lib/pre-enqueue-refail.mts): a branch re-enqueued at a NEW head after a GATE_FAILED
  * verdict first re-runs that gate's failing test files (the failure record's `failedTests`, recorded at settle time
  * off the gate log). A still-failing file refuses the enqueue and ledgers it for `--status`; a now-passing one admits.
- * Real queue settlement + a real-process `merge-train-queue.mjs enqueue` over a tiny repo.
+ * Real queue settlement + real-process `merge-train-queue.mjs enqueue` runs (refused / admitted) over tiny repos.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
@@ -18,8 +17,10 @@ import {
   refailPlan,
   type RefailCheckResult,
 } from '../scripts/lib/pre-enqueue-refail.mts'
+import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 import { FAILING_TEST, PASSING_TEST, preEnqueueRepo } from './helpers/pre-enqueue-fixture.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const QUEUE_CLI = fileURLToPath(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url))
 type Entry = Record<string, any>
@@ -58,6 +59,56 @@ const failedTicket = (failedTests: unknown) => ({
   state: 'failed',
   failure: { status: 'GATE_FAILED', sha: OLD, failedMainSha: MAIN, logPath: '/x.log', failedTests },
 })
+
+/**
+ * A tiny repo whose `agents/refail` head failed its last gate on `tests/r.test.ts` (a GATE_FAILED ticket naming it),
+ * plus an async real-process `merge-train-queue.mjs enqueue` of that branch. The CLI runs under a case-owned
+ * `hermeticHostEnv`: its nested fast-test runner otherwise queues on the host test-slot pool the parent gate runner
+ * fills (and shares its scratch worktrees and tsc memo), timing the case out under load.
+ */
+function cliFixture(t: TestContext) {
+  const fx = preEnqueueRepo()
+  t.after(() => fx.dispose())
+  const state = seedThisHostTrainRecord(join(fx.root, 'host', 'state'))
+  const env = hermeticHostEnv(join(fx.root, 'host'), {
+    KOVO_STATE_DIR: state,
+    KOVO_GATE_STATE_DIR: state,
+    KOVO_POOL_OFF: '1',
+    KOVO_NO_FLAKE_RETRY: '1',
+    KOVO_FAST_TEST_TIMINGS: '0',
+    KOVO_PRE_ENQUEUE_STATIC_CHECKS: '0',
+  })
+  fx.git('checkout', '-qb', 'agents/refail')
+  const failedHead = fx.commit({ 'tests/r.test.ts': FAILING_TEST, 'docs/a.md': 'a\n' })
+  fx.git('checkout', '-q', 'main')
+  const file = join(state, 'merge-train-queue.json')
+  q.enqueueBranch({ branch: 'agents/refail', sha: failedHead }, { file, env })
+  q.withQueue(file, ({ entries }) => {
+    const failure = {
+      branch: 'agents/refail',
+      sha: failedHead,
+      failedMainSha: null,
+      status: 'GATE_FAILED',
+    }
+    Object.assign(entries[0]!, {
+      state: 'failed',
+      status: 'GATE_FAILED',
+      failure: { ...failure, logPath: null, summary: 'red', failedTests: ['tests/r.test.ts'] },
+    })
+  })
+  const onBranch = (files: Record<string, string>) => {
+    fx.git('checkout', '-q', 'agents/refail')
+    fx.commit(files)
+    fx.git('checkout', '-q', 'main')
+  }
+  // The case's own budget (`--test-timeout`) is the only clock for this CPU-bound real-process chain.
+  const args = [QUEUE_CLI, 'enqueue', '--repo', fx.repo, '--branch', 'agents/refail']
+  const enqueue = () =>
+    spawnAsync(t, process.execPath, args, { cwd: fx.repo, env, signal: t.signal })
+  // The enqueue autofix may commit a formatting fix first: the checked head is the branch tip.
+  const tip = () => fx.git('rev-parse', 'refs/heads/agents/refail')
+  return { state, file, failedHead, onBranch, enqueue, tip }
+}
 
 describe('re-enqueue refail check', () => {
   test('the gate log names FAIL and FLAKE_RETRY_FAIL files; settling GATE_FAILED records them', t => {
@@ -165,76 +216,36 @@ describe('re-enqueue refail check', () => {
     assert.equal(runs.length, before, 'no present file: nothing to run')
   })
 
-  test('the real enqueue CLI refuses a head still failing its last gate test and admits once it passes', t => {
-    const fx = preEnqueueRepo()
-    t.after(() => fx.dispose())
-    mkdirSync(join(fx.root, 'tmp'))
-    const state = seedThisHostTrainRecord(join(fx.root, 'state'))
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      KOVO_STATE_DIR: state,
-      KOVO_GATE_STATE_DIR: state,
-      KOVO_TMPDIR: join(fx.root, 'tmp'),
-      KOVO_POOL_OFF: '1',
-      KOVO_NO_FLAKE_RETRY: '1',
-      KOVO_FAST_TEST_TIMINGS: '0',
-    }
-    delete env.NODE_TEST_CONTEXT
-    fx.git('checkout', '-qb', 'agents/refail')
-    const failedHead = fx.commit({ 'tests/r.test.ts': FAILING_TEST, 'docs/a.md': 'a\n' })
-    fx.git('checkout', '-q', 'main')
-    const file = join(state, 'merge-train-queue.json')
-    const qenv = { ...env } as Record<string, string | undefined>
-    q.enqueueBranch({ branch: 'agents/refail', sha: failedHead }, { file, env: qenv })
-    q.withQueue(file, ({ entries }) => {
-      const failure = {
-        branch: 'agents/refail',
-        sha: failedHead,
-        failedMainSha: null,
-        status: 'GATE_FAILED',
-      }
-      Object.assign(entries[0]!, {
-        state: 'failed',
-        status: 'GATE_FAILED',
-        failure: { ...failure, logPath: null, summary: 'red', failedTests: ['tests/r.test.ts'] },
-      })
-    })
-    const enqueue = () =>
-      spawnSync(
-        process.execPath,
-        [QUEUE_CLI, 'enqueue', '--repo', fx.repo, '--branch', 'agents/refail'],
-        {
-          encoding: 'utf8',
-          env,
-          timeout: 60_000,
-        },
+  // Two independent real-process enqueues (a refused head writes no ticket, so neither run feeds the other): each case
+  // owns its fixture and they run concurrently, so no case stacks two full pre-enqueue pipelines back to back.
+  describe('the real enqueue CLI over a GATE_FAILED ticket', { concurrency: true }, () => {
+    test('refuses a new head still failing its last gate test and ledgers the refusal', async t => {
+      const fx = cliFixture(t)
+      fx.onBranch({ 'docs/b.md': 'unrelated\n' })
+      const refused = await fx.enqueue()
+      assert.equal(refused.status, 1, refused.stderr)
+      assert.match(
+        refused.stderr,
+        new RegExp(`${ENQUEUE_REFUSED_REFAIL} branch=agents/refail sha=${fx.tip().slice(0, 12)}`),
       )
-    const onBranch = (files: Record<string, string>) => {
-      fx.git('checkout', '-q', 'agents/refail')
-      const sha = fx.commit(files)
-      fx.git('checkout', '-q', 'main')
-      return sha
-    }
-    onBranch({ 'docs/b.md': 'unrelated\n' })
-    // The enqueue autofix may commit a formatting fix first: the checked head is the branch tip.
-    const tip = () => fx.git('rev-parse', 'refs/heads/agents/refail')
-    const refused = enqueue()
-    assert.equal(refused.status, 1, refused.stderr)
-    assert.match(
-      refused.stderr,
-      new RegExp(`${ENQUEUE_REFUSED_REFAIL} branch=agents/refail sha=${tip().slice(0, 12)}`),
-    )
-    assert.equal(
-      q.readQueue(file).entries[0]!.sha,
-      failedHead,
-      'no ticket written for the refused head',
-    )
-    assert.ok(existsSync(join(state, 'dispatch-rejections.jsonl')), 'refusal ledgered for --status')
+      assert.equal(
+        q.readQueue(fx.file).entries[0]!.sha,
+        fx.failedHead,
+        'no ticket written for the refused head',
+      )
+      assert.ok(
+        existsSync(join(fx.state, 'dispatch-rejections.jsonl')),
+        'refusal ledgered for --status',
+      )
+    })
 
-    onBranch({ 'tests/r.test.ts': PASSING_TEST })
-    const admitted = enqueue()
-    assert.equal(admitted.status, 0, admitted.stderr)
-    assert.match(admitted.stderr, /PRE_ENQUEUE_REFAIL .*ok=1/)
-    assert.equal(JSON.parse(admitted.stdout).sha, tip())
+    test('admits a new head once that test passes', async t => {
+      const fx = cliFixture(t)
+      fx.onBranch({ 'tests/r.test.ts': PASSING_TEST })
+      const admitted = await fx.enqueue()
+      assert.equal(admitted.status, 0, admitted.stderr)
+      assert.match(admitted.stderr, /PRE_ENQUEUE_REFAIL .*ok=1/)
+      assert.equal(JSON.parse(admitted.stdout).sha, fx.tip())
+    })
   })
 })

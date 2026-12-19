@@ -14,10 +14,8 @@ import {
   armCausalTenancyDelta,
   evaluateCausalProofWithKis,
 } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
-import {
-  deriveJsonSmallDomainTarget,
-  toCodecDocument,
-} from '../src/server/verify/coding-prove/prove-causal-codec-paths.ts'
+import { toCodecDocument } from '../src/server/verify/coding-prove/prove-causal-codec-paths.ts'
+import { deriveJsonSmallDomainTarget } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
 import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import type {
   CodingProvePersonaInfo,

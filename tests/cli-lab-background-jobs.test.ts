@@ -433,6 +433,7 @@ test('labLive retries a slow probe while the service runs and calls a lab with n
     origin,
     projectId: 'project-1',
     services: [{ name: 'web', healthy: true }],
+    externalServices: [],
   })
   assert.equal(
     back.log[0],

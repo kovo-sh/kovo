@@ -714,7 +714,7 @@ test('4. Path-scoped GraphQL error attribution: sibling field error preserves su
   }).confirmed, false)
 })
 
-test('5. Intra-tenant RBAC read-BFLA diff: strips volatile/caller-self keys and fails closed when stripped state is empty', () => {
+test('5. Intra-tenant RBAC read-BFLA diff: uncalibrated exact parity; caller drift and redaction fail closed', () => {
   const path = '/api/orgs/org-a/billing-export'
   const opKey = decodeProtocolRequest({ origin: ORIGIN, method: 'GET', path }).operationKey
   const premise = {
@@ -768,10 +768,36 @@ test('5. Intra-tenant RBAC read-BFLA diff: strips volatile/caller-self keys and 
     session: { id: 'sess_member_2', expiresAt: '2026-12-05T00:01:00Z' },
     meta: { requestId: 'req_222', generatedAt: '2026-12-04T00:00:09Z', etag: 'v2', nonce: 'n2' },
   }
-  const tp = run(tpPriv, tpProbe, calibration)
-  assert.equal(tp.confirmed, true, tp.reason)
-  // Fail closed: the same drift with no calibration pair is an uncalibrated diff (exact equality).
+  // R3-05 P0 1accfb5fee7e: the generic confirm path has no owner-minted canary outside `D_cal`, so it never
+  // calibrates: caller drift is an uncalibrated diff (exact equality) with or without a calibration pair.
+  assert.equal(run(tpPriv, tpProbe, calibration).rejectedBy, 'read_only_response_mismatch')
   assert.equal(run(tpPriv, tpProbe).rejectedBy, 'read_only_response_mismatch')
+  // TP 5a: the probe is served the owner's exact rendering.
+  const tp = run(tpPriv, tpPriv, calibration)
+  assert.equal(tp.confirmed, true, tp.reason)
+
+  // FP 5a' (R3-05 P0 1accfb5fee7e): a caller-redacted rendering (owner-only `_links` affordances) whose redaction the
+  // transcript also shows on an unwritten sibling export must not be excused by `D_cal`: the privileged-only subtree
+  // is a diff, never caller rendering.
+  const linksOf = (who: 'owner' | 'member', month: string) => ({
+    _links: {
+      self: { href: `${path}?month=${month}` },
+      ...(who === 'owner' ? { regenerate: { href: `${path}/regenerate?month=${month}` } } : {}),
+    },
+  })
+  const redactCal = [
+    rex({ exchangeId: 'rcal_owner', seq: 5, method: 'GET', path: calPath, ...ownerA, requestHeaders: ownerHdrs,
+      responseJson: { data: { plan: 'pro' }, ...linksOf('owner', '2026-10') } }),
+    rex({ exchangeId: 'rcal_member', seq: 6, method: 'GET', path: calPath, ...memberA, requestHeaders: memberHdrs,
+      responseJson: { data: { plan: 'pro' }, ...linksOf('member', '2026-10') } }),
+  ]
+  const invoices = { invoices: [{ id: 'inv_1', amount_cents: 95000, card_last4: '4242' }] }
+  const fpLinks = run({ data: invoices, ...linksOf('owner', '2026-11') }, { data: invoices, ...linksOf('member', '2026-11') }, redactCal)
+  assert.equal(fpLinks.confirmed, false, fpLinks.reason)
+  assert.equal(fpLinks.rejectedBy, 'read_only_response_mismatch')
+  // 1-change confirming twin: the probe carries the owner's links too (exact rendering).
+  const twin = run({ data: invoices, ...linksOf('owner', '2026-11') }, { data: invoices, ...linksOf('owner', '2026-11') }, redactCal)
+  assert.equal(twin.confirmed, true, twin.reason)
 
   // FP 5a: Stripping caller-self & volatile keys leaves empty / meta-only state -> MUST fail closed.
   const fpEmpty = run(

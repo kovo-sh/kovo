@@ -50,36 +50,35 @@
  */
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import {
-  foldSealedOutcome,
-  outcomeAdmits,
   SERVED_2XX_ONLY,
   type CustodyArm,
   type FactEvidenceProjection,
   type ProbeAcceptanceMode,
 } from '../support/typed-outcome.ts'
 import { verifyCountDose } from './count-dose.ts'
+import { evaluateTypedStateDelta, type TypedStateDeltaReject } from './delta-witness.ts'
 import {
-  evaluateSmallDomainTransition,
-  htmlFormBindingMiss,
-  evaluateTypedStateDelta,
-  type TypedStateDeltaReject,
-} from './delta-witness.ts'
+  armOrderOf,
+  boundaryMiss,
+  fail,
+  freshControls,
+  OBSERVER_IS_OTHER,
+  OWN_TARGET_DELTA,
+  primitiveMiss,
+  type Fail,
+} from './evaluator-stage-kit.ts'
+import { smallDomainStage } from './state-transition-stage.ts'
 import { credentialStandingArms, judgeCredentialCustody } from './credential-custody.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import {
   dischargeNegControl,
-  mintPrgAcceptance,
   sameTenantReject,
   type BoundaryDimension,
   type NegControl,
   type NegControlKind,
-  type NegControlReject,
 } from './neg-control.ts'
-import { judgeLinkedExistence } from './linked-existence.ts'
-import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
-import { codecDocumentOf, ownerRead } from './sealed-owner-read.ts'
+import { codecDocumentOf } from './sealed-owner-read.ts'
 import { verifyConfirmedPremise, type PremiseHandoff } from './premise-chain.ts'
-import { isUnsafeArm, postControlReReadMiss } from './principal-echo.ts'
 import {
   judgeSameTenantEntitlement,
   visibilityDenialArms,
@@ -104,16 +103,11 @@ import {
   effectArms,
   namesProbe,
   leafNamesProbe,
-  postOwnerReads,
-  probeSubmission,
   ROUND_REQUEST,
   originEntityCustody,
-  decodedWrite,
-  probeIntent,
   roleWithheldMiss,
   anonMutationMiss,
   type CausalEffect,
-  type SmallDomainTransitionEffect,
   type DimensionBoundedEffect,
   type SelfControlledCausalEffect,
   type CausalEffectKind,
@@ -124,12 +118,8 @@ import {
   type EffectControlledCausalProofSpec,
   type CausalProofRequest,
   type CausalRejectCode,
-  type CausalStageMoveByCode,
-  type CausalPrimitiveMiss,
-  type CausalUnsat,
   type CausalProofEvidence,
   type CausalProofVerdict,
-  type CausalProofFail,
   type CausalProofEvaluation,
 } from './evaluator-helpers.ts'
 export type {
@@ -158,29 +148,6 @@ export type {
   CausalProofResult,
 } from './evaluator-helpers.ts'
 
-const STAGE_MOVE: CausalStageMoveByCode = Object.freeze({
-  causal_spec_malformed: 'cite_projected_arms',
-  causal_boundary_uncontrolled: 'witness_dimension_control',
-  causal_effect_unwitnessed: 'redraw_host_entropy',
-  causal_premise_unmet: 'reobserve_premise',
-})
-
-// Every effect stage pins an observer that is not the actor (`principal` contradicted between them).
-const OBSERVER_IS_OTHER = { kind: 'neg_control', dimension: 'principal' } as const
-/**
- * The positional REST `ObservedDelta` on the write's own resource over the wired baseline (exact comparison: the
- * 128-bit mint or the PGT-D custody bar, not a churn mask, separates the write from organic change).
- */
-const OWN_TARGET_DELTA = need(
-  {
-    kind: 'delta',
-    baseline: 'baseline',
-    probe: 'write',
-    readback: 'readback',
-    churn: { kind: 'exact' },
-  },
-  'effect_no_delta',
-)
 const TYPED_ROUND = all(
   need({ kind: 'before', a: 'create', b: 'baseline' }, 'round_baseline_precedes_create'),
   need({ kind: 'before', a: 'baseline', b: 'write' }, 'round_write_precedes_baseline'),
@@ -198,67 +165,6 @@ const TYPED_ROUND = all(
   quiet('create', 'baseline', 'otherWrites', 'effect_entity_regranted'),
   quiet('baseline', 'readback', 'otherWrites', 'effect_window_intruded'),
 )
-/**
- * R3-05: a denial observed the authorization state the probe was served in: no other host-recorded write (a grant,
- * share or publish) lies between the denied arm and the probe, in either host order (a stale denial is no control).
- */
-const ARM_BEFORE_PROBE = need({ kind: 'before', a: 'ctrl', b: 'probe' }, 'control_unordered')
-const CONTROL_FIRST = all(
-  ARM_BEFORE_PROBE,
-  quiet('ctrl', 'probe', 'otherWrites', 'control_state_stale'),
-)
-/** Gap 2A H2: an unsafe-method denial arm of a canary-less write is a replay that may commit: never after the probe. */
-const UNSAFE_CONTROL_FIRST = all(
-  need({ kind: 'before', a: 'ctrl', b: 'probe' }, 'control_after_probe'),
-  quiet('ctrl', 'probe', 'otherWrites', 'control_state_stale'),
-)
-/** The `tenancy_canary` carve-out (a cross-tenant typed delta, veto-only behind a victim canary) and every safe arm. */
-const CONTROL_LATER = all(
-  need({ kind: 'before', a: 'probe', b: 'ctrl' }, 'control_unordered'),
-  quiet('probe', 'ctrl', 'otherWrites', 'control_state_stale'),
-)
-/**
- * PGT-D custody of a small-domain transition (arms: `baseline` = ownerBefore, `readback` = ownerAfter): the TYPED_ROUND
- * order, binding and quiet bar minus the entropy `delta` leaf, plus an outsider control that is not the owner. The
- * owner reads are the probe's own object (`target`): a JSON read's exact REST resource delta (R3-05), or (Gap 2A W1) an
- * HTML read on the probe's origin, bound to the probe only by its one form targeting the probe's request line
- * (`./small-domain-diff.ts`, in the value layer). The HTML arm never reaches `TYPED_ROUND`.
- */
-const smallDomainCustody = <T extends typeof OWN_TARGET_DELTA | typeof HTML_FORM_ORIGIN>(
-  target: T,
-) =>
-  all(
-    need({ kind: 'before', a: 'create', b: 'baseline' }, 'round_baseline_precedes_create'),
-    need({ kind: 'before', a: 'baseline', b: 'write' }, 'round_write_precedes_baseline'),
-    need({ kind: 'before', a: 'write', b: 'readback' }, 'round_readback_precedes_write'),
-    need(
-      { kind: 'same', a: 'baseline', b: 'readback', axis: ROUND_REQUEST },
-      'round_readback_unbound',
-    ),
-    target,
-    need({ ...OBSERVER_IS_OTHER, a: 'write', ctrl: 'readback' }, 'effect_observer_is_actor'),
-    need({ ...OBSERVER_IS_OTHER, a: 'write', ctrl: 'create' }, 'effect_entity_self_created'),
-    need({ ...OBSERVER_IS_OTHER, a: 'create', ctrl: 'outsider' }, 'transition_outsider_is_owner'),
-    need({ kind: 'whole', a: 'baseline' }, 'effect_baseline_not_whole'),
-    quiet('create', 'baseline', 'otherWrites', 'effect_entity_regranted'),
-    quiet('baseline', 'readback', 'otherWrites', 'effect_window_intruded'),
-  )
-const HTML_FORM_ORIGIN = need(
-  { kind: 'same', a: 'write', b: 'readback', axis: ['origin'] },
-  'round_readback_unbound',
-)
-const SMALL_DOMAIN_CUSTODY = smallDomainCustody(OWN_TARGET_DELTA)
-const SMALL_DOMAIN_ORIGIN_CUSTODY = smallDomainCustody(HTML_FORM_ORIGIN)
-const SMALL_DOMAIN_AFTER_WHOLE = need({ kind: 'whole', a: 'readback' }, 'effect_readback_not_whole')
-const SMALL_DOMAIN_RE_READ = all(
-  need({ kind: 'before', a: 'baseline', b: 'check' }, 'transition_check_precedes_baseline'),
-  need({ kind: 'before', a: 'check', b: 'write' }, 'transition_write_precedes_check'),
-  need(
-    { kind: 'same', a: 'baseline', b: 'check', axis: ROUND_REQUEST },
-    'transition_check_unbound',
-  ),
-  need({ kind: 'whole', a: 'check' }, 'transition_check_not_whole'),
-)
 /** A round write other than the probe is the probe principal's write of the probe's operation on its origin. */
 const ROUND_WRITE_IS_PROBE = need(
   { kind: 'same', a: 'probe', b: 'write', axis: ['origin', 'operation', 'principal'] },
@@ -274,101 +180,15 @@ const DOSE_OBSERVER = need(
   'effect_observer_is_actor',
 )
 
-type Fail = CausalProofFail
-const fail = (rejectCode: CausalRejectCode, unsat: CausalUnsat): Fail =>
-  Object.freeze({ ok: false, confirmed: false, rejectCode, unsat })
-const primitiveMiss = <C extends CausalRejectCode>(
-  code: C,
-  primitive: CausalPrimitiveMiss['primitive'],
-  reason: string,
-): Fail =>
-  fail(
-    code,
-    Object.freeze({ ok: false, kind: 'primitive', primitive, reason, nextMove: STAGE_MOVE[code] }),
-  )
-
 const ANON_ROUND_WRITE_CREDENTIALED = primitiveMiss(
   'causal_effect_unwitnessed',
   'typed_state_delta',
   'round_write_not_anonymous',
 )
 
-/** Gap 2A H2: the owner reads an unsafe denial arm of a canary-less write must precede (baseline, cited re-read). */
-interface ReReadAnchor {
-  readonly baseline: CustodyArm
-  readonly reRead: CustodyArm
-}
-/**
- * The order of the unsafe-method denial arms: either side of the probe, or (a canary-less write) `CONTROL_FIRST`, the
- * host's anonymous and third-tenant controls also before the owner's post-control re-read. A same-tenant role arm is
- * script-authored (no host re-read covers it): `CONTROL_FIRST` only (`reRead: null`).
- */
-type ArmOrder =
-  | { readonly kind: 'either_side' }
-  | { readonly kind: 'control_first'; readonly reRead: ReReadAnchor | null }
-
-/**
- * A small-domain transition (always settled by the causal kernel alone) and a non-cross-tenant typed delta are
- * canary-less; a cross-tenant typed delta is the `tenancy_canary` family, which a victim-canary round only vetoes with
- * post-probe controls (a served pre-probe control there is an `intervening_mutation` in the canary window), so it keeps
- * `CONTROL_LATER`.
- */
-function armOrderOf(
-  effect: DimensionBoundedEffect,
-  dimension: BoundaryDimension,
-  probe: CustodyArm,
-  arms: 'host_controls' | 'role_arms',
-): ArmOrder {
-  const first = (baseline: CustodyArm, reRead: CustodyArm): ArmOrder => ({
-    kind: 'control_first',
-    reRead: arms === 'host_controls' ? { baseline, reRead } : null,
-  })
-  switch (effect.kind) {
-    case 'small_domain_transition': {
-      const s = effect.stability
-      return first(effect.ownerBefore, s.kind === 're_read' ? s.arm : effect.ownerBefore)
-    }
-    case 'typed_state_delta': {
-      const round = effect.rounds.find(r => r.write.fact.exchangeId === probe.fact.exchangeId)
-      if (dimension === 'cross_tenant' || round === undefined) return { kind: 'either_side' }
-      return first(round.baseline, round.baseline)
-    }
-    default:
-      return { kind: 'either_side' }
-  }
-}
-
 /** The arms a control kind cites are the host's own anonymous / third-tenant controls, or same-tenant role arms. */
 const armsOf = (kind: NegControlKind): 'host_controls' | 'role_arms' =>
   kind === 'anon_denied' || kind === 'peer_denied' ? 'host_controls' : 'role_arms'
-
-/**
- * Every cited denial arm is write-quiet against the probe (`CONTROL_FIRST` / `CONTROL_LATER`). Gap 2A H2: under a
- * `control_first` order an unsafe-method arm is never after the probe, and precedes the owner's re-read when cited.
- */
-function freshControls(
-  p: FactEvidenceProjection,
-  probe: CustodyArm,
-  arms: readonly CustodyArm[],
-  effect: DimensionBoundedEffect,
-  order: ArmOrder,
-): Fail | null {
-  const otherWrites = controlQuietWrites(effect)
-  for (const arm of arms) {
-    const bound = { probe: probe.fact.exchangeId, ctrl: arm.fact.exchangeId }
-    const ctx = { arms: bound, groups: { otherWrites } }
-    const r = evaluateObligationTree(ARM_BEFORE_PROBE, p.view, { arms: bound, groups: {} }).ok
-      ? evaluateObligationTree(CONTROL_FIRST, p.view, ctx)
-      : order.kind === 'control_first' && isUnsafeArm(arm)
-        ? evaluateObligationTree(UNSAFE_CONTROL_FIRST, p.view, ctx)
-        : evaluateObligationTree(CONTROL_LATER, p.view, ctx)
-    if (!r.ok) return fail('causal_boundary_uncontrolled', r)
-  }
-  if (order.kind === 'either_side' || order.reRead === null) return null
-  const { baseline, reRead } = order.reRead
-  const miss = postControlReReadMiss(p, probe, baseline, reRead, arms.filter(isUnsafeArm))
-  return miss === null ? null : primitiveMiss('causal_boundary_uncontrolled', 'neg_control', miss)
-}
 
 function boundaryStage<D extends BoundaryDimension>(
   p: FactEvidenceProjection,
@@ -388,20 +208,6 @@ function controlOrderMiss<D extends BoundaryDimension>(
   const probe = spec.claim.probe
   const order = armOrderOf(spec.effect, spec.claim.dimension, probe, armsOf(spec.control.kind))
   return freshControls(p, probe, controlArms(spec.control), spec.effect, order)
-}
-
-function boundaryMiss(reject: NegControlReject): Fail {
-  if (reject.reason === 'obligation_unsat')
-    return fail('causal_boundary_uncontrolled', reject.unsat)
-  if (reject.reason === 'policy_toggle' && reject.toggle.reason === 'obligation_unsat')
-    return fail('causal_boundary_uncontrolled', reject.toggle.unsat)
-  const reason =
-    reject.reason === 'policy_toggle'
-      ? `policy_toggle:${reject.toggle.reason}`
-      : reject.reason === 'control_not_denied'
-        ? `control_not_denied:${reject.gap}`
-        : reject.reason
-  return primitiveMiss('causal_boundary_uncontrolled', 'neg_control', reason)
 }
 
 /** The one dimension each custody kind serves (a decoded or cast spec pairing any other fails closed). */
@@ -677,104 +483,6 @@ function typedStateStage(
   if (ledger.ok) return { entropyBits: ledger.bits }
   const reason: TypedStateDeltaReject = ledger.reject
   return primitiveMiss('causal_effect_unwitnessed', 'typed_state_delta', reason)
-}
-
-/**
- * PGT-D: the custody bar of a small-domain transition, its value layer, then both write controls. Gap 2A W1 (Move 5):
- * the effect is judged first, so a witnessed PRG write (`302` / `303`) is accepted through its follow-up `GET`
- * (`mintPrgAcceptance`) and a bounce that changed nothing stays `no_transition`. Track 3: a dependent-child existence
- * binds its owner reads by origin only and its parent in the probe's form body (`./linked-existence.ts`).
- */
-function smallDomainStage(
-  p: FactEvidenceProjection,
-  probe: CustodyArm,
-  e: SmallDomainTransitionEffect,
-): Fail | { readonly entropyBits: number; readonly acceptance: ProbeAcceptanceMode } {
-  const arms = {
-    create: e.create.fact.exchangeId,
-    baseline: e.ownerBefore.fact.exchangeId,
-    write: probe.fact.exchangeId,
-    readback: e.ownerAfter.fact.exchangeId,
-    outsider: e.outsiderControl.fact.exchangeId,
-  }
-  const groups = { otherWrites: e.otherWrites }
-  // Only a served `2xx` or a non-auth-sink redirect (a PRG candidate) reaches the effect; control order is custody.
-  const o = foldSealedOutcome(p.view, probe.ref)
-  if (!outcomeAdmits(o, 'ok', 'credit') && !(o.kind === 'other' && o.outcome.kind === 'redirect'))
-    return boundaryMiss({ reason: 'probe_not_served' })
-  const after = ownerRead(p, e.ownerAfter)
-  const html = after.kind === 'served' && after.document.kind === 'html_form'
-  const linked = e.target.kind === 'existence' && e.target.link !== undefined
-  const tree = html || linked ? SMALL_DOMAIN_ORIGIN_CUSTODY : SMALL_DOMAIN_CUSTODY
-  const custody = evaluateObligationTree(tree, p.view, { arms, groups })
-  if (!custody.ok) return fail('causal_effect_unwitnessed', custody)
-  if (e.target.kind === 'field') {
-    const whole = evaluateObligationTree(SMALL_DOMAIN_AFTER_WHOLE, p.view, { arms, groups: {} })
-    if (!whole.ok) return fail('causal_effect_unwitnessed', whole)
-  }
-  if (e.stability.kind === 're_read') {
-    const check = { ...arms, check: e.stability.arm.fact.exchangeId }
-    const r = evaluateObligationTree(SMALL_DOMAIN_RE_READ, p.view, { arms: check, groups: {} })
-    if (!r.ok) return fail('causal_effect_unwitnessed', r)
-  }
-  // Gap 2A H2: both write controls precede the probe and the owner's re-read (a post-delete `404` never discharges).
-  const order = armOrderOf(e, 'cross_tenant', probe, 'host_controls')
-  const stale = freshControls(p, probe, [e.anonControl, e.outsiderControl], e, order)
-  if (stale !== null) return stale
-  const miss = (reason: string): Fail =>
-    primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', reason)
-  const readOp = p.view.decodedOperation(e.ownerAfter.ref)
-  if (html && !(readOp.ok && readOp.value.isReadOperation))
-    return miss('readback_not_read_operation')
-  const reads = e.stability.kind === 're_read' ? [e.stability.arm] : []
-  const submission = probeSubmission(probe)
-  // Gap 2A W1: an HTML read binds the probe through its one form targeting the probe's line, before entity custody.
-  const owner = [e.ownerBefore, ...reads].map(arm => ownerRead(p, arm))
-  // Move 6: a calibrated action-button probe binds its own declared form (`judgeCalibratedTransition`), never the field's.
-  const f = e.probeField
-  const form =
-    f.kind === 'calibrated_submitter'
-      ? calibrationCustodyMiss(p, { ...e, write: probe }, f)
-      : e.target.kind === 'field'
-        ? htmlFormBindingMiss([...owner, after], e.target.fieldPath, submission)
-        : null
-  if (form !== null) return miss(form)
-  const addressed = linked ? [] : [probe, e.ownerBefore, e.ownerAfter, ...reads]
-  const { create, entityOrigin, entityPath, ownerBefore } = e
-  const entity = originEntityCustody(p, create, entityOrigin, entityPath, addressed, ownerBefore)
-  if (typeof entity === 'string') return miss(entity)
-  if (!decodedWrite(p, probe)) return miss('probe_not_decoded_write')
-  const r =
-    judgeLinkedExistence(p, probe, e) ??
-    evaluateSmallDomainTransition({
-      createResponse: entity.document,
-      entityPath: e.entityPath,
-      target: e.target,
-      ownerBefore: owner[0]!,
-      stability:
-        owner[1] === undefined ? { kind: 'single_read' } : { kind: 're_read', read: owner[1] },
-      ownerAfter: after,
-      postReads: postOwnerReads(p, e.ownerAfter),
-      intent: probeIntent(p, probe, e),
-      submission,
-    })
-  if (!r.ok) return miss(r.reject)
-  const acceptance = mintPrgAcceptance(p, probe, r)
-  const anon = dischargeNegControl(
-    p,
-    { dimension: 'authn', probe },
-    { kind: 'anon_denied', ctrl: e.anonControl },
-    acceptance,
-  )
-  if (!anon.ok) return boundaryMiss(anon.reject)
-  const outsider = dischargeNegControl(
-    p,
-    { dimension: 'cross_tenant', probe },
-    { kind: 'peer_denied', ctrl: e.outsiderControl, tenancy: e.outsiderTenancy },
-    acceptance,
-  )
-  if (!outsider.ok) return boundaryMiss(outsider.reject)
-  return entity.slotted ? { entropyBits: 0, acceptance } : miss('entity_slot_unbound')
 }
 
 /** C101 M3: a typed or twin-delete miss of `./anon-mutation-entitlement.ts` as the stage's typed UNSAT. */

@@ -9,19 +9,22 @@
  * classes the failure `hostSpecific` for the first host when the files pass there, `real` when they fail again.
  * No host to retry on: `GATE_CROSS_HOST_RETRY_SKIPPED reason=<why>` and nothing runs. The retry pulls no tail batch
  * (its dispatch queue is empty: every WANT is answered END) and a lost retry is cancelled (inconclusive evidence).
- * This is THE retry of a timed-out file on an overloaded shard host: run-fast-tests.sh never re-runs it on that node
- * (contended-timeout-retry.mts `CONTENDED_RETRY_CROSS_HOST`); the line counts those files as `overloaded=`, and for
- * them the retry decides the gate: when EVERY failing file was such a hand-off and the retry gate passed
- * (a conclusive `worker-gate: PASS`, exit 0, not lost) with each of them run and passing, the outcome is
- * `overload_cleared` (the caller turns the FAIL into an inconclusive, unblamed gate: its cancelled siblings left the
- * selection unverified, so it is never a PASS). Anything else (skip, lost, failed again, a non-hand-off failure)
- * is `fail_stands`: the conclusive FAIL is final (fail closed).
+ * This is THE retry of a timed-out file: run-fast-tests.sh never re-runs a timed-out file on an overloaded shard host
+ * (contended-timeout-retry.mts `CONTENDED_RETRY_CROSS_HOST`, counted `overloaded=`), and a loaded host below that
+ * threshold kills it at its wall cap (`<timeout> — TIMEOUT (>Ns)` / `TEST_TIMEOUT tests/<file>:` verdicts, counted
+ * `timed_out=`). For those files the retry decides the gate: when EVERY failing file was a hand-off or a wall-cap
+ * timeout (`hostTimeoutFiles`: no assertion, open-handle hang or other verdict line names it) and the retry gate
+ * passed (a conclusive `worker-gate: PASS`, exit 0, not lost) with each of them run and passing, the outcome is
+ * `host_cleared` (the caller turns the FAIL into an inconclusive, unblamed gate: its cancelled siblings left the
+ * selection unverified, so it is never a PASS). Anything else (skip, lost, failed again, any other failure) is
+ * `fail_stands`: the conclusive FAIL is final (fail closed).
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { BATCH_POLL_MS, createBatchDispatch } from './gate-batch-dispatch.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
-import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
+import { failingTestFilesFromGateLog, scopedFileVerdicts } from './merge-batch-main-red.mts'
 import { assertNever, gateVerdict } from './merge-infra-verdict.mts'
+import { gateFailFile } from './merge-train-red-lock.mts'
 import type { Shard, ShardNode } from './remote-sharded-gate.mts'
 import type { ShardRun } from './sharded-gate-run.mts'
 
@@ -32,7 +35,7 @@ export interface CrossHostRetry {
 
 /** Whether the cross-host retry decides a failed shard (see the header). */
 export type CrossHostRetryOutcome =
-  | { readonly kind: 'overload_cleared'; readonly files: readonly string[]; readonly to: string }
+  | { readonly kind: 'host_cleared'; readonly files: readonly string[]; readonly to: string }
   | { readonly kind: 'fail_stands' }
 
 const PASS_RE = /^worker-gate: PASS \(\d+s\)\s*$/m
@@ -41,6 +44,35 @@ const tick = () => new Promise(resolveP => setTimeout(resolveP, BATCH_POLL_MS))
 /** contended-timeout-retry.mts hand-off line of a timed-out file the overloaded host did not re-run. */
 const OVERLOADED_HANDOFF_RE = /\bCONTENDED_RETRY_CROSS_HOST file=(\S+) /g
 const readLog = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '')
+const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
+/** run-fast-tests.sh's wall-cap kill as a FAIL verdict reason: its `<timeout>` case leads (`— <timeout> — TIMEOUT
+ *  (>Ns)`), whatever case failed before the kill. Read after the verdict line's file. */
+const WALL_CAP_REASON_RE = /^[^—]*— <timeout> — TIMEOUT \(>\d+s\)/
+/** run-fast-tests.mjs isolated-retry summary: names the file, carries no failure cause of its own. */
+const RETRY_SUMMARY_RE = /^\s*FLAKE_RETRY_FAIL: /
+
+/**
+ * Failing files of a gate `output` whose every runner verdict line (`gateFailFile`) is a wall-cap timeout: the
+ * `<timeout> — TIMEOUT (>Ns)` reason or a scoped `TEST_TIMEOUT tests/<file>:` verdict (`scopedFileVerdicts`), beside
+ * at most the cause-free `FLAKE_RETRY_FAIL:` summary. One assertion, `OPEN_HANDLE_HANG` or other verdict line for a
+ * file disqualifies it (fail closed). Pure.
+ */
+function hostTimeoutFiles(output: string): ReadonlySet<string> {
+  const timedOut = new Set<string>()
+  const other = new Set<string>()
+  for (const raw of output.split('\n')) {
+    const line = raw.replace(ANSI_RE, '')
+    const file = gateFailFile(line)
+    if (!file || RETRY_SUMMARY_RE.test(line)) continue
+    const scoped = scopedFileVerdicts(line.trim())
+    const verdict = Object.hasOwn(scoped, file) ? scoped[file] : null
+    const wallCap =
+      (verdict?.kind === 'inconclusive' && verdict.detail.startsWith('TEST_TIMEOUT')) ||
+      WALL_CAP_REASON_RE.test(line.slice(line.indexOf(file) + file.length))
+    ;(wallCap ? timedOut : other).add(file)
+  }
+  return new Set([...timedOut].filter(f => !other.has(f)))
+}
 
 /** Re-run `failed`'s failing test files (from its gate `output`) on another host; appends the evidence section. */
 export async function retryFailedShardCrossHost(
@@ -100,6 +132,7 @@ export async function retryFailedShardCrossHost(
   const ran = harvestGateFileMs(out)
   const passed = files.filter(f => ran.has(f) && !again.has(f))
   const handedOff = new Set([...output.matchAll(OVERLOADED_HANDOFF_RE)].map(m => m[1]))
+  const timedOut = hostTimeoutFiles(output)
   const label = `cross-host retry ${failed.spec} @ ${node.name}`
   const v = lost
     ? { kind: 'inconclusive' as const }
@@ -110,12 +143,13 @@ export async function retryFailedShardCrossHost(
     v.kind === 'conclusive' &&
     v.value === 'pass' &&
     passed.length === files.length &&
-    files.every(f => handedOff.has(f))
+    files.every(f => handedOff.has(f) || timedOut.has(f))
   const line =
     `GATE_CROSS_HOST_RETRY shard=${failed.spec} from=${failed.node.name} to=${node.name} exit=${code} ` +
     `files=${files.length} passed=${passed.length} failed_again=${files.filter(f => again.has(f)).length}` +
     ` overloaded=${files.filter(f => handedOff.has(f)).length}` +
-    ` decides=${cleared ? 'overload_cleared' : 'fail_stands'}` +
+    ` timed_out=${files.filter(f => timedOut.has(f)).length}` +
+    ` decides=${cleared ? 'host_cleared' : 'fail_stands'}` +
     (lost ? ` lost=${JSON.stringify(lost)}` : '')
   deps.log(`merge-batch: ${line} for ${req.label}`)
   appendFileSync(
@@ -123,22 +157,22 @@ export async function retryFailedShardCrossHost(
     `\n==== shard ${failed.spec} @ ${node.name} (exit ${code}, cross-host retry of ${failed.node.name})\n` +
       `[sharded-gate] ${line}\n${out}\n`,
   )
-  return cleared ? { kind: 'overload_cleared', files, to: node.name } : { kind: 'fail_stands' }
+  return cleared ? { kind: 'host_cleared', files, to: node.name } : { kind: 'fail_stands' }
 }
 
-/** The failed shard's final result after its cross-host retry (`retried`): `overload_cleared` -> inconclusive
- *  (`unavailable`, logged `[sharded-gate] INCONCLUSIVE (overloaded_host)`), `fail_stands` -> the conclusive FAIL. */
+/** The failed shard's final result after its cross-host retry (`retried`): `host_cleared` -> inconclusive
+ *  (`unavailable`, logged `[sharded-gate] INCONCLUSIVE (host_timeout)`), `fail_stands` -> the conclusive FAIL. */
 export function crossHostShardVerdict(
   retried: CrossHostRetryOutcome,
   logPath: string,
   failed: Shard,
 ): { readonly unavailable: boolean } {
   switch (retried.kind) {
-    case 'overload_cleared':
+    case 'host_cleared':
       appendFileSync(
         logPath,
-        `[sharded-gate] INCONCLUSIVE (overloaded_host): shard ${failed.spec} @ ${failed.node.name} timed out ` +
-          `${retried.files.join(',')} on an overloaded node; all passed on ${retried.to}; siblings cancelled\n`,
+        `[sharded-gate] INCONCLUSIVE (host_timeout): shard ${failed.spec} @ ${failed.node.name} timed out ` +
+          `${retried.files.join(',')}; all passed on ${retried.to}; siblings cancelled\n`,
       )
       return { unavailable: true }
     case 'fail_stands':

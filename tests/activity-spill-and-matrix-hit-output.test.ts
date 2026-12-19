@@ -254,7 +254,7 @@ describe('[matrix-hit] rendering', () => {
     const matrix = exploreMatrixHitsOf(out)
     assert.equal(matrix.hits.length, 1)
     assert.equal(matrix.unbound, 1)
-    const text = renderExploreOutput('r4', out, plane, false, matrix)
+    const text = renderExploreOutput('r4', out, plane, false, matrix, { kind: 'none' })
     assert.ok(
       text.includes(
         "[matrix-hit] b@name=o'k b leaked_same_tenant_peer probe #1=gx-9 -> " +
@@ -262,7 +262,9 @@ describe('[matrix-hit] rendering', () => {
       ),
       text,
     )
-    const doc = JSON.parse(renderExploreOutput('r4', out, plane, true, matrix)) as {
+    const doc = JSON.parse(
+      renderExploreOutput('r4', out, plane, true, matrix, { kind: 'none' }),
+    ) as {
       matrixHits: { persona: string; rowId: string; prove: string }[]
     }
     assert.deepEqual(
@@ -276,8 +278,14 @@ describe('[matrix-hit] rendering', () => {
     const out: ExploreScriptOutcome = { ...EXPLORE, returnValue: { ok: 1 } }
     const matrix = exploreMatrixHitsOf(out)
     assert.deepEqual(matrix, { hits: [], unbound: 0 })
-    assert.ok(!renderExploreOutput('r1', out, plane, false, matrix).includes('[matrix-hit]'))
-    const doc = JSON.parse(renderExploreOutput('r1', out, plane, true, matrix)) as object
+    assert.ok(
+      !renderExploreOutput('r1', out, plane, false, matrix, { kind: 'none' }).includes(
+        '[matrix-hit]',
+      ),
+    )
+    const doc = JSON.parse(
+      renderExploreOutput('r1', out, plane, true, matrix, { kind: 'none' }),
+    ) as object
     assert.equal('matrixHits' in doc, false)
   })
 })

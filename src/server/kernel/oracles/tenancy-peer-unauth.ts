@@ -3,7 +3,7 @@
  *   - same-tenant horizontal peer isolation (`peerIsolation`): an equal, non-elevated peer reading/mutating the victim's
  *     fresh host-minted seed object that is absent from the peer's own collection baseline;
  *   - CWE-306 `unauthenticated_private_canary`: an anonymous read of a fresh seed object whose setup write was
- *     auth-guarded and whose parent collection (or a named non-victim tenant) is denied. DJ-K1: the probe's request
+ *     auth-guarded and on which a named non-victim tenant is denied. DJ-K1: the probe's request
  *     headers carry wire-attested credential provenance (never a header-name wordlist): every pair is host-volatile, the
  *     authority, or carried verbatim, all together, by ONE credential-free anonymous request the server refused `401` on
  *     the probe's authority; an anchor-response id (W5-L3 file body, HTML href) binds only with a peer `403` capability-URL witness.
@@ -64,26 +64,6 @@ type Ex = TenancyCanaryExchange
 const objPath = (x: FactExchange): string =>
   (x.pathAndQuery.split(/[?#]/, 1)[0] ?? '').replace(/\/+$/, '')
 const concreteParent = (x: FactExchange): string => objPath(x).replace(/\/[^/]+$/, '')
-/**
- * ORACLE-SHAPE-C: the REST collection a probe addresses `id` in: the path before the id's segment, or (id in a query
- * value on a bodyless REST read operation) the probe's own path; `null` for any non-REST transport, non-read method, or
- * body-bearing lookup (no REST collection parent). Never a template-equal sibling parent or the object path itself.
- */
-const addressedParent = (
-  x: FactExchange,
-  id: string,
-  body: { readonly text: string } | null,
-  toks: readonly ProbeToken[] | null,
-): string | null => {
-  if (x.transport !== 'rest' || !x.isReadOperation || !body || body.text.trim()) return null
-  if (capabilitySized(id)) return null // H3-P5 #24: a capability-sized id may be the read key (a capability URL)
-  const path = objPath(x),
-    at = idSegmentAt(path, id)
-  if (at !== undefined) return path.split('/').slice(0, at).join('/')
-  return x.pathAndQuery.includes('?') && !!toks?.some(t => t.at === 'value' && t.text === id)
-    ? path
-    : null
-}
 /** Index of `id`'s path segment (raw or percent-decoded), or `undefined` (not a non-root segment of `path`). */
 const idSegmentAt = (path: string, id: string): number | undefined => {
   const at = path.split('/').findIndex(s => s === id || segDecoded(s) === id)
@@ -584,7 +564,15 @@ function unissuedCapabilityGap(
   )
     return true
   const segs = toks.filter(t => t.at === 'segment').map(t => t.text)
-  return segs.slice(segs.indexOf(victimId) + 1 || segs.length).some(sg => !route.has(sg))
+  const at = segs.indexOf(victimId)
+  if (at >= 0) return segs.slice(at + 1).some(sg => !route.has(sg))
+  if (toks.some(t => t.at === 'value' && t.text === victimId)) return false
+  // WRU-K1 (fail closed): a probe naming the victim id in no path segment and no query / body value (a listing, or a
+  // composite `appId/0` slot) vouches for none of its URL path: every segment must be owner-side route vocabulary.
+  return objPath(probeFact)
+    .split('/')
+    .filter(Boolean)
+    .some(sg => !route.has(segDecoded(sg) ?? sg))
 }
 /** ORACLE-SHAPE-C: `f`'s decoded request plane ({@link probeTokens}) through the sealed view; `null` = unreadable. */
 function decodedPlane(
@@ -948,12 +936,13 @@ export function assessUnauthClaim(
 }
 
 /**
- * CWE-306 private-object witness: an anonymous 401/403 on the victim's setup-write operation AND either an anonymous
- * 401/403 read of the probe's parent collection or a named non-victim tenant denied on the probed object. Returns the
- * witness exchange id, or null (a public route / public-by-design object never yields one).
+ * CWE-306 private-object witness: an anonymous 401/403 on the victim's setup-write operation AND a named non-victim
+ * tenant denied on the probed object itself. Returns the witness exchange id, or null (a public route /
+ * public-by-design object never yields one). WRU-K1: an anonymous denial of the parent collection never credits — a
+ * private listing says nothing about a public child (a published item under an owner-only collection).
  * R3-05: a tenant denial counts only after setup (not a pre-creation 404) while the object is unmutated; a non-victim
- * tenant 2xx read voids it. The parent witness is the probe's own concrete parent, never a template-equal sibling.
- * QA 9f2b16c94 n10: every credit (setup denial, parent denial, tenant denial) is on the probe's own origin and Host
+ * tenant 2xx read voids it.
+ * QA 9f2b16c94 n10: every credit (setup denial, tenant denial) is on the probe's own origin and Host
  * authority (the setup denial also on the setup write's): another host's blanket 401 says nothing about this object.
  * Vetoes stay origin-blind (fail closed).
  */
@@ -966,7 +955,6 @@ export function assessUnauthPrivateWitness(
   victimId: string,
 ): string | null {
   let setupGuarded = false,
-    witness: string | null = null,
     tenantWitness: string | null = null,
     objectMutated = false
   const poolFacts = pool.flatMap(ex => {
@@ -979,12 +967,10 @@ export function assessUnauthPrivateWitness(
     pv = sealFacts([probeFact]),
     probeBody = pv ? sealedRequestBody(pv, probeFact) : null,
     probeToks = probeBody ? probeTokens(probeFact, probeBody, victimId) : null,
-    parent = addressedParent(probeFact, victimId, probeBody, probeToks),
     keys = declaredKeys([setupFact, ...poolFacts]),
     probePlane = probeToks ? JSON.stringify(probeToks) : null,
     // ORACLE-SHAPE-C residue: an undeclared query / body key or non-id value (sub-floor and never served, per
-    // assessUnauthClaim) has unknown origin, so the anonymous parent denial never credits; only a named-tenant denial
-    // with the identical decoded plane.
+    // assessUnauthClaim) has unknown origin: only a named-tenant denial with the identical decoded plane credits.
     residue =
       !probeToks ||
       probeToks.some(t =>
@@ -1020,23 +1006,13 @@ export function assessUnauthPrivateWitness(
     const arm = anonArmOf(ex, f)
     if (isCredentialFreeAnon(arm)) {
       if (!onProbeOrigin || stale.has(f.exchangeId) || isMethodOverridden(f)) continue
-      // The setup / parent denials address other objects than the probed one: the probe's own leak is the caller's.
-      const denied = isAnonReplayRefused(arm, AUTH_DENIED, false)
+      // The setup denial addresses another operation than the probed one: the probe's own leak is the caller's.
       if (
         f.operationKey === setupFact.operationKey &&
         authority === authorityOf(setupFact) &&
-        denied
+        isAnonReplayRefused(arm, AUTH_DENIED, false)
       )
         setupGuarded = true
-      const rb = v ? sealedRequestBody(v, f) : null
-      const bareRead =
-        f.isReadOperation &&
-        !f.pathAndQuery.includes('?') &&
-        !!rb &&
-        !rb.text.trim() &&
-        rb.json == null
-      if (!residue && bareRead && denied && parent !== null && objPath(f) === parent)
-        witness ??= ex.exchangeId
     } else if (
       onProbeOrigin &&
       !stale.has(f.exchangeId) &&
@@ -1056,5 +1032,5 @@ export function assessUnauthPrivateWitness(
       tenantWitness ??= ex.exchangeId
     }
   }
-  return setupGuarded ? (witness ?? (objectMutated ? null : tenantWitness)) : null
+  return setupGuarded && !objectMutated ? tenantWitness : null
 }

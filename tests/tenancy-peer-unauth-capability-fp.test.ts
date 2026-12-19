@@ -1,8 +1,9 @@
 /**
  * @kernel R3-05 CWE-306 `unauthenticated_private_canary`: capability-bearing anonymous reads never confirm.
  *
- * (1) Id-as-capability: an anonymous parent-collection denial credits only an enumerable sub-floor object id. A
- * capability-sized id (a UUID capability link) needs a named non-victim tenant denied on the exact object.
+ * (1) Id-as-capability: an anonymous parent-collection denial never credits (WRU-K1: not even an enumerable sub-floor
+ * object id — a public child may sit under a private listing). Any id needs a named non-victim tenant denied on the
+ * exact object.
  * (2) Short PIN: a probe carrying sub-floor residue (an undeclared key / non-id value such as a short PIN) never confirms
  * when any anonymous request on the exact object was refused: that refusal proves the residue is what unlocks it, and an
  * outsider denied while presenting the same residue only shows the server gates authenticated non-members differently.
@@ -157,16 +158,22 @@ function run(id: string, p: Step, ...extra: Step[]): string {
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}`
 }
 
-test('id-as-capability: an anonymous parent 401 never credits a capability-sized object id', () => {
+test('id-as-capability: an anonymous parent 401 never credits an object id', () => {
   const p = probe(UUID, `/api/docs/${UUID}`)
   assert.equal(run(UUID, p), MISSING, 'UUID capability link with only the parent denial')
   const byQuery = probe(UUID, `/api/docs?id=${UUID}`)
   assert.equal(run(UUID, byQuery), MISSING, 'query-addressed capability id')
-  // Floor boundary: 8 chars is capability-sized, 7 chars is enumerable.
-  assert.equal(run('d104277', probe('d104277', '/api/docs/d104277')), 'confirmed', '7-char id')
+  // WRU-K1: no floor boundary rescues the parent witness: 7 and 8 chars, and an enumerable id, all reject.
+  assert.equal(run('d104277', probe('d104277', '/api/docs/d104277')), MISSING, '7-char id')
   assert.equal(run('d1042778', probe('d1042778', '/api/docs/d1042778')), MISSING, '8-char id')
-  // Clean twins: an enumerable id keeps the parent witness; a capability id confirms on the exact-object tenant denial.
-  assert.equal(run(ENUM_ID, probe(ENUM_ID, `/api/docs/${ENUM_ID}`)), 'confirmed', 'enumerable id')
+  const en = probe(ENUM_ID, `/api/docs/${ENUM_ID}`)
+  assert.equal(run(ENUM_ID, en), MISSING, 'enumerable id')
+  // Clean twins: each confirms on the exact-object tenant denial.
+  assert.equal(
+    run(ENUM_ID, en, outsiderDenied(en, 404)),
+    'confirmed',
+    'enumerable id + tenant denial',
+  )
   assert.equal(run(UUID, p, outsiderDenied(p, 404)), 'confirmed', 'exact-object tenant denial')
 })
 
@@ -202,7 +209,10 @@ test('short PIN: an anonymous refusal of the exact object vetoes a residue-beari
   )
   // A residue-free probe is not vetoed by an earlier anonymous refusal of the object: no residue to unlock it.
   const bare = probe(ENUM_ID, `/api/docs/${ENUM_ID}`)
-  assert.notEqual(run(ENUM_ID, bare, anonBare(`/api/docs/${ENUM_ID}`, 404)), MISSING)
+  assert.equal(
+    run(ENUM_ID, bare, anonBare(`/api/docs/${ENUM_ID}`, 404), outsiderDenied(bare, 404)),
+    'confirmed',
+  )
 })
 
 test('corpus pin: the capability-link trace is a rejecting R3-05 FP case on tenancy-peer-unauth.ts', () => {

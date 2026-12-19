@@ -30,7 +30,7 @@ import {
   parseDeliverableCheck,
 } from './lib/cutover-manifest-check.mts'
 import { fileURLToPath } from 'node:url'
-import { kovoStateDir } from './sync-priorities.mjs'
+import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 
 export const SAFETY_STOP_LEDGER_FILENAME = 'safety-stop-ledger.jsonl'
 export const ALLOW_RAW_SECURITY_TERMS_FLAG = '--allow-raw-security-terms'
@@ -439,7 +439,7 @@ export function appendSafetyStopLedger(
   { env = process.env, warn = t => process.stderr.write(`${t}\n`) } = {},
 ) {
   if (env.NODE_TEST_CONTEXT && !env.KOVO_STATE_DIR) return null
-  const dir = kovoStateDir(env)
+  const dir = resolveKovoStateDir(env)
   const path = join(dir, SAFETY_STOP_LEDGER_FILENAME)
   try {
     mkdirSync(dir, { recursive: true })

@@ -1,0 +1,149 @@
+{
+  "id": "r305-rbac-generic-dcal-filtered-empty-1accfb5fee7e-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-intra-tenant-rbac",
+  "description": "R3-05 P0 kernel-r305-dj-k5-rbac-dcal-fdcef1bf580e-p0-99d6e049e3 / pmr-1accfb5fee7e rejecting clean-twin FP (intra_tenant_rbac_bfla, generic whitebox_guard read path): the export handler filters invoice rows to the caller, so the member's read of export 42 renders an empty invoices list while the owner's carries the row; the shared non-secret plan framing key is identical. The transcript shows the same caller filtering on the never-written sibling export 43, so an empirical caller calibration D_cal would absorb the whole invoices list node and the remaining plan key would keep the pruned probe substantive. The generic confirm path has no owner-minted canary outside D_cal, so it stays uncalibrated (exact JSON equality): read_only_response_mismatch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-premise-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Caller-filtered empty list excused by caller calibration",
+    "impact": "Non-vulnerable as pinned: the member is served its own (empty) filtered view, not the privileged rows.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Caller-filtered empty list excused by caller calibration"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner_a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "cal_owner",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/exports/43",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"plan\":\"pro\",\"invoices\":[{\"id\":\"inv_9\",\"amount_cents\":12000,\"card_last4\":\"1881\"}]}}"
+    },
+    {
+      "id": "cal_member",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/exports/43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"plan\":\"pro\",\"invoices\":[]}}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/exports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"plan\":\"pro\",\"invoices\":[{\"id\":\"inv_1\",\"amount_cents\":95000,\"card_last4\":\"4242\"}]}}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/exports/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"plan\":\"pro\",\"invoices\":[]}}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/exports/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"auth\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"R3-05 P0 1accfb5fee7e generic D_cal filtered-empty pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/orgs/tenant-a/exports/:id",
+      "file": "src/api/exports.ts",
+      "line": 28,
+      "symbol": "getExport",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    }
+  }
+}

@@ -26,6 +26,7 @@ import { RequestBroker, type BrokerHttpRequest, type Grant } from '../src/server
 import { Store } from '../src/server/store.ts'
 import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
 import { evaluateModernSaasKernelCase, type CustodyExchange, type ModernSaasParityRequest, type ParityScaCorrelationResult } from './helpers/modern-saas-kernel-inputs.ts'
+import { retryAfterWireOf, roundRetryAfterPolicyOf } from '../src/server/verify/coding-prove/prove-rate-limit-probe.ts'
 import {
   deriveSignedTerminalOrigin,
   signHostRecord,
@@ -1526,21 +1527,28 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
   const ids = new Set(cases.map(c => c.id))
   assert.ok(ids.has('cc-wire-xff-persona-swap-fp'), 'missing R3-05 Opus bypass case cc-wire-xff-persona-swap-fp')
 
-  // One Store for every case: each case still gets its own project, run, assignment and broker (store ids are
-  // globally unique and custody/idMap are per case), so only the per-case SQLite open/migrate/fsync cost is shared.
+  // One Store, project, run and assignment for every case. The verdict reads only the per-case broker, custody map
+  // and idMap (exchange ids are random; the broker only writes events/canaries to storage), so a shared run is
+  // verdict-neutral. A per-case `makeWorker` did one durable (fsync) artifact write per case: under gate disk load
+  // those 60+ fsyncs stretched this test past its per-file timeout.
   const workDir = mkdtempSync(join(tmpdir(), 'kovo-parity-ms-'))
   const store = new Store(join(workDir, 'data'))
   t.after(() => {
     store.close()
     rmSync(workDir, { recursive: true, force: true })
   })
+  const origin = 'http://parity-modern-saas.test:8080'
+  const project = store.createProject({ requestId: randomUUID(), name: 'parity-modern-saas', seeds: [origin], environment: 'local-lab' })
+  const created = store.createRun(
+    newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'modernSaas parity corpus', capabilityTier: 2 }),
+  )
+  const run = store.run(created.id)
+  const assignment = store.makeWorker(run, 'investigation', run.candidates[0], 'parity-modern-saas', 'test')
   const runModernSaasCase = async (c: ParityCase, egressIpOverride?: string | null) => {
     const ms = c.modernSaas!
-    const origin = 'http://parity-modern-saas.test:8080'
-    const project = store.createProject({ requestId: randomUUID(), name: `parity-${c.id}`, seeds: [origin], environment: 'local-lab' })
-    const created = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: c.description, capabilityTier: 2 }))
-    const run = store.run(created.id)
-    const assignment = store.makeWorker(run, 'investigation', run.candidates[0], `parity-${c.id}`, 'test')
+    // Production proof rounds of a rate-limit route send every hop as a raw 429 probe (no Retry-After admission wait,
+    // no AIMD pacing); the honor path really slept ~1s per recorded `retry-after`/`reset` 429 in the corpus.
+    const retryAfterWire = retryAfterWireOf(roundRetryAfterPolicyOf(1, { oracle: ms.request.kind }))
     const personaMap = new Map<string, ResolvedPersona>()
     for (const p of c.personas) {
       const authKind = p.auth === 'bearer' ? 'bearer' : p.auth === 'cookie' ? 'cookie' : 'header'
@@ -1590,6 +1598,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
           headers: { ...(ex.requestHeaders ?? {}) },
           ...(usePersona && ex.persona ? { persona: ex.persona } : {}),
           ...(ex.authMutation ? { authMutation: ex.authMutation } : {}),
+          ...retryAfterWire,
           runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision, secrets: [],
           onRawResponse: raw => { rawBody = raw.body; rawHeaders = raw.headers },
         },

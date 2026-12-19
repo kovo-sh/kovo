@@ -194,8 +194,9 @@ const browserPlaywright = (): string =>
     'and are masked back in everything the page returns. `route.continue()` re-enters the host wire tap;',
     '`route.fulfill()` always rejects with `route_fulfill_forbidden`. `Promise.all` is plain concurrency, never a',
     '`kovo.sync` barrier. One-shot rendering: `kovo.browser.visit(persona, url)` / `kovo.browser.session(persona,',
-    'url, steps)`; a `browser_exec` probe needs an attested visit (`kovo.mint("browserExecNonce")`). A run without a',
-    'browser rejects with `browser_unavailable`.',
+    'url, steps)`. `browser_exec`: a page opened after `kovo.mint("browserExecNonce")` is auto-armed (the host',
+    "binding counts the payload executing on the viewer's clean `goto`; a `route`, or the nonce in its URL or typed",
+    'values, voids the witness); an attested visit also works. A run without a browser rejects with `browser_unavailable`.',
   )
 
 const websockets = (): string =>

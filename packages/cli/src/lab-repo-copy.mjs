@@ -1,5 +1,6 @@
 // Read-only code snapshot for the Kovo server: the repo's files (git-tracked plus untracked-but-not-ignored, so
-// `.gitignore` drops node_modules and build output; `.git` internals never included) packed as a tar stream that
+// `.gitignore` drops node_modules and build output; `.git` internals and the lab's `.kovo/.env` secrets never included)
+// packed as a tar stream that
 // `docker cp -a -` extracts into the server's data volume, owned by the server user. Zero dependencies: a minimal
 // POSIX ustar writer with PAX records for long or non-ASCII paths.
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
@@ -9,7 +10,13 @@ import { join, posix } from 'node:path'
  * @typedef {(args: string[]) => Promise<{ code: number, stdout: string, stderr: string }>} GitRunner
  * @typedef {{ kind: 'files', files: string[] } | { kind: 'failed', reason: string }} RepoFiles
  *   `files` are repo-relative POSIX paths of regular files.
+ * @typedef {{ kind: 'git', files: string[] } | { kind: 'folder', files: string[] } | { kind: 'failed', reason: string }}
+ *   CommittableFiles `git`: what git would commit (tracked plus untracked-but-not-ignored); `folder`: a plain folder
+ *   (no git), every file walked
  */
+
+/** The lab's secrets file (repo-relative POSIX): passed to compose as an env file, never copied or committed. */
+export const LAB_ENV_FILE = '.kovo/.env'
 
 /** Directories never copied from a plain (non-git) folder: VCS internals and installed dependencies. */
 const FOLDER_SKIP_DIRS = Object.freeze(['.git', 'node_modules'])
@@ -18,13 +25,29 @@ const BLOCK = 512
 const MAX_TAR_ENTRY_BYTES = 8 ** 11 - 1
 
 /**
- * Files to snapshot. A git work tree asks git (respecting `.gitignore`); a plain folder is walked, skipping
- * {@link FOLDER_SKIP_DIRS}. Symlinks, submodule gitlinks and other non-regular files are left out.
+ * Files to snapshot: {@link listCommittable} for the whole repo, minus {@link LAB_ENV_FILE}. The lab's secrets reach
+ * the lab only as a compose env file, never through a copy of the code.
  * @param {string} repo host path @param {GitRunner} git
  * @returns {Promise<RepoFiles>}
  */
 export async function listRepoFiles(repo, git) {
-  if (!existsSync(join(repo, '.git'))) return { kind: 'files', files: walk(repo, '') }
+  const listed = await listCommittable(repo, git, '')
+  if (listed.kind === 'failed') return listed
+  return { kind: 'files', files: listed.files.filter(rel => rel !== LAB_ENV_FILE) }
+}
+
+/**
+ * Regular files under `within` (repo-relative POSIX dir, '' for the whole repo). A git work tree asks git (respecting
+ * `.gitignore`); a plain folder is walked, skipping {@link FOLDER_SKIP_DIRS}. Symlinks, submodule gitlinks and other
+ * non-regular files are left out.
+ * @param {string} repo host path @param {GitRunner} git @param {string} within
+ * @returns {Promise<CommittableFiles>}
+ */
+export async function listCommittable(repo, git, within) {
+  if (!existsSync(join(repo, '.git'))) {
+    const dir = join(repo, ...within.split('/').filter(Boolean))
+    return { kind: 'folder', files: existsSync(dir) ? walk(repo, within) : [] }
+  }
   const res = await git([
     '-C',
     repo,
@@ -33,6 +56,7 @@ export async function listRepoFiles(repo, git) {
     '--cached',
     '--others',
     '--exclude-standard',
+    ...(within === '' ? [] : ['--', within]),
   ])
   if (res.code !== 0) {
     return {
@@ -44,7 +68,7 @@ export async function listRepoFiles(repo, git) {
   const files = names
     .filter(rel => !rel.split('/').includes('.git') && isRegularFile(join(repo, rel)))
     .sort()
-  return { kind: 'files', files }
+  return { kind: 'git', files }
 }
 
 /** False for a path git still lists but the work tree deleted. */

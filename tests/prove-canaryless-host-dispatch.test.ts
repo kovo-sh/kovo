@@ -1,0 +1,261 @@
+/**
+ * Canary-less custody W0b host dispatch (<1s, `$0`, pure): the routing and veto seams the tenancy settlement delegates
+ * to, the cross-tenant control planner's side-effect-free legs and the transition entity target.
+ *   - `dispatchCanarylessRound` only ever routes an unbound WRITE round with ONE tagged probe (every other round keeps
+ *     the legacy diagnostic, without touching host custody);
+ *   - `vetoConfirmedTenancy` never touches an unconfirmed verdict, vetoes a read-sighted no-mint baseline (counted), and
+ *     leaves a host-mint or third-tenant-denied baseline to the kernel's own confirmation;
+ *   - `planCrossTenantControls` fails closed before any replay when no anonymous control was recorded;
+ *   - `sameOperationOutsiderDenied` needs a named third tenant at the prober's role, never later served;
+ *   - `plantedWriteAnchorOf` selects only an owner read of a `db_plant_custody` row the probe addresses, whose marker no
+ *     non-owner ever sent.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { PersonaPlantedRow } from '../src/domain/persona.ts'
+import {
+  BASELINE_CUSTODY_VETO_COUNTER,
+  dispatchCanarylessRound,
+  vetoConfirmedTenancy,
+  type ConfirmedTenancyClaim,
+} from '../src/server/verify/coding-prove/prove-canaryless-causal-dispatch.ts'
+import {
+  planCrossTenantControls,
+  sameOperationOutsiderDenied,
+} from '../src/server/verify/coding-prove/prove-cross-tenant-control-planner.ts'
+import type {
+  CodingProvePersonaInfo,
+  ProveHostCore,
+} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type {
+  RoundExecutionResult,
+  RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { plantedWriteAnchorOf } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
+
+const ID = '0b5e9c4e-6f0e-4d1f-9a43-3f2c1d7e8a90'
+const PK = '7301'
+const MARKER = 'kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f'
+const ROW: PersonaPlantedRow = {
+  plaintext: MARKER,
+  table: 'notes',
+  pkCol: 'id',
+  markerCol: 'body',
+  pk: PK,
+  fkParents: [{ fkCol: 'user_id', parentTable: 'users', parentPkCol: 'id', parentPk: '5101' }],
+}
+
+const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
+  exchangeId: 'x',
+  seq: 1,
+  origin: 'http://o',
+  method: 'GET',
+  path: `/d/${ID}`,
+  pathAndQuery: `/d/${ID}`,
+  query: {},
+  rawRequestUrl: `/d/${ID}`,
+  rawRequestHeaders: {},
+  rawRequestBody: undefined,
+  requestHeaders: {},
+  requestBody: undefined,
+  requestJson: undefined,
+  status: 200,
+  responseHeaders: {},
+  responseBody: '',
+  responseJson: undefined,
+  actorPersona: 'org_a',
+  actorTenant: 'tenant-a',
+  actorRole: 'admin',
+  credentialFingerprint: 'fa',
+  usedHandles: [],
+  ...over,
+})
+
+/** A host core whose every access throws: a route that must stay side-effect free never reads host custody. */
+const untouchableCore = new Proxy(
+  {},
+  {
+    get: (_t, key) => {
+      throw new Error(`host core read: ${String(key)}`)
+    },
+  },
+) as ProveHostCore
+
+const counterCore = (counters: string[]): ProveHostCore =>
+  ({ onCounter: (name: string) => counters.push(name) }) as unknown as ProveHostCore
+
+const stateOf = (exchanges: RecordedProveExchange[], plaintexts: string[] = []): RoundState =>
+  ({
+    exchanges,
+    canaries: plaintexts.map(p => ({ handle: `h-${p}`, kind: 'victimCanary', plaintext: p })),
+  }) as unknown as RoundState
+
+const confirmedResult = { confirmed: true } as RoundExecutionResult
+const rejectedResult = { confirmed: false } as RoundExecutionResult
+
+const listing = ex({ exchangeId: 'l', seq: 1, path: '/d', pathAndQuery: '/d', responseBody: ID })
+const probe = ex({
+  exchangeId: 'p',
+  seq: 9,
+  roleTag: 'probe',
+  actorPersona: 'org_b',
+  actorTenant: 'tenant-b',
+})
+const third = ex({
+  exchangeId: 'c',
+  seq: 5,
+  status: 403,
+  actorPersona: 'org_c',
+  actorTenant: 'tenant-c',
+})
+const baseline = { canary: ID, anchor: listing, ownerPersona: 'org_a', ownerTenant: 'tenant-a' }
+
+const claimOf = (over: Partial<ConfirmedTenancyClaim>): ConfirmedTenancyClaim => ({
+  mode: 'read',
+  result: confirmedResult,
+  probe,
+  noMintBaseline: baseline as ConfirmedTenancyClaim['noMintBaseline'],
+  victimSetup: listing,
+  beforeRead: undefined,
+  afterRead: undefined,
+  ...over,
+})
+
+describe('dispatchCanarylessRound', () => {
+  it('routes only a write round with one tagged probe; others keep the legacy diagnostic untouched', async () => {
+    const state = stateOf([listing, probe])
+    const tagged = { kind: 'probe', probe } as const
+    for (const mode of ['read', 'delete'] as const) {
+      const out = await dispatchCanarylessRound(untouchableCore, state, mode, tagged, '/d/:id', 'h')
+      assert.deepEqual(out, { kind: 'not_applicable' }, mode)
+    }
+    const untagged = { kind: 'missing_probe_tag', candidates: [probe] } as const
+    const out = await dispatchCanarylessRound(untouchableCore, state, 'write', untagged, '/d', 'h')
+    assert.deepEqual(out, { kind: 'not_applicable' })
+  })
+})
+
+describe('vetoConfirmedTenancy', () => {
+  it('never touches an unconfirmed verdict', async () => {
+    const state = stateOf([listing, probe])
+    const claim = claimOf({ result: rejectedResult })
+    assert.equal(await vetoConfirmedTenancy(untouchableCore, state, claim, '/d/:id'), null)
+  })
+
+  it('vetoes a read-sighted no-mint baseline with no outsider denial (counted)', async () => {
+    const counters: string[] = []
+    const state = stateOf([listing, probe])
+    const veto = await vetoConfirmedTenancy(counterCore(counters), state, claimOf({}), '/d/:id')
+    assert.equal(veto?.reasonCode, 'missing_same_operation_denied_control')
+    assert.deepEqual(counters, [BASELINE_CUSTODY_VETO_COUNTER])
+  })
+
+  it('keeps the kernel confirmation on a host mint, a mint-bound victim, or a third-tenant denial', async () => {
+    const counters: string[] = []
+    const core = counterCore(counters)
+    const minted = stateOf([listing, probe], [ID])
+    assert.equal(await vetoConfirmedTenancy(core, minted, claimOf({}), '/d/:id'), null)
+    const bound = claimOf({ noMintBaseline: null })
+    assert.equal(await vetoConfirmedTenancy(core, stateOf([listing, probe]), bound, '/d/:id'), null)
+    const denied = stateOf([listing, third, probe])
+    assert.equal(await vetoConfirmedTenancy(core, denied, claimOf({}), '/d/:id'), null)
+    assert.deepEqual(counters, [])
+  })
+
+  it('a confirmed write missing its owner readback never reaches the causal arming', async () => {
+    const state = stateOf([listing, probe])
+    const claim = claimOf({ mode: 'write', noMintBaseline: null, beforeRead: listing })
+    assert.equal(await vetoConfirmedTenancy(untouchableCore, state, claim, '/d/:id'), null)
+  })
+})
+
+describe('planCrossTenantControls', () => {
+  it('fails closed on a missing anonymous control before arming any third-tenant replay', async () => {
+    const state = stateOf([listing, probe])
+    const claim = { create: listing, baseline: listing, probe }
+    const plan = await planCrossTenantControls(untouchableCore, state, claim, 'tenant-a')
+    assert.deepEqual(plan, { kind: 'unarmed', reason: 'anon_control_missing' })
+  })
+})
+
+describe('sameOperationOutsiderDenied', () => {
+  const denied = (xs: RecordedProveExchange[]) =>
+    sameOperationOutsiderDenied(xs, ID, 'tenant-a', probe)
+
+  it('needs a pre-probe third-tenant denial at the prober role that was never served', () => {
+    assert.equal(denied([listing, third, probe]), true)
+    assert.equal(denied([listing, { ...third, status: 404 }, probe]), true)
+    assert.equal(denied([listing, { ...third, status: 200 }, probe]), false)
+    assert.equal(denied([listing, { ...third, actorRole: 'viewer' }, probe]), false)
+    assert.equal(denied([listing, { ...third, actorTenant: 'tenant-a' }, probe]), false)
+    assert.equal(denied([listing, { ...third, actorTenant: 'tenant-b' }, probe]), false)
+    assert.equal(denied([listing, probe, { ...third, seq: 10 }]), false)
+    const served = { ...third, exchangeId: 'c2', seq: 6, status: 200 }
+    assert.equal(denied([listing, third, served, probe]), false)
+  })
+})
+
+describe('plantedWriteAnchorOf (transition entity target)', () => {
+  const owner = (rows: readonly PersonaPlantedRow[] | null): CodingProvePersonaInfo => ({
+    id: 'org_a',
+    tenant: 'tenant-a',
+    role: null,
+    authenticated: true,
+    routingHeaders: {},
+    seedMarkers: [MARKER],
+    ...(rows === null ? {} : { seedRows: rows }),
+  })
+  const read = ex({
+    exchangeId: 'r',
+    seq: 2,
+    path: `/api/notes/${PK}`,
+    pathAndQuery: `/api/notes/${PK}`,
+    responseBody: JSON.stringify({ id: Number(PK), body: MARKER }),
+  })
+  const write = ex({
+    exchangeId: 'w',
+    seq: 4,
+    method: 'PATCH',
+    path: `/api/notes/${PK}`,
+    pathAndQuery: `/api/notes/${PK}`,
+    actorPersona: 'org_b',
+    actorTenant: 'tenant-b',
+  })
+
+  it('anchors on the owner read of a db-plant custody row the probe addresses', () => {
+    const anchor = plantedWriteAnchorOf(owner([ROW]), read, write, [read, write], [])
+    assert.equal(anchor.kind, 'planted')
+    assert.ok(anchor.kind === 'planted')
+    assert.deepEqual(
+      [anchor.read.exchangeId, anchor.row.pk, anchor.row.plaintext],
+      ['r', PK, MARKER],
+    )
+  })
+
+  it('fails closed without custody, on another object, a refused read, or a non-owner marker send', () => {
+    const none = { kind: 'none' }
+    assert.deepEqual(plantedWriteAnchorOf(owner(null), read, write, [read, write], []), none)
+    const other = { ...write, path: '/api/notes/9', pathAndQuery: '/api/notes/9' }
+    assert.deepEqual(plantedWriteAnchorOf(owner([ROW]), read, other, [read, other], []), none)
+    const refused = { ...read, status: 404 }
+    assert.deepEqual(plantedWriteAnchorOf(owner([ROW]), refused, write, [refused, write], []), none)
+    const sent = {
+      ...write,
+      exchangeId: 's',
+      seq: 1,
+      rawRequestBody: JSON.stringify({ body: MARKER }),
+    }
+    assert.deepEqual(plantedWriteAnchorOf(owner([ROW]), read, write, [sent, read, write], []), none)
+    const runSend = {
+      actor: 'org_b',
+      pathAndQuery: '/api/drafts',
+      rawRequestBody: MARKER,
+      requestHeaders: {},
+    }
+    assert.deepEqual(
+      plantedWriteAnchorOf(owner([ROW]), read, write, [read, write], [runSend]),
+      none,
+    )
+  })
+})

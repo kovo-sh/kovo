@@ -26,7 +26,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import {
   BASELINE_CUSTODY_VETO_COUNTER,
   baselineCustodyVeto,
-} from '../src/server/verify/coding-prove/prove-read-sighted-baseline.ts'
+} from '../src/server/verify/coding-prove/prove-canaryless-causal-dispatch.ts'
 import {
   bindVictimCanary,
   type ProveCanaryMint,

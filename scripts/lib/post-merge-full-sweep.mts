@@ -478,23 +478,27 @@ function contains(repo: string, ancestor: string, tip: string): boolean {
   return v.value
 }
 
+/** The base heads a landing counts as landed on: local `<base>` and/or `origin/<base>` (both when diverged). */
+function baseHeads(repo: string, base: string): string[] {
+  const ref = (r: string) =>
+    git(repo, ['rev-parse', '--verify', '--quiet', `${r}^{commit}`]).stdout.trim()
+  const local = ref(`refs/heads/${base}`)
+  const origin = ref(`refs/remotes/origin/${base}`)
+  if (!local && !origin) throw new Error(`base ${base} does not resolve`)
+  return !origin || (local && contains(repo, origin, local))
+    ? [local]
+    : !local || contains(repo, local, origin)
+      ? [origin]
+      : [origin, local]
+}
+
 /**
  * Newest base head holding an unswept landing. A head containing the other base head subsumes it; when local
  * `<base>` and `origin/<base>` diverged (a published landing whose local follow lost to another writer), each is a
  * candidate, origin first — a landing published on origin is swept even though local `<base>` never held it.
  */
 function sweepTarget(repo: string, base: string, stateDir: string): string | null {
-  const ref = (r: string) =>
-    git(repo, ['rev-parse', '--verify', '--quiet', `${r}^{commit}`]).stdout.trim()
-  const local = ref(`refs/heads/${base}`)
-  const origin = ref(`refs/remotes/origin/${base}`)
-  if (!local && !origin) throw new Error(`base ${base} does not resolve`)
-  const heads =
-    !origin || (local && contains(repo, origin, local))
-      ? [local]
-      : !local || contains(repo, local, origin)
-        ? [origin]
-        : [origin, local]
+  const heads = baseHeads(repo, base)
   const pending = owedFullSweeps(repo, stateDir).map(r => r.sha)
   return heads.find(h => pending.some(s => contains(repo, s, h))) ?? null
 }
@@ -513,6 +517,25 @@ export function owedFullSweeps(repo: string, stateDir: string): ScheduledSweep[]
   return rows.filter(
     (r): r is ScheduledSweep =>
       r.event === 'scheduled' && !covered.some(c => contains(repo, r.sha, c)),
+  )
+}
+
+/**
+ * The owed rows whose tip actually landed: reachable from a head of the row's own `base`. A tip ledgered `scheduled`
+ * at the --push `prepare` stage whose push origin rejected never reached either head, so it owes nothing (the runner
+ * could never sweep it anyway). The merge-queue `--status` FULL_SWEEP_OVERDUE line reads this. A git fault throws.
+ */
+export function landedOwedFullSweeps(repo: string, stateDir: string): ScheduledSweep[] {
+  const heads = new Map<string, string[]>()
+  const headsOf = (base: string) => {
+    const hit = heads.get(base)
+    if (hit) return hit
+    const got = baseHeads(repo, base)
+    heads.set(base, got)
+    return got
+  }
+  return owedFullSweeps(repo, stateDir).filter(r =>
+    headsOf(r.base).some(h => contains(repo, r.sha, h)),
   )
 }
 

@@ -13,8 +13,8 @@
  *   - `ownedFix` (the one owned fix job after exhaustion) is forward-only too (`mergeOwnedFix`);
  *   - `consecutive` applies this process's delta since its last load/commit (a green reset landed meanwhile stays).
  */
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { writeFileAtomic } from './atomic-write.mts'
 import { withFileLockSync } from './file-lock.mts'
 
 export interface HealStatePaths {
@@ -119,18 +119,8 @@ export function loadState(paths: HealStatePaths): HealState {
   }
 }
 
-/** Atomic write: temp file in the same dir + rename, so a crash/concurrent reader never sees a torn file. */
-export function writeFileAtomic(file: string, text: string, mode = 0o600): void {
-  mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 10)}`
-  try {
-    writeFileSync(tmp, text, { mode })
-    renameSync(tmp, file)
-  } catch (err) {
-    rmSync(tmp, { force: true })
-    throw err
-  }
-}
+// Atomic writes go through the shared leaf (`./atomic-write.mts`); re-exported for existing callers.
+export { writeFileAtomic }
 
 /** Raw atomic save (keeps the newest 50 runs). Callers outside this module use commit/update. */
 export function saveState(paths: HealStatePaths, state: HealState): void {

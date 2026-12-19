@@ -67,3 +67,21 @@ test('endlessly progressing run is bounded by the finite progress ceiling', asyn
     budgetMs: 1_500,
   })
 })
+
+test('a starved wake-up past the idle deadline re-probes progress before declaring the run idle', async () => {
+  let blocked = false
+  const store = fakeStore(
+    t => t,
+    t => {
+      // Oversubscribed host: the event loop stalls once past the 50ms idle deadline, before the first progress probe.
+      if (!blocked) {
+        blocked = true
+        const end = Date.now() + 80
+        while (Date.now() < end) {}
+      }
+      return t >= 200 ? 'complete' : 'running'
+    },
+  )
+  const run = await waitSynthRunTerminal(store, 'r', 50)
+  assert.equal(run.status, 'complete')
+})

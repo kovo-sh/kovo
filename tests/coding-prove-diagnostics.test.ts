@@ -441,7 +441,7 @@ describe('protocol-faithful ensureAnonControl', () => {
       personas: attestedPersonas(PERSONAS),
       send: async (persona, req) => {
         sent.push({ persona, req })
-        // The probe must succeed: a target-denied probe settles as probe_denied_by_target before any anon replay.
+        // The probe succeeds so the round exercises the full anon-control replay path.
         return persona === 'anonymous'
           ? { status: 403, headers: {}, body: '{}' }
           : { status: 200, headers: {}, body: '{}' }

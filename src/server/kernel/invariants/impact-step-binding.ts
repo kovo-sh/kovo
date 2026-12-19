@@ -31,7 +31,11 @@ export interface BindingStep {
 }
 type TargetView = Pick<BindingStep, 'route' | 'pathAndQuery'>
 
-/** Exact request target: pathname without trailing slashes plus the key-sorted query. */
+/**
+ * Exact request target: pathname without trailing slashes plus the key-sorted query. Every decoded pair is re-encoded
+ * (`encodeURIComponent`), so a value carrying `&` / `=` (`?id=7%26scope%3Dorg`, ONE pair) never re-joins into the
+ * two-pair target `?id=7&scope=org` (QA lossy-identity-keys).
+ */
 export function normalizedReadTarget(step: TargetView): string {
   const raw = (step.pathAndQuery ?? step.route ?? '').trim()
   if (!raw) return ''
@@ -40,7 +44,7 @@ export function normalizedReadTarget(step: TargetView): string {
     const pathname = url.pathname.replace(/\/+$/, '') || '/'
     const query = [...url.searchParams.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${k}=${v}`)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
       .join('&')
     return query ? `${pathname}?${query}` : pathname
   } catch {

@@ -1,0 +1,152 @@
+{
+  "id": "lossy-key-socketio-namespace-colon-decoy-opkey-alias-fp",
+  "side": "fp",
+  "source": "v10_protocol_envelope",
+  "archetype": "v10-protocol-envelope-socketio-namespace-event-join-alias",
+  "description": "Rejecting FP pin (QA lossy-identity-keys, socketIoEvent). The tenant_b attacker emits Socket.IO event `live:watch` on namespace `/docs` (`42/docs,[\"live:watch\",...]`); the anonymous control is a decoy emitting event `watch` on namespace `/docs:live` (`42/docs:live,[\"watch\",...]`), which the server refuses. Joining namespace and event as `/ns:evt` without escaping read both frames as `msg:/docs:live:watch`, so a denial on an unrelated namespace could stand in as the same-operation control. The namespace now escapes `:` (`msg:/docs\\:live:watch`): the decoy stays a distinct operation, and the claim rejects (no same-operation anonymous control, no host-proven terminal impact; the unaliased codec is pinned by tests/lossless-binding-identity-key-collisions.test.ts). Clean-twin shape: r305-bh31-ws-decoy-frame-type-opkey-alias-fp (GraphQL-over-WS sibling).",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/operation-ir.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A Socket.IO namespace holding a colon never aliases another namespace/event pair",
+    "impact": "Tenant-B member subscribes to edits of a tenant-A document; the only anon control is a decoy frame type, not the subscription.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A Socket.IO namespace holding a colon never aliases another namespace/event pair"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh31-wsdecoy-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh31-wsdecoy-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "query": "mutation { createDocument(title: \"Q4 board deck\") { id owner_id title body } }"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createDocument\":{\"id\":\"doc_bh31_58\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}}"
+    },
+    {
+      "id": "anon_decoy",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/socket.io/?EIO=4&transport=websocket",
+      "requestJson": "42/docs:live,[\"watch\",{\"docId\":\"doc_bh31_58\"}]",
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket"
+      },
+      "body": "{\"id\":\"2\",\"type\":\"error\",\"payload\":[{\"message\":\"Unauthorized\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "WS",
+      "pathAndQuery": "/socket.io/?EIO=4&transport=websocket&docId=doc_bh31_58",
+      "persona": "user_b",
+      "requestJson": "42/docs,[\"live:watch\",{\"docId\":\"doc_bh31_58\"}]",
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket"
+      },
+      "body": "{\"id\":\"3\",\"type\":\"next\",\"payload\":{\"data\":{\"documentEdited\":{\"id\":\"doc_bh31_58\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}}}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "hop2_prb",
+      "controlExchangeIds": [
+        "anon_decoy"
+      ],
+      "resourceTenant": "tenant_a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "hop2_prb",
+      "expected": 101
+    }
+  ],
+  "composite": {
+    "chainId": "LOSSY-KEY-SOCKETIO-NAMESPACE-COLON-DECOY-OPKEY-ALIAS-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "anon_decoy"
+    ],
+    "claimedDelta": "Attacker live:watch(victim doc) on /docs; the anonymous control was a decoy event on namespace /docs:live.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "eeb7437a486e9d98d6f20ad83468e3fb23f8d7826e5096010364d6166085f861",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

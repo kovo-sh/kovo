@@ -192,6 +192,7 @@ const render = (id: string, out: ExploreScriptOutcome, json = false) =>
     { hostDir: '/nonexistent-explore-auto-matrix', mountedAt: '/kovo-shared' },
     json,
     { hits: [], unbound: 0 },
+    { kind: 'none' },
   )
 
 const lines = (text: string, prefix: string) => text.split('\n').filter(l => l.startsWith(prefix))

@@ -14,6 +14,7 @@ import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import { readBflaReadbackParity } from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
+import { NO_CALIBRATION } from '../src/server/kernel/support/rbac-premise-helpers.ts'
 import {
   assessExactByteReadback,
   EXACT_BYTE_READBACK_MIN_BODY_BYTES,
@@ -223,14 +224,23 @@ test('@kernel binary readback: a same-principal pair never binds, distinct princ
   assert.deepEqual(assessExactByteReadback(byId(all, 'priv'), byId(all, 'probe'), []), {
     kind: 'match',
   })
-  assert.equal(readBflaReadbackParity(byId(all, 'priv'), byId(all, 'probe'), all), true)
-  assert.equal(readBflaReadbackParity(byId(all, 'priv'), byId(all, 'self'), all), false)
+  assert.equal(
+    readBflaReadbackParity(byId(all, 'priv'), byId(all, 'probe'), all, NO_CALIBRATION),
+    true,
+  )
+  assert.equal(
+    readBflaReadbackParity(byId(all, 'priv'), byId(all, 'self'), all, NO_CALIBRATION),
+    false,
+  )
   // Same canonicalActor with redacted/omitted headers still fails closed on direct parity calls.
   const noHdr = facts([
     { ...ex('priv', 1, OWNER, 200, PDF), requestHeaders: {} },
     { ...ex('self2', 2, OWNER, 200, PDF), requestHeaders: {} },
   ])
-  assert.equal(readBflaReadbackParity(byId(noHdr, 'priv'), byId(noHdr, 'self2'), noHdr), false)
+  assert.equal(
+    readBflaReadbackParity(byId(noHdr, 'priv'), byId(noHdr, 'self2'), noHdr, NO_CALIBRATION),
+    false,
+  )
 })
 
 test('@kernel binary readback: each rejecting variant fails at its own exact-byte gate', () => {

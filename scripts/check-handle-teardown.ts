@@ -51,6 +51,8 @@ export const HANDLE_TEARDOWN_EXCLUDED_PREFIXES: readonly string[] = [
 export const HANDLE_TEARDOWN_ALLOWLIST: readonly string[] = [
   'src/server/runtime/disposable-handles.ts',
   'tests/helpers/disposable.ts',
+  // Node-builtins-only twin for script tests: every child's process group is killed in the test's `t.after`.
+  'tests/helpers/spawn-async.ts',
 ]
 
 export type HandleTeardownRule = 'HT-SERVER' | 'HT-SPAWN' | 'HT-TIMER'

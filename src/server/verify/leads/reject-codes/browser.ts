@@ -16,6 +16,8 @@ const HOST = {
   browser_exec_executing_page_unattributed: 'inconclusive',
   browser_exec_write_actor_ambiguous: 'inconclusive',
   browser_exec_twin_quiesce_breach: 'inconclusive',
+  // A live page's own script surface (route handler, nonce-carrying URL or typed value) could have delivered the nonce.
+  browser_exec_live_witness_self_tainted: 'integrity',
 } as const satisfies Record<string, NonRefutedRejectClass>
 
 /** Codes the browser-exec settlement may reject with before the kernel runs (a compile error for anything else). */

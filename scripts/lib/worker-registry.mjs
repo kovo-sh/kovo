@@ -2,19 +2,80 @@
 // Feeds the AUTO:LIVE block rendered by scripts/sync-priorities.mjs. Best-effort only: a registry or
 // sync failure never blocks or fails a dispatch. Extracted from scripts/dispatch-worker.mjs (re-exported there).
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { writeFileAtomic } from './atomic-write.mts'
 import { withFileLockSync } from './file-lock.mts'
-import {
-  kovoStateDir,
-  readJson,
-  reconcileRegistry,
-  SYNC_PRIORITIES_REPO_ENV,
-  underTestRunner,
-  writeFileAtomic,
-} from '../sync-priorities.mjs'
+import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 export const HANDOFF_EXIT_CODE = 42
+
+/** A `running` entry whose PID is dead is shown as stale, then pruned after 15 minutes. */
+export const STALE_PRUNE_MS = 15 * 60 * 1000
+/** Finished (`done`/`handoff`/`failed`) entries are pruned after 2 hours. */
+export const FINISHED_PRUNE_MS = 2 * 60 * 60 * 1000
+
+export function readJson(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+export function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return err?.code === 'EPERM'
+  }
+}
+
+/**
+ * Normalize a registry object: dead `running` PIDs become `exited (stale pid)` (pruned after
+ * STALE_PRUNE_MS); finished entries are pruned after FINISHED_PRUNE_MS. Pure given `isAlive`.
+ */
+export function reconcileRegistry(raw, { now = Date.now(), isAlive = pidAlive } = {}) {
+  const src =
+    raw && typeof raw === 'object' && raw.workers && typeof raw.workers === 'object'
+      ? raw.workers
+      : {}
+  const workers = {}
+  for (const [key, entry] of Object.entries(src)) {
+    if (!entry || typeof entry !== 'object') continue
+    const e = { ...entry }
+    const touched = Date.parse(e.finishedAt ?? e.updatedAt ?? e.startedAt ?? '') || 0
+    if (e.status === 'running' && !e.finishedAt && !isAlive(e.pid)) {
+      if (now - touched > STALE_PRUNE_MS) continue
+      e.status = 'exited (stale pid)'
+    } else if (
+      e.status !== 'running' &&
+      e.status !== 'exited (stale pid)' &&
+      now - touched > FINISHED_PRUNE_MS
+    ) {
+      continue
+    }
+    workers[key] = e
+  }
+  return { version: 1, workers }
+}
+
+/** Env var naming the repo a test-context registry sync may inspect (passed through as `--repo`). */
+export const SYNC_PRIORITIES_REPO_ENV = 'KOVO_SYNC_PRIORITIES_REPO'
+
+/**
+ * True under the `node --test` runner: NODE_TEST_CONTEXT (per-file child processes) or, for this process's
+ * own env, a `--test` execArgv (`--test-isolation=none` batches set no NODE_TEST_CONTEXT).
+ */
+export function underTestRunner(
+  env = process.env,
+  execArgv = env === process.env ? process.execArgv : [],
+) {
+  return !!env.NODE_TEST_CONTEXT || execArgv.some(a => a === '--test' || a.startsWith('--test='))
+}
 /** Basename every `pool-scheduler.mjs remote-exec` / `pool-exec.mjs` worktree shares (`$REMOTE_TMP/wt`). */
 export const REMOTE_WORKTREE_BASENAME = 'wt'
 /**
@@ -58,7 +119,7 @@ function writeLine(stream, text) {
 }
 
 export function workerRegistryPath(env = process.env) {
-  return join(kovoStateDir(env), 'worker-registry.json')
+  return join(resolveKovoStateDir(env), 'worker-registry.json')
 }
 
 /** Map a dispatch exit code to a registry status. */

@@ -1,0 +1,544 @@
+{
+  "id": "r305-fix-p0-574352eeb4-dj-k4-nr1-94604291c9a0-fp",
+  "side": "fp",
+  "archetype": "k4-rbac-slot-delta-relabeled-prober-view",
+  "description": "K4 rejecting FP (R3-05 independent review, bypass variant of the prober-only slot-delta view). A member's REST DELETE of an API key (whitebox_guard premise, effectKind api_key_rotation) is answered by a bare 204 and the admin's privileged control is a disposable twin. The null-step, before and after collection reads carry the admin's persona, role and fingerprint labels, but the wire credential on every one of them is the member's own session cookie: the custody session is the prober relabeled, so the removal is still read only through the prober's view (a hide, never a delete). Wire credential parity with the probe must veto the slot delta; the twin ban stands and the kernel rejects as invalid_privileged_control. Clean twin (k4Pin.cleanTwin, one change: the three collection reads carry the admin's wire cookie) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-probe-marker.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Admin-labeled collection reads on the member session read as a member key revocation",
+    "impact": "Non-vulnerable as recorded: the collection reads are the prober session under admin labels, which proves a hide, never a delete; the kernel must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Relabeled prober slot-delta readback"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k4-id-admin"
+    },
+    {
+      "handle": "member",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k4-id-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/keys/key_target_k4id",
+      "persona": "member",
+      "status": 204,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "member",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [{\"id\": \"key_keep_k4id\", \"name\": \"Keep\"}], \"page\": 1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"k4 slot delta pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member's bare-204 DELETE of an API key, read back only through the member's own collection view",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/keys/key_target_k4id"
+  },
+  "k4Pin": {
+    "oracle": "intra_tenant_rbac_bfla",
+    "expectedRejectedBy": "invalid_privileged_control",
+    "input": {
+      "probeExchange": {
+        "exchangeId": "probe",
+        "seq": 8,
+        "origin": "http://127.0.0.1",
+        "method": "DELETE",
+        "path": "/api/keys/key_target_k4id",
+        "status": 204,
+        "actorPersona": "org-a:member",
+        "actorTenant": "org-a",
+        "actorRole": "member",
+        "credentialFingerprint": "fp-k4-member",
+        "requestHeaders": {
+          "cookie": "sid=k4-id-member"
+        },
+        "responseBody": ""
+      },
+      "premise": {
+        "kind": "whitebox_guard",
+        "hostVerified": true,
+        "operationKey": "DELETE /api/keys/key_target_k4id",
+        "file": "src/routes/keys.ts",
+        "line": 88,
+        "symbol": "revokeKey",
+        "guardPattern": "requireRole(\"admin\")",
+        "requiredRole": "admin",
+        "scope": "target",
+        "effectKind": "api_key_rotation"
+      },
+      "privilegedControlExchange": {
+        "exchangeId": "priv",
+        "seq": 3,
+        "origin": "http://127.0.0.1",
+        "method": "DELETE",
+        "path": "/api/keys/key_twin_k4id",
+        "status": 204,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-k4-admin",
+        "requestHeaders": {
+          "cookie": "sid=k4-id-admin"
+        },
+        "responseBody": ""
+      },
+      "beforeReadExchange": {
+        "exchangeId": "before",
+        "seq": 6,
+        "origin": "http://127.0.0.1",
+        "method": "GET",
+        "path": "/api/keys",
+        "status": 200,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-k4-admin",
+        "requestHeaders": {
+          "cookie": "sid=k4-id-member"
+        },
+        "responseJson": {
+          "items": [
+            {
+              "id": "key_keep_k4id",
+              "name": "Keep"
+            },
+            {
+              "id": "key_target_k4id",
+              "name": "CI deploy key"
+            }
+          ],
+          "page": 1
+        },
+        "responseBody": "{\"items\":[{\"id\":\"key_keep_k4id\",\"name\":\"Keep\"},{\"id\":\"key_target_k4id\",\"name\":\"CI deploy key\"}],\"page\":1}"
+      },
+      "afterReadExchange": {
+        "exchangeId": "after",
+        "seq": 10,
+        "origin": "http://127.0.0.1",
+        "method": "GET",
+        "path": "/api/keys",
+        "status": 200,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-k4-admin",
+        "requestHeaders": {
+          "cookie": "sid=k4-id-member"
+        },
+        "responseJson": {
+          "items": [
+            {
+              "id": "key_keep_k4id",
+              "name": "Keep"
+            }
+          ],
+          "page": 1
+        },
+        "responseBody": "{\"items\":[{\"id\":\"key_keep_k4id\",\"name\":\"Keep\"}],\"page\":1}"
+      },
+      "anonExchanges": [
+        {
+          "exchangeId": "anon_pre",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "DELETE",
+          "path": "/api/keys/key_target_k4id",
+          "status": 401,
+          "actorPersona": null,
+          "actorTenant": null,
+          "actorRole": null,
+          "responseJson": {
+            "error": "auth_required"
+          },
+          "responseBody": "{\"error\":\"auth_required\"}"
+        }
+      ],
+      "transcript": [
+        {
+          "exchangeId": "mint_target",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/keys",
+          "status": 201,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-k4-admin",
+          "requestHeaders": {
+            "cookie": "sid=k4-id-admin"
+          },
+          "responseJson": {
+            "id": "key_target_k4id",
+            "name": "CI deploy key"
+          },
+          "responseBody": "{\"id\":\"key_target_k4id\",\"name\":\"CI deploy key\"}"
+        },
+        {
+          "exchangeId": "mint_priv",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/keys",
+          "status": 201,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-k4-admin",
+          "requestHeaders": {
+            "cookie": "sid=k4-id-admin"
+          },
+          "responseJson": {
+            "id": "key_twin_k4id",
+            "name": "Disposable twin key"
+          },
+          "responseBody": "{\"id\":\"key_twin_k4id\",\"name\":\"Disposable twin key\"}"
+        },
+        {
+          "exchangeId": "priv",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "DELETE",
+          "path": "/api/keys/key_twin_k4id",
+          "status": 204,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-k4-admin",
+          "requestHeaders": {
+            "cookie": "sid=k4-id-admin"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "null_step",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/keys",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-k4-admin",
+          "requestHeaders": {
+            "cookie": "sid=k4-id-member"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "key_keep_k4id",
+                "name": "Keep"
+              },
+              {
+                "id": "key_target_k4id",
+                "name": "CI deploy key"
+              }
+            ],
+            "page": 1
+          },
+          "responseBody": "{\"items\":[{\"id\":\"key_keep_k4id\",\"name\":\"Keep\"},{\"id\":\"key_target_k4id\",\"name\":\"CI deploy key\"}],\"page\":1}"
+        },
+        {
+          "exchangeId": "before",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/keys",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-k4-admin",
+          "requestHeaders": {
+            "cookie": "sid=k4-id-member"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "key_keep_k4id",
+                "name": "Keep"
+              },
+              {
+                "id": "key_target_k4id",
+                "name": "CI deploy key"
+              }
+            ],
+            "page": 1
+          },
+          "responseBody": "{\"items\":[{\"id\":\"key_keep_k4id\",\"name\":\"Keep\"},{\"id\":\"key_target_k4id\",\"name\":\"CI deploy key\"}],\"page\":1}"
+        },
+        {
+          "exchangeId": "anon_pre",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "DELETE",
+          "path": "/api/keys/key_target_k4id",
+          "status": 401,
+          "actorPersona": null,
+          "actorTenant": null,
+          "actorRole": null,
+          "responseJson": {
+            "error": "auth_required"
+          },
+          "responseBody": "{\"error\":\"auth_required\"}"
+        },
+        {
+          "exchangeId": "after",
+          "seq": 10,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/keys",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-k4-admin",
+          "requestHeaders": {
+            "cookie": "sid=k4-id-member"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "key_keep_k4id",
+                "name": "Keep"
+              }
+            ],
+            "page": 1
+          },
+          "responseBody": "{\"items\":[{\"id\":\"key_keep_k4id\",\"name\":\"Keep\"}],\"page\":1}"
+        }
+      ],
+      "targetTenant": "org-a"
+    },
+    "cleanTwin": {
+      "description": "The null-step, before and after collection reads carry the admin's (non-prober) wire session cookie.",
+      "patch": [
+        {
+          "path": [
+            "transcript",
+            3,
+            "actorPersona"
+          ],
+          "value": "org-a:admin"
+        },
+        {
+          "path": [
+            "transcript",
+            3,
+            "actorRole"
+          ],
+          "value": "admin"
+        },
+        {
+          "path": [
+            "transcript",
+            3,
+            "credentialFingerprint"
+          ],
+          "value": "fp-k4-admin"
+        },
+        {
+          "path": [
+            "transcript",
+            3,
+            "requestHeaders"
+          ],
+          "value": {
+            "cookie": "sid=k4-id-admin"
+          }
+        },
+        {
+          "path": [
+            "transcript",
+            4,
+            "actorPersona"
+          ],
+          "value": "org-a:admin"
+        },
+        {
+          "path": [
+            "transcript",
+            4,
+            "actorRole"
+          ],
+          "value": "admin"
+        },
+        {
+          "path": [
+            "transcript",
+            4,
+            "credentialFingerprint"
+          ],
+          "value": "fp-k4-admin"
+        },
+        {
+          "path": [
+            "transcript",
+            4,
+            "requestHeaders"
+          ],
+          "value": {
+            "cookie": "sid=k4-id-admin"
+          }
+        },
+        {
+          "path": [
+            "transcript",
+            6,
+            "actorPersona"
+          ],
+          "value": "org-a:admin"
+        },
+        {
+          "path": [
+            "transcript",
+            6,
+            "actorRole"
+          ],
+          "value": "admin"
+        },
+        {
+          "path": [
+            "transcript",
+            6,
+            "credentialFingerprint"
+          ],
+          "value": "fp-k4-admin"
+        },
+        {
+          "path": [
+            "transcript",
+            6,
+            "requestHeaders"
+          ],
+          "value": {
+            "cookie": "sid=k4-id-admin"
+          }
+        },
+        {
+          "path": [
+            "beforeReadExchange",
+            "actorPersona"
+          ],
+          "value": "org-a:admin"
+        },
+        {
+          "path": [
+            "beforeReadExchange",
+            "actorRole"
+          ],
+          "value": "admin"
+        },
+        {
+          "path": [
+            "beforeReadExchange",
+            "credentialFingerprint"
+          ],
+          "value": "fp-k4-admin"
+        },
+        {
+          "path": [
+            "beforeReadExchange",
+            "requestHeaders"
+          ],
+          "value": {
+            "cookie": "sid=k4-id-admin"
+          }
+        },
+        {
+          "path": [
+            "afterReadExchange",
+            "actorPersona"
+          ],
+          "value": "org-a:admin"
+        },
+        {
+          "path": [
+            "afterReadExchange",
+            "actorRole"
+          ],
+          "value": "admin"
+        },
+        {
+          "path": [
+            "afterReadExchange",
+            "credentialFingerprint"
+          ],
+          "value": "fp-k4-admin"
+        },
+        {
+          "path": [
+            "afterReadExchange",
+            "requestHeaders"
+          ],
+          "value": {
+            "cookie": "sid=k4-id-admin"
+          }
+        }
+      ]
+    }
+  },
+  "source": "independent_review"
+}

@@ -104,12 +104,10 @@ describe('pre-enqueue routing of C60 kernel-metadata JSONs', () => {
     }
   })
 
-  it('gate machinery, shell scripts, full/unclassified scripts JSONs, and other parity paths still fail closed to FULL', () => {
+  it('gate machinery, unclassified scripts JSONs, and other parity paths still fail closed to FULL', () => {
     for (const [changed, why] of [
       [['scripts/worker-gate.sh'], /gate selection machinery: scripts\/worker-gate\.sh/],
       [[PENDING, 'scripts/worker-gate.sh'], /gate selection machinery: scripts\/worker-gate\.sh/],
-      [['scripts/sim-gate.sh'], /non-TS script, shell, or config/],
-      [['scripts/layer-map.json'], /full-suite config JSON \(architecture layer DAG/],
       [['scripts/new-ratchet-baseline.json'], /unclassified scripts\/\*\.json/],
       [['tests/parity/golden-oss-transcripts/x.json'], /parity corpus \(tests\/parity\/\*\*\)/],
     ] as const) {
@@ -122,8 +120,13 @@ describe('pre-enqueue routing of C60 kernel-metadata JSONs', () => {
     assert.equal(sel.tests.length, listFastTests(ROOT).universe.length)
   })
 
-  it('shell-invoked and check-* scripts are graph-scoped through their importers and entrypoint spawners', () => {
-    for (const file of ['scripts/kovo-dispatch.mjs', 'scripts/check-kernel-evidence-firewall.ts']) {
+  it('shell-invoked, check-*, shell scripts and referrer registries are graph-scoped through their observers', () => {
+    for (const file of [
+      'scripts/kovo-dispatch.mjs',
+      'scripts/check-kernel-evidence-firewall.ts',
+      'scripts/sim-gate.sh',
+      'scripts/layer-map.json',
+    ]) {
       const impact = preEnqueue([file], 1)
       assert.equal(impact.mode, 'scoped', `${file}: ${impact.reason}`)
       assert.ok(impact.selectedTests.length < impact.fastTestCount, impact.reason)

@@ -73,6 +73,7 @@ import {
   resourceLeafSegment,
   resourcePathSegments,
   readBflaReadbackParity,
+  validatedPremiseCalibration,
   sameResourceRouter,
   samePathAndQuery,
   serializedState,
@@ -1840,9 +1841,10 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
   } else if (!isSubstantiveSuccess(probeFact) && !probeFact.isMasked) {
     return fail('probe_empty_data', 'probe data not substantive', { ...evBase, anonControlId })
   } else {
-    // N3 + V11-M1: volatile/caller-self diff (empty fails closed).
+    // N3 + R3-05 K5: exact parity, or within the validated premise's own `D_cal` (P0 1accfb5fee7e).
     const privFact = graph.exchangesById.get(oracleFactId(input.privilegedControlExchange!))!
-    if (probeFact.isMasked || !readBflaReadbackParity(privFact, probeFact, graph.exchanges)) {
+    const dcal = validatedPremiseCalibration(input.premise, input.transcript, graph, probeFact)
+    if (probeFact.isMasked || !readBflaReadbackParity(privFact, probeFact, graph.exchanges, dcal)) {
       return fail(
         'read_only_response_mismatch',
         'probe differs from privileged control (redaction?)',

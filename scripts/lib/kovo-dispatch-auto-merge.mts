@@ -21,7 +21,8 @@
  * / trailer failures, touched or unknown branch files, a repeat failure, an unrunnable retry) keeps the failure.
  * A capacity miss (`pick: pool_saturated`) is a wait, not a verdict: the retry's placement is re-picked through
  * post-job-capacity-wait.mts (budget = the retry's own FLAKE_RECHECK_TIMEOUT_MS) and runs once placed; only a retry
- * that ran and failed is `still-failing`. A spent wait is `capacity-timeout` (still no enqueue, fail closed), ledgered
+ * that ran and failed is `still-failing`. A spent wait is `capacity-timeout` (no enqueue, fail closed, unless the
+ * failure is a pure timeout / load flake: kovo-dispatch-unrelated-flake.mts `deferCapacityTimeoutFlake`), ledgered
  * as a `flake_recheck_capacity_timeout` row in `<state>/dispatch-rejections.jsonl`.
  */
 
@@ -157,6 +158,8 @@ export type FlakeRecheckVerdict =
       readonly kind: 'capacity-timeout'
       readonly files: readonly string[]
       readonly detail: string
+      /** The branch's own changed files the eligibility check read (none is a failing file). */
+      readonly touched: readonly string[]
     }
 
 /** One isolated retry: it ran and passed, ran and failed (or could never run), or found no capacity in time. */
@@ -219,7 +222,7 @@ export function preEnqueueFlakeRecheck(
       deps.say(
         `${tag} result=capacity-timeout files=${files.join(',')} detail=${oneLine(r.detail)}`,
       )
-      return { kind: 'capacity-timeout', files, detail: r.detail }
+      return { kind: 'capacity-timeout', files, detail: r.detail, touched }
     default:
       return assertNever(r)
   }

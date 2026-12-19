@@ -161,7 +161,7 @@ describe('wall-cap kill after a failed case', { concurrency: 2 }, () => {
     const log = readFileSync(req.logPath, 'utf8')
     assert.match(
       log,
-      /^\[sharded-gate\] INCONCLUSIVE \(overloaded_host\): shard 1\/2 @ kovo-worker-1 /m,
+      /^\[sharded-gate\] INCONCLUSIVE \(host_timeout\): shard 1\/2 @ kovo-worker-1 /m,
     )
 
     // 1. The killed file's FAIL line names the timeout, not only the assertion that failed before the kill.
@@ -181,7 +181,7 @@ describe('wall-cap kill after a failed case', { concurrency: 2 }, () => {
     assert.equal(fx.runs(), 1)
     assert.match(
       log,
-      /GATE_CROSS_HOST_RETRY shard=1\/2 from=kovo-worker-1 to=kovo-worker-2 exit=0 files=1 passed=1 failed_again=0 overloaded=1 decides=overload_cleared/,
+      /GATE_CROSS_HOST_RETRY shard=1\/2 from=kovo-worker-1 to=kovo-worker-2 exit=0 files=1 passed=1 failed_again=0 overloaded=1 timed_out=[01] decides=host_cleared/,
     )
     // 3. The same-head refusal admits the head (a timing verdict); the assertion-only FAIL line alone is refused.
     const ticket = (logPath: string) => ({

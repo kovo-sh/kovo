@@ -5,7 +5,7 @@
  * `intra_tenant_rbac` kernel:
  *   - vulnerable twin (unguarded `POST /api/admin/settings` beside `requireAdmin` siblings; member 403 / admin 200 on
  *     the guarded sibling) -> CONFIRMED;
- *   - clean twin 1 (the route carries the guard: member 403 on the target) -> REJECTED (`probe_denied_by_target`);
+ *   - clean twin 1 (the route carries the guard: member 403 on the target) -> REJECTED by the kernel (`probe_not_ok`);
  *   - clean twin 2 (no guarded sibling anywhere: members legitimately allowed) -> REJECTED
  *     (`missing_role_restriction_premise` + `auto_guard_anchor_unresolved=`), never an invented premise;
  *   - variants: a vacuous sibling guard (no deny exit) binds nothing; a denying sibling guard imported from another
@@ -238,7 +238,8 @@ describe('RBAC: unguarded route binds its attested same-file guarded sibling (un
       round({ memberSibling: 403, probeStatus: 403 }),
     )
     assert.equal(res.out.confirmed, false)
-    assert.equal(res.out.failedStage, 'probe_denied_by_target')
+    // No host short-circuit: the kernel's own probe gate refuses the 403 under the bound premise.
+    assert.equal(res.out.reasonCode, 'probe_not_ok', JSON.stringify(res.out))
   })
 
   it('clean twin 2: no guarded sibling (member legitimately allowed) -> REJECTED with the unresolved auto-guard fact', async t => {

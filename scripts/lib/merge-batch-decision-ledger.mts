@@ -46,6 +46,13 @@ export type TriageDecision =
       readonly batch: string
       readonly reason: string
     }
+  | {
+      /** The model named the carried `origin/<base>` member a culprit; it is never ejectable, so the claim is dropped. */
+      readonly kind: 'refused_base_member'
+      readonly batch: string
+      readonly branch: string
+      readonly evidence: string
+    }
 
 /** One split decision (the `attributeFailingTests` result rides on the blame rows). */
 export type BatchDecision =

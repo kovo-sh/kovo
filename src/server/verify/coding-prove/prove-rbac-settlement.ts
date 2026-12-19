@@ -34,7 +34,9 @@ import { toRbacExchange } from './prove-exchange-views.ts'
 import { recordIntentReviewCell, type IntentReviewOutcome } from './prove-rbac-intent-sink.ts'
 import { afterPreRound, preRoundShift, type HostOrderFields } from './prove-host-order.ts'
 import { tenancyRouteForOperation } from './prove-oracle-routing.ts'
-import { decodedRequestOf, isHttp2xx, stepOf } from './prove-request-targets.ts'
+import { decodedRequestOf } from './prove-request-targets.ts'
+import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
+import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import {
   interveningIdOf,
   kernelSubReasonNote,
@@ -164,26 +166,32 @@ const probeFacts = (
   typedDenial: boolean,
 ): string => `probe=${method.toUpperCase()} ${template} status=${status} typedDenial=${typedDenial}`
 
-/**
- * The target refused the probe itself: the kernel's own fact view of the probe is an auth denial (HTTP 401 / 403 or a
- * typed structured denial) and not a semantic success, so the kernel's probe gate rejects it whatever premise, control
- * or replay follows. Settling here never changes a verdict; it only skips the anonymous-control replay, the live
- * premise resolution and the downstream premise-gap re-check (`missing_role_restriction_premise` is never reported).
- */
-function probeDeniedByTarget(
-  probe: RecordedProveExchange,
-  pathTemplate: string,
-): ProveRbacSettlementResult | null {
-  const fact = refusalFactOf(probe)
-  if (!fact) return null
+/** The kernel's own fact view of the probe: served (a semantic success with no typed denial) or not, never raw status. */
+interface ProbeServedFact {
+  readonly served: boolean
+  readonly semanticOutcome: string
+  readonly typedDenial: boolean
+}
+
+function probeServedFactOf(probe: RecordedProveExchange): ProbeServedFact {
+  const view = toRbacExchange(probe)
+  const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
+  if (!fact) return { served: false, semanticOutcome: 'unobserved', typedDenial: false }
+  const typedDenial = fact.hasTypedDenialError
   return {
-    confirmed: false,
-    pathTemplate,
-    failedStage: 'probe_denied_by_target',
-    reasonCode: 'probe_not_ok',
-    hint: `veto=probe_denied_by_target ${probeFacts(probe.method, pathTemplate, probe.status, fact.hasTypedDenialError)}`,
+    served: fact.semanticOutcome === 'ok' && !typedDenial,
+    semanticOutcome: fact.semanticOutcome,
+    typedDenial,
   }
 }
+
+/** Raw facts of a probe the target did not serve, beside the kernel's own reject (advisory text only). */
+const probeOutcomeFacts = (
+  probe: RecordedProveExchange,
+  template: string,
+  fact: ProbeServedFact,
+): string =>
+  `probe_outcome=${fact.semanticOutcome} ${probeFacts(probe.method, template, probe.status, fact.typedDenial)}`
 
 /**
  * A kernel-confirmed refused-then-done attempt as the round's settled verdict, labelled with the judged refusal's own
@@ -197,64 +205,6 @@ const refusedThenDoneConfirmed = (
   reasonCode: rtd.reasonCode,
   receipt: rtd.receipt,
 })
-
-/** A 3xx answer's `Location` resolved against its origin (absolute / relative spellings compare equal), else null. */
-function resolvedLocationOf(ex: RecordedProveExchange): string | null {
-  const raw = Object.entries(ex.responseHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1]
-  return raw !== undefined && URL.canParse(raw, ex.origin) ? new URL(raw, ex.origin).href : null
-}
-
-/**
- * The target answered the probe exactly as it answered the anonymous control of the probe's own operation (the same
- * 3xx with the same resolved `Location` — a login bounce — or the same 404 / 410 masking) while the privileged control
- * got 2xx — the privileged control, else any earlier same-tenant authenticated 2xx of the probe's operation by another
- * persona: the probe persona was denied like an unauthenticated caller. Rejection-only (a probe the target cannot tell
- * from anonymous never confirms), settled before any guard-anchor binding or premise resolution.
- */
-function probeMatchesAnonDenial(
-  probe: RecordedProveExchange,
-  exchanges: readonly RecordedProveExchange[],
-  privControl: RecordedProveExchange | undefined,
-  pathTemplate: string,
-): ProveRbacSettlementResult | null {
-  const redirect = probe.status >= 300 && probe.status < 400
-  if (!redirect && probe.status !== 404 && probe.status !== 410) return null
-  const operation = proveOperationKeyOf(probe)
-  const control =
-    privControl ??
-    exchanges.findLast(
-      e =>
-        e.actorPersona !== 'anonymous' &&
-        e.actorPersona !== probe.actorPersona &&
-        e.actorTenant === probe.actorTenant &&
-        e.seq < probe.seq &&
-        e.pathAndQuery === probe.pathAndQuery &&
-        proveOperationKeyOf(e) === operation,
-    )
-  if (!control || !isHttp2xx(control.status)) return null
-  const location = redirect ? resolvedLocationOf(probe) : null
-  if (redirect && location === null) return null
-  const anon = exchanges.find(
-    e =>
-      e.actorPersona === 'anonymous' &&
-      e.status === probe.status &&
-      e.method.toUpperCase() === probe.method.toUpperCase() &&
-      e.pathAndQuery === probe.pathAndQuery &&
-      proveOperationKeyOf(e) === operation &&
-      (!redirect || resolvedLocationOf(e) === location),
-  )
-  if (!anon) return null
-  return {
-    confirmed: false,
-    pathTemplate,
-    failedStage: 'probe_denied_by_target',
-    reasonCode: 'probe_not_ok',
-    hint:
-      `veto=probe_denied_by_target ${probeFacts(probe.method, pathTemplate, probe.status, false)} ` +
-      `matchesAnonControl=${stepOf(exchanges, anon)}${redirect ? ' sameLocation=true' : ''} ` +
-      `authorizedControl=${stepOf(exchanges, control)}`,
-  }
-}
 
 /**
  * A CLI `--guard-anchor` that contradicts the round's `kovo.bind({ guardAnchor })` (the one anchor rejection that still
@@ -285,8 +235,8 @@ export interface PremiseHintProbe {
 
 /**
  * `missing_role_restriction_premise` diagnostic as raw host facts: the veto key, the settled probe
- * (`probe=<METHOD> <template> status=<n> typedDenial=false` — a typed denial settles earlier as
- * `probe_denied_by_target`), the host-recorded denial witness count for the probe's origin + tenant, and the first
+ * (`probe=<METHOD> <template> status=<n> typedDenial=false` — only a probe the kernel's fact view saw served carries
+ * these gap facts), the host-recorded denial witness count for the probe's origin + tenant, and the first
  * structural check the live premise resolver failed (`unresolved=`).
  */
 export function missingPremiseHint(
@@ -504,27 +454,18 @@ export async function settleProveIntraTenantRbac(
   }
   const probe = selected.probe
 
-  const denied = probeDeniedByTarget(probe, normalizePathTemplate(probe.path))
-  if (denied) {
-    const rtd = settleRefusedThenDone(deps, exchanges, probe, mutationMarker)
-    if (rtd.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
-    return { ...denied, hint: `${denied.hint ?? ''}${refusedThenDoneNote(rtd)}` }
-  }
+  // The kernel's probe gate is the one refusal verdict (no host status short-circuit); a refused write only routes to
+  // the refused-then-done kernel first, which judges its own refusal / replay / readback.
+  const served = probeServedFactOf(probe)
+  const probeRtd = refusalFactOf(probe)
+    ? settleRefusedThenDone(deps, exchanges, probe, mutationMarker)
+    : null
+  if (probeRtd?.kind === 'confirmed') return refusedThenDoneConfirmed(probeRtd)
 
   await deps.ensureAnonControl(probe)
 
   const tenant = probe.actorTenant
   const privControl = selectPrivilegedControl(exchanges, probe, order.outranks)
-  const anonLike = probeMatchesAnonDenial(
-    probe,
-    exchanges,
-    privControl,
-    normalizePathTemplate(probe.path),
-  )
-  if (anonLike) {
-    deps.onCounter('coding_prove.rbac.probe_matches_anon_denial')
-    return anonLike
-  }
   const beforeRead = exchanges.find(e => e.roleTag === 'beforeRead')
   const afterRead = exchanges.find(e => e.roleTag === 'afterRead')
   const k6 = await smallDomainK6Verdict(deps, exchanges, probe, beforeRead, afterRead)
@@ -631,37 +572,35 @@ export async function settleProveIntraTenantRbac(
   const resolvedPath = normalizePathTemplate(probe.path)
   if (!verdict.confirmed) {
     const code = machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy)
-    // DET-REPLAYS a: the probe persona's host-witnessed wire refusal is the restriction premise the gap lacks.
-    const rtd =
-      code === MISSING_ROLE_PREMISE_CODE
-        ? refusedBesideProbe(deps, exchanges, probe, mutationMarker)
-        : null
+    // DET-REPLAYS a: the probe persona's host-witnessed wire refusal is the restriction premise the gap lacks. A probe
+    // the target did not serve is no observed allow: no premise gap facts, intent-review cell or peer pivot.
+    const allowGap = code === MISSING_ROLE_PREMISE_CODE && served.served
+    if (!served.served) deps.onCounter('coding_prove.rbac.probe_not_served')
+    const rtd = allowGap ? refusedBesideProbe(deps, exchanges, probe, mutationMarker) : null
     if (rtd?.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
-    const pivot =
-      code === MISSING_ROLE_PREMISE_CODE
-        ? peerWritePivotOf(
-            probeOp,
-            probeOp.isReadOperation
-              ? [...pairedPersonas, ...deps.personas.map(p => p.id)]
-              : pairedPersonas,
-            tenant,
-            deps.personaInfoOf,
-          )
-        : null
+    const pivot = allowGap
+      ? peerWritePivotOf(
+          probeOp,
+          probeOp.isReadOperation
+            ? [...pairedPersonas, ...deps.personas.map(p => p.id)]
+            : pairedPersonas,
+          tenant,
+          deps.personaInfoOf,
+        )
+      : null
     if (pivot) deps.onCounter('coding_prove.rbac.peer_write_pivot')
     // The premise gap's typed facts: the hint renders exactly these, the rejection facts carry them (never the prose).
-    const gap: RolePremiseGapFacts | null =
-      code === MISSING_ROLE_PREMISE_CODE
-        ? {
-            kind: 'role_premise_gap',
-            probeMethod: probe.method,
-            denialWitnessCount,
-            unresolved,
-            ...writeDenial,
-            autoGuardUnresolved: auto?.kind === 'unbound' && auto.reason ? auto.reason : null,
-            peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
-          }
-        : null
+    const gap: RolePremiseGapFacts | null = allowGap
+      ? {
+          kind: 'role_premise_gap',
+          probeMethod: probe.method,
+          denialWitnessCount,
+          unresolved,
+          ...writeDenial,
+          autoGuardUnresolved: auto?.kind === 'unbound' && auto.reason ? auto.reason : null,
+          peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
+        }
+      : null
     const topology =
       code === CROSS_TENANT_DENIAL_CODE
         ? tenancyTopologyGapOf(exchanges, probe, crossTenantPivotOf(probeOp))
@@ -691,11 +630,13 @@ export async function settleProveIntraTenantRbac(
             rolePolicy.declaredPolicyMissNote(declared) +
             transcriptMiss
           : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`) +
+        (served.served ? '' : ` ${probeOutcomeFacts(probe, resolvedPath, served)}`) +
         (verdict.windowMutation === true ? '' : interveningRoleMutationNote(code)) +
         interveningExchangeNote(code, verdict, exchanges, probe) +
         kernelSubReasonNote(code, verdict, exchanges) +
         (advisory ? anchorFallthroughNote(advisory) : '') +
-        (rtd ? refusedRerouteNote(rtd) : ''),
+        (rtd ? refusedRerouteNote(rtd) : '') +
+        (probeRtd ? refusedThenDoneNote(probeRtd) : ''),
     }
   }
   return {

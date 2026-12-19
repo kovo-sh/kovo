@@ -258,7 +258,14 @@ function resolveEngineConfig(
   const budgetUsd =
     positive(seam.budgetUsd) ?? positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
   const topology = seam.concurrencyTopology
-  const config = { target, budgetUsd, ...(topology ? { concurrencyTopology: topology } : {}) }
+  // `--focus-report` rides the run's stamped `--report` intake (never benchmark-eligible): its plane doc reaches the engine.
+  const report = seam.swarmRuntime?.externalReport ?? null
+  const config = {
+    target,
+    budgetUsd,
+    ...(topology ? { concurrencyTopology: topology } : {}),
+    ...(report?.focusReport ? { focusReport: { sharedDoc: report.sharedDoc } } : {}),
+  }
   // By descriptor: the horizon's `deadlineMs` stays a live (stall-credited) read the engine's stop gate re-reads.
   return Object.defineProperties(
     config,

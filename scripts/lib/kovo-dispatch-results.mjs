@@ -55,6 +55,8 @@ import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
 import {
   UNKNOWN_BRANCH_FILES,
+  deferCapacityTimeoutFlake,
+  preEnqueueFlakeVerdict,
   unrelatedGateFlakeVerdict,
 } from './kovo-dispatch-unrelated-flake.mts'
 
@@ -211,7 +213,7 @@ export function classifyMergeFailure(text, scope = KERNEL_SCOPE_UNKNOWN) {
  */
 export function classifyMergeResult(merge, scope, branchFiles = () => UNKNOWN_BRANCH_FILES) {
   const structured = structuredMergeVerdict(merge) // red main first, then a pre-enqueue `preEnqueueReason`
-  if (structured) return structured
+  if (structured) return preEnqueueFlakeVerdict(merge, structured, branchFiles) ?? structured
   const text = merge?.summary || merge?.line || ''
   const verdict = classifyMergeFailure(text, scope)
   return unrelatedGateFlakeVerdict(text, verdict, branchFiles) ?? verdict
@@ -258,6 +260,7 @@ export function preEnqueueMerge(stream, pre) {
     summary,
     preEnqueueReason: pre.reason,
     preEnqueueFailedFiles: pre.failedFiles,
+    preEnqueueDetail: pre.detail, // the raw runner tail: the flake verdict never reads the lossy summary
   }
 }
 export const BLOCKED_RED_MAIN = 'blocked-red-main'
@@ -695,7 +698,9 @@ export async function runJobDone(argv, deps = {}) {
     // A conflict, tsc error, or impacted-test failure becomes a merge-failed row for --auto-repair.
     const failPre = pre => {
       if (!pre || pre.ok) return
-      if (recheckFlake(pre).kind !== 'recovered') mergeFailedRow(pre)
+      const v = recheckFlake(pre)
+      if (v.kind !== 'recovered' && !deferCapacityTimeoutFlake(job.stream, pre, v, say))
+        mergeFailedRow(pre)
     }
     const mergeFailedRow = pre =>
       Object.assign(result, {

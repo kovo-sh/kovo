@@ -14,6 +14,7 @@ import {
 import { dirname, join } from 'node:path'
 import { after, before, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { shipGateSelector } from './helpers/gate-tsc-fixture.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -54,23 +55,22 @@ before(() => {
   write('scripts/protected.mts', 'export const value = 1\n')
   write('tests/from-base.test.ts', '// @kernel\n')
   write('tests/foo.test.ts', 'export {}\n')
+  // An always-on spine suite: the graph lane selects it for every scoped diff.
+  write('tests/sys-contract-canary.test.ts', 'export {}\n')
   mkdirSync(join(template, 'node_modules/.bin'), { recursive: true })
   symlinkSync(join(root, 'node_modules/.bin/oxfmt'), join(template, 'node_modules/.bin/oxfmt'))
   for (const name of [
     'check-agent-docs-author.mts',
-    'gen-kernel-manifest.ts',
-    'test-tiers.ts',
     'check-kernel-review.ts',
     'check-worker-brief.mjs',
-    'lib/preflight-test-select.ts',
     'lib/source-walk.ts',
     'lib/fast-test-repo-snapshot.mts',
-    'lib/test-impact.ts',
     'lib/worker-gate-roles.sh',
   ]) {
     mkdirSync(dirname(join(template, 'scripts', name)), { recursive: true })
     symlinkSync(join(root, 'scripts', name), join(template, 'scripts', name))
   }
+  shipGateSelector(template)
   for (const name of ['worker-gate.sh', 'check-agents-md-size.ts', 'check-skill-read-limits.ts']) {
     copyFileSync(join(root, 'scripts', name), join(template, 'scripts', name))
   }
@@ -131,22 +131,105 @@ function fixture(t: TestContext) {
   }
 }
 
+test('committed skill-only diffs run the docs gate and honor the full override', async t => {
+  const { write, commit, plan, run } = fixture(t)
+  write(skill, '# Skill\n')
+  commit('Update skill docs\n\nAgent-docs-author: gemini-4-neon')
+  const docs = await plan()
+  assert.equal(docs.mode, 'docs-only')
+  assert.deepEqual(docs.changedFiles, [skill])
+  assert.equal(docs.runTsc, false)
+  assert.equal(docs.fastTestMode, 'skip')
+  assert.equal((await plan({ KOVO_GATE_FULL: '1' })).mode, 'full')
+
+  write("docs/worker-briefs/worker's notes.md", '# Assignment\n')
+  const output = await run([])
+  assert.match(output, /worker-gate: FAST_LANE=docs-only \(files=2\)/)
+  assert.match(output, /check-kernel-review .*PASS/)
+  assert.match(output, /AGENTS.md 22 KB size cap/)
+  assert.match(output, /skill docs read_file single-read limit/)
+  assert.match(output, /check-worker-brief\] OK/)
+  assert.match(output, /All matched files use the correct format/)
+  assert.match(output, /typecheck: SKIPPED/)
+  assert.match(output, /fast-tests: SKIPPED/)
+})
+
+// Worker `--preflight` keeps the scripts-only lane (basename pairing); every other gate plans a scripts/tests diff
+// through the graph lane (gate-lane-plan.mts): the changed suites, their importers, and the always-on spine.
+const PREFLIGHT = ['--preflight']
+const SPINE = 'tests/sys-contract-canary.test.ts'
+
 test('scripts and tests are selected from staged and unstaged changes without duplicates', async t => {
   const { write, git, plan, repo } = fixture(t)
   write('scripts/foo.mts', 'export {}\n')
   git('add', 'scripts/foo.mts')
   write('tests/foo.test.ts', 'export const changed = true\n')
   write('tests/nested/extra.test.ts', 'export {}\n')
-  const scope = await plan()
+  const scope = await plan({}, PREFLIGHT)
   assert.equal(scope.mode, 'scripts-only')
   assert.equal(scope.runTsc, true)
   assert.equal(scope.fastTestMode, 'scoped')
   assert.deepEqual(scope.scopedTestFiles, ['tests/foo.test.ts', 'tests/nested/extra.test.ts'])
+  assert.equal((await plan({ KOVO_GATE_FULL: '1' }, PREFLIGHT)).mode, 'full')
+
+  // Graph lane: the same changed suites (tests/nested/** runs by name, outside the fast universe) plus the spine.
+  const graph = await plan()
+  assert.equal(graph.mode, 'graph', graph.reason)
+  assert.equal(graph.runTsc, true)
+  assert.equal(graph.fastTestMode, 'scoped')
+  assert.deepEqual(graph.scopedTestFiles, [
+    'tests/foo.test.ts',
+    'tests/nested/extra.test.ts',
+    SPINE,
+  ])
+  assert.deepEqual(graph.changedFiles, [
+    'scripts/foo.mts',
+    'tests/foo.test.ts',
+    'tests/nested/extra.test.ts',
+  ])
   assert.equal((await plan({ KOVO_GATE_FULL: '1' })).mode, 'full')
 
   rmSync(join(repo, 'tests/nested'), { recursive: true })
   git('restore', 'tests/foo.test.ts')
-  assert.deepEqual((await plan()).scopedTestFiles, ['tests/foo.test.ts'])
+  assert.deepEqual((await plan({}, PREFLIGHT)).scopedTestFiles, ['tests/foo.test.ts'])
+  assert.deepEqual((await plan()).scopedTestFiles, [SPINE])
+})
+
+test('a script without a matching suite falls back to the complete fast test run', async t => {
+  const { write, plan } = fixture(t)
+  write('scripts/unpaired.mts', 'export {}\n')
+  const scope = await plan({}, PREFLIGHT)
+  assert.equal(scope.mode, 'scripts-only')
+  assert.equal(scope.fastTestMode, 'full')
+  assert.deepEqual(scope.scopedTestFiles, [])
+
+  // Graph lane: no suite imports, spawns, or names it, so only the always-on spine observes it.
+  const graph = await plan()
+  assert.equal(graph.mode, 'graph', graph.reason)
+  assert.equal(graph.fastTestMode, 'scoped')
+  assert.deepEqual(graph.scopedTestFiles, [SPINE])
+})
+
+test('any changed script or helper without a paired suite forces the complete fast test run', async t => {
+  const { write, git, plan } = fixture(t)
+  write('scripts/foo.mts', 'export {}\n')
+  assert.deepEqual((await plan({}, PREFLIGHT)).scopedTestFiles, ['tests/foo.test.ts'])
+
+  for (const unpaired of ['scripts/lib/unpaired-helper.mts', 'tests/helpers/shared-fixture.ts']) {
+    write(unpaired, 'export {}\n')
+    const scope = await plan({}, PREFLIGHT)
+    assert.equal(scope.mode, 'scripts-only')
+    assert.equal(scope.fastTestMode, 'full', unpaired)
+    assert.deepEqual(scope.scopedTestFiles, [])
+    assert.match(scope.reason, /no paired suite for /)
+    // Graph lane: the reverse import graph, not basename pairing, decides (no importer here: the spine only).
+    const graph = await plan()
+    assert.equal(graph.mode, 'graph', graph.reason)
+    assert.equal(graph.fastTestMode, 'scoped', unpaired)
+    assert.deepEqual(graph.scopedTestFiles, [SPINE])
+    git('clean', '-fdq', '--', unpaired.split('/').slice(0, 2).join('/'))
+  }
+  assert.equal((await plan({}, PREFLIGHT)).fastTestMode, 'scoped')
 })
 
 test('unknown bases, empty diffs, ambiguous paths, and protected changes select full', async t => {
@@ -160,14 +243,10 @@ test('unknown bases, empty diffs, ambiguous paths, and protected changes select 
 
   const blocked = [
     'scripts/worker-gate.sh',
-    'src/server/foo.ts',
-    'worker/foo.ts',
     'packages/cli/README.md',
     'scripts/kernel-manifest.json',
     'docs/kernel-manifest.json',
     'scripts/protected.mts',
-    // Selector machinery found by import closure (not named in any list); scripts/serve.ts is ordinary code now.
-    'scripts/lib/test-impact-url-fold.mts',
     'docs/reverify-v5.sh',
     'tests/from-base.test.ts',
     'tests/fresh-kernel.test.ts',
@@ -190,11 +269,49 @@ test('unknown bases, empty diffs, ambiguous paths, and protected changes select 
         candidate.write(path, 'export {}\n')
       }
       assert.equal((await candidate.plan({}, ['--scope=graph'])).mode, 'full')
+      assert.equal((await candidate.plan({}, PREFLIGHT)).mode, 'full')
     })
   }
+
+  // Graph-traceable code and the selector's own code (found by import closure, not named in any list): preflight runs
+  // every fast suite; other gates take the graph lane (a selector diff unions the base tree's selector).
+  const graphLane: Readonly<Record<string, RegExp>> = {
+    'src/server/foo.ts': /^gate graph-scoped: /,
+    'worker/foo.ts': /^gate graph-scoped: /,
+    'scripts/lib/test-impact-url-fold.mts':
+      /selector diff \(scripts\/lib\/test-impact-url-fold\.mts\): tip ∪ base selector at /,
+  }
+  for (const [path, reason] of Object.entries(graphLane)) {
+    await t.test(path, async sub => {
+      const candidate = fixture(sub)
+      candidate.write(path, 'export {}\n')
+      assert.equal((await candidate.plan({}, PREFLIGHT)).fastTestMode, 'full')
+      const graph = await candidate.plan({}, ['--scope=graph'])
+      assert.equal(graph.mode, 'graph', graph.reason)
+      assert.match(graph.reason, reason)
+      assert.deepEqual(graph.scopedTestFiles, [SPINE])
+    })
+  }
+
+  await t.test('a tree without the graph selector fails closed to full', async sub => {
+    const candidate = fixture(sub)
+    rmSync(join(candidate.repo, 'scripts/lib/gate-lane-plan.mts'))
+    candidate.git(
+      'update-ref',
+      'refs/heads/feature',
+      snapshotIn(candidate.repo, 'main', base, 'no selector'),
+    )
+    candidate.write('src/server/foo.ts', 'export {}\n')
+    const graph = await candidate.plan()
+    assert.equal(graph.mode, 'full')
+    assert.match(
+      graph.reason,
+      /touches code\/config path: src\/server\/foo\.ts; graph selector not shipped/,
+    )
+  })
 })
 
-test('renames out of protected paths and mixed docs/scripts changes require full', async t => {
+test('renames out of protected paths require full; mixed docs/scripts changes require full under preflight', async t => {
   const { repo, write, git, plan } = fixture(t)
   mkdirSync(join(repo, 'docs'))
   renameSync(join(repo, 'scripts/protected.mts'), join(repo, 'docs/moved.md'))
@@ -203,5 +320,10 @@ test('renames out of protected paths and mixed docs/scripts changes require full
 
   git('restore', '--staged', '--worktree', 'scripts/protected.mts')
   write('scripts/foo.mts', 'export {}\n')
-  assert.equal((await plan()).mode, 'full')
+  assert.equal((await plan({}, PREFLIGHT)).mode, 'full')
+  // Every non-preflight diff but a docs-only one takes the graph lane (all static checks still run).
+  const graph = await plan()
+  assert.equal(graph.mode, 'graph', graph.reason)
+  assert.deepEqual(graph.changedFiles, ['docs/moved.md', 'scripts/foo.mts'])
+  assert.deepEqual(graph.scopedTestFiles, [SPINE])
 })
