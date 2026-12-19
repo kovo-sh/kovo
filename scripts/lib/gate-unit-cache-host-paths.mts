@@ -174,8 +174,8 @@ export function admitGit(
   )
 }
 
-/** `flock` options of its fd form (`-w` / `-E` take a numeric value): none runs a command or names a file. */
-const FLOCK_FD_OPTS: ReadonlySet<string> = new Set([
+/** `flock` fd-form flags without a value: none runs a command or names a file. */
+const FLOCK_FD_FLAGS: ReadonlySet<string> = new Set([
   '-n',
   '--nb',
   '--nonblock',
@@ -186,22 +186,33 @@ const FLOCK_FD_OPTS: ReadonlySet<string> = new Set([
   '--exclusive',
   '-u',
   '--unlock',
-  '-w',
-  '--wait',
-  '--timeout',
-  '-E',
-  '--conflict-exit-code',
   '--verbose',
-  '-V',
-  '--version',
 ])
+/** `flock` fd-form options that take one numeric value, either as the next token or (long form) after `=`. */
+const FLOCK_FD_VALUE_OPTS: ReadonlySet<string> = new Set(['-w', '--wait', '--timeout', '-E', '--conflict-exit-code'])
 
-/** `flock <args>` is the fd form: a lock on a descriptor the unit opened (traced), never a file or a command. */
+/**
+ * `flock <args>` is the fd form: a lock on a descriptor the unit opened (traced), never a file or a command. util-linux
+ * reads more than one positional as `<file> <command…>` (opens/creates the file, runs the command via PATH), so the
+ * args must hold exactly one positional, a descriptor number; every option value is consumed as its own token.
+ */
 export function admitFlock(args: readonly string[]): boolean {
-  const num = (v: string) => /^\d+(\.\d+)?$/.test(v)
-  return args.every(a => {
+  const num = (v: string | undefined) => v !== undefined && /^\d+(\.\d+)?$/.test(v)
+  let positionals = 0
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (FLOCK_FD_FLAGS.has(a)) continue
+    if (FLOCK_FD_VALUE_OPTS.has(a)) {
+      if (!num(args[++i])) return false
+      continue
+    }
     const eq = a.indexOf('=')
-    if (eq < 0) return num(a) || FLOCK_FD_OPTS.has(a)
-    return a.startsWith('--') && FLOCK_FD_OPTS.has(a.slice(0, eq)) && num(a.slice(eq + 1))
-  })
+    if (a.startsWith('--') && eq > 0) {
+      if (!FLOCK_FD_VALUE_OPTS.has(a.slice(0, eq)) || !num(a.slice(eq + 1))) return false
+      continue
+    }
+    if (!/^\d+$/.test(a)) return false
+    positionals++
+  }
+  return positionals === 1
 }
