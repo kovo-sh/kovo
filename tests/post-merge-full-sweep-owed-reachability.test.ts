@@ -50,7 +50,11 @@ function fixture(t: TestContext) {
   const names = [...parent.keys()]
   const mark = new Map(names.map((n, i) => [n, i + 1]))
   const refOf = (n: string) =>
-    n.startsWith('c') ? 'refs/heads/main' : n.startsWith('s') ? 'refs/remotes/origin/main' : 'refs/heads/rejected'
+    n.startsWith('c')
+      ? 'refs/heads/main'
+      : n.startsWith('s')
+        ? 'refs/remotes/origin/main'
+        : 'refs/heads/rejected'
   const stream = names
     .map((n, i) => {
       const p = parent.get(n) ?? ''
@@ -108,7 +112,11 @@ function fixture(t: TestContext) {
 type Row = Record<string, unknown> & { readonly sha: string; readonly event: string }
 
 /** Scheduled rows for `scheduledNames`, covering rows for `coverNames`, interleaved with history noise. */
-function ledgerRows(dag: Dag, scheduledNames: readonly string[], coverNames: readonly string[]): Row[] {
+function ledgerRows(
+  dag: Dag,
+  scheduledNames: readonly string[],
+  coverNames: readonly string[],
+): Row[] {
   const rows: Row[] = [{ sha: MISSING, event: 'scheduled', base: 'main' }]
   scheduledNames.forEach((n, i) => {
     rows.push({ sha: dag.sha(n), event: 'scheduled', base: 'main' })
@@ -134,7 +142,10 @@ function oracle(dag: Dag, rows: readonly Row[]) {
   const coverNames = rows.filter(r => ['passed', 'regression', 'not_reproduced'].includes(r.event))
   for (const r of coverNames) for (const a of dag.ancestorsOfSha(r.sha)) covered.add(a)
   const owed = rows.filter(r => r.event === 'scheduled' && r.sha !== MISSING && !covered.has(r.sha))
-  const landed = new Set([...dag.ancestorsOfSha(dag.sha('c200')), ...dag.ancestorsOfSha(dag.sha('s40'))])
+  const landed = new Set([
+    ...dag.ancestorsOfSha(dag.sha('c200')),
+    ...dag.ancestorsOfSha(dag.sha('s40')),
+  ])
   return { owed: owed.map(r => r.sha), landed: owed.filter(r => landed.has(r.sha)).map(r => r.sha) }
 }
 const COVER = [
@@ -158,7 +169,9 @@ test('owed and landed-owed reads match the per-pair oracle with a row-independen
   }
   const big = read(scheduled, COVER)
   const want = oracle(f.dag, big.rows)
-  assert.ok(scheduled.length >= 200 && want.owed.length > 100 && want.landed.length < want.owed.length)
+  assert.ok(
+    scheduled.length >= 200 && want.owed.length > 100 && want.landed.length < want.owed.length,
+  )
   assert.deepEqual(big.owed.value, want.owed)
   assert.deepEqual(big.landed.value, want.landed)
 

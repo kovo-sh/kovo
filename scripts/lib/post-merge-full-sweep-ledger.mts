@@ -135,7 +135,9 @@ function missingObjects(repo: string, shas: readonly string[]): string[] {
   return shas.filter((sha, i) => {
     if (lines[i] === `${sha} missing`) return true
     if (lines[i] === sha) return false
-    throw new Error(`cat-file --batch-check: unexpected answer ${JSON.stringify(lines[i])} for ${sha}`)
+    throw new Error(
+      `cat-file --batch-check: unexpected answer ${JSON.stringify(lines[i])} for ${sha}`,
+    )
   })
 }
 

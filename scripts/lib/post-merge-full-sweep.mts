@@ -494,7 +494,9 @@ function sweepTarget(repo: string, base: string, stateDir: string): string | nul
 export function owedFullSweeps(repo: string, stateDir: string): ScheduledSweep[] {
   const rows = readSweepLedger(repo, stateDir)
   const retired = new Set(rows.filter(r => r.event === 'retired').map(r => r.sha))
-  const open = rows.filter((r): r is ScheduledSweep => r.event === 'scheduled' && !retired.has(r.sha))
+  const open = rows.filter(
+    (r): r is ScheduledSweep => r.event === 'scheduled' && !retired.has(r.sha),
+  )
   if (!open.length) return []
   const covered = reachableFrom(
     repo,
