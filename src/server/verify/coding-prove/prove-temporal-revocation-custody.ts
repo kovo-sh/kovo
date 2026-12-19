@@ -47,11 +47,16 @@ interface TemporalCustodyPartition<R extends string> {
   readonly loginPair: readonly R[]
 }
 
-type BindingGroup = { readonly kind: 'persona'; readonly persona: string } | { readonly kind: 'login_pair' }
+type BindingGroup =
+  | { readonly kind: 'persona'; readonly persona: string }
+  | { readonly kind: 'login_pair' }
 
-const groupKey = (g: BindingGroup): string => JSON.stringify(g.kind === 'persona' ? [g.kind, g.persona] : [g.kind])
+const groupKey = (g: BindingGroup): string =>
+  JSON.stringify(g.kind === 'persona' ? [g.kind, g.persona] : [g.kind])
 const groupLabel = (g: BindingGroup): string =>
-  g.kind === 'login_pair' ? "the role:'freshLoginGranted' / role:'freshLoginDenied' login pair" : g.persona || 'anonymous'
+  g.kind === 'login_pair'
+    ? "the role:'freshLoginGranted' / role:'freshLoginDenied' login pair"
+    : g.persona || 'anonymous'
 
 /**
  * `null` when no arm's plane is vault-scrubbed, or when broker custody proves every binding group (each persona's

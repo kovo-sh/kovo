@@ -37,6 +37,7 @@ const CASE_ID = 'gen10-signoff-fresh-login-custody-fp'
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
+  readonly description: string
   readonly request: UniversalImpactInput
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
 }
@@ -143,7 +144,14 @@ const r305 = JSON.parse(
 
 /** JSON paths where two values differ (`a` vs `b`). */
 function diffPaths(a: unknown, b: unknown, at = ''): string[] {
-  if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+  if (
+    a &&
+    b &&
+    typeof a === 'object' &&
+    typeof b === 'object' &&
+    !Array.isArray(a) &&
+    !Array.isArray(b)
+  ) {
     const keys = new Set([...Object.keys(a), ...Object.keys(b)])
     return [...keys].flatMap(k =>
       diffPaths((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], `${at}/${k}`),
@@ -159,7 +167,10 @@ const twinOf = (p: Pin): Pin => {
       (t.request.input as TemporalRevocationInput).revocationKind === kind &&
       diffPaths(t.request, p.request).every(d => d.startsWith('/input/freshLoginDenied/custody/')),
   )
-  assert.ok(twins.length > 0, `${p.id}: no confirming twin differs from it only in fresh-login custody`)
+  assert.ok(
+    twins.length > 0,
+    `${p.id}: no confirming twin differs from it only in fresh-login custody`,
+  )
   return twins[0]!
 }
 
@@ -190,7 +201,11 @@ describe('R3-05 GEN10 sign-off custody bypass variants reach the mint binding (@
       assert.equal(v.rejectedBy, 'fresh_login_granted_not_minting', p.id)
       const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
       assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
-      assert.match(p.description, /reject/i, `${p.id}: an FP pin must not be described as confirming`)
+      assert.match(
+        p.description,
+        /reject/i,
+        `${p.id}: an FP pin must not be described as confirming`,
+      )
     })
   }
 })
@@ -202,17 +217,29 @@ describe('R3-05 GEN10 sign-off custody bypass variants reach the mint binding (@
  * splits that persona's session arms; the pair must still ride one atom set and carry broker custody (fail closed).
  */
 describe('scrubbed-plane custody partitions the fresh-login pair from the session arms', () => {
-  type Role = 'baselineAuthRead' | 'postRevokeReplay' | 'anonControl' | 'freshLoginGranted' | 'freshLoginDenied' | 'loginRepeat'
+  type Role =
+    | 'baselineAuthRead'
+    | 'postRevokeReplay'
+    | 'anonControl'
+    | 'freshLoginGranted'
+    | 'freshLoginDenied'
+    | 'loginRepeat'
   const PAIR: readonly Role[] = ['freshLoginGranted', 'freshLoginDenied']
-  const atom = (name: string, value: string, carrier: WireCredentialAtom['carrier'] = 'cookie'): WireCredentialAtom =>
-    ({ carrier, name, valueHmac: `hmac-${value}` as WireBindingHmac })
+  const atom = (
+    name: string,
+    value: string,
+    carrier: WireCredentialAtom['carrier'] = 'cookie',
+  ): WireCredentialAtom => ({ carrier, name, valueHmac: `hmac-${value}` as WireBindingHmac })
   const custody = (atoms: readonly WireCredentialAtom[]): HostWireAuthCustody => ({
     wireCredentialAtoms: atoms,
     setCookieTransitions: [],
     livenessAblatedAtomHmac: null,
     hostPersonaBinding: { kind: 'unbound' },
   })
-  interface Hop { readonly persona: string | null; readonly atoms: readonly WireCredentialAtom[] | null }
+  interface Hop {
+    readonly persona: string | null
+    readonly atoms: readonly WireCredentialAtom[] | null
+  }
   const session = [atom('sid', 's1')]
   const hops = (over: Partial<Record<Role, Hop>> = {}): Record<Role, Hop> => ({
     baselineAuthRead: { persona: 'member', atoms: session },
@@ -254,7 +281,9 @@ describe('scrubbed-plane custody partitions the fresh-login pair from the sessio
   })
 
   it('clean twin: a pair split across personas is still compared as one login request', () => {
-    const g = gap(hops({ freshLoginDenied: { persona: null, atoms: [atom('authorization', 't', 'header')] } }))
+    const g = gap(
+      hops({ freshLoginDenied: { persona: null, atoms: [atom('authorization', 't', 'header')] } }),
+    )
     assert.equal(g?.code, 'temporal_revocation_credential_binding_diverged')
   })
 
