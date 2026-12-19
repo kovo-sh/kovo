@@ -140,7 +140,13 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 /** `vuln` applies a token-less write (the CSRF shape); `clean` acknowledges it but never persists it. */
 async function csrfRuntime(t: TestContext) {
   const profiles = new Map<Twin, string>()
-  const route = (twin: Twin, req: IncomingMessage, path: string, body: Record<string, unknown>, res: ServerResponse) => {
+  const route = (
+    twin: Twin,
+    req: IncomingMessage,
+    path: string,
+    body: Record<string, unknown>,
+    res: ServerResponse,
+  ) => {
     const authed = (req.headers.cookie ?? '').includes(`sid=${VICTIM_SID}`)
     if (path === '/csrf') {
       if (authed) res.setHeader('set-cookie', `sid=${VICTIM_SID}; Path=/; Secure; SameSite=None`)
@@ -163,8 +169,14 @@ async function csrfRuntime(t: TestContext) {
       const url = new URL(req.url ?? '/', 'http://loopback')
       const twin = url.pathname.split('/')[1]
       if (twin !== 'vuln' && twin !== 'clean') return sendJson(res, 404, {})
-      const form = (req.headers['content-type'] ?? '').startsWith('application/x-www-form-urlencoded')
-      const parsed = form ? Object.fromEntries(new URLSearchParams(raw)) : raw ? JSON.parse(raw) : {}
+      const form = (req.headers['content-type'] ?? '').startsWith(
+        'application/x-www-form-urlencoded',
+      )
+      const parsed = form
+        ? Object.fromEntries(new URLSearchParams(raw))
+        : raw
+          ? JSON.parse(raw)
+          : {}
       route(twin, req, url.pathname.slice(twin.length + 1), parsed as Record<string, unknown>, res)
     })
   })
@@ -185,7 +197,9 @@ const brief = (out: Pick<ProofScriptOutcome, 'confirmed' | 'reasonCode' | 'hint'
   JSON.stringify({ c: out.confirmed, rc: out.reasonCode, h: String(out.hint ?? '').slice(0, 600) })
 
 /** The csrf round; each slot splices extra hops in (`url`, `token`, `c`, `headers` in scope). */
-function csrfScript(extra: Partial<Record<'control' | 'unauth' | 'before' | 'probe', string>> = {}): string {
+function csrfScript(
+  extra: Partial<Record<'control' | 'unauth' | 'before' | 'probe', string>> = {},
+): string {
   return `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
@@ -225,25 +239,41 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
   it('pin csrf_double_control_write: two same-operation control writes never cite the first', async t => {
     const prove = await csrfRuntime(t)
     const second = `await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' }, role: 'control' })`
-    refusedAsCustodyGap(await prove(csrfScript({ control: second }), 'clean'), "role:'control'", /2 state-changing/)
+    refusedAsCustodyGap(
+      await prove(csrfScript({ control: second }), 'clean'),
+      "role:'control'",
+      /2 state-changing/,
+    )
   })
 
   it('pin csrf_probe_trailing_reread: a re-read bound as probe after the write never cites the write', async t => {
     const prove = await csrfRuntime(t)
     const reread = `await kovo.http('victim', url, { role: 'probe' })`
-    refusedAsCustodyGap(await prove(csrfScript({ probe: reread }), 'clean'), "role:'probe'", /after its state-changing/)
+    refusedAsCustodyGap(
+      await prove(csrfScript({ probe: reread }), 'clean'),
+      "role:'probe'",
+      /after its state-changing/,
+    )
   })
 
   it('pin csrf_double_before_read: two beforeRead reads never pick one', async t => {
     const prove = await csrfRuntime(t)
     const again = `await kovo.http('victim', url, { role: 'beforeRead' })`
-    refusedAsCustodyGap(await prove(csrfScript({ before: again }), 'clean'), "role:'beforeRead'", /0 state-changing/)
+    refusedAsCustodyGap(
+      await prove(csrfScript({ before: again }), 'clean'),
+      "role:'beforeRead'",
+      /0 state-changing/,
+    )
   })
 
   it('pin csrf_mixed_jar_unauth: an unauthControl bound to anonymous AND the victim never picks a jar', async t => {
     const prove = await csrfRuntime(t)
     const victimWrite = `await kovo.http('victim', url, { method: 'POST', json: { displayName: 'v-1' }, role: 'unauthControl' })`
-    refusedAsCustodyGap(await prove(csrfScript({ unauth: victimWrite }), 'clean'), "role:'unauthControl'", /anonymous and victim/)
+    refusedAsCustodyGap(
+      await prove(csrfScript({ unauth: victimWrite }), 'clean'),
+      "role:'unauthControl'",
+      /anonymous and victim/,
+    )
   })
 })
 
@@ -272,7 +302,13 @@ const settledRefusal = (oracle: string, hops: readonly Hop[], role: string, kind
   assert.match(String(out.hint), kind, brief(out))
 }
 
-const me = (jar: string, role: string, status = 200): Hop => ({ method: 'GET', path: '/me', jar, role, status })
+const me = (jar: string, role: string, status = 200): Hop => ({
+  method: 'GET',
+  path: '/me',
+  jar,
+  role,
+  status,
+})
 
 describe('ASJ-C3 protocol_state settlement pins: ambiguous role bindings never confirm', () => {
   it('pin jwt_probe_two_jars: a probe bound as anonymous AND as a user never picks a jar', () => {
@@ -287,7 +323,12 @@ describe('ASJ-C3 protocol_state settlement pins: ambiguous role bindings never c
   })
 
   it('pin step_up_probe_preparation: a preparation read bound before the probe write never cites either', () => {
-    const pay = (jar: string, role: string, method = 'POST'): Hop => ({ method, path: '/payouts', jar, role })
+    const pay = (jar: string, role: string, method = 'POST'): Hop => ({
+      method,
+      path: '/payouts',
+      jar,
+      role,
+    })
     const hops = [
       pay('alice', 'wrongFactor'),
       pay('anonymous', 'unauthControl'),

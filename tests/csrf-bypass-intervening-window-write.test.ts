@@ -129,6 +129,9 @@ describe('csrf_bypass vetoes an uncited mutation inside the readback window', ()
     const prove = await runtimeFor(t)
     const out = await prove(script(SECOND_CONTROL_WRITE), 'clean')
     assert.equal(out.confirmed, false, `clean twin + second control in window: ${brief(out)}`)
-    assert.match(String(out.reasonCode), /intervening_mutation/, brief(out))
+    // ASJ-C3: two same-operation role:'control' writes have no one causal receipt, so the host refuses before the
+    // kernel (the untagged twin above keeps pinning the kernel's own `intervening_mutation` veto).
+    assert.match(String(out.reasonCode), /missing_protocol_state_custody/, brief(out))
+    assert.match(String(out.hint), /role:'control' sent 2 requests \(2 state-changing\)/, brief(out))
   })
 })
