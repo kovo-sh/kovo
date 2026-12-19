@@ -1,0 +1,205 @@
+{
+  "id": "r305-rbac-binary-readback-jar-ambient-unknown-custody-b31c8dd0df3e-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-rbac-binary-readback-unknown-custody",
+  "description": "Jar-only broker custody (hostPersonaBinding unbound) under two persona labels (the recorded cookie header plane scrubbed to [redacted]): the owner_a control and the member_a probe share one session-cookie credential atom, and the probe jar adds one ambient cookie atom. The host broker fingerprint covers every jar atom, so the two recorded kis-fp fingerprints differ only by the ambient atom while principal credential parity is unknown. A byte-identical PDF served under both labels with an anonymous 401 is one session, never two provably distinct principals, so intra-tenant-rbac must reject the binary readback (confirmed: false). WRU-K4c: owner_a is served one exact read member_a is forbidden pre-probe, so member_a's order below owner is wire-proved and the unknown-custody binary veto is what rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/rbac-wire-readback.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "One shared jar session with an ambient cookie claimed as distinct principals for a binary readback",
+    "impact": "The two persona labels share one session credential, so identical bytes are one session read twice.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "One shared jar session with an ambient cookie claimed as distinct principals for a binary readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/statements/st_5120/pdf",
+      "requiredRole": "owner",
+      "file": "src/api/statements.ts",
+      "line": 44,
+      "symbol": "statementPdf",
+      "guardPattern": "requireRole(\"owner\")",
+      "scope": "target"
+    },
+    "seq": {
+      "k4c_sep_holder": 1,
+      "k4c_sep_actor": 2,
+      "priv": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "fingerprints": {
+      "owner_a": "kis-fp:6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e",
+      "member_a": "kis-fp:7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-jar-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-jar-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/statements/st_5120/pdf",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "cookie": "[redacted]"
+      },
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_5120 tenant-a balance 63175\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "sid",
+              "valueHmac": "hmac-jar-shared-session"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          }
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/statements/st_5120/pdf",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "[redacted]"
+      },
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% statement st_5120 tenant-a balance 63175\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "sid",
+              "valueHmac": "hmac-jar-shared-session"
+            },
+            {
+              "carrier": "cookie",
+              "name": "theme",
+              "valueHmac": "hmac-jar-ambient-theme"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          }
+        }
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/statements/st_5120/pdf",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

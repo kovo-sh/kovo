@@ -626,9 +626,9 @@ const sameCredKey = (a: FactExchange, b: FactExchange): boolean =>
   principalCredParity(a, b) === 'same'
 /**
  * EXP-B4-BINARY-READBACK: the main read-BFLA state parity. A declared non-HTML, non-JSON pair (PDF, CSV, image, octet
- * stream) binds only by exact sealed bytes between provably distinct principals (`principals.distinct`: host broker
- * fingerprints joined with principal credential parity, so a scrubbed / pre-custody header plane still binds by its
- * recorded fingerprints), disjoint from every unattributed / anonymous response in `graph` (`assessExactByteReadback`);
+ * stream) binds only by exact sealed bytes between provably distinct principals (`binaryPrincipalsDistinct`: host
+ * broker fingerprints joined with a `distinct` or scrubbed `none` principal credential plane, never an `unknown` one),
+ * disjoint from every unattributed / anonymous response in `graph` (`assessExactByteReadback`);
  * every other pair keeps `readBflaStatesMatch` under `dcal`
  * (`validatedPremiseCalibration`, never one rebuilt here for the pair).
  */
@@ -665,10 +665,30 @@ export function readBflaParityArm(
       ? 'structured'
       : 'mismatch'
   return bin.kind === 'match' &&
-    principals.distinct(privFact, probeFact) &&
+    binaryPrincipalsDistinct(privFact, probeFact, principals) &&
     !(privFact.canonicalActor && privFact.canonicalActor === probeFact.canonicalActor)
     ? 'binary'
     : 'mismatch'
+}
+
+/**
+ * R3-05 P0 3027895eb7: the binary arm's distinct-principal premise. `principals.distinct` must hold, and the principal
+ * credential plane must itself be `distinct` or absent on both sides (`none` with no projected custody: a scrubbed /
+ * pre-custody header plane, where only the recorded host fingerprints isolate; projected custody with zero atoms is
+ * broker-attested anonymous wire on both hops and never isolates). An `unknown` plane (one-sided custody, or keyed custody sharing a
+ * credential atom beside an ambient one) never binds by fingerprints: the broker fingerprint covers every jar atom,
+ * so one shared session plus one ambient cookie still records two differing fingerprints.
+ */
+function binaryPrincipalsDistinct(
+  privFact: FactExchange,
+  probeFact: FactExchange,
+  principals: PrincipalRelation,
+): boolean {
+  const parity = principalCredParity(privFact, probeFact)
+  // Review: `none` isolates only on the scrubbed header plane; projected custody with zero atoms is anonymous wire.
+  const scrubbed =
+    parity === 'none' && privFact.wireAuthCustody === null && probeFact.wireAuthCustody === null
+  return (parity === 'distinct' || scrubbed) && principals.distinct(privFact, probeFact)
 }
 
 /* K3 field-only PATCH parity + C20-M1 non-self lattice subject (moved from `oracles/intra-tenant-rbac-helpers.ts`). */
