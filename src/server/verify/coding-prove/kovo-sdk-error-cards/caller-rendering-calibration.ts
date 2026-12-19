@@ -13,8 +13,8 @@ export const CALLER_RENDERING_CALIBRATION_CARD: KovoSdkRejectCodeCard<'caller_re
 if (!admin || !owner) throw new Error('needs two ranked users')
 const docs = '/fixture-a/docs'
 const mk = (u: typeof admin, body: string) => u.fetch(docs, { method: 'POST', json: { body } })
-const secret = (await mk(admin, kovo.mint('victimCanary'))).json()?.id
-const shared = { query: { ids: String((await mk(owner, 'x')).json()?.id) } }
+const secret = (await (await mk(admin, kovo.mint('victimCanary'))).json())?.id
+const shared = { query: { ids: String((await (await mk(owner, 'x')).json())?.id) } }
 await admin.fetch(docs, shared)
 await owner.fetch(docs, shared)
 const q = { query: { ids: \`\${secret}\` } }

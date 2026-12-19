@@ -88,7 +88,7 @@ const SETTLE_JOB = `
   return JSON.stringify({
     outcome: s.outcome,
     budgetMs: s.budgetMs,
-    reads: s.reads.map(r => r.value.json()),
+    reads: await Promise.all(s.reads.map(r => r.value.json())),
     distinct: new Set(s.reads.map(r => r.digest)).size,
     atMs: s.reads.map(r => typeof r.atMs),
   })

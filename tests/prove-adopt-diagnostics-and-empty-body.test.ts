@@ -164,7 +164,7 @@ describe('mid-script adopt_unusable_response fixes only the failing line', () =>
       input: {
         oracle: 'tenancy_canary',
         script:
-          "const r = await kovo.http('alice', '/x', { method: 'POST' })\nconst id = r.json().id.trim()\n",
+          "const r = await kovo.http('alice', '/x', { method: 'POST' })\nconst id = (await r.json()).id.trim()\n",
       },
       result: { reasonCode: 'adopt_unusable_response', errorLine: 2 },
       notes: new Map(),

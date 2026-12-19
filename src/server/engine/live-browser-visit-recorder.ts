@@ -27,7 +27,7 @@ import {
   originDispatchLedgerOf,
   type OriginDispatch,
 } from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
-import { bodyTruncatedMark } from '../verify/coding-prove/prove-response-helpers.ts'
+import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
 import { liveExchangeWallClock } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { sessionExpiredOf } from './live-egress.ts'
 import {

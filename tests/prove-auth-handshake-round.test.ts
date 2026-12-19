@@ -247,7 +247,7 @@ const READ_TAIL = `
   const created = await kovo.http('principal_b', {
     method: 'POST', url: '/api/notes', json: { body: canary },
   }); kovo.bind({ victimSetup: created });
-  const note = created.json();
+  const note = (await created.json());
   kovo.bind({ control: await kovo.http('principal_b', { method: 'GET', url: '/api/notes/' + note.id }) });
   await kovo.diff({ probe: () => kovo.http(who, { method: 'GET', url: '/api/notes/' + note.id }) });
 `
@@ -267,7 +267,7 @@ describe('user.loginAs round bridge', () => {
     const out = await host.runExploreScript({
       script: `${signIn('unverified', idp)}
         const me = await s.fetch('/me');
-        console.log('ME ' + me.status + ' ' + me.text);`,
+        console.log('ME ' + me.status + ' ' + (await me.text()));`,
     })
     const s = signInOf(out.consoleLines)
     assert.equal(s['id'], 'auth-handshake:sso')
@@ -290,7 +290,7 @@ describe('user.loginAs round bridge', () => {
             capture: { kind: 'json_leaf', path: ['access_token'], carrier: { kind: 'bearer' } } },
         ] });
         const me = await kovo.http(s.id, '/me');
-        console.log('ME ' + me.status + ' ' + me.text);`,
+        console.log('ME ' + me.status + ' ' + (await me.text()));`,
     })
     const text = out.consoleLines.join('\n')
     assert.ok(text.includes('ME 200 {"account":"acct-b"}'), text)

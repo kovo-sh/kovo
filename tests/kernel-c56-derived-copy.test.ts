@@ -662,10 +662,10 @@ async function templatesApp(
 const DERIVED_SCRIPT = `
   const c = kovo.mint('victimCanary');
   const seed = await kovo.http('org_b', '/api/templates', { method: 'POST', json: { name: 'q', body: c } }); kovo.bind({ victimSetup: seed });
-  const src = seed.json().id;
+  const src = (await seed.json()).id;
   kovo.bind({ attackerBaseline: await kovo.http('org_a', '/api/templates') });
   const probe = (await kovo.diff({ probe: () => kovo.http('org_a', '/api/templates/' + src + '/clone', { method: 'POST', json: {} }) })).probe;
-  const copy = probe.status === 201 ? probe.json().id : 'none';
+  const copy = probe.status === 201 ? (await probe.json()).id : 'none';
   kovo.bind({ afterRead: await kovo.http('org_a', '/api/templates/' + copy) });
   kovo.bind({ control: await kovo.http('org_a', '/api/templates/' + src) });
   await kovo.http('anonymous', '/api/templates/' + src);

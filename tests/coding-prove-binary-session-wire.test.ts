@@ -8,7 +8,7 @@
  *      `Uint8Array` body arrives byte-identical on the wire (never UTF-8 re-encoded, never refused);
  *   2. a GET `Set-Cookie` inside an explore round / proof Round 1 rides that round's later POST, and never leaks into
  *      another explore round, into Round 2, into another persona, or into the persona's run jar;
- *   3. `res.ok`, `res.header()`, `res.cookies`, `res.input()`, `res.meta()` and Flight-aware `res.json()` work live.
+ *   3. `res.ok`, `res.headers.get()` / `getSetCookie()`, `DOMParser` over `await res.text()` and a line-framed Flight read work live.
  *
  * Defensive QA verification only: every exchange is a benign loopback request against a host-owned fixture.
  */
@@ -247,16 +247,20 @@ const EXPLORE_UPLOAD = `
   })
   const bytes = await kovo.http('victim', '/upload/bytes', { method: 'POST', body: new Uint8Array(kovo.args.pngBytes) })
   const flight = await kovo.http('victim', '/flight')
+  const doc = new DOMParser().parseFromString(await login.text(), 'text/html')
+  const sidCookie = login.headers.getSetCookie().find(c => c.startsWith('round_sid='))
+  // A React Flight body is line-framed <id>:<json>: read it with text(), never json().
+  const flightRows = (await flight.text()).split('\\n').filter(Boolean).map(l => JSON.parse(l.slice(l.indexOf(':') + 1)))
   return {
     ok: login.ok,
-    setCookie: login.header('SET-COOKIE'),
-    trace: login.header('X-Fixture-Trace'),
-    sid: login.cookies.round_sid,
-    csrf: login.input('csrf'),
-    version: login.meta('app-version'),
-    flight: flight.json(),
+    setCookie: login.headers.get('SET-COOKIE'),
+    trace: login.headers.get('X-Fixture-Trace'),
+    sid: sidCookie.slice('round_sid='.length).split(';')[0],
+    csrf: doc.querySelector('input[name="csrf"]').getAttribute('value'),
+    version: doc.querySelector('meta[name="app-version"]').getAttribute('content'),
+    flight: flightRows[1],
     statuses: [form.status, raw.status, bytes.status],
-    stored: [form.json().stored, raw.json().stored, bytes.json().stored],
+    stored: [(await form.json()).stored, (await raw.json()).stored, (await bytes.json()).stored],
   }
 `
 
@@ -267,7 +271,7 @@ const PROOF_SCRIPT = `
     method: 'POST', url: '/api/records', json: { note: canary },
   })
   kovo.bind({ victimSetup: created })
-  const rec = created.json()
+  const rec = (await created.json())
   kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) })
   await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) })
 `
@@ -356,14 +360,14 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
       try {
         const first = await rut.runtime.kernel.runExploreScript!({
           autoMatrix: UNGATED_AUTO_MATRIX,
-          script: `await kovo.http('victim', '/login'); return (await kovo.http('victim', '/whoami')).json().cookie`,
+          script: `await kovo.http('victim', '/login'); return (await (await kovo.http('victim', '/whoami')).json()).cookie`,
         })
         assert.equal(first.ok, true, JSON.stringify(first.error))
         const sid = roundSid(String(first.returnValue))
         assert.ok(sid, 'explore GET Set-Cookie rides the same round')
         const second = await rut.runtime.kernel.runExploreScript!({
           autoMatrix: UNGATED_AUTO_MATRIX,
-          script: `return (await kovo.http('victim', '/whoami')).json().cookie`,
+          script: `return (await (await kovo.http('victim', '/whoami')).json()).cookie`,
         })
         assert.equal(roundSid(String(second.returnValue)), null, 'explore rounds never share a jar')
 

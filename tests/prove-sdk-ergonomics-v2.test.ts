@@ -2,7 +2,7 @@
  * C48 W1 SDK ergonomics (Rung 1, < 5s, loopback only): the uniform three call forms of `kovo.<verb>` / `kovo.ws`,
  * structured mints that refuse primitive coercion, the `fsSentinel` record (`snapshot()`, `traversalFrom()`,
  * mint-time `sentinel_inside_web_root`), the `mathChallenge.challengeId` alias, the `SDK_MINT_SPECS`-driven mint kind
- * set, `kovo.browser.session` C-8 options, and the pinned `res.text` (property) vs `res.json()` (method) contract.
+ * set and `kovo.browser.session` C-8 options.
  *
  * Defensive QA verification only: benign fixture requests against a stub transport; no real target is reached.
  */
@@ -23,7 +23,6 @@ import {
   type ProveBrowserPort,
 } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
-import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
 import {
   normalizeProveHttpCall,
   ProveSandboxApiMisuseError,
@@ -115,33 +114,6 @@ describe('uniform HTTP verb call forms', () => {
       assert.equal(s.method, 'POST')
       assert.equal(new URL(s.url).pathname, '/api/items')
       assert.equal(s.body, '{"n":1}')
-    }
-  })
-})
-
-describe('res.text (property) vs res.json() (method)', () => {
-  const view = (body: string, contentType = 'application/json') =>
-    frameProveHttpResponse(
-      { status: 200, responseHeaders: { 'content-type': contentType }, exchangeId: 'x1' },
-      body,
-      t => t,
-    )
-
-  test('text is the raw body string; json() decodes objects, arrays and JSON strings', () => {
-    const r = view('{"a":1}')
-    assert.equal(typeof r.text, 'string')
-    assert.equal(r.text, '{"a":1}')
-    assert.equal(r.text, r.body)
-    assert.deepEqual(r.json(), { a: 1 })
-    assert.deepEqual(view('[1,2]').json(), [1, 2])
-    assert.equal(view('"s"').json(), 's')
-  })
-
-  test('bare scalars, an empty body and malformed JSON are not structured: json() is undefined, text is exact', () => {
-    for (const body of ['false', '0', 'null', '', '   ', '{"a":', 'not json']) {
-      const r = view(body)
-      assert.equal(r.json(), undefined, `json() of ${JSON.stringify(body)}`)
-      assert.equal(r.text, body, `text of ${JSON.stringify(body)}`)
     }
   })
 })

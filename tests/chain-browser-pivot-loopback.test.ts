@@ -234,7 +234,7 @@ const pivotScript = (viewer: string, opts: { armed?: 'n' | 'other'; url?: string
   const other = kovo.mint('browserExecNonce')
   const w = await kovo.http('alice', '/notes', { method: 'POST', json: { text: ${PAYLOAD('n')} } })
   kovo.hop(w)
-  await kovo.browser.visit('${viewer}', ${opts.url ?? "'/notes/' + w.json().id"},
+  await kovo.browser.visit('${viewer}', ${opts.url ?? "'/notes/' + (await w.json()).id"},
     { attestationNonce: ${opts.armed ?? 'n'}, role: 'probe' })
 `
 
@@ -375,7 +375,7 @@ describe('c82 W2-B async_pivot_binding/browser_trace chain edge over a real loop
   }
 
   it('clean twin: a visit whose own URL delivered the nonce is refused (reflected, not stored)', async () => {
-    const url = "'/notes/' + w.json().id + '?q=' + encodeURIComponent(" + PAYLOAD('n') + ')'
+    const url = "'/notes/' + (await w.json()).id + '?q=' + encodeURIComponent(" + PAYLOAD('n') + ')'
     const { out, counters } = await runPivot('raw', pivotScript('root', { url }))
     assert.equal(out.confirmed, false)
     assert.ok(

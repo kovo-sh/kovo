@@ -152,7 +152,7 @@ describe('kovo.sync SDK: mixed-operation race barriers under exclusive origin qu
           () => kovo.http({ persona: 'alice', method: 'POST', url: '/mix/withdraw', json: { op: 'withdraw' } }).then(x => (kovo.bind({ parallel: [x] }), x)),
           () => kovo.http({ persona: 'alice', method: 'DELETE', url: '/mix/close' }).then(x => (kovo.bind({ parallel: [x] }), x)),
         ])
-        return rs.map(r => r.json().path + ':' + r.json().together)`,
+        return Promise.all(rs.map(async r => (await r.json()).path + ':' + (await r.json()).together))`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     assert.deepEqual(out.returnValue, ['/mix/withdraw:2', '/mix/close:2'])

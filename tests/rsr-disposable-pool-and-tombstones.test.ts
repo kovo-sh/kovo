@@ -387,7 +387,7 @@ function notesProveHost(app: Awaited<ReturnType<typeof startNotesApp>>) {
 
 describe('RSR-W0 real-wire loopback twin: per-round fresh sign-ins reproduce the firstSight binding', () => {
   const script = `
-    const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json();
+    const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json());
     await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
     const b = await kovo.users.anon.loginAs(kovo.users.all.find(u => u.id === 'org_b'));
     await kovo.http(b.id, { method: 'POST', url: '/api/notes', json: { body: 'b' } });

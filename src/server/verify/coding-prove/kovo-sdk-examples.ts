@@ -66,7 +66,7 @@ const created = await user_b.fetch(route, {
   json: { name: kovo.mint('victimCanary') },
 })
 kovo.bind({ victimSetup: created })
-const item = route + '/' + (created.json() as { id: string }).id
+const item = route + '/' + ((await created.json()) as { id: string }).id
 kovo.bind({ beforeRead: await user_b.fetch(item) })
 const probe = (await kovo.diff({ probe: () => user_a.fetch(item) })).probe
 console.log('probe', probe.status)
@@ -121,7 +121,7 @@ const variant_arm = await user_a.fetch(route, {
   headers: { Origin: kovo.mint('corsCanaryOrigin') },
 })
 kovo.bind({ variant: variant_arm })
-console.log('allow-origin', variant_arm.header('access-control-allow-origin') ?? null)
+console.log('allow-origin', variant_arm.headers.get('access-control-allow-origin'))
 `,
   },
   {
@@ -137,7 +137,7 @@ const variant_arm = await user_a.fetch(route, {
 })
 kovo.bind({ variant: variant_arm })
 kovo.bind({ control: await user_a.fetch(route, { query: { next: '/home' } }) })
-console.log('location', variant_arm.location)
+console.log('location', variant_arm.headers.get('location'))
 `,
   },
   {
@@ -282,8 +282,8 @@ kovo.bind({ afterRead: await user_a.fetch(route) })
     body: `${ONE_PRINCIPAL}// Each arm runs the SAME create -> id -> trigger sequence; the inert control arm goes first.
 const route = '/fixture-b/webhooks'
 const create = (url: unknown) => user_a.fetch(route, { method: 'POST', json: { url } })
-const deliver = (arm: KovoResponse) =>
-  user_a.fetch(route + '/' + (arm.json() as { id: string }).id + '/deliver', { method: 'POST' })
+const deliver = async (arm: KovoResponse) =>
+  user_a.fetch(route + '/' + ((await arm.json()) as { id: string }).id + '/deliver', { method: 'POST' })
 const control_arm = await create(kovo.mint('oobCanary', { carrier: 'inert' }))
 kovo.bind({ control: control_arm })
 kovo.bind({ afterRead: await deliver(control_arm) })

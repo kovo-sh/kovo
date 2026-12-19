@@ -122,14 +122,14 @@ const CREATE = `
 
 /** The owner shares the victim note with the prober's tenant inside the proof window, then the prober reads it. */
 const SHARED_READ = `${CREATE}
-  const id = created.json().id;
+  const id = (await created.json()).id;
   await kovo.http('owner', { method: 'POST', url: '/notes/' + id + '/share', json: { with: 'tenant-b' } });
   await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/notes/' + id }) });
 `
 
 /** A plain cross-tenant read of a freshly created note (no share in the round). */
 const PLAIN_READ = `${CREATE}
-  const id = created.json().id;
+  const id = (await created.json()).id;
   await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/notes/' + id }) });
 `
 
@@ -137,13 +137,13 @@ const PLAIN_READ = `${CREATE}
 const REUSED_READ = `
   const canary = kovo.mint('victimCanary');
   const edited = await kovo.http('owner', { method: 'PATCH', url: '/notes/1', json: { content: canary } }); kovo.bind({ victimSetup: edited });
-  const id = edited.json().id;
+  const id = (await edited.json()).id;
   await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/notes/' + id }) });
 `
 
 /** Explore round: the owner genuinely creates note 1 and shares it with the prober's tenant. */
 const EXPLORE_SHARE_NOTE = `
-  const n = (await kovo.http('owner', { method: 'POST', url: '/notes', json: { content: 'draft' } })).json();
+  const n = (await (await kovo.http('owner', { method: 'POST', url: '/notes', json: { content: 'draft' } })).json());
   await kovo.http('owner', { method: 'POST', url: '/notes/' + n.id + '/share', json: { with: 'tenant-b' } });
 `
 /** Explore round: the owner shares a folder with the prober's tenant (no note is ever touched). */
@@ -153,7 +153,7 @@ const exploreShareFolder = (folder: number) => `
 
 /** Write claim: owner `beforeRead`, cross-tenant PATCH probe carrying the mutation canary, NO script `afterRead`. */
 const WRITE_NO_AFTER_READ = `${CREATE}
-  const id = created.json().id;
+  const id = (await created.json()).id;
   kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url: '/notes/' + id }) });
   const mutation = kovo.mint('mutationCanary');
   await kovo.diff({ probe: () => kovo.http('other', { method: 'PATCH', url: '/notes/' + id, json: { content: mutation } }) });
@@ -163,7 +163,7 @@ const REANCHOR = 'coding_prove.tenancy.fresh_reanchor'
 
 /** Owner `beforeRead` of the victim note, then the cross-tenant `method` probe (a write carries the mutation canary). */
 const objectProbe = (method: 'PATCH' | 'PUT' | 'DELETE', share: 'in_round' | 'none') => `${CREATE}
-  const id = created.json().id;
+  const id = (await created.json()).id;
   ${share === 'in_round' ? "await kovo.http('owner', { method: 'POST', url: '/notes/' + id + '/share', json: { with: 'tenant-b' } });" : ''}
   kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url: '/notes/' + id }) });
   ${
@@ -276,7 +276,7 @@ test('afterRead arm: a create-anchored write claim gets no stand-in read (kernel
   const script = `
     const canary = kovo.mint('victimCanary');
     const created = await kovo.http('owner', { method: 'POST', url: '/notes', json: { content: canary } }); kovo.bind({ beforeRead: created });
-    const id = created.json().id;
+    const id = (await created.json()).id;
     const mutation = kovo.mint('mutationCanary');
     await kovo.diff({ probe: () => kovo.http('other', { method: 'PATCH', url: '/notes/' + id, json: { content: mutation } }) });
   `

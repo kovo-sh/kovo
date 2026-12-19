@@ -14,7 +14,7 @@ import { decodeCsvWireBody } from '../../core/http/csv-wire-codec.ts'
 import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
-import type { ProveResponseView } from './prove-response-helpers.ts'
+import { isProveResponseView } from './prove-web-response.ts'
 import { formatProveValue } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { installProveBinaryRealm, realmGuard } from './prove-sandbox-binary.ts'
@@ -185,7 +185,7 @@ function isPrimitive(v: unknown): v is string | number | boolean | bigint {
 }
 
 /** Shared-encoder / byte-body refusals surface as `sandbox_api_misuse` (or the byte refusal's own reason). */
-function asMisuse<T>(fn: () => T): T {
+export function asMisuse<T>(fn: () => T): T {
   try {
     return fn()
   } catch (err) {
@@ -659,6 +659,8 @@ function createRealmMembrane(tk: RealmToolkit, drainRealm: () => void, shims: Se
       out = members.length > 0 && Object.isFrozen(v) ? Object.freeze(fn) : fn
     } else if (isUint8Array(v)) {
       out = tk.newBytes(v)
+    } else if (v instanceof ArrayBuffer) {
+      out = tk.newBytes(new Uint8Array(v)).buffer
     } else if (v instanceof Date) {
       out = tk.newDate(v.getTime())
     } else if (v instanceof URL) {
@@ -693,26 +695,6 @@ function createRealmMembrane(tk: RealmToolkit, drainRealm: () => void, shims: Se
   }
   return { toRealm, toRealmError }
 }
-
-/** Every own key of the `kovo.http` response view (`satisfies`: a view key added without listing it fails tsc). */
-const RESPONSE_VIEW_KEYS = Object.keys({
-  status: 0,
-  ok: 0,
-  headers: 0,
-  body: 0,
-  text: 0,
-  bodyTruncated: 0,
-  exchangeId: 0,
-  location: 0,
-  cookies: 0,
-  header: 0,
-  json: 0,
-  match: 0,
-  input: 0,
-  meta: 0,
-} satisfies Record<keyof ProveResponseView, 0>)
-const isProveResponseView = (v: object): boolean =>
-  RESPONSE_VIEW_KEYS.every(k => Object.prototype.propertyIsEnumerable.call(v, k))
 
 /** `data fields ...; methods ...` of a response view, read from the view itself (never a hand-kept list). */
 function responseViewShapeOf(v: object): string {

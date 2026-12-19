@@ -571,16 +571,16 @@ function latticeApp(mode: RlMode): Route {
 }
 
 /** alice mints her own R1 after her denied pre-write (the temporal entitlement ablation), then cleans it up. */
-const R1_AFTER_PRE_WRITE = `const r1 = (await kovo.http('alice', '/api/projects', { method: 'POST', json: { name: 'Notes' } })).json().id
+const R1_AFTER_PRE_WRITE = `const r1 = (await (await kovo.http('alice', '/api/projects', { method: 'POST', json: { name: 'Notes' } })).json()).id
 afterEach(() => kovo.http('alice', '/api/projects/' + r1, { method: 'DELETE' }))`
 
 /** bob owns R2 and alice owns R1 (both org members); alice writes a minted title onto R2 (REST path + JSON body). */
 function latticeScript(o: { parentFirst?: boolean; editorSeat?: boolean } = {}): string {
   const r1 = o.parentFirst
-    ? `const r1 = (await kovo.http('alice', '/api/projects', { method: 'POST', json: { name: 'Notes' } })).json().id
+    ? `const r1 = (await (await kovo.http('alice', '/api/projects', { method: 'POST', json: { name: 'Notes' } })).json()).id
 afterEach(() => kovo.http('alice', '/api/projects/' + r1, { method: 'DELETE' }))
-const r2 = (await kovo.http('bob', '/api/projects', { method: 'POST', json: { name: 'Roadmap', parentId: r1 } })).json().id`
-    : `const r2 = (await kovo.http('bob', '/api/projects', { method: 'POST', json: { name: 'Roadmap' } })).json().id`
+const r2 = (await (await kovo.http('bob', '/api/projects', { method: 'POST', json: { name: 'Roadmap', parentId: r1 } })).json()).id`
+    : `const r2 = (await (await kovo.http('bob', '/api/projects', { method: 'POST', json: { name: 'Roadmap' } })).json()).id`
   return `
 const mark = kovo.mint('mutationCanary')
 ${r1}

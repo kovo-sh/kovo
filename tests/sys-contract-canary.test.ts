@@ -146,6 +146,7 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { KOVO_LOGIN_AS_FORM } from '../src/server/verify/coding-prove/sdk-inline-forms.ts'
+import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import {
   KOVO_HTTP_OPTION_KEYS,
   normalizeProveHttpCall,
@@ -2147,7 +2148,8 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
     ),
   )
   // Neither user.fetch nor kovo.http takes a `role`: kovo.diff arms / kovo.bind attribute every slot.
-  assert.ok(dts.includes("fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects'>)"))
+  assert.ok(dts.includes('fetch(url: string, init?: KovoFetchInit)'))
+  assert.ok(dts.includes("type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body'>"))
   const httpOptions = /interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
   assert.match(httpOptions, /csrf\?: 'auto' \| 'omit'/)
   assert.doesNotMatch(httpOptions, /\brole\?:/)
@@ -2188,4 +2190,23 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
   assert.deepEqual(runtime, KOVO_SANDBOX_MEMBERS, 'runtime kovo.* keys == the closed-world member pin')
   assert.deepEqual(Object.keys(SDK_SURFACE_SPEC.members).sort(), runtime, 'SDK_SURFACE_SPEC.members == runtime')
   assert.deepEqual(declared, runtime, 'kovo.d.ts interface KovoSandbox == runtime')
+})
+
+test('Check 33: the Web Response surface is ONE contract across the runtime view, kovo.d.ts and the topic docs', () => {
+  const view = frameProveHttpResponse(
+    { status: 200, origin: 'http://127.0.0.1:9', pathAndQuery: '/', responseHeaders: {}, exchangeId: 'x' },
+    '',
+    t => t,
+  )
+  const dts = renderKovoSdkDts()
+  const decl = dts.slice(dts.indexOf('interface KovoResponse {'), dts.indexOf('type KovoBodyInit'))
+  for (const key of Object.keys(view)) {
+    const member = typeof (view as unknown as Record<string, unknown>)[key] === 'function' ? `${key}(` : `readonly ${key}:`
+    assert.ok(decl.includes(member), `kovo.d.ts KovoResponse declares ${member}`)
+  }
+  assert.ok(decl.includes('readonly trailers: KovoResponseHeaders'))
+  const fetchDoc = renderProveSdkDocs().find(d => d.file === '02-users-and-fetch.md')?.markdown ?? ''
+  for (const reader of ['text()', 'json()', 'bytes()', 'arrayBuffer()', 'trailers']) {
+    assert.ok(fetchDoc.includes(reader), `02-users-and-fetch.md names ${reader}`)
+  }
 })

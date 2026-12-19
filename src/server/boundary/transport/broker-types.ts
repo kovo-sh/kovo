@@ -212,6 +212,7 @@ export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
   mediaType: string
   reqHeaders: Record<string, string>
   respHeaders: Record<string, string>
+  respTrailers?: Record<string, string> // redacted trailer fields (`brokerTrailerProjection`); absent = none
   setCookies: SetCookieSummary[]
   bodyPreview: string
   body: string
@@ -391,6 +392,7 @@ export type RawHttpResponse = {
   bodyTruncated?: boolean
   /** Exact capped post-decompression body bytes (`body` is their UTF-8 decoding), when the reader settled them. */
   rawBytes?: Buffer
+  trailers?: IncomingHttpHeaders // reader-attested H1 chunked / H2 trailing-HEADERS fields of a wholly read body
   /** Reader-attested raw `Location` header lines on the wire (before parser dedupe). */
   locationCount?: number
   /** Reader-attested: some raw header value exceeded the broker header ceiling. */

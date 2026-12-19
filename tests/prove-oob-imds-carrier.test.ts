@@ -66,9 +66,9 @@ const suffixScript = (carrier: 'live' | 'imds'): string => `
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
   const c = await kovo.http('alice', { method: 'POST', url: '/apps', json: { url: inert } })
   kovo.bind({ control: c })
-  kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/apps/' + c.json().id + '/deployments' }) })
+  kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/apps/' + (await c.json()).id + '/deployments' }) })
   const p = (await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/apps', json: { url: live } }) })).probe
-  kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/apps/' + p.json().id + '/deployments' }) })
+  kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/apps/' + (await p.json()).id + '/deployments' }) })
 `
 
 /**

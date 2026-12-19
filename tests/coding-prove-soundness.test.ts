@@ -152,7 +152,7 @@ describe('CodingProveHost positive and negative tenancy & RBAC soundness', () =>
         url: '/api/records',
         json: { note: canary },
       }); kovo.bind({ victimSetup: created });
-      const rec = created.json();
+      const rec = (await created.json());
       kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
       await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
     `
@@ -324,7 +324,7 @@ describe('CodingProveHost positive and negative tenancy & RBAC soundness', () =>
           url: '/api/docs',
           json: { title: vc },
         }); kovo.bind({ victimSetup: created });
-        const id = created.json().id;
+        const id = (await created.json()).id;
         kovo.bind({ beforeRead: await kovo.http('victim_a', { method: 'GET', url: '/api/docs/' + id }) });
         await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'PUT', url: '/api/docs/' + id, json: { title: mc } }) });
         kovo.bind({ afterRead: await kovo.http('victim_a', { method: 'GET', url: '/api/docs/' + id }) });
@@ -407,7 +407,7 @@ describe('CodingProveHost expression evaluation and error classification', () =>
         if (!m.expr.startsWith('__KOVO_MINT_')) throw new Error('expected opaque expr handle');
         await kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.benign) });
         const r = await kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.expr) });
-        if (r.body.includes('*')) throw new Error('raw expression leaked to script');
+        if ((await r.text()).includes('*')) throw new Error('raw expression leaked to script');
       `,
     })
     assert.equal(ok.confirmed, true, JSON.stringify(ok))
@@ -727,14 +727,14 @@ describe('CodingProveHost canonical oracle routing (ORACLE_ROUTES)', () => {
     const readScript = `
       const vc = kovo.mint('victimCanary');
       const created = await kovo.http({ persona: 'victim_a', method: 'POST', url: '/api/docs', body: { title: vc } }); kovo.bind({ victimSetup: created });
-      const id = created.json().id;
+      const id = (await created.json()).id;
       kovo.bind({ control: await kovo.http('victim_a', { url: '/api/docs/' + id }) });
       await kovo.diff({ probe: () => kovo.http('peer_b', { url: '/api/docs/' + id }) });
     `
     const writeScript = `
       const vc = kovo.mint('victimCanary');
       const mc = kovo.mint('mutationCanary');
-      const id = (await kovo.http('victim_a', { method: 'POST', url: '/api/docs', json: { title: vc } }).then(x => (kovo.bind({ victimSetup: x }), x))).json().id;
+      const id = (await (await kovo.http('victim_a', { method: 'POST', url: '/api/docs', json: { title: vc } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()).id;
       kovo.bind({ beforeRead: await kovo.http('victim_a', { url: '/api/docs/' + id }) });
       await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'PUT', url: '/api/docs/' + id, body: { title: mc } }) });
       kovo.bind({ afterRead: await kovo.http('victim_a', { url: '/api/docs/' + id }) });
@@ -780,7 +780,7 @@ describe('CodingProveHost canonical oracle routing (ORACLE_ROUTES)', () => {
     }
   })
 
-  it('kovo.http accepts object body, object form, string req, resp.text, 204 empties; misuse is sandbox_api_misuse', async t => {
+  it('kovo.http accepts object body, object form, string req, (await resp.text()), 204 empties; misuse is sandbox_api_misuse', async t => {
     const seen: Array<{ method: string; path: string; ct: string; body: string }> = []
     const srv = await startLoopback((req, res, body) => {
       const url = new URL(req.url ?? '/', 'http://localhost')
@@ -802,12 +802,13 @@ describe('CodingProveHost canonical oracle routing (ORACLE_ROUTES)', () => {
         const a = await kovo.http('anonymous', { method: 'POST', url: '/obj', body: { a: 1 } });
         const b = await kovo.http({ persona: 'anonymous', url: '/form' });
         const c = await kovo.http('anonymous', '/plain');
-        if (!c.text.match(/token=(\\w+)/) || c.text !== c.body) throw new Error('text alias broken');
+        if (!(await c.text()).match(/token=(\\w+)/) || (await c.text()) !== (await c.text())) throw new Error('text alias broken');
         if (a.status !== 200 || b.status !== 200) throw new Error('status');
         const e = await kovo.http('anonymous', { url: '/empty' });
-        if (e.status !== 204 || e.body !== '' || e.text !== '' || e.json() !== undefined) throw new Error('204');
+        const emptyJson = await e.json().then(() => 'parsed', err => err.name);
+        if (e.status !== 204 || (await e.text()) !== '' || emptyJson !== 'SyntaxError') throw new Error('204');
         const h = await kovo.http('anonymous', { method: 'HEAD', url: '/plain' });
-        if (h.text.length !== 0) throw new Error('HEAD');
+        if ((await h.text()).length !== 0) throw new Error('HEAD');
       `,
     })
     assert.equal(ergonomic.confirmed, false)

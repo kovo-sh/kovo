@@ -34,7 +34,7 @@ import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { redact, redactHeaders, type NamedSecret } from '../../redact.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
-import { bodyTruncatedMark } from './prove-response-helpers.ts'
+import { bodyTruncatedMark } from './prove-web-response.ts'
 import { liveExchangeWallClock } from './support/host-tenancy-helpers.ts'
 
 /** Recorded method of a `kovo.ws` conversation (round exchange and run fact). */

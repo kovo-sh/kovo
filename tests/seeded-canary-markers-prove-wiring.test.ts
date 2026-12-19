@@ -409,7 +409,7 @@ describe("c) adoptRecordedValue(res, before, { from: 'text', until }) over HTML 
     const { host } = brokeredProveHost(origin, grantOf(origin, []))
     const script = `
       const page = await kovo.http('victim', { method: 'GET', url: '/records/4711/page' });
-      const id = new DOMParser().parseFromString(page.text, 'text/html').querySelector('article').getAttribute('data-id');
+      const id = new DOMParser().parseFromString((await page.text()), 'text/html').querySelector('article').getAttribute('data-id');
       kovo.bind({ victimSetup: await kovo.http('victim', { method: 'GET', url: '/api/records/' + id }) });
       await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + id }) });
     `

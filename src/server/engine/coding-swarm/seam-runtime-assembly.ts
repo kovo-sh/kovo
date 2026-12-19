@@ -31,7 +31,7 @@ import {
   disposableLifecycleOf,
   grantProvePersonaAttestationsOf,
 } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
-import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-response-helpers.ts'
+import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-web-response.ts'
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
@@ -214,6 +214,7 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     body: view.bodyText ?? '',
     // Broker-captured raw bytes (clean binary only): the prove host seals them for byte-exact kernels (ZIP entries).
     ...(view.binaryCustody ? { binaryCustody: view.binaryCustody } : {}),
+    ...(view.trailers ? { trailers: view.trailers } : {}),
     ...(view.headerCustody ? { headerCustody: view.headerCustody } : {}),
     ...(view.credentialFingerprint ? { credentialFingerprint: view.credentialFingerprint } : {}),
     ...(view.wireRequest ? { wireRequest: view.wireRequest } : {}),

@@ -60,7 +60,7 @@ const TENANCY_ROLES = 'victimSetup > beforeRead > probe > afterRead ? attackerBa
 const TENANCY_SEED = `const c = kovo.mint('victimCanary')
 const r = await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: c } })
 kovo.bind({ victimSetup: r })
-const id = r.json().id`
+const id = (await r.json()).id`
 const tenancyMutation = (probe: string): string => `${TENANCY_SEED}
 kovo.bind({ beforeRead: await kovo.http(b.id, '/fixture-a/items/' + id) })
 ${probe}
@@ -147,7 +147,7 @@ export const AUTHZ_ROUTE_ROWS = Object.freeze({
         params: [FK_LEAF_PATH],
         ex: `const v = await kovo.http(b.id, 'POST /fixture-a/projects', { json: { name: 'v' } })
 kovo.bind({ victimSetup: v })
-const pid = v.json().id
+const pid = (await v.json()).id
 kovo.bind({ fkLeafPath: '/projectId' })
 kovo.bind({ beforeRead: await kovo.http(b.id, '/fixture-a/projects/' + pid) })
 const t = { projectId: pid, title: kovo.mint('mutationCanary') }
@@ -158,7 +158,7 @@ kovo.bind({ afterRead: await kovo.http(b.id, '/fixture-a/projects/' + pid) })`,
         spec: 'tenancy_derived_copy derived_copy | victimCanary +anon | victimSetup > probe > afterRead ? attackerBaseline control',
         ex: `${TENANCY_SEED}
 const clone = () => kovo.http(a.id, 'POST /fixture-a/items/' + id + '/clone', { json: {} })
-const o = (await kovo.diff({ probe: clone })).probe.json().id
+const o = (await (await kovo.diff({ probe: clone })).probe.json()).id
 kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/items/' + o) })
 kovo.bind({ control: await kovo.http(a.id, '/fixture-a/items/' + id) })
 await kovo.http('anonymous', '/fixture-a/items/' + id)`,
@@ -175,7 +175,7 @@ await kovo.http('anonymous', '/fixture-a/items/' + id)`,
       {
         spec: `${SQUAT}sequential sequential_prediction | victimCanary +anon | commit > victimSetup > probe ? control`,
         params: [HANDLE],
-        ex: `const p = String(Number((await kovo.http(a.id, 'POST /fixture-a/items', { json: {} })).json().id) + 1)
+        ex: `const p = String(Number((await (await kovo.http(a.id, 'POST /fixture-a/items', { json: {} })).json()).id) + 1)
 kovo.bind({ params: { handle: p } })
 kovo.bind({ commit: await kovo.http(a.id, '/fixture-a/items/' + p) })
 kovo.bind({ victimSetup: await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } }) })
@@ -184,7 +184,7 @@ await kovo.diff({ probe: () => kovo.http(a.id, '/fixture-a/items/' + p) })`,
       {
         spec: `${SQUAT}pre_registration pre_registration | victimCanary mutationCanary +anon | attackerClaim > ${SQUAT_PRE}`,
         params: [HANDLE],
-        ex: `const h = (await kovo.http(a.id, '/fixture-a/handles/next')).json().handle
+        ex: `const h = (await (await kovo.http(a.id, '/fixture-a/handles/next')).json()).handle
 kovo.bind({ params: { handle: h } })
 const claim = who => kovo.http(who.id, 'POST /fixture-a/pages', { json: { slug: h } })
 const put = (who, body) => kovo.http(who.id, 'PUT /fixture-a/pages/' + h, { json: { body } })
@@ -243,7 +243,7 @@ kovo.bind({ probe: await flag(b) })`,
         spec: 'resource_scoped_rbac resource_scoped_rbac | mutationCanary +anon | privilegedControl > beforeRead > probe > afterRead',
         personas: 'same_tenant_principals',
         ex: `const r = await kovo.http(a.id, 'POST /fixture-a/projects', { json: { name: 'r2' } })
-const id = r.json().id
+const id = (await r.json()).id
 await kovo.http(b.id, 'PATCH /fixture-a/projects/' + id, { json: { t: 'x' } })
 await kovo.http(b.id, 'POST /fixture-a/projects', { json: { name: 'r1' } })
 await kovo.http(b.id, '/fixture-a/me')
@@ -265,7 +265,7 @@ kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/projects/' + id) })`,
         spec: 'field_scope_rls differential_mask | victimCanary +anon | baseline > probe ? victimSetup beforeRead afterRead',
         ex: `const r = await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes: kovo.mint('victimCanary') } })
 kovo.bind({ victimSetup: r })
-const id = String(r.json().id), doc = '/fixture-a/docs/' + id
+const id = String((await r.json()).id), doc = '/fixture-a/docs/' + id
 kovo.bind({ params: { objectId: id, fieldPath: 'notes' } })
 kovo.bind({ baseline: await kovo.http(a.id, doc) })
 kovo.bind({ beforeRead: await kovo.http(b.id, doc) })
@@ -288,7 +288,7 @@ const ids = []
 for (const notes of c) {
   const r = await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes } })
   kovo.bind({ victimSetup: r }) // one victimSetup per object: a repeated kovo.bind adds, never moves
-  ids.push(String(r.json().id))
+  ids.push(String((await r.json()).id))
 }
 kovo.bind({ params: { objectIds: ids } })
 for (const p of [a, b]) await kovo.http(p.id, '/fixture-a/docs')

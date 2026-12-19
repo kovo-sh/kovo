@@ -203,7 +203,7 @@ function csrfScript(
   return `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
-  const token = (await kovo.http('victim', kovo.args.base + '/csrf').then(x => (kovo.bind({ control: x }), x))).json().token
+  const token = (await (await kovo.http('victim', kovo.args.base + '/csrf').then(x => (kovo.bind({ control: x }), x))).json()).token
   ${extra.control ?? ''}
   kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }) })
   kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })

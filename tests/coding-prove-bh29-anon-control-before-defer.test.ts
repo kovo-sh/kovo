@@ -73,7 +73,7 @@ const seedScript = (tail = '') => `
   const created = await kovo.http('victim', {
     method: 'POST', url: '/api/records', json: { note: canary },
   }); kovo.bind({ victimSetup: created });
-  const rec = created.json();
+  const rec = (await created.json());
   afterEach(async () => { await kovo.http('victim', { method: 'DELETE', url: '/api/records/' + rec.id }) });
   kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
   await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });

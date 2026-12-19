@@ -119,7 +119,7 @@ const WIRED_EXERCISES: readonly {
         const created = await kovo.http('org_a_owner', {
           method: 'POST', url: '/api/teams', json: { name: vc, description: 'seed' },
         }); kovo.bind({ victimSetup: created });
-        const id = JSON.parse(created.body).id;
+        const id = JSON.parse((await created.text())).id;
         afterEach(() => kovo.http('org_a_owner', { method: 'DELETE', url: '/api/teams/' + id }));
         kovo.bind({ beforeRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/teams/' + id }) });
         await kovo.diff({ probe: () => kovo.http('org_b_owner', {

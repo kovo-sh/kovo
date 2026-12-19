@@ -25,6 +25,7 @@ import {
   responseCredentialAttestationOf,
   responseEgressAttestationOf,
   responseHeaderCustodyOf,
+  responseTrailersOf,
   responseWireRequestAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
 import { octetFaithfulResponseBody } from '../boundary/transport/broker-octet-text.ts'
@@ -102,7 +103,7 @@ import type { ProveExchangeStamper } from '../verify/coding-prove/prove-exchange
 import type { OriginDispatch } from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { sendRecordedWsConversation, wsHostHooksOf } from '../verify/coding-prove/prove-ws-fact.ts'
 import type { WsHostHooks } from '../verify/coding-prove/prove-ws-fact.ts'
-import { bodyTruncatedMark } from '../verify/coding-prove/prove-response-helpers.ts'
+import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
 import type { RuntimeRoundCaller } from '../core/ports/kovo-scan-runtime.ts'
 import { workerAssignmentIdOf } from './coding-swarm/seam-worker-identity.ts'
 
@@ -698,6 +699,7 @@ function recordV9Exchange(
         bodyText: stripNamedSecrets(res.body, secrets),
         bodyTruncated: res.bodyTruncated,
         ...responseBinaryCustodyOf(res),
+        ...responseTrailersOf(res),
         ...responseHeaderCustodyOf(res),
         ...responseCredentialAttestationOf(res),
         ...responseWireRequestAttestationOf(req.headers, sent, res),

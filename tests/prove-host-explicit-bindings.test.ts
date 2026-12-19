@@ -135,12 +135,12 @@ async function harness() {
 const SECONDARY_FK_SCRIPT = `
   const m = kovo.mint('mutationCanary');
   const victim = await kovo.http('org_a', '/api/projects');
-  const projectId = victim.json().projects[0].id;
+  const projectId = (await victim.json()).projects[0].id;
   const base = await kovo.http('org_b', '/api/projects');
   const before = await kovo.http('org_b', '/api/tasks');
   const probe = await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: m, project_id: projectId } });
   const after = await kovo.http('org_b', '/api/tasks');
-  afterEach(() => kovo.http('org_b', '/api/tasks/' + probe.json().id, { method: 'DELETE' }));
+  afterEach(async () => kovo.http('org_b', '/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }));
   kovo.bind({ victimSetup: victim, attackerBaseline: base, beforeRead: before, probe, afterRead: after, fkLeafPath: '/project_id' });
 `
 

@@ -255,7 +255,7 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
   )
   assert.ok(script.includes("kovo.mint('victimCanary')"))
   // B10a: probe + control address the adopted note id, never the notes collection (anon-only control is unscoped).
-  assert.ok(script.includes("const note = notes + '/' + r.json().id"), script)
+  assert.ok(script.includes("const note = notes + '/' + (await r.json()).id"), script)
   for (const role of ['beforeRead', 'probe', 'control'] as const) {
     const line = script.split('\n').find(l => l.includes(slot[role])) ?? ''
     assert.match(line, /\{ url: note[,\s}]/, role)

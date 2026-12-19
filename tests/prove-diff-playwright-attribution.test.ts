@@ -38,7 +38,7 @@ import { noteRealmCopy } from '../src/server/verify/coding-prove/prove-realm-cop
 import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
-import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
+import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -528,6 +528,7 @@ function usersOf(core: ProveHostCore, state: RoundState, tap: LiveRoundTap) {
           origin: APP,
           method: 'GET',
           path,
+          pathAndQuery: path,
           status: 200,
           responseHeaders: { 'content-type': 'application/json' },
           responseBody: '{"ok":true}',

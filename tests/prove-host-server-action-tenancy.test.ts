@@ -122,6 +122,10 @@ const action = (name: string, args: string, role: string | null, persona: string
     : `await ${http}.then(res => (kovo.bind({ ${role}: res }), res))`
 }
 
+/** `res.json()` is `JSON.parse`: a line-framed Flight body (`<id>:<json>` rows) is read via `res.text()`, row 1. */
+const flightData = (call: string): string =>
+  `JSON.parse((await (${call}).text()).split('\\n')[1].slice(2))`
+
 const restGet = (url: string, role: string, persona: string): string =>
   `kovo.bind({ ${role}: await kovo.http('${persona}', { method: 'GET', url: ${url} }) })`
 
@@ -129,7 +133,7 @@ test('Server Action read: Flight-decoded owner object, cross-tenant Next-Action 
   const h = await harness()
   const script = `
     const canary = kovo.mint('victimCanary');
-    const created = (${action('create', '[{ value: canary }]', 'victimSetup', 'owner')}).json();
+    const created = ${flightData(action('create', '[{ value: canary }]', 'victimSetup', 'owner'))};
     const id = created.data.id;
     ${action('read', '[id]', 'probe', 'other')};
   `
@@ -145,7 +149,7 @@ test('Server Action write: POST before/after owner readbacks bind around a reque
   const h = await harness()
   const script = `
     const canary = kovo.mint('victimCanary');
-    const created = (${action('create', '[{ value: canary }]', 'victimSetup', 'owner')}).json();
+    const created = ${flightData(action('create', '[{ value: canary }]', 'victimSetup', 'owner'))};
     const id = created.data.id;
     ${action('read', '[id]', 'beforeRead', 'owner')};
     const mutation = kovo.mint('mutationCanary');
@@ -180,7 +184,7 @@ test('rewritten default handle fails closed with an accurate code; slug mint pas
   // The slug id rides a strict field verbatim, then binds as the owner-read object id the cross-tenant probe targets.
   const slug = `
     const handle = kovo.mint('victimCanary', { format: 'slug' });
-    const created = (${action('create', '[{ id: handle }]', 'victimSetup', 'owner')}).json();
+    const created = ${flightData(action('create', '[{ id: handle }]', 'victimSetup', 'owner'))};
     if (created.serverError) throw new Error('slug rejected: ' + created.serverError);
     const id = created.data.id;
     ${action('create', "[{ id: 'tenantbownrecord0001', value: 'peer' }]", null, 'other')};

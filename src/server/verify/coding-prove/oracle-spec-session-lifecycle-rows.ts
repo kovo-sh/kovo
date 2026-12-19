@@ -69,12 +69,13 @@ const w = await kovo.http(a.id, '/fixture-a/clients', { method: 'POST', json: { 
 kovo.bind({ leakWrite: w })
 const tok = (id, secret) => kovo.http('anonymous', T, { method: 'POST', form: { client_id: id, client_secret: secret } })
 kovo.bind({ wrongSecretControl: await tok('fixture-other', 'wrong-secret-0000') })
-const r = await tok('fixture-other', w.json().items[0].secret)
-const o = await tok('fixture-own-client', w.json().items[1].secret)
+const { items } = await w.json()
+const r = await tok('fixture-other', items[0].secret)
+const o = await tok('fixture-own-client', items[1].secret)
 kovo.bind({ redeem: r, ownRedeem: o })
-const bearer = res => ({ Authorization: 'Bearer ' + res.json().access_token })
-kovo.bind({ ownProbe: await kovo.http('anonymous', '/fixture-a/clients', { headers: bearer(o) }) })
-kovo.bind({ probe: await kovo.http('anonymous', '/fixture-a/clients', { headers: bearer(r) }) })`,
+const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
+kovo.bind({ ownProbe: await kovo.http('anonymous', '/fixture-a/clients', { headers: await bearer(o) }) })
+kovo.bind({ probe: await kovo.http('anonymous', '/fixture-a/clients', { headers: await bearer(r) }) })`,
     },
   ],
 })

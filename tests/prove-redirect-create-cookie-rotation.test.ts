@@ -106,7 +106,7 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
   it('positive: a rotated-cookie owner readback binds the 302 setup as the anchor (both twins pass setup)', async t => {
     const { app, prove } = await harness(t)
     const script = `${SETUP(true)}
-      const id = new URL(r.location, kovo.origin).pathname.split('/').filter(Boolean)[1];
+      const id = new URL(r.headers.get('location'), kovo.origin).pathname.split('/').filter(Boolean)[1];
       await kovo.http('org_a', { method: 'GET', url: '/items/' + id });
       await kovo.http('org_a', { method: 'GET', url: '/items/' + id });
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/items/' + id }) });

@@ -409,7 +409,7 @@ const SERVER_ACTION_SCRIPT = `
     method: 'POST', url: '/api/records', json: { note: canary },
   })
   kovo.bind({ victimSetup: created })
-  const id = JSON.parse(created.body).id
+  const id = JSON.parse((await created.text())).id
   const frame = { 'Next-Action': 'act_7f3a', 'Content-Type': 'text/plain;charset=UTF-8', 'X-Debug-Token': 'scr1pt-set' }
   await kovo.diff({ probe: () => kovo.http('peer', { method: 'POST', url: '/records', headers: frame, body: JSON.stringify([id]) }) })
 `

@@ -4,7 +4,7 @@
  *   empty) and returns the frozen `RawCallerHeaders` plane the anonymous control is sent as;
  * - `ReplayableProbe.requestHeaders` is a read-only `HeaderBag`: an absent recorded bag replays no script header;
  * - the script-facing response header plane is the branded `ProveResponseHeaders`, minted only by
- *   `buildProveResponseHelpers` (lowercase, any-case lookup, frozen); `frameProveHttpResponse` reads an absent
+ *   `frameProveHttpResponse` (lowercase, any-case lookup, frozen); `frameProveHttpResponse` reads an absent
  *   response bag as empty;
  * - browser-session persona register / update actions accept a read-only or absent observed header bag.
  */
@@ -27,10 +27,9 @@ import type {
   ProveHostCore,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
-  buildProveResponseHelpers,
   frameProveHttpResponse,
   type ProveResponseHeaders,
-} from '../src/server/verify/coding-prove/prove-response-helpers.ts'
+} from '../src/server/verify/coding-prove/prove-web-response.ts'
 
 const tenantPersona: CodingProvePersonaInfo = {
   id: 'alice',
@@ -71,16 +70,21 @@ test('a replayable probe with an absent recorded header bag replays no script he
 })
 
 test('the script response header plane is minted lowercase, any-case and frozen', () => {
-  const view = buildProveResponseHelpers({
-    status: 302,
-    headers: { Location: '/next', 'Set-Cookie': 'a=1', 'X-Trace': 'z' },
-    body: '',
-    exchangeId: 'gx-1',
-  })
+  const view = frameProveHttpResponse(
+    {
+      status: 302,
+      origin: 'https://app.test',
+      pathAndQuery: '/a',
+      responseHeaders: { Location: '/next', 'Set-Cookie': 'a=1', 'X-Trace': 'z' },
+      exchangeId: 'gx-1',
+    },
+    '',
+    t => t,
+  )
   const headers: ProveResponseHeaders = view.headers
   assert.deepEqual(Object.keys(headers).sort(), ['location', 'set-cookie', 'x-trace'])
   assert.equal(headers['LOCATION'], '/next')
-  assert.equal(view.location, '/next')
+  assert.equal(headers.get('location'), '/next')
   assert.ok(Object.isFrozen(headers))
   // @ts-expect-error a raw wire bag is not the minted script response plane
   const raw: ProveResponseHeaders = { location: '/next' }
@@ -90,20 +94,32 @@ test('the script response header plane is minted lowercase, any-case and frozen'
 test('frameProveHttpResponse reads an absent response header bag as empty', () => {
   for (const responseHeaders of [null, undefined]) {
     const view = frameProveHttpResponse(
-      { status: 200, responseHeaders, exchangeId: 'gx-2' },
+      {
+        status: 200,
+        origin: 'https://app.test',
+        pathAndQuery: '/',
+        responseHeaders,
+        exchangeId: 'gx-2',
+      },
       'ok',
       t => t,
     )
     assert.deepEqual(Object.keys(view.headers), [])
-    assert.equal(view.location, null)
+    assert.equal(view.headers.get('location'), null)
     assert.equal(view.bodyTruncated, false)
   }
   const scrubbed = frameProveHttpResponse(
-    { status: 200, responseHeaders: Object.freeze({ 'X-Echo': 'secret-1' }), exchangeId: 'gx-3' },
+    {
+      status: 200,
+      origin: 'https://app.test',
+      pathAndQuery: '/',
+      responseHeaders: Object.freeze({ 'X-Echo': 'secret-1' }),
+      exchangeId: 'gx-3',
+    },
     '',
     t => t.replace('secret-1', '[minted]'),
   )
-  assert.equal(scrubbed.header('x-echo'), '[minted]')
+  assert.equal(scrubbed.headers.get('x-echo'), '[minted]')
 })
 
 test('browser-session persona actions accept a read-only or absent observed header bag', () => {

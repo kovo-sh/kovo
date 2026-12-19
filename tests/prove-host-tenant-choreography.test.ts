@@ -116,7 +116,7 @@ async function harness() {
 
 const SETUP = `
   const canary = kovo.mint('victimCanary');
-  const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+  const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
 `
 
 describe('prove-host tenant persona choreography', () => {
@@ -174,7 +174,7 @@ describe('prove-host tenant persona choreography', () => {
     const anonFirst = `
       const canary = kovo.mint('victimCanary');
       await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: canary } });
-      const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const out = await prove(anonFirst)
@@ -185,7 +185,7 @@ describe('prove-host tenant persona choreography', () => {
     const anonControlFirst = `
       const canary = kovo.mint('victimCanary');
       await kovo.http('anonymous', { method: 'GET', url: '/api/notes' });
-      const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
     const ok = await prove(anonControlFirst)
@@ -210,7 +210,7 @@ describe('prove-host tenant persona choreography', () => {
     const { app, prove } = await harness()
     // The host's firstSight inference binds the id org_a's 2xx showed first (`prove-auto-infer.ts`).
     const script = `
-      const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json();
+      const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json());
       await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
       await kovo.http('org_b', { method: 'POST', url: '/api/notes', json: { body: 'b' } });
       kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
@@ -244,9 +244,9 @@ describe('prove-host tenant persona choreography', () => {
     const { app, prove } = await harness()
     const script = `
       const victim = kovo.mint('victimCanary');
-      const created = (await kovo.http('org_a', {
+      const created = (await (await kovo.http('org_a', {
         method: 'POST', url: '/api/notes', json: { body: victim }
-      }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+      }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
       await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
       kovo.mint('mutationCanary');
       const sent = kovo.mint('mutationCanary');
@@ -268,7 +268,7 @@ describe('prove-host tenant persona choreography', () => {
     const { prove } = await harness()
     const out = await prove(`
       const canary = kovo.mint('victimCanary');
-      const created = (await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: canary } })).json();
+      const created = (await (await kovo.http('anonymous', { method: 'POST', url: '/api/notes', json: { body: canary } })).json());
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/x' }) });
     `)
     assert.equal(out.confirmed, false)

@@ -150,7 +150,7 @@ const isInapplicable = (d: MatrixDefect, axis: QuirkAxis, level: string): boolea
 
 /** Script helper: the server-minted note id, read from the body or a PRG `location` (quirks may reframe either). */
 const NOTE_ID =
-  "const noteId = r => { const m = /n[0-9a-f]{16}/.exec(r.body + ' ' + (r.headers.location || '')); " +
+  "const noteId = async r => { const m = /n[0-9a-f]{16}/.exec((await r.text()) + ' ' + (r.headers.get('location') || '')); " +
   "if (!m) throw new Error('no note id: ' + r.status); return m[0]; };"
 
 /** Two-tenant notes service; `vuln` drops the tenant check on reads + writes, `clean` enforces it. */
@@ -189,7 +189,7 @@ const NOTES_SETUP = `${NOTE_ID}
   const created = await kovo.http('a_admin', {
     method: 'POST', url: '/api/notes', json: { body: vc },
   }); kovo.bind({ victimSetup: created });
-  const id = noteId(created);
+  const id = await noteId(created);
   afterEach(() => kovo.http('a_admin', { method: 'DELETE', url: '/api/notes/' + id }));`
 
 /** Cross-tenant read on the notes service (owner + anonymous reads of the same object precede the probe). */

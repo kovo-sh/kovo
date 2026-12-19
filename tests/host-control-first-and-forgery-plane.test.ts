@@ -313,12 +313,12 @@ async function prove(t: Pick<TestContext, 'after'>, peerSelfWrite: boolean) {
   })
   const selfWrite = peerSelfWrite
     ? `const own = await kovo.http('carol', { method: 'POST', url: '/api/items', json: {} });
-       await kovo.http('carol', { method: 'PATCH', url: '/api/items/' + own.json().id, json: { archived: true } });`
+       await kovo.http('carol', { method: 'PATCH', url: '/api/items/' + (await own.json()).id, json: { archived: true } });`
     : ''
   const script = `
     ${selfWrite}
     const created = await kovo.http('bob', { method: 'POST', url: '/api/items', json: {} }); kovo.bind({ victimSetup: created });
-    const id = created.json().id;
+    const id = (await created.json()).id;
     kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id, headers: { 'x-fixture-view': 'compact' } }) });
     await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '/api/items/' + id, json: { archived: true } }) });
     kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id }) });

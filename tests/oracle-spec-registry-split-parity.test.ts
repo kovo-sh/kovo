@@ -32,7 +32,9 @@
  * (pre-write same-URL control, no `?plain=1`) re-pinned xss_stored; the CSO-GAP2 Mode 2 `browser_csrf` route
  * (`kovo.crossSite`) adds its own row; the FCJ S1b-2 pure SDK v2 migration (`{ role }` loop examples to
  * `kovo.bind`, `role:'<slot>'` note prose to backticked slots) re-pinned every route it touched; the CSO-R2b
- * general `kovo.crossSite(routes?)` primitive re-pinned browser_csrf.
+ * general `kovo.crossSite(routes?)` primitive re-pinned browser_csrf; the W1b async Web Response
+ * reader migration (`await r.json()`, `r.headers.get('location')`) re-pinned every route whose example reads a
+ * response body or `Location`.
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
  * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair; the
  * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
@@ -52,26 +54,26 @@ const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex
 
 /** Pre-split digests (first 16 hex of sha256(JSON.stringify(spec))), in registry order. */
 const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
-  ['route:cross_tenant_read', '9b115197a9a48d84'],
-  ['route:cross_tenant_write', 'f54bab27d17312ba'],
-  ['route:tenancy_handle_squat', 'd2060fed1065c313'],
-  ['route:tenancy_aggregate_count', '3e910f21391236df'],
-  ['route:intra_tenant_rbac', '15235889f06b8b6d'],
-  ['route:field_scope_rls', '561b9508e680ae44'],
+  ['route:cross_tenant_read', '0e6976270222b9b1'],
+  ['route:cross_tenant_write', '03517195fc590e55'],
+  ['route:tenancy_handle_squat', 'd9c6a9fae52e1c25'],
+  ['route:tenancy_aggregate_count', '523e449f7492864c'],
+  ['route:intra_tenant_rbac', '449dcddc50f7dad9'],
+  ['route:field_scope_rls', 'e3d029694fa4cfc1'],
   ['route:sensitive_disclosure', '40814594eb100066'],
   ['route:query_differential', 'fd79ef41ffa7ec6b'],
   ['route:compute_expr', 'fcb389fe0fda68dc'],
-  ['route:oob_custody', '777c79bdfb77fb18'],
+  ['route:oob_custody', '7a0de08131b5da2d'],
   ['route:file_boundary', '959565be82998e4f'],
   ['route:auth_state_machine', '9c5093c8d29873e6'],
   ['route:header_contract', 'c492bf5d0b0e01d4'],
   ['route:missing_authentication', '79aa8834ca4c3d22'],
   ['route:anti_abuse_parity', '32606dd36e6a82a3'],
   ['route:signed_url_upload_policy', '7353efc070316475'],
-  ['route:egress_exfil', '0da39875e0bef5b3'],
+  ['route:egress_exfil', '9e50759496157f8e'],
   ['route:protocol_state', '595cc5f5938471a0'],
   ['route:forced_session_invalidation', '0a51184aca25fec4'],
-  ['route:credential_redemption', '1f66999f7e9e53fe'],
+  ['route:credential_redemption', 'b04833fbf08c5141'],
   ['route:timing_dose', '5cdb54838153ed98'],
   ['route:blind_exec_sentinel', '9362ae2c54b4101a'],
   ['route:auth_bypass', '8db04a1807e84dec'],
@@ -82,11 +84,11 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:dual_tenant_abac', '9a4d781d1da1324e'],
   ['v8_family:temporal_revocation', 'b78d0a8c0824af3d'],
   ['v8_family:economic_conservation', '0a3d7083bdcdc2cf'],
-  ['v8_family:cryptographic_scope_replay', '54b43f4916f90aaf'],
+  ['v8_family:cryptographic_scope_replay', 'ff441dcade3bec7a'],
   ['v8_family:parser_cache_differential', '152e488044c07d1d'],
   ['v8_family:cross_surface_pivot', 'e8d2090eaba653ef'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'f97dcfb7e4def4e6f0621d17721ae33875bec912bb99b6598b8f9d28f0f76f64'
+const PRE_SPLIT_REGISTRY_SHA256 = 'f0ffcd075271524712c0a71696b4daaa2061256e267a371cbb67af43ae83affe'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

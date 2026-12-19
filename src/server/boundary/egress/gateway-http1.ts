@@ -98,6 +98,8 @@ export interface CappedResponseBody {
   bodyBytes: number
   bodyTruncated: boolean
   headers: IncomingHttpHeaders
+  /** Response trailer fields (H1 chunked trailer section / H2 trailing HEADERS); `{}` when none or the body was cut. */
+  trailers: IncomingHttpHeaders
   /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
   sseCapture?: SseCaptureSummary
 }
@@ -115,6 +117,8 @@ export interface CappedBodyRead {
   wireComplete: () => boolean
   /** Stop reading the wire once the cap is hit. */
   cancelWire: () => void
+  /** The wire's trailer fields once it ended (H1 `res.trailers`; H2 the stream's `'trailers'` event, else `{}`). */
+  trailers: () => IncomingHttpHeaders
   trackDecomp?: (stream: Duplex | undefined) => void
   /** Settle with the body; must mark the read done. */
   settle: (body: CappedResponseBody) => void
@@ -156,6 +160,7 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
         bodyBytes: total,
         bodyTruncated: truncated,
         headers: outHeaders,
+        trailers: truncated ? {} : cloneNullProtoHeaders(read.trailers()),
       })
     } catch (err) {
       fail(err)
@@ -555,6 +560,7 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
             isDone: () => finished,
             wireComplete: () => res.complete,
             cancelWire: () => res.destroy(),
+            trailers: () => res.trailers,
             trackDecomp: decoder => {
               activeDecoder = decoder ?? null
             },

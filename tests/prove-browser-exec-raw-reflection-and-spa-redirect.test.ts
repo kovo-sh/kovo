@@ -225,8 +225,8 @@ function host() {
 const plant = (payload: string): string => `
   const n = kovo.mint('browserExecNonce')
   const payload = ${payload}
-  const planted = (await kovo.http('alice', '/comments', { method: 'POST', json: { text: payload } })).json().id
-  const benign = (await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })).json().id
+  const planted = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: payload } })).json()).id
+  const benign = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })).json()).id
 `
 const EXECUTING = `'<script>${BINDING}("' + n + '")</script>'`
 /** Live markup carrying the nonce that never calls the sink binding. */

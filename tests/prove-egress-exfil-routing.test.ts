@@ -57,7 +57,7 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 const exportArms = (controlNote: string, probeNote: string): string => `
 for (const [n, role] of [[${controlNote}, 'control'], [${probeNote}, 'probe']])
-  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: n.json().id, webhook: kovo.mint('oobCanary') } }) })`
+  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') } }) })`
 
 const SEED = `const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }); kovo.bind({ victimSetup: s })`
 const OWN = `const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: 'own note' } })`
@@ -67,7 +67,8 @@ const SELF_SECRET_SCRIPT =
   `const mine = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })` +
   exportArms('own', 'mine')
 const NO_TWIN_SCRIPT = `${SEED}
-await kovo.diff({ probe: () => kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: s.json().id, webhook: kovo.mint('oobCanary') } }) })`
+const { id } = await s.json()
+await kovo.diff({ probe: () => kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: id, webhook: kovo.mint('oobCanary') } }) })`
 
 let broker: CanaryBroker
 let target: Server

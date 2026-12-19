@@ -223,7 +223,7 @@ describe('missing_host_victim_canary names ineligible targeted ids', () => {
   it('an integer-id cross-tenant probe without a mint stays rejected and names numeric_id_ineligible', async () => {
     const { prove } = await tenancyHarness()
     const out = await prove(`
-      const created = (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: 'plain' } })).json();
+      const created = (await (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: 'plain' } })).json());
       await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id }) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -237,7 +237,7 @@ describe('missing_host_victim_canary names ineligible targeted ids', () => {
     const { prove, setClean } = await tenancyHarness()
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+      const created = (await (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
       await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'GET', url: '/api/items/' + created.id }) });
     `
     const vuln = await prove(script)

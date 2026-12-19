@@ -125,7 +125,7 @@ describe('S0 sandbox realm purity', () => {
       `(async () => {
         const out = []
         const res = await kovo.http('alice', '/x')
-        for (const v of [res, res.json(), res.json().a, kovo.http('alice', '/x')]) {
+        for (const v of [res, (await res.json()), (await res.json()).a, kovo.http('alice', '/x')]) {
           try { v.constructor.constructor('${ESCAPE_BODY}')(); out.push('escaped') } catch (e) { out.push(e.name) }
         }
         return out.join(',')
@@ -278,7 +278,7 @@ describe('fetch-shaped kovo.http', () => {
       script: `
         const c = kovo.mint('victimCanary')
         const r = await kovo.http('alice', '/api/items', { method: 'POST', json: { note: c } })
-        const views = [r.headers.location, r.headers['set-cookie'], r.header('location'), r.body]
+        const views = [r.headers.location, r.headers['set-cookie'], r.headers.get('location'), (await r.text())]
         console.log('handle', String(views.every(v => v.includes(c))))
         console.log('n', String(views.length))
       `,

@@ -118,6 +118,8 @@ export interface RuntimeHttpResponse {
   readonly body: string
   /** Absent = no broker-captured raw bytes: a byte-exact consumer (ZIP entry parse) fails closed, never reads `body`. */
   readonly binaryCustody?: RuntimeResponseBinaryCustody
+  /** Redacted response trailer fields (H1 chunked / H2 trailing HEADERS), lowercase names; absent = none arrived. */
+  readonly trailers?: Readonly<Record<string, string>>
   /** Absent = no wire reader attested the raw header block: a `Location` consumer fails closed (never "clean"). */
   readonly headerCustody?: RuntimeResponseHeaderCustody
   /**

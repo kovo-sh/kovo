@@ -216,8 +216,8 @@ const ROUND_PROBE = (other: string) => `
   }
   if (user !== undefined) {
     const me = await user.fetch('/api/me')
-    out.me = me.json().account
-    out.meBody = me.body
+    out.meBody = await me.text()
+    out.me = JSON.parse(out.meBody).account
   }
   try {
     await kovo.http(${JSON.stringify(other)}, '/api/me')
@@ -309,7 +309,7 @@ describe('RSR P1 #5a: kovo.users.disposableUser rotates through the vault pool',
         const user = kovo.users.disposableUser
         const statuses = []
         for (let i = 0; i < 2; i++) statuses.push((await user.fetch('/api/limited')).status)
-        return JSON.stringify({ held: user.id, statuses, me: (await user.fetch('/api/me')).json().account })
+        return JSON.stringify({ held: user.id, statuses, me: (await (await user.fetch('/api/me')).json()).account })
       `
       limiter.clear()
       const r1 = await h.round(1, proof, LIMITED, oracle)

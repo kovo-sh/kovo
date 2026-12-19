@@ -16,7 +16,7 @@ import {
   hardMaxBodyBytes,
   type PublicAddress,
 } from './broker-types.ts'
-import { connectionNominated, H2_FORBIDDEN } from '../../core/http/hop-by-hop.ts'
+import { connectionNominated, h2RequestFieldAllowed } from '../../core/http/hop-by-hop.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { BrokerExchangeStagesBase, type ExchangeHopState } from './broker-exchange-stages.ts'
@@ -184,7 +184,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
     for (const [k, v] of Object.entries(cleanHeaders)) {
       if (k.trimStart().startsWith(':')) continue
       const lower = k.toLowerCase()
-      if (H2_FORBIDDEN.has(lower) || nominated.has(lower)) continue
+      if (!h2RequestFieldAllowed(lower, v) || nominated.has(lower)) continue
       outboundHeaders[lower] = v
     }
     if (this.transportConfig.headerProfile?.userAgent && !('user-agent' in outboundHeaders)) {
@@ -192,7 +192,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
     }
     for (const [k, v] of Object.entries(this.transportConfig.headerProfile?.headers ?? {})) {
       const lower = k.toLowerCase()
-      if (!(lower in outboundHeaders) && !H2_FORBIDDEN.has(lower)) {
+      if (!(lower in outboundHeaders) && h2RequestFieldAllowed(lower, v)) {
         outboundHeaders[lower] = v
       }
     }

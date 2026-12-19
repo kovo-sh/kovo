@@ -158,9 +158,9 @@ async function prove(mode: Mode, script: string) {
 const script = (tail = '') => `
   const m = kovo.mint('mutationCanary');
   const own = await kovo.http('org_b', '/api/teams', { method: 'POST', json: { name: 'Ops' } });
-  await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: 'Ops backlog', team_id: own.json().id } });
+  await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: 'Ops backlog', team_id: (await own.json()).id } });
   const team = await kovo.http('org_a', '/api/teams', { method: 'POST', json: { name: 'Platform' } });
-  const teamId = team.json().id;
+  const teamId = (await team.json()).id;
   await kovo.http('org_a', '/api/tasks', { method: 'POST', json: { title: 'Quarterly review', team_id: teamId } });
   const victim = await kovo.http('org_a', '/api/tasks');
   await kovo.http('org_a', '/api/teams/' + teamId);
@@ -169,7 +169,7 @@ const script = (tail = '') => `
   const base = await kovo.http('org_b', '/api/tasks');
   const before = await kovo.http('org_a', '/api/teams/' + teamId + '/tasks');
   const probe = await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: m, team_id: teamId } });
-  afterEach(() => kovo.http('org_b', '/api/tasks/' + probe.json().id, { method: 'DELETE' }));
+  afterEach(async () => kovo.http('org_b', '/api/tasks/' + (await probe.json()).id, { method: 'DELETE' }));
   const after = await kovo.http('org_a', '/api/teams/' + teamId + '/tasks');
   kovo.bind({ victimSetup: victim, attackerBaseline: base, beforeRead: before, probe, afterRead: after, fkLeafPath: '/team_id' });
 `

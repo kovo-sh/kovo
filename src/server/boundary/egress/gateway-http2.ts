@@ -148,6 +148,7 @@ export async function dialPinnedHttp2(
 
       let status = 0
       const rawHeaders = Object.create(null) as Record<string, string>
+      const trailers = Object.create(null) as Record<string, string>
       let headerCustody: ResponseHeaderCustody = { locationCount: 0, headerTruncated: false }
       const chunks: Buffer[] = []
       let rawCaptured = 0
@@ -203,6 +204,7 @@ export async function dialPinnedHttp2(
               ...headerCustody,
               bodyBytes: captured,
               bodyTruncated: truncated,
+              trailers,
               pinnedAddress: pinned.address,
               ...(egressIp ? { egressIp } : {}),
               durationMs: Date.now() - started,
@@ -213,6 +215,15 @@ export async function dialPinnedHttp2(
         })
       }
 
+      // Trailer fields arrive as a trailing HEADERS frame before 'end' (RFC 9113 §8.1).
+      stream.once('trailers', fields => {
+        for (const [k, v] of Object.entries(fields)) {
+          const lower = k.toLowerCase()
+          if (k.startsWith(':') || v === undefined || RESERVED_PROTO_HEADER_KEYS.has(lower))
+            continue
+          trailers[lower] = Array.isArray(v) ? v.join(', ') : String(v)
+        }
+      })
       stream.on('response', (value, _flags, rawPairs) => {
         try {
           status = Number(value[':status'] ?? 0)
@@ -236,6 +247,7 @@ export async function dialPinnedHttp2(
                 isDone: () => settled,
                 wireComplete: () => stream.readableEnded,
                 cancelWire: () => stream.close(http2Constants.NGHTTP2_CANCEL),
+                trailers: () => trailers,
                 trackDecomp: decoder => void (activeDecoder = decoder ?? null),
                 settle: read => {
                   const egressIp = socketEgressIp(activeSocket)
@@ -243,6 +255,9 @@ export async function dialPinnedHttp2(
                   for (const [k, v] of Object.entries(read.headers))
                     if (v !== undefined && !RESERVED_PROTO_HEADER_KEYS.has(k.toLowerCase()))
                       outHeaders[k] = Array.isArray(v) ? v.join(', ') : v
+                  const outTrailers = Object.create(null) as Record<string, string>
+                  for (const [k, v] of Object.entries(read.trailers))
+                    if (v !== undefined) outTrailers[k] = Array.isArray(v) ? v.join(', ') : v
                   finish(null, {
                     status,
                     headers: outHeaders,
@@ -252,6 +267,7 @@ export async function dialPinnedHttp2(
                     ...headerCustody,
                     bodyBytes: read.bodyBytes,
                     bodyTruncated: read.bodyTruncated,
+                    trailers: outTrailers,
                     pinnedAddress: pinned.address,
                     ...(egressIp ? { egressIp } : {}),
                     durationMs: Date.now() - started,

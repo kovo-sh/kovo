@@ -296,7 +296,7 @@ const proof = (envelope: boolean) => ({
     const created = await kovo.http('owner_b', {
       method: 'POST', url: '${DOCS}', json: { title: canary },
     }); kovo.bind({ victimSetup: created });
-    const doc = created.json()${envelope ? '.data.doc' : ''};
+    const doc = (await created.json())${envelope ? '.data.doc' : ''};
     kovo.bind({ control: await kovo.http('owner_b', { method: 'GET', url: '${DOCS}/' + doc.id }) });
     await kovo.diff({ probe: () => kovo.http('owner_a', { method: 'GET', url: '${DOCS}/' + doc.id }) });
   `,
