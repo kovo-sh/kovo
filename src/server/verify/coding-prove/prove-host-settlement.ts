@@ -28,7 +28,11 @@ import {
 } from './prove-handle-squat-settlement.ts'
 import { settleHostBrowserExecRound } from './prove-browser-exec-settlement.ts'
 import { settleFieldScopeRls } from './prove-field-scope-settlement.ts'
-import { runWideGrantPrincipalOf, tenancyRejectFactsOf } from './prove-tenancy-reject-facts.ts'
+import {
+  runWideGrantPrincipalOf,
+  tenancyRejectFactsOf,
+  tenancySettledResult,
+} from './prove-tenancy-reject-facts.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { privateReadCustodyGapOf } from './prove-custody-gap-facts.ts'
 import { baselineReadbackRejectFactsOf } from './prove-readback-shape-diff.ts'
@@ -128,12 +132,7 @@ import {
   priorRunGrantsOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import {
-  inferPathTemplate,
-  tenancyVerdictResult,
-  type RoundExecutionResult,
-  type RoundState,
-} from './prove-round-state.ts'
+import { inferPathTemplate, type RoundExecutionResult, type RoundState } from './prove-round-state.ts'
 import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
 import { settleCanarylessCausalWrite } from './prove-canaryless-write-settlement.ts'
@@ -473,7 +472,7 @@ async function settleTenancy(
             `${mode} mode needs the victim owner's readback of the object after the probe: { role: 'afterRead' }`,
           )
         : null
-  const result = hostGap ?? tenancyVerdictResult(verdict, probe.path, state.exchanges)
+  const result = hostGap ?? tenancySettledResult(verdict, probe, state.exchanges)
   // CT-A: a no-mint read baseline confirms only on owner write custody or a third-tenant same-operation denial.
   const plaintexts = state.canaries.map(c => c.plaintext)
   const custodyVeto =
@@ -643,7 +642,7 @@ async function settleSecondaryFk(
     core,
     plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce),
   )
-  return tenancyVerdictResult(verdict, plan.probe.path, state.exchanges)
+  return tenancySettledResult(verdict, plan.probe, state.exchanges)
 }
 
 async function settleQueryDifferential(

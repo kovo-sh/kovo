@@ -2,8 +2,8 @@
  * Rung-1 (<5s, `$0`) guards for two prove-host settlement fixes (rejection-only / binding-only; the untouched kernel
  * still judges every anchor and probe):
  *   a) `intra_tenant_rbac`: a probe answered exactly like the anonymous control of its own operation (same 3xx +
- *      resolved `Location`, or the same 404) while the (privileged, else same-operation) control got 2xx settles as
- *      `probe_denied_by_target` BEFORE any guard-anchor binding or kernel call; a probe that differs from anon does not;
+ *      resolved `Location`, or the same 404) has NO host raw-status short-circuit: the kernel's reject is the verdict,
+ *      it never confirms, and an unserved probe records no premise gap facts / intent-review cell (no observed allow);
  *   b) PRG (302 / 303) owner creates: `adoptRecordedValue` reads the created id from the same-origin `Location`, the adopted
  *      binding re-anchors on an echoing owner read tagged `victimSetup`, and a seed-canary PRG setup whose only echoing
  *      readback could not bind names that readback and why.
@@ -113,7 +113,7 @@ async function settleRbac(
   return { out, calls }
 }
 
-describe('a) intra_tenant_rbac: a probe answered like the anonymous control settles as probe_denied_by_target', () => {
+describe('a) intra_tenant_rbac: a probe answered like the anonymous control settles through the kernel', () => {
   const owner = ex({ exchangeId: 'c', seq: 1, status: 200, responseBody: '{"id":7}' })
   const bounce = (id: string, persona: string, seq: number, location: string, roleTag?: string) =>
     ex({
@@ -124,66 +124,41 @@ describe('a) intra_tenant_rbac: a probe answered like the anonymous control sett
       responseHeaders: { Location: location },
       ...(roleTag ? { roleTag } : {}),
     })
-
-  test('same 302 + same resolved Location as anon (relative vs absolute) -> denied before guard anchors / kernel', async () => {
-    const { out, calls } = await settleRbac(
-      [
-        owner,
-        bounce('p', 'reader', 2, '/login', 'probe'),
-        bounce('a', 'anonymous', 3, `${ORIGIN}/login`),
-      ],
-      { cli: 'src/a.ts:1', script: 'src/b.ts:2' },
-    )
-    assert.equal(out.confirmed, false)
-    assert.equal(out.failedStage, 'probe_denied_by_target', JSON.stringify(out))
-    assert.equal(out.reasonCode, 'probe_not_ok')
-    assert.match(
-      out.hint ?? '',
-      /^veto=probe_denied_by_target probe=POST \/settings\/:id status=302 typedDenial=false matchesAnonControl=#3 \[-\] HTTP 302 sameLocation=true authorizedControl=#1 \[-\] HTTP 200$/,
-    )
-    assert.equal(calls.kernel, 0)
-    assert.ok(calls.counters.includes('coding_prove.rbac.probe_matches_anon_denial'))
-  })
-
-  test('same 404 as the anon control -> denied', async () => {
-    const { out, calls } = await settleRbac([
-      owner,
-      ex({ exchangeId: 'p', actorPersona: 'reader', seq: 2, status: 404, roleTag: 'probe' }),
-      ex({ exchangeId: 'a', actorPersona: 'anonymous', seq: 3, status: 404 }),
-    ])
-    assert.equal(out.failedStage, 'probe_denied_by_target', JSON.stringify(out))
-    assert.doesNotMatch(out.hint ?? '', /sameLocation/)
-    assert.equal(calls.kernel, 0)
-  })
-
-  test('clean twins: a different Location, a non-2xx control, or no / a different anon answer never settle here', async () => {
-    const twins: RecordedProveExchange[][] = [
-      [
-        owner,
-        bounce('p', 'reader', 2, '/settings/7', 'probe'),
-        bounce('a', 'anonymous', 3, '/login'),
-      ],
-      [
-        ex({ exchangeId: 'c', seq: 1, status: 302, responseHeaders: { location: '/login' } }),
-        bounce('p', 'reader', 2, '/login', 'probe'),
-        bounce('a', 'anonymous', 3, '/login'),
-      ],
+  const anonLike: readonly (readonly [string, RecordedProveExchange[]])[] = [
+    [
+      'same 302 + same resolved Location as anon',
+      [owner, bounce('p', 'reader', 2, '/login', 'probe'), bounce('a', 'anonymous', 3, `${ORIGIN}/login`)],
+    ],
+    [
+      'same 404 as the anon control',
       [
         owner,
         ex({ exchangeId: 'p', actorPersona: 'reader', seq: 2, status: 404, roleTag: 'probe' }),
+        ex({ exchangeId: 'a', actorPersona: 'anonymous', seq: 3, status: 404 }),
       ],
-      [
-        owner,
-        ex({ exchangeId: 'p', actorPersona: 'reader', seq: 2, status: 404, roleTag: 'probe' }),
-        ex({ exchangeId: 'a', actorPersona: 'anonymous', seq: 3, status: 401 }),
-      ],
-    ]
-    for (const twin of twins) {
-      const { out, calls } = await settleRbac(twin)
-      assert.equal(out.confirmed, false)
+    ],
+  ]
+
+  for (const [name, round] of anonLike) {
+    test(`${name} -> the kernel judges it, never confirms, no observed-allow facts (0 FP)`, async () => {
+      const { out, calls } = await settleRbac(round)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.notEqual(out.failedStage, 'probe_denied_by_target', JSON.stringify(out))
+      assert.equal(calls.kernel, 1)
+      assert.equal(out.facts, undefined, JSON.stringify(out.facts))
+      assert.equal(out.intentReview, undefined)
+      assert.match(out.hint ?? '', / probe_outcome=\w+ probe=POST \/settings\/:id status=(302|404) /)
+      assert.ok(calls.counters.includes('coding_prove.rbac.probe_not_served'), calls.counters.join('\n'))
       assert.ok(!calls.counters.includes('coding_prove.rbac.probe_matches_anon_denial'))
-    }
+    })
+  }
+
+  test('conflicting --guard-anchor vs kovo.bind guard anchors still reject typed (no host denial veto first)', async () => {
+    const [, round] = anonLike[0]!
+    const { out, calls } = await settleRbac(round, { cli: 'src/a.ts:1', script: 'src/b.ts:2' })
+    assert.equal(out.confirmed, false)
+    assert.equal(out.failedStage, 'guard_anchor_conflict', JSON.stringify(out))
+    assert.equal(calls.kernel, 0)
   })
 })
 

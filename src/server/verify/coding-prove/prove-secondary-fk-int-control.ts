@@ -24,6 +24,7 @@ import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import { mapFkLeaves, type SmallIntFkControlPremise } from './prove-secondary-fk-settlement.ts'
 import { isSmallIntFkId } from '../../kernel/oracles/tenancy-secondary-fk-minted-int.ts'
+import { foldStatus } from '../../kernel/support/typed-outcome.ts'
 
 const COUNTER = 'coding_prove.secondary_fk.int_control'
 
@@ -63,8 +64,22 @@ const servedPlanes = (exchanges: readonly RecordedProveExchange[]): string[] =>
   exchanges.flatMap(e => [e.responseBody ?? '', ...Object.values(e.responseHeaders)])
 
 /**
+ * The status half of the kernel's leg-c refusal class, on the kernel's own wire fold (`foldStatus`): a validation
+ * refusal (400 / 422), a 403 or a non-gone 404. A raw `4xx` range never stands in for it: a 401 (needs its live-session
+ * proof), 409 / 429 or a gone 410 scripted send never suppresses the host's control. The kernel still judges the rest.
+ */
+function isFkRefusalClass(status: number): boolean {
+  const o = foldStatus(status)
+  return (
+    (o.kind === 'refused' && o.refusal === 'validation') ||
+    o.kind === 'forbidden' ||
+    (o.kind === 'not_found' && !o.gone)
+  )
+}
+
+/**
  * `e`'s JSON body carries, at an `fkLeafPath` leaf, a canonical small int other than `victimFkId`: the only shape the
- * kernel's leg c can accept as a scripted control. A refused same-op send that re-carries the victim id (a retried
+ * kernel's leg c can judge as a scripted control. A refused same-op send that re-carries the victim id (a retried
  * probe), a non-integer leaf or an undecodable body is no control, so it never suppresses the host's.
  */
 function carriesOtherSmallInt(
@@ -85,8 +100,9 @@ function carriesOtherSmallInt(
 }
 
 /**
- * The control request (pure). Skipped when the premise is not a small-int id, the prober already sent a refused
- * same-operation request carrying another small int at an `fkLeafPath` leaf (the script's control: the kernel judges it), the probe's raw body is not a plain, losslessly
+ * The control request (pure). Skipped when the premise is not a small-int id, the prober already sent a same-operation
+ * request in the kernel's FK refusal class carrying another small int at an `fkLeafPath` leaf (the script's control:
+ * the kernel judges it), the probe's raw body is not a plain, losslessly
  * decodable JSON object (no repeated key, no inexact numeral), no `fkLeafPath` leaf carries the victim id, or the
  * drawn id appears in any recorded response.
  */
@@ -105,8 +121,7 @@ export function planSmallIntFkControl(
       e.actorPersona === probe.actorPersona &&
       e.method === probe.method &&
       e.pathAndQuery === probe.pathAndQuery &&
-      e.status >= 400 &&
-      e.status < 500 &&
+      isFkRefusalClass(e.status) &&
       carriesOtherSmallInt(e, fkLeafPath, victimFkId),
   )
   if (scripted) return skipped('scripted_control')
