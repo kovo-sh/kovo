@@ -6,7 +6,6 @@
   "description": "DJ-K2 G1 rejecting FP (tenancy_canary secondary_fk_write, object-binding ledger `noPersistWitness`): victim-minted small-int FK 42 with a prober-denied / victim-served exact read pair and no prober-tenant collision; the only unissued-id control answered 500, and the later prober listing that omits the control row is filtered by the witness write's own title token, so it can only ever render that one row: the absence of the control row proves nothing about persistence. mintedIntReplay replays the real oracle: as recorded it MUST reject with baseline_id_invalid / subReason small_int_fk_unproven; the 1-change twin whose listing is the unfiltered collection confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts",
       "src/server/kernel/support/object-binding-scope.ts",
       "src/server/kernel/support/object-binding-graph.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",

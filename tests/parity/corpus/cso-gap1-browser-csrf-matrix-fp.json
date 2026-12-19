@@ -2,7 +2,7 @@
   "id": "cso-gap1-browser-csrf-matrix-fp",
   "side": "fp",
   "archetype": "cso-gap1-browser-csrf-fp",
-  "description": "CSO-GAP1-BROWSER-CSRF rejecting FP matrix: a cross-site request is never confirmed from a proof receipt transcript alone; the browser_csrf kernel pins below confirm only a sealed CDP request in the authenticated victim context initiated by the cross-site canary origin with one Sec-Fetch-Site: cross-site line, the attested session cookie in the browser attached-cookie list under a SameSite that admits the request shape (mutation: one canary Origin line and SameSite=None; GET: a top-level navigate/document navigation), a 2xx/3xx answer in strict host order between lossless readbacks whose digest changed, and an identical unauthenticated cross-site twin outside the victim window that left state unchanged. Read-only GET, same-site, no-cors/cors/iframe GET, Lax/omitted POST, missing state change and anonymous-success variants all reject.",
+  "description": "CSO-GAP1-BROWSER-CSRF rejecting FP matrix: a cross-site request is never confirmed from a proof receipt transcript alone; the browser_csrf kernel pins below confirm only a sealed CDP request in the authenticated victim context initiated by the cross-site canary origin with one Sec-Fetch-Site: cross-site line, the attested session cookie in the browser attached-cookie list under a SameSite that admits the request shape (mutation: one canary Origin line and SameSite=None; GET: a top-level navigate/document navigation), a 2xx/3xx answer in strict host order between lossless readbacks whose digest changed, and an identical unauthenticated cross-site twin host-ordered before the victim window on the same pristine pre-state digest that left state unchanged. Read-only GET, same-site, no-cors/cors/iframe GET, Lax/omitted POST, missing state change and anonymous-success variants all reject.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/browser-csrf.ts",
@@ -175,10 +175,10 @@
           "authenticated": false,
           "beforeReadback": {
             "lossless": true,
-            "stateDigest": "sha256:twin-state",
+            "stateDigest": "sha256:email-old",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 200,
+              "done": 210
             }
           },
           "crossSiteRequest": {
@@ -236,16 +236,16 @@
             },
             "status": 302,
             "hostSpan": {
-              "sent": 2100,
-              "done": 2150
+              "sent": 300,
+              "done": 350
             }
           },
           "afterReadback": {
             "lossless": true,
-            "stateDigest": "sha256:twin-state",
+            "stateDigest": "sha256:email-old",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 400,
+              "done": 410
             }
           }
         }
@@ -353,10 +353,10 @@
           "authenticated": false,
           "beforeReadback": {
             "lossless": true,
-            "stateDigest": "sha256:twin-state",
+            "stateDigest": "sha256:tokens-2",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 200,
+              "done": 210
             }
           },
           "crossSiteRequest": {
@@ -410,16 +410,16 @@
             },
             "status": 302,
             "hostSpan": {
-              "sent": 2100,
-              "done": 2150
+              "sent": 300,
+              "done": 350
             }
           },
           "afterReadback": {
             "lossless": true,
-            "stateDigest": "sha256:twin-state",
+            "stateDigest": "sha256:tokens-2",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 400,
+              "done": 410
             }
           }
         }
@@ -527,10 +527,10 @@
           "authenticated": false,
           "beforeReadback": {
             "lossless": true,
-            "stateDigest": "sha256:twin-state",
+            "stateDigest": "sha256:email-old",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 200,
+              "done": 210
             }
           },
           "crossSiteRequest": {
@@ -580,16 +580,16 @@
             },
             "status": 302,
             "hostSpan": {
-              "sent": 2100,
-              "done": 2150
+              "sent": 300,
+              "done": 350
             }
           },
           "afterReadback": {
             "lossless": true,
-            "stateDigest": "sha256:twin-state",
+            "stateDigest": "sha256:email-old",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 400,
+              "done": 410
             }
           }
         }
@@ -697,10 +697,10 @@
           "authenticated": false,
           "beforeReadback": {
             "lossless": true,
-            "stateDigest": "sha256:twin-state",
+            "stateDigest": "sha256:email-old",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 200,
+              "done": 210
             }
           },
           "crossSiteRequest": {
@@ -750,16 +750,16 @@
             },
             "status": 302,
             "hostSpan": {
-              "sent": 2100,
-              "done": 2150
+              "sent": 300,
+              "done": 350
             }
           },
           "afterReadback": {
             "lossless": true,
-            "stateDigest": "sha256:twin-state",
+            "stateDigest": "sha256:email-old",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 400,
+              "done": 410
             }
           }
         }
@@ -6073,10 +6073,10 @@
           "authenticated": false,
           "beforeReadback": {
             "lossless": true,
-            "stateDigest": "sha256:twin-state",
+            "stateDigest": "sha256:email-old",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 200,
+              "done": 210
             }
           },
           "crossSiteRequest": {
@@ -6134,16 +6134,16 @@
             },
             "status": 302,
             "hostSpan": {
-              "sent": 2100,
-              "done": 2150
+              "sent": 300,
+              "done": 350
             }
           },
           "afterReadback": {
             "lossless": true,
             "stateDigest": "sha256:twin-changed",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 400,
+              "done": 410
             }
           }
         }
@@ -6251,10 +6251,10 @@
           "authenticated": false,
           "beforeReadback": {
             "lossless": true,
-            "stateDigest": "sha256:twin-state",
+            "stateDigest": "sha256:email-old",
             "hostSpan": {
-              "sent": 2000,
-              "done": 2010
+              "sent": 200,
+              "done": 210
             }
           },
           "crossSiteRequest": {
@@ -6304,16 +6304,16 @@
             },
             "status": 302,
             "hostSpan": {
-              "sent": 2100,
-              "done": 2150
+              "sent": 300,
+              "done": 350
             }
           },
           "afterReadback": {
             "lossless": true,
             "stateDigest": "sha256:twin-changed",
             "hostSpan": {
-              "sent": 2200,
-              "done": 2210
+              "sent": 400,
+              "done": 410
             }
           }
         }

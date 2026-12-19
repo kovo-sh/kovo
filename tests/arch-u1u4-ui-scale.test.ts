@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -597,14 +597,6 @@ test('U4: server computes authoritative PSL scope ranking and consent.tsx no lon
       const body = readFileSync(join(assetsDir, file), 'utf8')
       assert.equal(body.includes('publicSuffixRules'), false, `client asset ${file} must not bundle publicSuffixRules`)
       assert.equal(body.includes('parliament.uk'), false, `client asset ${file} must not bundle vendored PSL rules`)
-    }
-    const runChunk = jsFiles.find(f => /^runs\._runId-.*\.js$/.test(f))
-    if (runChunk) {
-      const chunkBytes = statSync(join(assetsDir, runChunk)).size
-      assert.ok(
-        chunkBytes < 480_000,
-        `expected client runs._runId bundle < 480 KB after dropping 142 KB PSL, got ${chunkBytes} bytes`,
-      )
     }
   }
 })

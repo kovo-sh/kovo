@@ -7,6 +7,7 @@ import {
   assertNoPostSyncSerialTwin,
   assertNoSyncCapture,
   captureSyncArm,
+  kovoUserApi,
   kovoUsersApi,
   runKovoSync,
 } from './prove-actor-surface.ts'
@@ -432,15 +433,18 @@ export function openRoundSandbox(
     if (minted === undefined) throw new Error(`kovo: ${handle} is not a round mint`)
     return minted.plaintext
   }
-  /** A LIFO cleanup after settlement whose failures become `cleanup_warnings`, never swallowed. */
-  const registerCleanup = (
-    cleanup: (...a: unknown[]) => unknown,
-    args: () => readonly unknown[],
-  ): void => {
+  /**
+   * Global `afterEach(fn)`: `fn` (sync or async, any return value) runs as a LIFO cleanup after settlement whose
+   * failures become `cleanup_warnings`, never swallowed.
+   */
+  const afterEach = (fn: unknown): void => {
+    if (typeof fn !== 'function') {
+      throw new ProveSandboxApiMisuseError('afterEach requires a function', AFTER_EACH_USAGE)
+    }
     // A realm entry: the callback runs only inside a watchdog-bounded drain, never on the host stack.
     state.deferred.push(() =>
       runAfterEachCleanup(
-        () => scope.call(cleanup, args().map(unboxRealmValue)),
+        () => scope.call(fn as (...a: unknown[]) => unknown, []),
         w => {
           const clipped = clipUtf8(w.message, PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes).text
           const message = scrubMintedSecretsFromBody(clipped, state)
@@ -448,13 +452,6 @@ export function openRoundSandbox(
         },
       ),
     )
-  }
-  /** Global `afterEach(fn)`: `fn` (sync or async, any return value) runs as a {@link registerCleanup} cleanup. */
-  const afterEach = (fn: unknown): void => {
-    if (typeof fn !== 'function') {
-      throw new ProveSandboxApiMisuseError('afterEach requires a function', AFTER_EACH_USAGE)
-    }
-    registerCleanup(fn as (...a: unknown[]) => unknown, () => [])
   }
   const browserQuiesce = roundBrowserQuiesceOf(core, state)
   const browserCustody = roundBrowserCustody(state, core.targetOrigin, {
@@ -482,6 +479,17 @@ export function openRoundSandbox(
     roundTap: openPlaywrightRoundRecorder(core, state),
   })
   state.deferred.push(() => userPages.closeAll())
+  const users = kovoUsersApi({
+    personas: scopeMetadata.personas,
+    http,
+    secret: (persona, slot) => handshake.secret(persona, slot),
+    pages: userPages,
+    loginAs: target =>
+      callGate(async signal => {
+        const [view] = sandboxPersonaViews([await handshake.loginAs(target, signal)])
+        return view!
+      }),
+  })
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
@@ -494,17 +502,8 @@ export function openRoundSandbox(
       io.bundleArchive ?? null,
     ),
     sync,
-    users: kovoUsersApi({
-      personas: scopeMetadata.personas,
-      http,
-      secret: (persona, slot) => handshake.secret(persona, slot),
-      pages: userPages,
-      loginAs: target =>
-        callGate(async signal => {
-          const [view] = sandboxPersonaViews([await handshake.loginAs(target, signal)])
-          return view!
-        }),
-    }),
+    users,
+    user: kovoUserApi(users),
     principals: kovoPrincipalsApi(scopeMetadata.personas, choreography),
     seed: kovoSeedApi({
       ...choreography,
@@ -515,7 +514,6 @@ export function openRoundSandbox(
     }),
     diff: kovoDiffApi({
       ...choreography,
-      afterEach: registerCleanup,
       bind: slots => applyProveBindCall(state.bindings, state.exchanges, slots),
       view,
       isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',

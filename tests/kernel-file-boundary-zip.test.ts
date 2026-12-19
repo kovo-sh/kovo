@@ -22,7 +22,7 @@ import {
   type FileBoundaryInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import { parseZipBoundary } from '../src/server/kernel/oracles/zip-boundary-parse.ts'
+import { parseZipBoundary } from '../src/server/kernel/wire-archive-leaves.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import { MAX_ZIP_EOCD_SCAN_BYTES } from '../src/server/run-safety-budgets.ts'
 

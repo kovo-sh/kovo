@@ -337,7 +337,9 @@ services:
 
 Write the seed as JSON in `.kovo/emulate.config.json`. Kovo checks this file; it has no YAML parser, so a YAML seed is
 refused. In it, **every service sets `"strict_scopes": true`**, a pinned `port` and `"baseUrl": "http://emulate:<port>"`.
-Stripe also needs `api_keys` set to the fake key the app uses. Without `strict_scopes`, Emulate answers an unknown or
+Stripe also needs `api_keys` set to the fake key the app uses. A fake key that only Emulate accepts is not a secret:
+write it in the lab file and the seed directly and keep it out of `.kovo/.env` (`.env` is for real test-mode keys).
+Kovo refuses a lab whose committed files repeat a value from `.kovo/.env`. Without `strict_scopes`, Emulate answers an unknown or
 bogus token as its first seeded user. That fabricates cross-account access, which would be a false finding, so
 `kovo lab boot` refuses such a lab. Seed at least two users per service (two personas), give Stripe objects
 explicit ids, and set OAuth `redirect_uris` to the app's exact `http://app:<port>/...` callbacks. Every value in
@@ -472,8 +474,11 @@ full, and wait for their own answer. Never answer it yourself, never guess stagi
 permission from earlier messages. Then record their answer with the matching `remediation` command:
 
 - staging: `kovo target confirm <url> --environment staging --owner-confirmed --json`
-- production: `kovo target confirm <url> --environment production --owner-confirmed --staging-unavailable "<their
-  reason>" --json`. Production needs the user's own reason why staging is not available.
+- production: `kovo target confirm <url> --environment production --owner-confirmed --staging-unavailable "<the
+  user's reason>" --json`. Replace the placeholder with the user's own reason why staging is not available.
+
+A live app must be a public HTTPS name without a port (such as `https://staging.example.com`). Kovo answers any other
+live URL, such as `http://127.0.0.1:5173`, with `usage` (exit 8) before asking: run that app in Kovo's lab instead.
 
 Run `kovo scan --origin <url> --json` again afterwards. Kovo keeps one confirmed app: confirming another URL replaces
 it, so a new URL asks again. Live scans default to 10 requests per second (`--max-rps`) and the quick spend preset
@@ -487,22 +492,25 @@ When `kovo setup --json` returns `ok`, check `data.delivered`:
 - `true`: the dashboard is open in the browser, already signed in. Tell the user: "Kovo is installed and your app is
   running in its lab. The dashboard is open."
 - `false`: the browser did not open. Never say the dashboard is open, and never give the bare dashboard URL alone: it
-  needs a one-time sign-in link. Relay `message` in full, run `kovo login --json`, and give the user the one-time
-  sign-in link it returns.
+  needs a one-time sign-in link. `message` and `data.signInUrl` already carry a fresh one: relay `message` in full.
+  If the link expired, run `kovo login --json` and give the user the link in its `message`.
+
+In a remote (SSH) session (`data.remote` is `true`), `message` also says to forward the dashboard port to the user's
+computer (for example `ssh -L 8000:127.0.0.1:8000 <server>`) before opening the link.
 
 Next, the user can start a scan from the dashboard. Before the first scan, tell the user its spend cap in plain words:
 "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it." Use their
 answer: pick the matching `Quick`, `Standard` or `Deep` budget chip in the dashboard, or pass
 `--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never with `--budget`). The
-`kovo scan --json` output reports the choice in `budget` (`preset` and `usd`). To fix findings with you, add Kovo's MCP server (`kovo mcp`) to
+`kovo scan --json` envelope reports the choice in `data.budget` (`preset` and `usd`). To fix findings with you, add Kovo's MCP server (`kovo mcp`) to
 this coding agent; it lists findings and re-checks each fix.
 
 When a scan of the lab app finishes, Kovo writes readable results into the repo, in `.kovo/runs/<run-id>/`
 (gitignored): `report.md` (summary and one section per finding: severity, route, proof, how to reproduce),
 `findings.json`, `findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted; the
-full evidence stays in the dashboard. `kovo scan --json` reports the result in `export`: when `export.kind` is
-`written`, give the user the `export.report` path in your reply. To (re)write any run, use
-`kovo run export <run-id> --json` (its `data.export.report` is the path); add `--repo <path>` when `export.kind` is
+full evidence stays in the dashboard. `kovo scan --json` reports the result in `data.export`: when `data.export.kind`
+is `written`, give the user the `data.export.report` path in your reply. To (re)write any run, use
+`kovo run export <run-id> --json` (its `data.export.report` is the path); add `--repo <path>` when `data.export.kind` is
 `skipped` and the user names the repo.
 
 **What the user will see:** the Kovo dashboard, signed in, with their app ready to scan.

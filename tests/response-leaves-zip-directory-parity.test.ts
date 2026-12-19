@@ -1,14 +1,14 @@
 // @kernel
 /**
  * pmr-cd52f80d6dc7 (G6 one path): the binary export leaf projection (`support/response-leaves.ts`) and the
- * `file_boundary` archive parser (`oracles/zip-boundary-parse.ts`) read ZIPs through the one shared kernel directory
- * parser (`support/zip-directory.ts`), so they agree on what a valid archive is. Each tampered archive below was accepted
+ * `file_boundary` archive parser (`kernel/wire-archive-leaves.ts`) read ZIPs through the one shared kernel directory
+ * parser (`core/http/zip-directory.ts`), so they agree on what a valid archive is. Each tampered archive below was accepted
  * by exactly one of the two former parsers; now both reject it, while the clean twin stays accepted by both (`<5s`).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { crc32, deflateRawSync } from 'node:zlib'
-import { parseZipBoundary } from '../src/server/kernel/oracles/zip-boundary-parse.ts'
+import { parseZipBoundary } from '../src/server/kernel/wire-archive-leaves.ts'
 import { responseLeaves } from '../src/server/kernel/support/response-leaves.ts'
 
 const MARK = 'kovo_zipdir_parity_5a69788796a5b4c3'

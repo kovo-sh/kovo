@@ -353,6 +353,9 @@ const VETO_TOKEN_SPLITS: readonly RegExp[] = [
 const BROKER_CUT_HEADER = 'x-kovo-truncated',
   BROKER_CUT = Object.freeze({ kind: 'cut', by: 'broker_cut_mark' } as const),
   COMPLETE_EOF = Object.freeze({ kind: 'complete_eof' } as const)
+/** The reserved broker cut mark, any case / any value (RFC 9110 field names are case-insensitive). */
+const carriesBrokerCutMark = (headers: Readonly<Record<string, string>>): boolean =>
+  Object.keys(headers).some(k => k.trim().toLowerCase() === BROKER_CUT_HEADER)
 // C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request/JSON-family-or-decoded response bodies, link/disposition headers, path/query tokens. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) hid a link source, so it counts as linked.
 function publicVetoObjectIds(
   ex: FactExchange,
@@ -383,7 +386,7 @@ function publicVetoObjectIds(
     // C91-W1 veto polarity: dispatched events + trailing fragment link; a broker cut / trailing fragment counts as linked.
     sse =
       ct === 'text/event-stream' && resSrc !== null && !rawCut
-        ? sseVetoLinkScan(resSrc, Object.hasOwn(rh, BROKER_CUT_HEADER) ? BROKER_CUT : COMPLETE_EOF)
+        ? sseVetoLinkScan(resSrc, carriesBrokerCutMark(rh) ? BROKER_CUT : COMPLETE_EOF)
         : null
   for (const v of [...raw, rh['content-location'], rh.location, rh['content-disposition']])
     if (v) add(v)

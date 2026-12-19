@@ -138,6 +138,7 @@ async function rig(t: Pick<TestContext, 'after'>, cleanTwin: boolean) {
       release: token => broker.releaseQuiesceLease(RUN_ID, token),
       snapshot: token => broker.snapshotQuiesceLease(RUN_ID, token),
       holdDeadline: token => broker.quiesceHoldDeadline(RUN_ID, token),
+      assignmentOf: () => 'prover',
     },
     send: async (actor, req, signal) => {
       const url = new URL(req.url)

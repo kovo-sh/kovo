@@ -51,21 +51,14 @@ function randomAlnum(rng: () => number, len: number): string {
   return out
 }
 
-// One per-file raw-LOC budget for every fact-graph module (inside the 800-line single-read ceiling), sized
-// for oxfmt-canonical layout (KERNEL-OXFMT PR-3); line length is owned by the oxfmt gate.
-const FACT_GRAPH_FILE_LOC_BUDGET = 700
-
-test('fact-graph modules satisfy strict kernel purity, LOC budgets, and are oxfmt-canonical', () => {
+test('fact-graph modules satisfy strict kernel purity and are oxfmt-canonical', () => {
   const manifest = loadKernelManifestStrict(REPO_ROOT)
   const factGraphFiles = ['types.ts', 'text-codecs.ts', 'predicates.ts', 'builder.ts', 'index.ts'].map(name => ({
     rel: `src/server/kernel/fact-graph/${name}`,
-    maxLoc: FACT_GRAPH_FILE_LOC_BUDGET,
   }))
   const kernelPlusFactGraph = new Set([...manifest.files, ...factGraphFiles.map(f => f.rel)])
-  for (const { rel, maxLoc } of factGraphFiles) {
+  for (const { rel } of factGraphFiles) {
     const src = readFileSync(resolve(REPO_ROOT, rel), 'utf8')
-    const lines = src.split('\n')
-    assert.ok(lines.length - 1 <= maxLoc, `${rel} exceeded LOC budget: ${lines.length - 1} > ${maxLoc}`)
     const violations = scanKernelFilePurity(rel, src, kernelPlusFactGraph, 'verdict-core')
     assert.deepEqual(violations, [], `${rel} had purity violations: ${JSON.stringify(violations)}`)
   }

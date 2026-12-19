@@ -15,7 +15,7 @@
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { isHighEntropyTenancyCanary } from './entity-id-floors.ts'
+import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import type { ScopeCustody } from './tenancy-grant-scope-helpers.ts'
 import {

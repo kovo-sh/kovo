@@ -3,7 +3,8 @@
  * family: the cross-tenant delta, the intra-tenant role families and every C95 W2 adapter family) a live
  * `kernel.evaluateCausalProof` settled, as plain data (every field is JSON: the kernel seals the ledger and mints every
  * arm itself on each evaluation, so replay hands the UNCHANGED kernel the same request and re-derives the same verdict).
- * A pre-P3 cross-tenant capsule is the same `CrossTenantDeltaRequest` arm, so it replays byte-for-byte unchanged.
+ * A pre-P3 cross-tenant capsule is the same `CrossTenantDeltaRequest` arm, so it replays byte-for-byte unchanged; one
+ * recorded before Gap 2A Blocker 2 names no `canaryCustody` and is refused whole (never defaulted to either custody).
  *
  * The structural gate here refuses a corrupted capsule whole (never coerced, never partially replayed); the verdict
  * projection is shared by capture and replay so a recorded and a replayed verdict key compare byte-for-byte.
@@ -64,6 +65,10 @@ const isAnchor = (v: unknown): boolean =>
   (v.kind === 'owner_readback' ||
     (v.kind === 'planted_row' && isRec(v.row) && isStr(v.row.plaintext) && isStr(v.row.table)))
 
+/** Gap 2A Blocker 2: the REQUIRED host canary custody (a capsule naming neither kind is refused whole). */
+const isCanaryCustody = (v: unknown): boolean =>
+  isRec(v) && (v.kind === 'owner_canary_veto' || v.kind === 'standalone')
+
 /** Structural gate of a persisted cross-tenant delta request (the pre-P3 capsule shape, unchanged). */
 function isCrossTenantCapsule(
   v: Record<string, unknown>,
@@ -76,7 +81,7 @@ function isCrossTenantCapsule(
     return false
   if (!isRec(v.outsider) || !isStr(v.outsider.exchangeId) || !isTenancy(v.outsider.tenancy))
     return false
-  return isTenancy(v.victimTenancy) && isAnchor(v.anchor)
+  return isTenancy(v.victimTenancy) && isAnchor(v.anchor) && isCanaryCustody(v.canaryCustody)
 }
 
 /** Structural gate of a persisted causal capsule body: every field the kernel reads has its declared shape. */

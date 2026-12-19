@@ -7,7 +7,7 @@
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { hostname, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { admit, type AdmitRequest } from '../scripts/lib/merge-train-pressure.mts'
@@ -150,8 +150,6 @@ describe('merge-train-pressure measured e2l p90 admission', { concurrency: true 
 
   test('status (real process) prints the measured p90, the sample count and the threshold', async t => {
     const env = sandbox(t, [...queued(2), ...[20, 33, 35].map((m, i) => landed(i, m))])
-    const record = { host: hostname(), ssh: 'unused', repo: REPO_ROOT } // this host is the train host
-    writeFileSync(join(env.KOVO_STATE_DIR, 'merge-train-host.json'), `${JSON.stringify(record)}\n`)
     const r = await spawnAsync(t, process.execPath, [PRESSURE, 'status'], {
       cwd: REPO_ROOT,
       env: { ...env, PATH: process.env.PATH ?? '' },

@@ -25,7 +25,7 @@
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import { assertNever } from '../../run-status.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
-import type { ProveSettlementKind } from './oracle-spec-registry.ts'
+import type { ProveSettlementKind } from './oracle-spec-compile.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { TappedTenancyEvaluation } from './prove-settlement-tenancy-tap.ts'
 import type { ProveCanaryMint } from './prove-tenant-choreography.ts'

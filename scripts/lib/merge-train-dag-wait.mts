@@ -11,7 +11,8 @@
  * consumer, merge-train-standing-consumer.mts, which wakes on every queue-file change) the waiter never kicks;
  * it only re-reads its ticket every `lockPollMs`. With no driver it logs ONE fallback line and kicks
  * `--once --queued-only` sweeps itself, backing off exponentially from `lockPollMs` up to `backoffCapMs` while
- * consecutive sweeps report LOCK_BUSY / IDLE (another consumer holds the lock / nothing claimable yet).
+ * consecutive sweeps report LOCK_BUSY / IDLE / YIELD_FAST_LANE (another consumer holds the lock / nothing claimable
+ * yet / an operator fast-lane holds the train): `sweepPace` classifies every sweep status exhaustively.
  *
  * A head the train itself replaced (merge-train-sibling-rebase.mts `trainRebase`) is followed, not UNRESOLVED.
  *
@@ -28,21 +29,53 @@
  * distinct row detail (kovo-dispatch-results.mjs mergeFailureDetail), never re-dispatching a queued branch.
  */
 import type { MainRedFact } from './merge-batch-main-red.mts'
+import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { p0IdOfBranch, SUPERSEDED_STATUS } from './post-merge-p0-superseded.mts'
 
 /** Queue states in which the ticket is still owned by the train (keep waiting). */
 const LIVE_STATES: ReadonlySet<string> = new Set(['queued', 'in_flight'])
-/** Sweep results after which the dispatcher pauses `lockPollMs` before re-reading the ticket. */
-const PAUSE_SWEEPS: ReadonlySet<string> = new Set([
+/** Every status a `merge-queue-daemon.mjs --once --queued-only --json` sweep reports (merge-train-queue.mjs
+ *  drainRollingTrain + the kick's own spawn / parse failures). */
+const SWEEP_STATUSES = [
   'LOCK_BUSY',
   'IDLE',
+  'YIELD_FAST_LANE',
   'BLOCKED_RED_LOCK',
   'CYCLE_FAILED',
   'STOPPED',
-])
-/** Sweep results that grow the no-driver backoff (the kick was redundant). */
-const BACKOFF_SWEEPS: ReadonlySet<string> = new Set(['LOCK_BUSY', 'IDLE'])
+  'CODE_STALE',
+  'DRAINED',
+] as const
+type SweepStatus = (typeof SWEEP_STATUSES)[number]
+const isSweepStatus = (s: string): s is SweepStatus =>
+  (SWEEP_STATUSES as readonly string[]).includes(s)
+
+/**
+ * How the no-driver waiter paces after a kicked sweep: `backoff` = the kick was redundant (another holder owns the
+ * flock, nothing claimable, or an operator fast-lane holds the train), so pause and grow the exponential backoff;
+ * `pause` = wait `lockPollMs` and re-read before the next kick; `rekick` = the sweep made progress, kick again.
+ * An unknown status pauses (never a tight re-kick loop on a status this waiter does not know).
+ */
+type SweepPace = 'backoff' | 'pause' | 'rekick'
+function sweepPace(status: string): SweepPace {
+  if (!isSweepStatus(status)) return 'pause'
+  switch (status) {
+    case 'LOCK_BUSY':
+    case 'IDLE':
+    case 'YIELD_FAST_LANE':
+      return 'backoff'
+    case 'BLOCKED_RED_LOCK':
+    case 'CYCLE_FAILED':
+    case 'STOPPED':
+    case 'CODE_STALE':
+      return 'pause'
+    case 'DRAINED':
+      return 'rekick'
+    default:
+      return assertNever(status)
+  }
+}
 
 /** One `merge-queue-daemon.mjs --once --queued-only --json` result (status + optional detail). */
 export interface Sweep {
@@ -107,6 +140,7 @@ function sweepReason(sweep: Sweep | undefined): string {
   if (sweep?.status === 'BLOCKED_RED_LOCK') return `main is locked red (${sweep.redLock})`
   if (sweep?.status === 'CYCLE_FAILED') return `merge train cycle failed: ${sweep.error}`
   if (sweep?.status === 'STOPPED') return 'merge train stopped before settlement'
+  if (sweep?.status === 'YIELD_FAST_LANE') return 'an operator --fast-lane holds the merge train'
   return ''
 }
 
@@ -176,7 +210,7 @@ export async function waitForTicket<O>(
       sweep = undefined
       continue
     }
-    if (sweep !== undefined && PAUSE_SWEEPS.has(sweep.status)) {
+    if (sweep !== undefined && sweepPace(sweep.status) !== 'rekick') {
       await deps.sleep(busy > 0 ? backoffMs() : deps.lockPollMs)
       sweep = undefined // re-read the ticket, red lock and driver before the next kick
       continue
@@ -184,11 +218,11 @@ export async function waitForTicket<O>(
     if (!kicking)
       deps.say(
         `[kovo-dispatch] merge-train: no live standing consumer — ${branch} waiter kicks one-shot sweeps ` +
-          `(LOCK_BUSY/IDLE backoff ${deps.lockPollMs}..${Math.max(deps.lockPollMs, deps.backoffCapMs)}ms)`,
+          `(LOCK_BUSY/IDLE/YIELD_FAST_LANE backoff ${deps.lockPollMs}..${Math.max(deps.lockPollMs, deps.backoffCapMs)}ms)`,
       )
     kicking = true
     sweep = await deps.kick()
-    busy = BACKOFF_SWEEPS.has(sweep.status) ? busy + 1 : 0
+    busy = sweepPace(sweep.status) === 'backoff' ? busy + 1 : 0
   }
 }
 

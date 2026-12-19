@@ -32,7 +32,8 @@ import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-te
 /** Live counter: round fact inputs that carried projected broker wire-auth custody (delta = exchanges per call). */
 const WIRE_AUTH_CUSTODY_PLUMBED_COUNTER = 'coding_prove.wire_auth_custody.plumbed'
 
-function wireAuthCustodyPlane(
+/** One exchange's broker wire-auth custody plane (`unprojected` names the host reason, which seals unattested). */
+export function wireAuthCustodyPlane(
   bound: boolean,
   fact: Readonly<HostExchangeFact> | undefined,
 ): WireAuthCustodyPlane {

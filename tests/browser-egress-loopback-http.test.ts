@@ -256,6 +256,7 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
           close: async () => undefined,
         }
       },
+      isConnected: () => true,
       close: async () => undefined,
     }
 

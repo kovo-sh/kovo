@@ -38,7 +38,14 @@ function urlBarrelFolderFor(file: string): UrlBarrelFolder {
 /** Generated-bundle reads (UI build) make a test-side file opaque: the bundle depends on all of src/. */
 const GENERATED_BUNDLE_RE =
   /build\/(?:server|client)\b|npm run build|['"]run['"]\s*,\s*['"]build['"]/
-const IGNORED_TOP_DIRS = new Set(['node_modules', '.git', 'build', 'dist', '.kovo'])
+/** Top-level entries the graph never resolves into (the tree cache also tolerates their git-ignored content). */
+export const IGNORED_TOP_DIRS: ReadonlySet<string> = new Set([
+  'node_modules',
+  '.git',
+  'build',
+  'dist',
+  '.kovo',
+])
 const RESOLVE_SUFFIXES = [
   '',
   '.ts',
@@ -749,52 +756,4 @@ export function buildImportGraph(
     urlResolvedEdges,
     nameOnly,
   }
-}
-
-/** Shell/npm entrypoints: their script invocations are not graph edges, so they seed the suites that run them. */
-const SHELL_ENTRY_DIRS = ['scripts', 'tests']
-
-/** Every `.sh` under SHELL_ENTRY_DIRS plus `package.json` (npm scripts), read once per call. */
-export type ShellEntry = { readonly file: string; readonly text: string }
-export function shellEntries(root: string): ShellEntry[] {
-  const out: ShellEntry[] = []
-  const walk = (dir: string): void => {
-    if (!existsSync(resolve(root, dir))) return
-    for (const e of readdirSync(resolve(root, dir), { withFileTypes: true })) {
-      const rel = `${dir}/${e.name}`
-      if (e.isDirectory() && e.name !== 'node_modules') walk(rel)
-      else if (e.isFile() && e.name.endsWith('.sh'))
-        out.push({ file: rel, text: readFileSync(resolve(root, rel), 'utf8') })
-    }
-  }
-  for (const dir of SHELL_ENTRY_DIRS) walk(dir)
-  const npm = resolve(root, 'package.json')
-  if (existsSync(npm)) out.push({ file: 'package.json', text: readFileSync(npm, 'utf8') })
-  return out
-}
-
-/**
- * Shell/npm entrypoints that run `f`, transitively (an entry named by another entry). Over-approximate: any basename
- * token counts as an invocation. The suites that spawn or path-reference these entries observe `f`.
- */
-export function shellEntrySeeds(entries: readonly ShellEntry[], f: string): string[] {
-  const names = [posix.basename(f)]
-  const hit = new Set<string>()
-  for (let i = 0; i < names.length; i++) {
-    for (const e of entries) {
-      if (hit.has(e.file) || e.file === f || !hasToken(e.text, names[i])) continue
-      hit.add(e.file)
-      if (e.file !== 'package.json') names.push(posix.basename(e.file))
-    }
-  }
-  return [...hit].sort()
-}
-
-/** `token` occurs in `text` not glued to a longer file name (`[\w.-]` before, `[\w-]` after). */
-function hasToken(text: string, token: string): boolean {
-  for (let i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + 1)) {
-    if (!/[\w.-]/.test(text[i - 1] ?? '') && !/[\w-]/.test(text[i + token.length] ?? ''))
-      return true
-  }
-  return false
 }

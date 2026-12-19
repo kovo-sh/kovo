@@ -1,0 +1,29 @@
+/** The `header_contract` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
+import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+
+const HEADER_ALIASES = { variant: ['probe'], control: ['benignControl'] }
+
+export const spec: RouteRow = {
+  menuRank: 130,
+  personas: 'any',
+  route: ['header_contract', 'header_contract', 'open_redirect'],
+  aliases: ['cors_credentialed_read', 'cors', 'open_redirect'],
+  summary: 'A credentialed CORS read honors the canary origin, or a redirect hits the canary.',
+  note:
+    "One surface. CORS: credentialed read with kovo.mint('corsCanaryOrigin') as Origin vs an anonymous " +
+    "control; open_redirect: a 3xx to kovo.mint('redirectCanary') (query or body param only) vs a later control.",
+  modes: [
+    {
+      spec: 'header_contract_cors cors_credentialed_read | corsCanaryOrigin +anon | control variant',
+      aliases: HEADER_ALIASES,
+      ex: `await kovo.http('anonymous', '/fixture-b/me', { role: 'control' })
+await kovo.http(a.id, '/fixture-b/me', { headers: { Origin: kovo.mint('corsCanaryOrigin') }, role: 'variant' })`,
+    },
+    {
+      spec: 'header_contract_open_redirect open_redirect | redirectCanary | control variant',
+      aliases: HEADER_ALIASES,
+      ex: `await kovo.http(a.id, '/fixture-b/go', { query: { next: kovo.mint('redirectCanary') }, role: 'variant' })
+await kovo.http(a.id, '/fixture-b/go', { query: { next: '/home' }, role: 'control' })`,
+    },
+  ],
+}

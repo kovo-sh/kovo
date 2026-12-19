@@ -11,10 +11,19 @@
  *   - `unescaped-decoded-join` (rule 15): a capture / element of a `RegExp#exec`, `String#match` or `JSON.parse`
  *     result spliced bare into a template with a delimiter or another part after it: `/a:b` + `c` and `/a` + `b:c`
  *     both read `/a:b:c`. Escape (or length-prefix) every non-terminal part through any call before the join.
+ * Each value is followed through locals, callbacks and containers (`lossless-binding-identity-dataflow.ts`), which also
+ * adds `decoded-json-identity` (a decoded JSON value stringified into an identity key or equality without the wire
+ * numerals) and `unguarded-json-quantity` (a `parseJsonOrBody` quantity operand without `repeatsJsonKey`).
  * Pure TS-AST (`typescript-v6` parse shared with the firewall), no type checker, no source-text regexes.
  */
 import ts from 'typescript-v6'
 import { isTransparentExpressionWrapper, unwrapExpression } from './ts-unwrap-expression.mts'
+import {
+  callFlowsToIdentitySink,
+  type DataflowRule,
+  readsDecodedQueryPart,
+  scanIdentityDataflow,
+} from './lossless-binding-identity-dataflow.ts'
 
 /** Rules 13-15 scope: the confirmation kernel trees and the protocol codecs. */
 const IDENTITY_KEY_TREES: readonly string[] = [
@@ -28,13 +37,16 @@ export const LOSSY_IDENTITY_KEYS_PENDING_FILE =
 export const LOSSY_IDENTITY_KEYS_DESCRIPTION =
   'Shrink-only per-file ratchet of lossy identity keys (rules 13-15, QA lossy-identity-keys): a number-narrowed ' +
   'value stringified without a safe-integer check, decoded query pairs re-joined without encodeURIComponent, or a ' +
-  'regex / JSON.parse part joined bare beside a delimiter folds wire-distinct values into one key. Read wire ' +
-  'spellings (spelledJsonReading), encode or escape every part, and prune with --write-pending.'
+  'regex / JSON.parse part joined bare beside a delimiter folds wire-distinct values into one key; the dataflow ' +
+  'half follows the value through locals, callbacks and containers (decoded-json-identity, unguarded-json-quantity). ' +
+  'Read wire spellings (spelledJsonReading / exactNumerals), guard quantities with repeatsJsonKey, encode or escape ' +
+  'every part, and prune with --write-pending.'
 
 export type IdentityKeyRule =
   | 'parsed-number-identity'
   | 'unencoded-query-rejoin'
   | 'unescaped-decoded-join'
+  | DataflowRule
 
 export interface IdentityKeyHit {
   readonly file: string
@@ -152,10 +164,13 @@ function reachesKeySink(n: ts.Node, branch: ts.Node): boolean {
     if (ts.isCallExpression(p) && p.arguments.includes(child as ts.Expression)) {
       const callee = unwrap(p.expression)
       if (ts.isPropertyAccessExpression(callee) && KEY_SINKS.has(callee.name.text)) return true
+      // One hop: a same-file function / a caller-bound callback whose parameter sinks the value.
+      if (callFlowsToIdentitySink(p, p.arguments.indexOf(child as ts.Expression))) return true
       continue
     }
     if (ts.isElementAccessExpression(p) && p.argumentExpression === child) return true
     if (ts.isComputedPropertyName(p)) return true
+    if (ts.isBinaryExpression(p) && isEq(p.operatorToken.kind)) return true
     if (ts.isVariableDeclaration(p) && p.initializer === child)
       return ts.isIdentifier(p.name) && sinksLocal(branch, p.name.text)
     if (
@@ -228,15 +243,21 @@ function perSearchParamPair(t: ts.Node): boolean {
   return false
 }
 
-/** `` `${k}=${v}` `` per decoded query pair: a literal run ending in `=` sits between two bare (unencoded) parts. */
+/**
+ * `` `${k}=${v}` `` per decoded query pair: a literal run ending in `=` sits between two bare (unencoded) parts, inside a
+ * callback over search params or with a part derived from a decode through any local / container / callback.
+ */
 function isUnencodedPairJoin(t: ts.TemplateExpression): boolean {
-  if (!perSearchParamPair(t)) return false
+  const perPair = perSearchParamPair(t)
   return t.templateSpans.some((span, i) => {
     const next = t.templateSpans[i + 1]
     return (
       next !== undefined &&
       span.literal.text.endsWith('=') &&
-      !(isEncodeCall(span.expression) && isEncodeCall(next.expression))
+      !(isEncodeCall(span.expression) && isEncodeCall(next.expression)) &&
+      (perPair ||
+        readsDecodedQueryPart(t, span.expression) ||
+        readsDecodedQueryPart(t, next.expression))
     )
   })
 }
@@ -334,5 +355,5 @@ export function scanLossyIdentityKeys(rel: string, sf: ts.SourceFile): IdentityK
     ts.forEachChild(node, visit)
   }
   visit(sf)
-  return out
+  return [...out, ...scanIdentityDataflow(rel, sf)]
 }

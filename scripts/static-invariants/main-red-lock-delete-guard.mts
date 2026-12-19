@@ -177,23 +177,22 @@ function scriptViolations(ctx: RepoInvariantContext): string[] {
 function callerViolations(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
   const ms = ctx.read(MERGE_STREAM)
-  for (const cmd of ['stamp', 'clear', 'identity'])
+  for (const cmd of ['hold', 'clear', 'identity'])
     if (!ms.includes(`red_lock_cli ${cmd} `))
       out.push(`${MERGE_STREAM} must call red_lock_cli ${cmd}`)
-  // Step 0's CI clear judges the lock's writer in the primitive, never by grepping its reason text.
-  if (!ms.includes('red_lock_cli clear --file "$LOCK_FILE" --ci-run '))
-    out.push(`${MERGE_STREAM}: step 0 must clear via --ci-run`)
+  // GitHub red never locks main (12-18): merge-stream's CI check only warns; only an operator hold writes a lock.
+  if (ms.includes('red_lock_cli stamp '))
+    out.push(`${MERGE_STREAM}: a GitHub CI verdict never stamps main-red.lock`)
   if (/grep[^\n]*\^reason=CI/.test(ms))
     out.push(`${MERGE_STREAM}: reason-text red-lock ownership match`)
   const heal = ctx.read(CI_AUTO_HEAL)
-  if (heal.split('clearCiRedLock(paths.lockFile').length - 1 !== 3)
+  // ci-auto-heal never writes a lock; its one removal is the policy retirement of a legacy CI-sourced lock.
+  if (heal.split('retireCiRedLock(paths.lockFile').length - 1 !== 1)
     out.push(
-      `${CI_AUTO_HEAL}: GREEN / LOCAL_GREEN / HEALED must share clearCiRedLock(paths.lockFile`,
+      `${CI_AUTO_HEAL}: the legacy CI lock is retired once, via retireCiRedLock(paths.lockFile`,
     )
-  // The claim is re-judged on the lock as it is on disk: a zero-arity claim is a snapshot verdict (pmr-573c9a270bb8).
-  if (/clearCiRedLock\([^()]*,\s*\(\)\s*=>/.test(heal))
-    out.push(`${CI_AUTO_HEAL}: clearCiRedLock claims must take the lock`)
-  if (heal.includes('clearOwnedRedLock')) out.push(`${CI_AUTO_HEAL} clears only via clearCiRedLock`)
+  for (const banned of ['stampRedLock', 'clearOwnedRedLock', 'clearRedLockById'])
+    if (heal.includes(banned)) out.push(`${CI_AUTO_HEAL}: ${banned} (GitHub red never locks main)`)
   return out
 }
 
@@ -211,12 +210,10 @@ export function clearRedLockById(lockFile, id) {
   return swapRedLock(lockFile, () => id)
 }
 `
-const HEAL_OK = ['GREEN', 'LOCAL_GREEN', 'HEALED']
-  .map(s => `clearCiRedLock(paths.lockFile, lock => lock.ci === '${s}')\n`)
-  .join('')
+const HEAL_OK = 'const retired = retireCiRedLock(paths.lockFile, dry)\n'
 const MERGE_STREAM_OK = `LOCK_FILE="\${STATE_DIR}/main-red.lock"
-printf x | red_lock_cli stamp --file "$LOCK_FILE" --mode refresh-own
-red_lock_cli clear --file "$LOCK_FILE" --ci-run "$RUN" >/dev/null
+printf x | red_lock_cli hold --file "$LOCK_FILE"
+red_lock_cli clear --file "$LOCK_FILE" --exact "$IDENT" >/dev/null
 red_lock_cli identity --file "$LOCK_FILE"
 `
 
@@ -241,8 +238,8 @@ export const invariant: RepoInvariant = {
     },
     violating: {
       [PRIMITIVE]: PRIMITIVE_OK,
-      [CI_AUTO_HEAL]: `${HEAL_OK}clearOwnedRedLock(paths.lockFile)\n`,
-      [MERGE_STREAM]: `${MERGE_STREAM_OK}rm -f -- "$LOCK_FILE"\n`,
+      [CI_AUTO_HEAL]: `${HEAL_OK}stampRedLock(paths.lockFile, body, 'create')\n`,
+      [MERGE_STREAM]: `${MERGE_STREAM_OK}printf x | red_lock_cli stamp --file "$LOCK_FILE" --mode refresh-own\nrm -f -- "$LOCK_FILE"\n`,
       'scripts/lib/other.mts': "const lockFile = join(d, 'main-red.lock')\nunlinkSync(lockFile)\n",
     },
   },
