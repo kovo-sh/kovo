@@ -27,6 +27,7 @@
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
     "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+    "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
     "src/server/kernel/causal/adapters/causal-request-sealer.ts",
@@ -124,6 +125,7 @@
     "src/server/kernel/oracles/blind-exec-sentinel.ts",
     "src/server/kernel/oracles/boundary-witness.ts",
     "src/server/kernel/oracles/browser-clickjacking.ts",
+    "src/server/kernel/oracles/browser-csrf.ts",
     "src/server/kernel/oracles/browser-exec.ts",
     "src/server/kernel/oracles/browser-sso.ts",
     "src/server/kernel/oracles/compute-expr.ts",
@@ -1007,6 +1009,14 @@
     },
     {
       "file": "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
       "reasons": [
         "kernel_directory"
       ],
@@ -2457,6 +2467,14 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/oracles/browser-csrf.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/oracles/browser-exec.ts",
       "reasons": [
         "call_graph_reachable",
@@ -3772,7 +3790,6 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
@@ -3819,12 +3836,9 @@
     {
       "file": "src/server/kernel/support/collection-membership.ts",
       "reasons": [
-        "call_graph_reachable",
-        "export_signature"
+        "call_graph_reachable"
       ],
-      "matchedExports": [
-        "assessCollectionMembership"
-      ],
+      "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
       ]
@@ -4540,8 +4554,6 @@
         "export_signature"
       ],
       "matchedExports": [
-        "assessMissingAuthenticationBoundary",
-        "assessMissingAuthenticationClaim",
         "assessMissingAuthenticationDifferential",
         "verifyMissingAuthenticationReceipt"
       ],

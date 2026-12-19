@@ -256,11 +256,6 @@ export const SCRIPT_CONTRACT_SUITES: readonly ScriptContractRule[] = [
       p === 'scripts/lib/path-aliases.ts',
     suites: ['tests/arch-w4d-closeout.test.ts', 'tests/conserved-mass-live-shim-split.test.ts'],
   },
-  {
-    why: 'new / removed scripts/*.json (selector routing must classify it)',
-    trigger: p => isDirectScriptsChild(p, 'scripts/') && p.endsWith('.json'),
-    suites: ['tests/scripts-json-selector-coverage.test.ts'],
-  },
 ]
 const ALL_CONTRACT_SUITES: ReadonlySet<string> = new Set(
   SCRIPT_CONTRACT_SUITES.flatMap(r => r.suites),

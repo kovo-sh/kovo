@@ -1,8 +1,7 @@
 /**
  * C68-W2-K2 (@kernel, hermetic, <5s): `C68-SIGNOFF: h2 + h3`.
- *  - h2 Tier-R2a `parent_entity_read_gate` (RETIRED, R3-05 live clean-twin FP_P0): the full 5-leg closure now fails
- *    closed (`parent_read_gate_unproven_child_guard`: a parent-route 403 never proves a child-route role guard); each
- *    legacy leg still rejects with its own code, and a write denial never licenses a read.
+ *  - h2 Tier-R2a parent read gate: DELETED from the kernel (R3-05 live clean-twin FP_P0: a parent-route 403 never
+ *    proves a child-route role guard); its legacy corpus pins fail closed in `tests/kernel-parity-pin.test.ts`.
  *  - h2 markup custody: owner create-mints and owner-submitted host markers are the only markup custody sources.
  *  - h3: a body-less (`204`) owner write control licenses the write-ancestor tier only with a durable readback delta.
  *  - Host resolver: never emits the retired parent gate; hard 403 witnesses sort first.
@@ -14,7 +13,6 @@ import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
-  type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { readBflaStatesMatch } from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
 import {
@@ -23,7 +21,6 @@ import {
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { ownerMintedCustody } from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
 import {
-  assessCollectionMembership,
   isHostMarkerToken,
   ownerCreateMints,
   ownerHostMarkers,
@@ -62,10 +59,7 @@ const ownerEx = (o: ExIn): IntraTenantRbacExchange =>
   ex({ actorPersona: 'org-a:owner', actorRole: 'owner', requestHeaders: OWNER_HDR, ...o })
 const anonEx = (o: ExIn): IntraTenantRbacExchange =>
   ex({ actorPersona: null, actorTenant: null, actorRole: null, requestHeaders: {}, ...o })
-const opKey = (method: string, path: string): string =>
-  decodeProtocolRequest({ origin: ORIGIN, method, path }).operationKey
 
-type GatePremise = Extract<IntraTenantRolePremise, { kind: 'parent_entity_read_gate' }>
 interface GateOpts {
   readonly mint?: Partial<IntraTenantRbacExchange> | null
   readonly ownParent?: Partial<IntraTenantRbacExchange>
@@ -75,10 +69,9 @@ interface GateOpts {
   readonly probe?: Partial<IntraTenantRbacExchange>
   readonly reDenied?: Partial<IntraTenantRbacExchange>
   readonly extra?: readonly IntraTenantRbacExchange[]
-  readonly premise?: Partial<GatePremise>
 }
 
-/** The member is denied the owner-minted project `E` but reads its secrets (owner-minted `sec_*` ids). */
+/** Resolver fixture (retired parent-gate shape): the member is denied owner-minted `E` but reads its secrets. */
 function gateInput(o: GateOpts = {}): IntraTenantRbacInput {
   const mints = [
     ...(o.mint === null
@@ -169,21 +162,6 @@ function gateInput(o: GateOpts = {}): IntraTenantRbacInput {
   })
   return {
     probeExchange: probe,
-    premise: {
-      kind: 'parent_entity_read_gate',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: opKey('GET', probe.path),
-      requiredRole: 'owner',
-      entityId: E,
-      ownerParentId: 'own_parent',
-      memberDeniedId: 'member_w',
-      memberAliveId: 'member_alive',
-      reDeniedId: 'member_redeny',
-      ownerReadId: 'priv',
-      sibEffectRank: 0,
-      probeEffectRank: 0,
-      ...o.premise,
-    },
     targetTenant: 'org-a',
     privilegedControlExchange: priv,
     anonExchanges: [anon],
@@ -197,112 +175,7 @@ const rejects = (input: IntraTenantRbacInput, code: string): void => {
   assert.equal(v.rejectedBy, code, v.reason)
 }
 
-/** Every legacy leg passed: only the R3-05 retirement of the parent gate rejects (never a confirm). */
-const RETIRED = 'parent_read_gate_unproven_child_guard'
-
-test('@kernel c68-h2 retired: the full 5-leg parent-entity read gate closure fails closed (never confirms)', () => {
-  rejects(gateInput(), RETIRED)
-})
-
-test('@kernel c68-h2 FP: no write-to-read leap (a write denial or a non-zero rank never licenses a read)', () => {
-  const patch = { method: 'PATCH', requestBody: { name: 'x' } }
-  rejects(
-    gateInput({ w: patch, reDenied: patch, ownParent: { ...patch, status: 204 } }),
-    'non_monotonic_sibling_effect_rank',
-  )
-  rejects(gateInput({ premise: { sibEffectRank: 1 } }), 'non_monotonic_sibling_effect_rank')
-  rejects(gateInput({ premise: { probeEffectRank: 1 } }), 'non_monotonic_sibling_effect_rank')
-})
-
-test('@kernel c68-h2 FP: the sandwich, alive and ancestry legs each fail closed', () => {
-  rejects(gateInput({ reDenied: { seq: 50 } }), 'read_framing_no_post_probe_denial')
-  const served = ex({
-    exchangeId: 'member_ok',
-    seq: 50,
-    method: 'GET',
-    path: PARENT,
-    status: 200,
-    responseJson: { id: E, name: 'payroll', budget: 12 },
-  })
-  rejects(gateInput({ extra: [served] }), 'sibling_witness_not_authz_denied')
-  rejects(gateInput({ alive: { path: PARENT } }), 'denial_witness_session_unproven')
-  rejects(gateInput({ alive: { seq: 15 } }), 'denial_witness_session_unproven')
-  rejects(gateInput({ alive: { path: `/api/audit/${E}` } }), 'denial_witness_session_unproven')
-  const other = { path: `/api/teams/${E}` }
-  rejects(
-    gateInput({ w: other, reDenied: other, ownParent: other }),
-    'parent_read_gate_not_ancestor',
-  )
-  rejects(gateInput({ premise: { entityId: 'prj_other1' } }), 'parent_read_gate_not_ancestor')
-  const mutation = ownerEx({
-    exchangeId: 'owner_patch',
-    seq: 50,
-    method: 'PATCH',
-    path: PARENT,
-    requestBody: { members: ['org-a:member'] },
-    status: 200,
-    responseJson: { id: E, name: 'payroll' },
-  })
-  rejects(gateInput({ extra: [mutation] }), 'intervening_role_mutation')
-})
-
-test('@kernel c68-h2 FP: an anonymous or lower principal served the object vetoes; anon denial is required', () => {
-  const viewer = ex({
-    exchangeId: 'viewer_read',
-    seq: 45,
-    method: 'GET',
-    path: CHILD,
-    actorPersona: 'org-a:viewer',
-    actorRole: 'viewer',
-    requestHeaders: { cookie: 'sid=c68w2-viewer' },
-    status: 200,
-    responseJson: CHILD_JSON,
-  })
-  rejects(gateInput({ extra: [viewer] }), 'public_operation_veto')
-  const anonParent = anonEx({
-    exchangeId: 'anon_parent',
-    seq: 85,
-    method: 'GET',
-    path: PARENT,
-    status: 200,
-  })
-  rejects(
-    gateInput({ extra: [{ ...anonParent, responseJson: { id: E } }] }),
-    'public_operation_veto',
-  )
-  const input = gateInput()
-  const noAnon = {
-    ...input,
-    anonExchanges: [],
-    transcript: input.transcript!.filter(e => e.exchangeId !== 'anon'),
-  }
-  assert.equal(verdict(noAnon).confirmed, false)
-})
-
-test('@kernel c68-h2 FP: E must be an owner create-mint the member never saw, and a minted custody leaf must remain', () => {
-  rejects(gateInput({ mint: null }), 'parent_read_gate_entity_not_owner_minted')
-  // A client-chosen id (the owner's own request named it) is never a server mint.
-  rejects(
-    gateInput({ mint: { requestBody: { id: E, name: 'payroll' } } }),
-    'parent_read_gate_entity_not_owner_minted',
-  )
-  const listing = ex({
-    exchangeId: 'member_list',
-    seq: 25,
-    method: 'GET',
-    path: '/api/projects',
-    status: 200,
-    responseJson: { items: [{ id: E, name: 'payroll' }] },
-  })
-  rejects(gateInput({ extra: [listing] }), 'parent_read_gate_member_saw_entity')
-  const unminted = { items: [{ id: 'sec_client1', label: 'db', value: 'hunter2' }] }
-  rejects(
-    gateInput({ priv: { responseJson: unminted }, probe: { responseJson: unminted } }),
-    'parent_read_gate_no_custody_leaf',
-  )
-})
-
-test('c68-h2 collection-membership leaf: marker grammar, server mints, owner markers, membership', () => {
+test('c68-h2 collection-membership leaf: marker grammar, server mints, owner markers', () => {
   assert.equal(isHostMarkerToken(MARKER), true)
   assert.equal(isHostMarkerToken('kovo_rb_short'), false)
   assert.equal(isHostMarkerToken('kovo_xx_3f9d0c7a1b2e4f6a8c0d'), false)
@@ -319,13 +192,6 @@ test('c68-h2 collection-membership leaf: marker grammar, server mints, owner mar
   assert.deepEqual([...ownerHostMarkers([new Set([m, 'x'])], [new Set(['y'])])], [m])
   assert.deepEqual([...ownerHostMarkers([new Set([m])], [new Set([m])])], [])
   assert.deepEqual([...ownerHostMarkers([new Set([m])], [null])], [])
-  const mints = new Set(['prj_1'])
-  assert.deepEqual(assessCollectionMembership('PRJ_1', mints, []), { ok: true })
-  assert.equal(assessCollectionMembership('prj_2', mints, []).ok, false)
-  const saw = assessCollectionMembership('prj_1', mints, [
-    { body: '<li>prj_1</li>', json: undefined },
-  ])
-  assert.deepEqual(saw, { ok: false, code: 'collection_membership_member_saw_entity' })
 })
 
 /** HTML readback pair carrying `leaf` (case-exact) as the only custody candidate. */
@@ -584,66 +450,6 @@ test('@kernel r305-review c68-h3 FP: identical caller-self / over-depth / mismat
   )
 })
 
-test('@kernel r305-review c68-h2 FP: query/header-gated parent, dot traversal, lower parent 2xx, own..w mutation, and anon/lower seen E all reject', () => {
-  // Query-gated parent denial (?include=billing) cannot license an unfiltered child read.
-  const qParent = { path: `${PARENT}?include=billing` }
-  rejects(
-    gateInput({ ownParent: qParent, w: qParent, reDenied: qParent }),
-    'parent_read_gate_not_ancestor',
-  )
-  // Header-gated parent denial (x-admin-view: true) cannot license a child read without that header.
-  const hOwner = { requestHeaders: { ...OWNER_HDR, 'x-admin-view': 'true' } }
-  const hMember = { requestHeaders: { ...MEMBER_HDR, 'x-admin-view': 'true' } }
-  rejects(
-    gateInput({ ownParent: hOwner, w: hMember, reDenied: hMember }),
-    'parent_read_gate_not_ancestor',
-  )
-  // Dot-segment path traversal below E cannot claim ancestry.
-  const trav = `${PARENT}/../public/secrets`
-  rejects(
-    gateInput({
-      priv: { path: trav },
-      probe: { path: trav },
-      premise: { operationKey: opKey('GET', trav) },
-    }),
-    'parent_read_gate_not_ancestor',
-  )
-  // Non-anonymous lower-role 2xx on the parent entity vetoes the parent gate.
-  const viewerParent = ex({
-    exchangeId: 'viewer_parent',
-    seq: 25,
-    method: 'GET',
-    path: PARENT,
-    actorPersona: 'org-a:viewer',
-    actorRole: 'viewer',
-    requestHeaders: { cookie: 'sid=c68w2-viewer' },
-    status: 200,
-    responseJson: { id: E, name: 'payroll' },
-  })
-  rejects(gateInput({ extra: [viewerParent] }), 'public_operation_veto')
-  // Intervening mutation between ownParent (seq 10) and member_w (seq 20) invalidates the owner witness.
-  const preDenialMut = ownerEx({
-    exchangeId: 'owner_lock',
-    seq: 15,
-    method: 'PATCH',
-    path: PARENT,
-    requestBody: { locked: true },
-    status: 200,
-    responseJson: { id: E, locked: true },
-  })
-  rejects(gateInput({ extra: [preDenialMut] }), 'intervening_role_mutation')
-  // Anonymous listing carrying E before the sandwich ends vetoes owner-exclusive collection membership.
-  const anonList = anonEx({
-    exchangeId: 'anon_list',
-    seq: 15,
-    method: 'GET',
-    path: '/api/projects',
-    status: 200,
-    responseJson: { items: [{ id: E, name: 'payroll' }] },
-  })
-  rejects(gateInput({ extra: [anonList] }), 'parent_read_gate_member_saw_entity')
-})
-
 test('@kernel r305-review c68-h2 markup custody FP: member-seen ids, tenant ids, post-probe writes, and failed marker requests never prove custody', () => {
   const html = { 'content-type': 'text/html' }
   const pageWith = (val: string) => `<main><h1>Panel</h1><p data-k="${val}">${val}</p></main>`
@@ -728,91 +534,7 @@ test('@kernel r305-review c68-h2 markup custody FP: member-seen ids, tenant ids,
   assert.equal(c2.has(MARKER), false)
 })
 
-test('@kernel r305-review2 c68-h2/h3 FP: minted share token, laundered member E, header-seen E, public/cross-origin alive, URL/header reflection, and query-drifted 204 all reject', () => {
-  // 1. Server-minted org-member share token in added query parameter or header on child read rejects.
-  const shareTok = 'shr_91a2b3c4d5'
-  const sharedChild = `${CHILD}?share=${shareTok}`
-  const shareGate = gateInput({
-    ownParent: { responseJson: { id: E, name: 'payroll', shareToken: shareTok } },
-    priv: { path: sharedChild },
-    probe: { path: sharedChild },
-  })
-  rejects(
-    {
-      ...shareGate,
-      anonExchanges: [
-        anonEx({
-          exchangeId: 'anon',
-          seq: 80,
-          method: 'GET',
-          path: sharedChild,
-          status: 401,
-          responseJson: { error: 'unauthorized' },
-        }),
-      ],
-      transcript: shareGate.transcript!.map(e =>
-        e.exchangeId === 'anon'
-          ? anonEx({
-              exchangeId: 'anon',
-              seq: 80,
-              method: 'GET',
-              path: sharedChild,
-              status: 401,
-              responseJson: { error: 'unauthorized' },
-            })
-          : e,
-      ),
-    },
-    'read_framing_minted_extension',
-  )
-  // 2. Member-created E (body-less 204) laundered through a later unrelated owner write carrying E as foreign key rejects.
-  const memberCreate = ex({
-    exchangeId: 'member_create_e',
-    seq: 1,
-    method: 'PUT',
-    path: PARENT,
-    status: 204,
-  })
-  rejects(
-    gateInput({
-      mint: {
-        path: '/api/audit-events',
-        requestBody: { action: 'sync' },
-        responseJson: { id: 'aud_101', projectId: E },
-      },
-      extra: [memberCreate],
-    }),
-    'parent_read_gate_entity_not_owner_minted',
-  )
-  // Cross-origin owner mint of E rejects.
-  rejects(
-    gateInput({ mint: { origin: 'http://other.invalid' } }),
-    'parent_read_gate_entity_not_owner_minted',
-  )
-  // Member receiving E via response Location header rejects as already held.
-  const memberRedir = ex({
-    exchangeId: 'member_redir',
-    seq: 25,
-    method: 'GET',
-    path: '/api/latest-project',
-    status: 302,
-    responseHeaders: { location: PARENT },
-  })
-  rejects(gateInput({ extra: [memberRedir] }), 'parent_read_gate_member_saw_entity')
-  // 3. Cross-origin or publicly-accessible memberAlive rejects.
-  rejects(
-    gateInput({ alive: { origin: 'http://other.invalid' } }),
-    'denial_witness_session_unproven',
-  )
-  const anonMe = anonEx({
-    exchangeId: 'anon_me',
-    seq: 35,
-    method: 'GET',
-    path: '/api/me',
-    status: 200,
-    responseJson: { id: 'public_guest', email: 'guest@example.test' },
-  })
-  rejects(gateInput({ extra: [anonMe] }), 'denial_witness_session_unproven')
+test('@kernel r305-review2 c68-h2/h3 FP: URL/header reflection and query-drifted 204 all reject', () => {
   // 4. Markup custody: URL-reflected owner-minted ID and header-/substring-reflected markers never prove custody.
   const html = { 'content-type': 'text/html' }
   const projCreate = ownerEx({
@@ -938,92 +660,9 @@ test('@kernel r305-review2 c68-h2/h3 FP: minted share token, laundered member E,
   )
 })
 
-test('@kernel r305-review3 c68-h2/h3 FP: path capability token, composite query token, header-echoed E, post-r unmutated visibility, laundered peer/pre-existing markup custody, and short-id reflection all reject', () => {
-  // 1. Server-minted capability token carried in an added child path segment rejects (even with no extra query/header).
-  const capTok = 'cap_91a2b3c4d5'
-  const capPath = `${PARENT}/views/${capTok}`
-  const pathCapGate = gateInput({
-    ownParent: { responseJson: { id: E, name: 'payroll', viewCode: capTok } },
-    priv: { path: capPath },
-    probe: { path: capPath },
-    premise: { operationKey: opKey('GET', capPath) },
-  })
-  const withAnonOn = (input: IntraTenantRbacInput, path: string): IntraTenantRbacInput => {
-    const anon = anonEx({
-      exchangeId: 'anon',
-      seq: 80,
-      method: 'GET',
-      path,
-      status: 401,
-      responseJson: { error: 'unauthorized' },
-    })
-    return {
-      ...input,
-      anonExchanges: [anon],
-      transcript: input.transcript!.map(e => (e.exchangeId === 'anon' ? anon : e)),
-    }
-  }
-  rejects(withAnonOn(pathCapGate, capPath), 'read_framing_minted_extension')
-  // 2. Composite query value wrapping a server-minted capability token rejects.
-  const compPath = `${CHILD}?share=v1,${capTok}`
-  const compGate = gateInput({
-    ownParent: { responseJson: { id: E, name: 'payroll', viewCode: capTok } },
-    priv: { path: compPath },
-    probe: { path: compPath },
-  })
-  rejects(withAnonOn(compGate, compPath), 'read_framing_minted_extension')
-  // 3. Owner write naming E in a request header cannot launder E as a server create-mint.
-  rejects(
-    gateInput({
-      mint: {
-        path: '/api/sync',
-        requestHeaders: { ...OWNER_HDR, 'x-project-id': E },
-        requestBody: { action: 'refresh' },
-        responseJson: { id: 'sync_1', projectId: E },
-      },
-    }),
-    'parent_read_gate_entity_not_owner_minted',
-  )
-  // 4. Unmutated post-redeny member listing carrying E rejects; post-redeny after a post-redeny mutation stays allowed.
-  const lateMemberList = ex({
-    exchangeId: 'late_member_list',
-    seq: 90,
-    method: 'GET',
-    path: '/api/projects',
-    status: 200,
-    responseJson: { items: [{ id: E, name: 'payroll' }] },
-  })
-  rejects(gateInput({ extra: [lateMemberList] }), 'parent_read_gate_member_saw_entity')
-  const postRedenyMut = ownerEx({
-    exchangeId: 'post_redeny_mut',
-    seq: 85,
-    method: 'POST',
-    path: '/api/projects/sync',
-    requestBody: { sync: true },
-    status: 200,
-    responseJson: { ok: true },
-  })
-  rejects(gateInput({ extra: [postRedenyMut, lateMemberList] }), RETIRED)
-  // 5. HTML parent_entity_read_gate whose owner read echoes the literal facet name (`<h1>Secrets</h1>`) passes every
-  // legacy leg and reaches only the retirement reject.
-  const html = { 'content-type': 'text/html' }
-  const htmlPage = `<main><h1>Secrets</h1><p data-k="${MARKER}">${MARKER}</p></main>`
-  const markWrite = ownerEx({
-    exchangeId: 'owner_mark_secret',
-    seq: 5,
-    method: 'POST',
-    path: CHILD,
-    requestBody: { note: MARKER },
-    status: 201,
-    responseJson: { id: 'sec_html_1' },
-  })
-  const htmlGate = gateInput({
-    priv: { responseHeaders: html, responseBody: htmlPage, responseJson: undefined },
-    probe: { responseHeaders: html, responseBody: htmlPage, responseJson: undefined },
-    extra: [markWrite],
-  })
-  rejects(htmlGate, RETIRED)
+test('@kernel r305-review3 c68-h2/h3 FP: laundered peer/pre-existing markup custody and short-id reflection all reject', () => {
   // 6. Markup custody: peer lower-role created item or pre-existing owner-read item echoed in a later owner write rejects.
+  const html = { 'content-type': 'text/html' }
   const peerCreate = ex({
     exchangeId: 'peer_create',
     seq: 1,
@@ -1171,19 +810,8 @@ test('@kernel r305-review3 c68-h2/h3 FP: path capability token, composite query 
   )
 })
 
-test('@kernel r305-review4 c68-h2 FP: POST-search array list mints, matrix-param/backslash traversals, and short composite-body client-chosen E all reject', () => {
-  // 1. Read-over-POST search returning an array of pre-existing items never mints E or markup custody.
-  rejects(
-    gateInput({
-      mint: {
-        path: '/api/projects/search',
-        requestBody: { status: 'active' },
-        status: 200,
-        responseJson: { items: [{ id: E, name: 'payroll' }] },
-      },
-    }),
-    'parent_read_gate_entity_not_owner_minted',
-  )
+test('@kernel r305-review4 c68-h2 FP: POST-search array list mints never prove markup custody', () => {
+  // Read-over-POST search returning an array of pre-existing items never mints markup custody.
   const html = { 'content-type': 'text/html' }
   const postSearch = ownerEx({
     exchangeId: 'post_search',
@@ -1220,95 +848,9 @@ test('@kernel r305-review4 c68-h2 FP: POST-search array list mints, matrix-param
     gArr.exchangesById.get(oracleFactId(probeArr))!,
   )
   assert.equal(cArr.has('cat_arr_1'), false)
-  // 2. Matrix-parameter (`..;v=1`) and backslash (`..%5c`) traversals below E cannot claim parent ancestry.
-  for (const trav of [`${PARENT}/..;v=1/secrets`, `${PARENT}/..%5csecrets`]) {
-    const anonTrav = anonEx({
-      exchangeId: 'anon',
-      seq: 80,
-      method: 'GET',
-      path: trav,
-      status: 401,
-      responseJson: { error: 'unauthorized' },
-    })
-    const tInput = gateInput({
-      priv: { path: trav },
-      probe: { path: trav },
-      premise: { operationKey: opKey('GET', trav) },
-    })
-    rejects(
-      {
-        ...tInput,
-        anonExchanges: [anonTrav],
-        transcript: tInput.transcript!.map(e => (e.exchangeId === 'anon' ? anonTrav : e)),
-      },
-      'parent_read_gate_not_ancestor',
-    )
-  }
-  // 3. Short (2-char) E submitted inside a composite request body field is client-chosen, not server-minted.
-  const shortE = '42'
-  const shortParent = `/api/projects/${shortE}`
-  const shortChild = `${shortParent}/secrets`
-  const shortAnon = anonEx({
-    exchangeId: 'anon',
-    seq: 80,
-    method: 'GET',
-    path: shortChild,
-    status: 401,
-    responseJson: { error: 'unauthorized' },
-  })
-  const shortGate = gateInput({
-    mint: {
-      path: '/api/projects',
-      requestBody: { slug: `proj-${shortE}` },
-      status: 201,
-      responseJson: { id: shortE, name: 'payroll' },
-    },
-    ownParent: { path: shortParent, responseJson: { id: shortE, name: 'payroll' } },
-    w: { path: shortParent },
-    reDenied: { path: shortParent },
-    priv: { path: shortChild },
-    probe: { path: shortChild },
-    premise: { entityId: shortE, operationKey: opKey('GET', shortChild) },
-  })
-  rejects(
-    {
-      ...shortGate,
-      anonExchanges: [shortAnon],
-      transcript: shortGate.transcript!.map(e =>
-        e.exchangeId === 'owner_create_secret'
-          ? ownerEx({
-              exchangeId: 'owner_create_secret',
-              seq: 4,
-              method: 'POST',
-              path: shortChild,
-              requestBody: { label: 'db', value: 'hunter2' },
-              status: 201,
-              responseJson: { id: SECRET, label: 'db' },
-            })
-          : e.exchangeId === 'anon'
-            ? shortAnon
-            : e,
-      ),
-    },
-    'parent_read_gate_entity_not_owner_minted',
-  )
 })
 
-test('@kernel r305-review5 c68-h2/h3 FP: foreign-key/nested create-mints, static slug/key HTML boilerplate, cross-tenant/opaque peer-seen custody, and duplicate-key 204 readbacks all reject', () => {
-  // 1. Secondary foreign-key (projectId) and nested sibling object (project.id) on an unrelated owner write never mint E.
-  rejects(
-    gateInput({
-      mint: {
-        path: '/api/audit-events',
-        requestBody: { action: 'sync' },
-        status: 201,
-        responseJson: { id: 'aud_101', projectId: E, project: { id: E, name: 'payroll' } },
-      },
-    }),
-    'parent_read_gate_entity_not_owner_minted',
-  )
-  // Single-key envelope create ({ data: { id: E } }) still mints E: only the retirement rejects.
-  rejects(gateInput({ mint: { responseJson: { data: { id: E, name: 'payroll' } } } }), RETIRED)
+test('@kernel r305-review5 c68-h2/h3 FP: static slug/key HTML boilerplate, cross-tenant/opaque peer-seen custody, and duplicate-key 204 readbacks all reject', () => {
   // 2. Non-primary key/slug metadata fields on an owner write never launder an empty/boilerplate HTML page into custody.
   const html = { 'content-type': 'text/html' }
   const prefCreate = ownerEx({
@@ -1478,7 +1020,7 @@ const rec = (e: IntraTenantRbacExchange): RecordedRequestExchange => ({
   timestampMs: e.seq ?? 0,
 })
 
-test('c68-h2 resolver (retired): the former TP shape never emits parent_entity_read_gate', () => {
+test('c68-h2 resolver (retired parent gate): a parent-route denial resolves no read premise for the child read', () => {
   const k = gateInput()
   const byId = new Map(k.transcript!.map(e => [e.exchangeId, e]))
   const witness: LiveDynamicDenialWitness = {

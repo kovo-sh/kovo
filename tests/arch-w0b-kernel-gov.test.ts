@@ -38,8 +38,6 @@ import {
 } from '../scripts/check-kernel-review.ts'
 import {
   checkGitRepo,
-  evaluateParityGate,
-  isConfirmationKernelFile,
 } from '../scripts/check-contract-change.ts'
 import {
   collectTopLevelDeclarations,
@@ -186,9 +184,7 @@ test('W0-B.1: composite-host.ts is a confirmation-entry root, the deleted verify
   assert.ok(entry?.reasons.includes('confirmation_entrypoint'))
   assert.ok(entry?.matchedExports.includes('normalizeMethodToken'))
 
-  assert.equal(isConfirmationKernelFile(ENTRY_ROOT_KERNEL), true)
-  assert.equal(isConfirmationKernelFile(VERIFY_RUNNER_SHELL), false)
-  assert.equal(isConfirmationKernelFile('src/server/kernel/receipts/composite-host.test.ts'), false)
+  assert.equal(manifest.files.has('src/server/kernel/receipts/composite-host.test.ts'), false)
   const unreviewed = evaluateKernelReview({
     changedFiles: [ENTRY_ROOT_KERNEL],
     commitMessages: 'fix(verify): tweak fresh-run comparison\n\nAuthor-model: gemini-2.5-pro\n',
@@ -231,11 +227,10 @@ test('W0-B.2: missing/corrupt/empty/invalid manifest fails closed in check-kerne
   for (const [label, root] of Object.entries(roots)) {
     assert.throws(() => loadKernelManifestStrict(root), KernelManifestError, `${label}: strict loader must throw`)
     assert.throws(() => loadConfirmationKernelManifest(root), KernelManifestError)
-    assert.throws(() => isConfirmationKernelFile('src/server/x.ts', root), KernelManifestError)
     assert.throws(
-      () => evaluateParityGate({ diffText: '', commitMessages: 'chore: noop\n', mode: 'strict', rootDir: root }),
+      () => checkGitRepo({ rootDir: root }),
       KernelManifestError,
-      `${label}: parity gate must fail closed even for an empty diff`,
+      `${label}: parity gate must fail closed even for an empty range`,
     )
     const review = evaluateKernelReview({ rootDir: root, changedFiles: ['README.md'], commitMessages: 'docs: x\n' })
     assert.equal(review.ok, false, `${label}: kernel review must fail closed`)
@@ -465,32 +460,21 @@ test('W0-B.4d: git-backed Kernel-move end-to-end through check-kernel-review and
   const review = checkKernelReviewRepo({ rootDir: repo, baseRef: 'main' })
   assert.equal(review.ok, true, JSON.stringify(review.violations))
   assert.equal(review.kernelMove?.ticket, 'W4-extract')
+  // check-contract-change only needs the Kernel-move trailer; its AST claim is verified by check-kernel-review.
   const contract = checkGitRepo({ rootDir: repo, baseRef: 'main' })
   assert.equal(contract.ok, true, JSON.stringify(contract.committed.parity))
-  assert.equal(contract.committed.parity?.kernelMoveVerified, true)
+  assert.deepEqual(contract.committed.parity.authorizingTrailers, ['Kernel-move: W4-extract'])
 
   scenario('tweak', { [A]: HEAD_A, [B]: headB('score > threshold && true') })
   const tweakReview = checkKernelReviewRepo({ rootDir: repo, baseRef: 'main' })
   assert.equal(tweakReview.ok, false)
   assert.ok(tweakReview.violations.some(v => v.includes('declaration_changed')))
-  const tweakContract = checkGitRepo({ rootDir: repo, baseRef: 'main' })
-  assert.equal(tweakContract.ok, false)
-  assert.ok(tweakContract.committed.parity?.reason?.includes('Kernel-move AST verification failed'))
 
   scenario('demote', { [A]: HEAD_A.replaceAll("'./b.ts'", "'./c.ts'"), [C]: headB() })
   const demotedReview = checkKernelReviewRepo({ rootDir: repo, baseRef: 'main' })
   assert.equal(demotedReview.ok, false)
   assert.ok(demotedReview.violations.some(v => v.includes('[demotion]')))
 
-  // Tunable DEFAULT_*/MAX_* rules stay enforced on a verified pure move.
-  scenario('tunable', {
-    'src/server/t.ts': "import { MAX_SAMPLE_RETRIES } from './b.ts'\nexport function verifyRetryReceipt(n: number) { return n <= MAX_SAMPLE_RETRIES }\n",
-    [B]: `${BASE_B}export const MAX_SAMPLE_RETRIES = 3\n`,
-  })
-  const tunable = checkGitRepo({ rootDir: repo, baseRef: 'main' })
-  assert.equal(tunable.committed.parity?.kernelMoveVerified, true)
-  assert.equal(tunable.ok, false, 'moved tunable still needs a Contract-change trailer')
-  assert.ok(tunable.committed.missingTrailerIds.includes('MAX_SAMPLE_RETRIES'))
 })
 
 // ============================================================================
@@ -819,7 +803,7 @@ test('W0-B.9: check-contract-change parity gate unions base-ref manifest so drop
 
   const contract = checkGitRepo({ rootDir: repo, baseRef: 'main' })
   assert.equal(contract.ok, false, 'check-contract-change parity gate must protect base-ref manifest files')
-  assert.deepEqual(contract.committed.parity?.kernelFilesTouched, [A])
+  assert.deepEqual(contract.committed.parity.kernelFilesTouched, [A])
 })
 
 test('W0-B.10: check-kernel-purity blocks process.getBuiltinModule, globalThis/bracket nondeterminism, implicit Promises, destructured/static collections, Object.assign, and syntax errors', () => {

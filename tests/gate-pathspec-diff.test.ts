@@ -1,11 +1,10 @@
 /**
- * Pathspec diffing for the governance gates (`check-contract-change`, `check-verdict-flip`).
+ * Name-status diffing for the governance gates (`check-contract-change`, `check-verdict-flip`).
  *
- * The gates list changed paths first and read unified diffs only for the paths they inspect, so a large
- * cleanup outside those paths (here a 17 MiB doc) can no longer overflow the 16 MiB git stdout ceiling and
- * fail the gate with ENOBUFS. Protected edits in the same commit are still judged; an oversized PROTECTED
- * diff still fails closed (exit 3), never as "no edits". `check-verdict-flip` reads only corpus name-status, so
- * it never reads a unified diff at all. Real-process: spawns both CLIs on a loopback repo.
+ * `check-contract-change` decides from `git diff --name-status` alone; `check-verdict-flip` reads unified diffs
+ * only for modified/deleted `tests/*.test.ts` suites (`readProtectedPathspecDiff`), so a large cleanup (here two
+ * 17 MiB files) can never overflow the 16 MiB git stdout ceiling. A failed git read still fails closed (exit 3),
+ * never as "no edits". Real-process: spawns both CLIs on a loopback repo.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -18,7 +17,7 @@ import { GATE_GIT_MAX_BUFFER_BYTES, GATE_GIT_READ_FAILED_EXIT } from '../scripts
 const ROOT = join(import.meta.dirname, '..')
 const CONTRACT = join(ROOT, 'scripts/check-contract-change.ts')
 const VERDICT = join(ROOT, 'scripts/check-verdict-flip.ts')
-const TUNABLE = 'src/server/probe-budgets.ts'
+const KERNEL = 'src/server/kernel/oracle.ts'
 const CORPUS = 'tests/parity/corpus/probe-case.json'
 /** One file whose diff alone exceeds the git stdout ceiling. */
 const OVERSIZED = `${'a'.repeat(1023)}\n`.repeat(
@@ -49,10 +48,9 @@ function makeRepo(t: { after: (fn: () => void) => void }) {
   git('config', 'commit.gpgsign', 'false')
   write(
     'scripts/kernel-manifest.json',
-    `${JSON.stringify({ version: 1, generator: 'scripts/gen-kernel-manifest.ts', files: ['src/server/kernel/oracle.ts'] })}\n`,
+    `${JSON.stringify({ version: 1, generator: 'scripts/gen-kernel-manifest.ts', files: [KERNEL] })}\n`,
   )
-  write('src/server/kernel/oracle.ts', 'export const oracle = (x: number): boolean => x > 1\n')
-  write(TUNABLE, 'export const PROBE_MAX_MS = 100\n')
+  write(KERNEL, 'export const oracle = (x: number): boolean => x > 1\n')
   write(
     CORPUS,
     `${JSON.stringify({ id: 'probe-case', side: 'tp', expected: { confirmed: true } }, null, 2)}\n`,
@@ -68,25 +66,24 @@ function runGate(script: string, repo: string, base: string) {
   return { status: res.status, stdout: res.stdout, stderr: res.stderr }
 }
 
-test('a >16 MiB non-protected diff no longer overflows: protected edits in the same commit are still judged', t => {
+test('a >16 MiB commit never overflows either gate: both judge from name-status alone', t => {
   const r = makeRepo(t)
   r.write('docs/huge-cleanup.txt', OVERSIZED)
-  r.write(TUNABLE, 'export const PROBE_MAX_MS = 200\n')
+  r.write('src/server/huge-table.ts', OVERSIZED)
+  r.write(KERNEL, 'export const oracle = (x: number): boolean => x > 2\n')
   r.write(
     CORPUS,
     `${JSON.stringify({ id: 'probe-case', side: 'tp', expected: { confirmed: false } }, null, 2)}\n`,
   )
-  r.commit('chore: large docs cleanup with a tunable and a verdict edit')
+  r.commit('chore: large cleanup with a kernel and a verdict edit')
 
   const contract = runGate(CONTRACT, r.repo, r.base)
-  assert.equal(contract.status, 1, contract.stderr)
+  assert.equal(contract.status, 0, contract.stderr)
   const contractJson = JSON.parse(contract.stdout) as {
-    committed: { hits: Array<{ id: string; file: string }> }
+    committed: { parity: { kernelFilesTouched: string[]; corpusFilesTouched: string[] } }
   }
-  assert.deepEqual(
-    contractJson.committed.hits.map(h => [h.id, h.file]),
-    [['PROBE_MAX_MS', TUNABLE]],
-  )
+  assert.deepEqual(contractJson.committed.parity.kernelFilesTouched, [KERNEL])
+  assert.deepEqual(contractJson.committed.parity.corpusFilesTouched, [CORPUS])
 
   const verdict = runGate(VERDICT, r.repo, r.base)
   assert.equal(verdict.status, 1, verdict.stderr)
@@ -94,13 +91,14 @@ test('a >16 MiB non-protected diff no longer overflows: protected edits in the s
   assert.deepEqual(verdictJson.touchedCorpusFiles, [CORPUS])
 })
 
-test('an oversized PROTECTED diff still fails closed with the git-read exit code (never an empty diff)', t => {
+test('an unreadable base tree fails closed with the git-read exit code (never an empty diff)', t => {
   const r = makeRepo(t)
-  r.write('src/server/huge-table.ts', OVERSIZED)
-  r.write('tests/huge-probe.test.ts', OVERSIZED)
-  r.commit('chore: oversized protected files')
+  r.write(KERNEL, 'export const oracle = (x: number): boolean => x > 3\n')
+  r.commit('fix: kernel edit')
+  const tree = r.git('rev-parse', `${r.base}^{tree}`)
+  rmSync(join(r.repo, '.git/objects', tree.slice(0, 2), tree.slice(2)))
 
   const contract = runGate(CONTRACT, r.repo, r.base)
   assert.equal(contract.status, GATE_GIT_READ_FAILED_EXIT, contract.stderr)
-  assert.match(contract.stderr, /GATE_GIT_MAX_BUFFER_BYTES/)
+  assert.match(contract.stderr, /git read failed: git diff --name-status/)
 })
