@@ -20,7 +20,9 @@ function statusWithScheduledRow(t: TestContext, ageMs: number, settled = false):
   mkdirSync(repo)
   mkdirSync(state)
   const env: NodeJS.ProcessEnv = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_)/.test(k))),
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_)/.test(k)),
+    ),
     KOVO_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
     KOVO_TMPDIR: join(dir, 'tmp'),
@@ -39,8 +41,15 @@ function statusWithScheduledRow(t: TestContext, ageMs: number, settled = false):
   const at = new Date(Date.now() - ageMs).toISOString()
   const rows = [{ at, sha, event: 'scheduled', base: 'main' }]
   if (settled) rows.push({ at, sha, event: 'passed', logPath: '/dev/null' } as never)
-  writeFileSync(join(state, 'post-merge-full-sweep.jsonl'), rows.map(r => `${JSON.stringify(r)}\n`).join(''))
-  const r = spawnSync(process.execPath, [DAEMON, '--status', '--repo', repo], { cwd: repo, env, encoding: 'utf8' })
+  writeFileSync(
+    join(state, 'post-merge-full-sweep.jsonl'),
+    rows.map(r => `${JSON.stringify(r)}\n`).join(''),
+  )
+  const r = spawnSync(process.execPath, [DAEMON, '--status', '--repo', repo], {
+    cwd: repo,
+    env,
+    encoding: 'utf8',
+  })
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
   return r.stdout
 }

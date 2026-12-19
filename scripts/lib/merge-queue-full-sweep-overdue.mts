@@ -23,7 +23,11 @@ export type FullSweepOverdue =
     }
   | { readonly kind: 'unreadable'; readonly detail: string }
 
-export function readFullSweepOverdue(repo: string, stateDir: string, nowMs: number): FullSweepOverdue {
+export function readFullSweepOverdue(
+  repo: string,
+  stateDir: string,
+  nowMs: number,
+): FullSweepOverdue {
   let owed: ReturnType<typeof owedFullSweeps>
   try {
     owed = owedFullSweeps(repo, stateDir)
@@ -32,8 +36,12 @@ export function readFullSweepOverdue(repo: string, stateDir: string, nowMs: numb
   }
   const dated = owed.map(r => ({ row: r, ms: Date.parse(r.at) }))
   const undated = dated.find(d => Number.isNaN(d.ms))
-  if (undated) return { kind: 'unreadable', detail: `scheduled row ${undated.row.sha} has no valid \`at\`` }
-  const oldest = dated.reduce<(typeof dated)[number] | null>((a, d) => (a && a.ms <= d.ms ? a : d), null)
+  if (undated)
+    return { kind: 'unreadable', detail: `scheduled row ${undated.row.sha} has no valid \`at\`` }
+  const oldest = dated.reduce<(typeof dated)[number] | null>(
+    (a, d) => (a && a.ms <= d.ms ? a : d),
+    null,
+  )
   if (!oldest || nowMs - oldest.ms <= FULL_SWEEP_OVERDUE_MS) return { kind: 'on_time' }
   return {
     kind: 'overdue',

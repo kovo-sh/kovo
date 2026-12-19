@@ -23,7 +23,9 @@ function fixture(t: TestContext) {
   mkdirSync(join(repo, 'scripts/lib'), { recursive: true })
   mkdirSync(bin)
   const env: NodeJS.ProcessEnv = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_)/.test(k))),
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_)/.test(k)),
+    ),
     HOME: dir,
     XDG_CONFIG_HOME: join(dir, 'config'),
     KOVO_GATE_STATE_DIR: state,
@@ -53,14 +55,26 @@ function execStart(unit: string): string[] {
 
 test('dry-run prints hourly units whose ExecStart the real runner CLI accepts', t => {
   const f = fixture(t)
-  const r = spawnSync('bash', [INSTALLER, '--dry-run', '--repo', f.repo], { env: f.env, encoding: 'utf8' })
+  const r = spawnSync('bash', [INSTALLER, '--dry-run', '--repo', f.repo], {
+    env: f.env,
+    encoding: 'utf8',
+  })
   assert.equal(r.status, 0, r.stderr)
   const out = r.stdout
-  for (const want of ['OnCalendar=hourly', 'RandomizedDelaySec=60', 'Persistent=true', 'Type=oneshot']) {
+  for (const want of [
+    'OnCalendar=hourly',
+    'RandomizedDelaySec=60',
+    'Persistent=true',
+    'Type=oneshot',
+  ]) {
     assert.ok(out.includes(`\n${want}\n`), want)
   }
-  for (const want of ['TimeoutStartSec=3000', 'Nice=5', `WorkingDirectory=${f.repo}`]) assert.ok(out.includes(want), want)
-  assert.ok(out.includes('--- would run: systemctl --user enable --now kovo-merge-hourly-sweep.timer'), out)
+  for (const want of ['TimeoutStartSec=3000', 'Nice=5', `WorkingDirectory=${f.repo}`])
+    assert.ok(out.includes(want), want)
+  assert.ok(
+    out.includes('--- would run: systemctl --user enable --now kovo-merge-hourly-sweep.timer'),
+    out,
+  )
   const argv = execStart(out)
   assert.deepEqual(argv.slice(1), [
     'scripts/lib/post-merge-full-sweep.mts',
@@ -81,7 +95,10 @@ test('dry-run prints hourly units whose ExecStart the real runner CLI accepts', 
 test('install writes both units idempotently and enables the timer through systemctl --user', t => {
   const f = fixture(t)
   const calls = join(f.dir, 'systemctl.calls')
-  writeFileSync(join(f.bin, 'systemctl'), `#!/usr/bin/env bash\necho "$*" >> ${JSON.stringify(calls)}\n`)
+  writeFileSync(
+    join(f.bin, 'systemctl'),
+    `#!/usr/bin/env bash\necho "$*" >> ${JSON.stringify(calls)}\n`,
+  )
   chmodSync(join(f.bin, 'systemctl'), 0o755)
   for (let i = 0; i < 2; i++) {
     const r = spawnSync('bash', [INSTALLER, '--repo', f.repo], { env: f.env, encoding: 'utf8' })
