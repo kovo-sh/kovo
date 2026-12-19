@@ -301,10 +301,12 @@ function sessionElevationArmOf(
     principalId = null
     credentialFingerprint = atoms.length > 0 ? wireAtomsFingerprint(atoms) : null
   }
+  const requestHeaders = fact?.requestHeaders ?? base.requestHeaders
+  const responseHeaders = fact?.responseHeaders ?? base.responseHeaders
   return {
     ...base,
-    requestHeaders: fact?.requestHeaders ?? base.requestHeaders,
-    responseHeaders: fact?.responseHeaders ?? base.responseHeaders,
+    ...(requestHeaders !== undefined ? { requestHeaders } : {}),
+    ...(responseHeaders !== undefined ? { responseHeaders } : {}),
     ...(rawReqBody !== undefined ? { requestBody: rawReqBody } : {}),
     responseBody: rawResBody,
     ...(reqJson !== undefined ? { requestJson: reqJson } : {}),
