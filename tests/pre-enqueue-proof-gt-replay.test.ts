@@ -37,8 +37,8 @@ function tree(name: string): { wt: string; argvFile: string } {
       "import { writeFileSync } from 'node:fs'",
       `writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)))`,
       "process.stdout.write('decoy app-a/case-1 CONFIRMED (fpP0=1)\\n')",
-      "if (process.env.STUB_SIGNAL) process.kill(process.pid, process.env.STUB_SIGNAL)",
-      "if (process.env.STUB_HANG) setInterval(() => {}, 1000)",
+      'if (process.env.STUB_SIGNAL) process.kill(process.pid, process.env.STUB_SIGNAL)',
+      'if (process.env.STUB_HANG) setInterval(() => {}, 1000)',
       'else process.exit(Number(process.env.STUB_EXIT))',
     ].join('\n'),
   )
@@ -136,7 +136,11 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
     {
       name: 'spawn-error',
       fault: 'spawn',
-      opts: { bundle: true, exit: 0, spawn: (_cmd, args, o) => spawnSync('/nonexistent/node', args, o) },
+      opts: {
+        bundle: true,
+        exit: 0,
+        spawn: (_cmd, args, o) => spawnSync('/nonexistent/node', args, o),
+      },
     },
     {
       // The real timeout path: the replay's own spawn options carry the liveness bound; a 300ms stand-in fires it.
@@ -148,7 +152,7 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
         extraEnv: { STUB_HANG: '1' },
         spawn: (cmd, args, o) => {
           assert.equal(o.timeout, PROOF_GT_REPLAY_TIMEOUT_MS)
-          return spawnSync(cmd, args, { ...o, timeout: 300 })
+          return spawnSync(cmd, args, { ...o, encoding: 'utf8', timeout: 300 })
         },
       },
     },
@@ -159,7 +163,13 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
     assert.equal(r.verdict.fault, c.fault, c.name)
     assert.match(r.lines[0]!, new RegExp(`status=inconclusive fault=${c.fault}$`))
     // The tree check surfaces it as inconclusive (re-gate), never as a PRE_ENQUEUE_FAIL verdict.
-    const tree = proofGtReplay(r.wt, { changedFiles: [KERNEL_FILE] }, r.env, c.opts.spawn ?? spawn, stats)
+    const tree = proofGtReplay(
+      r.wt,
+      { changedFiles: [KERNEL_FILE] },
+      r.env,
+      c.opts.spawn ?? spawn,
+      stats,
+    )
     assert.equal(tree?.kind, 'inconclusive', c.name)
   }
 })
