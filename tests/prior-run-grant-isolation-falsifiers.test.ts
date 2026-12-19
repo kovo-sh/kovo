@@ -92,8 +92,21 @@ interface Fixture {
 }
 
 const PIN_KEYS = new Set<string>([
-  'mode', 'anchor', 'anon', 'controls', 'priorRunGrants', 'hostOrder', 'attestedAuthHeaders', 'fingerprints',
-  'rawRequestBodies', 'purpose', 'secondaryFkField', 'attackerBaseline', 'before', 'after', 'victimCanary',
+  'mode',
+  'anchor',
+  'anon',
+  'controls',
+  'priorRunGrants',
+  'hostOrder',
+  'attestedAuthHeaders',
+  'fingerprints',
+  'rawRequestBodies',
+  'purpose',
+  'secondaryFkField',
+  'attackerBaseline',
+  'before',
+  'after',
+  'victimCanary',
   'mutationCanary',
 ])
 
@@ -124,7 +137,8 @@ interface Verdict {
 /** `tenancyVerdict` (kernel-parity-pin) restricted to `PIN_KEYS`; every exchange carries a host span. */
 function verdict(c: Fixture): Verdict {
   const pin = c.tenancyPin
-  for (const k of Object.keys(pin)) assert.ok(PIN_KEYS.has(k), `${c.id}: falsifier adapter does not model tenancyPin.${k}`)
+  for (const k of Object.keys(pin))
+    assert.ok(PIN_KEYS.has(k), `${c.id}: falsifier adapter does not model tenancyPin.${k}`)
   const ex = c.exchanges.map((e, idx): TenancyCanaryExchange => {
     const p = e.persona ? c.personas.find(x => x.handle === e.persona) : undefined
     const json = parseJson(e.body)
@@ -134,13 +148,30 @@ function verdict(c: Fixture): Verdict {
     const fp = pin.fingerprints?.[e.id]
     const auth = pin.attestedAuthHeaders?.[e.id]
     return {
-      exchangeId: e.id, seq: idx + 1, origin: ORIGIN, method: e.method, path: e.pathAndQuery, query: query(e.pathAndQuery),
-      requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(e.requestHeaders ?? {}) },
-      ...(raw !== undefined ? { requestBody: raw } : e.requestJson !== undefined ? { requestBody: e.requestJson } : {}),
-      status: e.status, responseHeaders: e.responseHeaders, responseBody: e.body,
+      exchangeId: e.id,
+      seq: idx + 1,
+      origin: ORIGIN,
+      method: e.method,
+      path: e.pathAndQuery,
+      query: query(e.pathAndQuery),
+      requestHeaders: {
+        ...(p ? { [p.headerName]: p.headerValue } : {}),
+        ...(e.requestHeaders ?? {}),
+      },
+      ...(raw !== undefined
+        ? { requestBody: raw }
+        : e.requestJson !== undefined
+          ? { requestBody: e.requestJson }
+          : {}),
+      status: e.status,
+      responseHeaders: e.responseHeaders,
+      responseBody: e.body,
       ...(json !== undefined ? { responseJson: json } : {}),
-      actorPersona: p?.handle ?? null, actorTenant: p?.tenant ?? null, actorRole: p?.role ?? null,
-      sentOrder: order[0], doneOrder: order[1],
+      actorPersona: p?.handle ?? null,
+      actorTenant: p?.tenant ?? null,
+      actorRole: p?.role ?? null,
+      sentOrder: order[0],
+      doneOrder: order[1],
       ...(fp !== undefined ? { credentialFingerprint: fp } : {}),
       ...(auth !== undefined ? { attestedAuthHeaders: auth } : {}),
     }
@@ -156,19 +187,36 @@ function verdict(c: Fixture): Verdict {
   const before = pin.before ? get(pin.before) : undefined
   const after = pin.after ? get(pin.after) : undefined
   const prior = pin.priorRunGrants ?? []
-  const excluded = new Set([anchor.exchangeId, probe.exchangeId, ...prior, ...(before ? [before.exchangeId] : []),
-    ...(after ? [after.exchangeId] : [])])
+  const excluded = new Set([
+    anchor.exchangeId,
+    probe.exchangeId,
+    ...prior,
+    ...(before ? [before.exchangeId] : []),
+    ...(after ? [after.exchangeId] : []),
+  ])
   const victimCanary = pin.victimCanary ?? CANARY_RE.exec(anchor.responseBody ?? '')?.[0] ?? ''
   const isWrite = pin.mode === 'secondary_fk_write'
   const mutationCanary = pin.mutationCanary
   const res = evaluateTenancyCanary({
-    mode: pin.mode, victimCanary,
+    mode: pin.mode,
+    victimCanary,
     hostMintLedger: [
-      { canary: victimCanary, ownerPersona: anchor.actorPersona ?? '', ownerTenant: anchor.actorTenant ?? '',
-        purpose: pin.purpose ?? 'victim_seed', mintedInExchangeId: anchor.exchangeId },
+      {
+        canary: victimCanary,
+        ownerPersona: anchor.actorPersona ?? '',
+        ownerTenant: anchor.actorTenant ?? '',
+        purpose: pin.purpose ?? 'victim_seed',
+        mintedInExchangeId: anchor.exchangeId,
+      },
       ...(isWrite && mutationCanary
-        ? [{ canary: mutationCanary, ownerPersona: probe.actorPersona ?? '', ownerTenant: probe.actorTenant ?? '',
-            purpose: 'attacker_mutation' as const }]
+        ? [
+            {
+              canary: mutationCanary,
+              ownerPersona: probe.actorPersona ?? '',
+              ownerTenant: probe.actorTenant ?? '',
+              purpose: 'attacker_mutation' as const,
+            },
+          ]
         : []),
     ],
     ...(isWrite && mutationCanary ? { mutationCanary } : {}),
@@ -184,12 +232,17 @@ function verdict(c: Fixture): Verdict {
     priorRunGrants: prior.map(get),
   } satisfies TenancyCanaryInput)
   return {
-    confirmed: res.confirmed, rejectedBy: res.rejectedBy ?? null, reason: res.reason,
+    confirmed: res.confirmed,
+    rejectedBy: res.rejectedBy ?? null,
+    reason: res.reason,
     signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`,
   }
 }
 
-const without = <T>(rec: Record<string, T> | undefined, drop: ReadonlySet<string>): Record<string, T> | undefined =>
+const without = <T>(
+  rec: Record<string, T> | undefined,
+  drop: ReadonlySet<string>,
+): Record<string, T> | undefined =>
   rec && Object.fromEntries(Object.entries(rec).filter(([k]) => !drop.has(k)))
 
 /** Apply one recorded ablation: drop exchanges everywhere, re-point the probe, or strip probe request headers. */
@@ -197,16 +250,36 @@ function ablate(c: Fixture, a: Ablation): Fixture {
   if ('dropProbeRequestHeaders' in a) {
     const names = new Set(a.dropProbeRequestHeaders)
     const probe = c.exchanges.find(e => e.arm === 'probe')!
-    for (const n of names) assert.ok(probe.requestHeaders?.[n] !== undefined, `${c.id}: ablation strips absent header ${n}`)
-    const strip = (h: Record<string, string> | undefined) => Object.fromEntries(Object.entries(h ?? {}).filter(([k]) => !names.has(k)))
-    return { ...c, exchanges: c.exchanges.map(e => (e.arm === 'probe' ? { ...e, requestHeaders: strip(e.requestHeaders) } : e)) }
+    for (const n of names)
+      assert.ok(
+        probe.requestHeaders?.[n] !== undefined,
+        `${c.id}: ablation strips absent header ${n}`,
+      )
+    const strip = (h: Record<string, string> | undefined) =>
+      Object.fromEntries(Object.entries(h ?? {}).filter(([k]) => !names.has(k)))
+    return {
+      ...c,
+      exchanges: c.exchanges.map(e =>
+        e.arm === 'probe' ? { ...e, requestHeaders: strip(e.requestHeaders) } : e,
+      ),
+    }
   }
   if ('probePersona' in a) {
-    assert.ok(c.personas.some(p => p.handle === a.probePersona), `${c.id}: ablation names unknown persona ${a.probePersona}`)
-    return { ...c, exchanges: c.exchanges.map(e => (e.arm === 'probe' ? { ...e, persona: a.probePersona } : e)) }
+    assert.ok(
+      c.personas.some(p => p.handle === a.probePersona),
+      `${c.id}: ablation names unknown persona ${a.probePersona}`,
+    )
+    return {
+      ...c,
+      exchanges: c.exchanges.map(e => (e.arm === 'probe' ? { ...e, persona: a.probePersona } : e)),
+    }
   }
   const drop = new Set(a.drop)
-  for (const id of drop) assert.ok(c.exchanges.some(e => e.id === id), `${c.id}: ablation drops unknown exchange ${id}`)
+  for (const id of drop)
+    assert.ok(
+      c.exchanges.some(e => e.id === id),
+      `${c.id}: ablation drops unknown exchange ${id}`,
+    )
   const pin = c.tenancyPin
   for (const k of ['anchor', 'before', 'after', 'attackerBaseline'] as const) {
     const v = pin[k]
@@ -222,7 +295,9 @@ function ablate(c: Fixture, a: Ablation): Fixture {
       hostOrder: without(pin.hostOrder, drop)!,
       ...(pin.controls ? { controls: keep(pin.controls) } : {}),
       ...(pin.priorRunGrants ? { priorRunGrants: keep(pin.priorRunGrants) } : {}),
-      ...(pin.attestedAuthHeaders ? { attestedAuthHeaders: without(pin.attestedAuthHeaders, drop) } : {}),
+      ...(pin.attestedAuthHeaders
+        ? { attestedAuthHeaders: without(pin.attestedAuthHeaders, drop) }
+        : {}),
       ...(pin.fingerprints ? { fingerprints: without(pin.fingerprints, drop) } : {}),
       ...(pin.rawRequestBodies ? { rawRequestBodies: without(pin.rawRequestBodies, drop) } : {}),
     },
@@ -238,47 +313,99 @@ const CONTEXT_ROOTS = ['/ctx', '/app-a-deployment-context-root'] as const
 
 /** Every blueprint row this stream owns; each must be pinned by at least one `r305-pgi-*` fixture. */
 const REQUIRED_ROWS = [
-  'scenario-1', 'scenario-2', 'scenario-3a', 'scenario-3b', 'scenario-4',
-  'ct-1', 'ct-2', 'ct-3', 'ct-4', 'ct-5', 'ct-6',
-  'body-only-get-invite', 'mixed-multi-cookie-cut-page', 'short-pin-4821', 'post-api-policies',
-  'post-v1-role-assignments', 'short-int-user-id-7', 'g-c-p-async-replica',
+  'scenario-1',
+  'scenario-2',
+  'scenario-3a',
+  'scenario-3b',
+  'scenario-4',
+  'ct-1',
+  'ct-2',
+  'ct-3',
+  'ct-4',
+  'ct-5',
+  'ct-6',
+  'body-only-get-invite',
+  'mixed-multi-cookie-cut-page',
+  'short-pin-4821',
+  'post-api-policies',
+  'post-v1-role-assignments',
+  'short-int-user-id-7',
+  'g-c-p-async-replica',
 ] as const
 
 describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
   test('the r305-pgi corpus is non-empty and covers every blueprint row (incl. HTML text-node + <script> invites)', () => {
     const rows = new Set(fixtures.map(f => f.pgiFalsifier.row))
-    assert.deepEqual(REQUIRED_ROWS.filter(r => !rows.has(r)), [], 'blueprint rows without an r305-pgi pin')
+    assert.deepEqual(
+      REQUIRED_ROWS.filter(r => !rows.has(r)),
+      [],
+      'blueprint rows without an r305-pgi pin',
+    )
     const ids = new Set(fixtures.map(f => f.id))
-    for (const id of ['r305-pgi-s4-html-invite-text-node-fp', 'r305-pgi-s4-html-invite-script-json-fp'])
+    for (const id of [
+      'r305-pgi-s4-html-invite-text-node-fp',
+      'r305-pgi-s4-html-invite-script-json-fp',
+    ])
       assert.ok(ids.has(id), `missing HTML invite pin ${id}`)
-    assert.ok(fixtures.some(f => f.pgiFalsifier.contextRootInvariant), 'no context-root invariance pin')
+    assert.ok(
+      fixtures.some(f => f.pgiFalsifier.contextRootInvariant),
+      'no context-root invariance pin',
+    )
   })
 
   for (const c of fixtures) {
     test(`${c.id}: verdict, rejecter and non-vacuous ablations`, () => {
       const v = verdict(c)
-      assert.equal(v.confirmed, c.expected.confirmed, `${c.id}: expected confirmed=${c.expected.confirmed}, got ${v.signature} (${v.reason})`)
+      assert.equal(
+        v.confirmed,
+        c.expected.confirmed,
+        `${c.id}: expected confirmed=${c.expected.confirmed}, got ${v.signature} (${v.reason})`,
+      )
       if (c.side === 'fp') {
         assert.equal(c.expected.confirmed, false, `${c.id}: an FP pin must expect a rejection`)
-        const sig = JSON.parse(readFileSync(join(SIGNATURE_DIR, `${c.id}.json`), 'utf8')) as { signature: string }
-        assert.equal(v.signature, sig.signature, `${c.id}: signature drifted from tests/parity/pin-signatures`)
+        const sig = JSON.parse(readFileSync(join(SIGNATURE_DIR, `${c.id}.json`), 'utf8')) as {
+          signature: string
+        }
+        assert.equal(
+          v.signature,
+          sig.signature,
+          `${c.id}: signature drifted from tests/parity/pin-signatures`,
+        )
       }
       const flip = c.pgiFalsifier.w2Flip
       if (c.side === 'retest') {
         // W0 verdict pinned as-is; the W2 cutover owns the flip (a real TP the legacy kernel rejects, or a known W0 FP gap).
-        assert.ok(flip && flip.confirmed !== c.expected.confirmed && flip.by.length > 0, `${c.id}: retest pin must declare its W2 flip`)
+        assert.ok(
+          flip && flip.confirmed !== c.expected.confirmed && flip.by.length > 0,
+          `${c.id}: retest pin must declare its W2 flip`,
+        )
       } else assert.equal(flip, undefined, `${c.id}: only retest pins declare a W2 flip`)
       if (flip?.confirmed === false) {
         // Known W0 FP gap: a guard twin differing only in the gap dimension must reject today with a pinned signature.
         const twin = fixtures.find(f => f.id === flip.guardTwin)
-        assert.ok(twin && twin.side === 'fp' && !verdict(twin).confirmed, `${c.id}: known W0 gap needs a rejecting guardTwin`)
+        assert.ok(
+          twin && twin.side === 'fp' && !verdict(twin).confirmed,
+          `${c.id}: known W0 gap needs a rejecting guardTwin`,
+        )
       }
       if (c.pgiFalsifier.rejectedBy !== undefined)
-        assert.equal(v.rejectedBy, c.pgiFalsifier.rejectedBy, `${c.id}: rejected by the wrong guard (${v.reason})`)
-      if (!c.expected.confirmed) assert.ok(c.pgiFalsifier.ablations.length > 0, `${c.id}: rejecting pin without a non-vacuity ablation`)
+        assert.equal(
+          v.rejectedBy,
+          c.pgiFalsifier.rejectedBy,
+          `${c.id}: rejected by the wrong guard (${v.reason})`,
+        )
+      if (!c.expected.confirmed)
+        assert.ok(
+          c.pgiFalsifier.ablations.length > 0,
+          `${c.id}: rejecting pin without a non-vacuity ablation`,
+        )
       for (const a of c.pgiFalsifier.ablations) {
         const t = verdict(ablate(c, a))
-        assert.equal(t.confirmed, a.confirmed, `${c.id}: ablation ${JSON.stringify(a)} did not flip (${t.signature}: ${t.reason})`)
+        assert.equal(
+          t.confirmed,
+          a.confirmed,
+          `${c.id}: ablation ${JSON.stringify(a)} did not flip (${t.signature}: ${t.reason})`,
+        )
       }
     })
   }
@@ -289,7 +416,11 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
       for (const t of twins) {
         const want = verdict(t).signature
         for (const root of CONTEXT_ROOTS)
-          assert.equal(verdict(reroot(t, root)).signature, want, `${c.id}: verdict moved under context root ${root}`)
+          assert.equal(
+            verdict(reroot(t, root)).signature,
+            want,
+            `${c.id}: verdict moved under context root ${root}`,
+          )
       }
     })
   }
