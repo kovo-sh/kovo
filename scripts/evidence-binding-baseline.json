@@ -146,7 +146,6 @@
     "src/server/kernel/oracles/temporal-revocation.ts",
     "src/server/kernel/oracles/tenancy-context-swap.ts",
     "src/server/kernel/oracles/tenancy-peer-unauth.ts",
-    "src/server/kernel/oracles/tenancy-secondary-fk.ts",
     "src/server/kernel/oracles/tenancy-server-defaults.ts",
     "src/server/kernel/oracles/tenancy-visibility.ts",
     "src/server/kernel/oracles/timing-dose.ts",
