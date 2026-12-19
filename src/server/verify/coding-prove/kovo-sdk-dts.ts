@@ -105,8 +105,6 @@ export function renderKovoSdkDts(): string {
     `type KovoOracleName = KovoCanonicalOracle | ${unionOf(oracles.flatMap(r => r.aliases))}`,
     '/** Script modes (`--mode`) the dialect catalog and route defaults declare. */',
     `type KovoProveMode = ${unionOf(modes)}`,
-    '/** Dialect ids. */',
-    `type KovoProveDialectId = ${unionOf(dialects.map(d => d.id))}`,
     '/** `kovo.mint("timingDose", { mechanism })` mechanisms (the timing_dose dialect modes). */',
     `type KovoTimingMechanism = ${unionOf(timing)}`,
     '',
