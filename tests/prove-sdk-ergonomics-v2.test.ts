@@ -148,7 +148,7 @@ describe('res.text (property) vs res.json() (method)', () => {
 
 describe('kovo.ws call forms', () => {
   test('(persona, url, opts) normalizes like (persona, { url, ...opts }) and ({ persona, url, ...opts })', () => {
-    const opts = { protocol: 'graphql-transport-ws', role: 'probe', timeoutMs: 500 }
+    const opts = { protocol: 'graphql-transport-ws', timeoutMs: 500 }
     const a = normalizeProveWsCall('alice', '/ws', opts)
     assert.deepEqual(a, normalizeProveWsCall('alice', { url: '/ws', ...opts }))
     assert.deepEqual(a, normalizeProveWsCall({ persona: 'alice', url: '/ws', ...opts }))

@@ -121,7 +121,7 @@ describe('kovo.ws custody parity', () => {
     assert.ok(plaintext.length > 0, 'the canary is minted')
     await runProveWebsocket(
       h.core,
-      ['alice', { url: '/socket', messages: [{ op: 'save', note: handle }], role: 'victimSetup' }],
+      ['alice', { url: '/socket', messages: [{ op: 'save', note: handle }] }],
       h.state,
     )
     const first = h.wsCalls[0]?.req.sendMessages?.[0]
@@ -188,7 +188,6 @@ describe('kovo.ws custody parity', () => {
           url: `/socket?room=${handle}`,
           headers: { authorization: 'Bearer script-set', 'x-requested-with': 'kovo' },
           messages: [{ op: 'read', id: handle }],
-          role: 'probe',
         },
       ],
       h.state,
