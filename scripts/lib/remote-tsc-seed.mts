@@ -11,7 +11,9 @@
  *
  * After a green gate whose typecheck PASS stamp (`$WT/.kovo/tsc.tsbuildinfo.sha`) equals the gated SHA, the remote
  * buildinfo plus a POSIX-sh `.paths` file (realpaths of the remote `.kovo`, checkout, node_modules, worker/node_modules)
- * is pulled back and promoted to the local main seed (tsc-seed promoteMainSeed). Best-effort for the gate (a missing /
+ * is pulled back and promoted to the local main seed, and the strict lane's `.kovo/tsc-strict.tsbuildinfo` (same `.kovo`
+ * dir, same `.paths`) to the local strict seed (tsc-seed promoteHostSeed), so the strict seed advances with every
+ * remote gate instead of only with local ones. Best-effort for the gate (a missing /
  * corrupt seed = a colder typecheck, never a failed gate); every skip is a reason string.
  *
  * Exactness stamp: the main seed ships with `<seed>.sha` = `<commit>\nlock=<hash>\n` (stampText), where `<hash>` is
@@ -26,9 +28,10 @@ import {
   ORIGIN_SUFFIX,
   hostTscSeedFiles,
   parseOriginPathLines,
-  promoteMainSeed,
+  promoteHostSeed,
   readSeedPair,
   type SeedPromotion,
+  type SeedSlot as HostSeedSlot,
 } from './tsc-seed.mts'
 
 type Env = Record<string, string | undefined>
@@ -52,6 +55,8 @@ export const TSC_SEED_SLOTS = Object.freeze([
 const SEED_TAR_NAME = 'tsc-seeds.tar'
 /** Remote file (inside the gate's 0700 temp dir) holding the green gate's buildinfo for the pull-back. */
 export const REMOTE_TSC_OUT_NAME = 'out-tsc.tsbuildinfo'
+/** Remote file holding the green gate's strict-lane buildinfo (absent when the strict lane left none). */
+export const REMOTE_TSC_STRICT_OUT_NAME = 'out-tsc-strict.tsbuildinfo'
 /** stderr marker the remote gate prints when REMOTE_TSC_OUT_NAME is ready (and its temp dir was kept). */
 export const REMOTE_TSC_OUT_MARKER = '__KOVO_REMOTE_TSC_OUT__='
 /** Suffix of the pulled-back realpath file (`key=value` lines, see remoteSeedPullBackLines). */
@@ -178,6 +183,9 @@ export function remoteSeedPullBackLines(): string[] {
     "      | sha256sum | sed 's/ .*//;s/^/lock=/'; else echo lock=; fi",
     `  } > "$REMOTE_TMP/${REMOTE_TSC_OUT_NAME}${PATHS_SUFFIX}"; then`,
     '    KEEP_TMP=1',
+    // The strict lane's buildinfo shares the `.kovo` dir (and so the `.paths`); absent = no strict refresh.
+    '    STRICT_BI="$WT/.kovo/tsc-strict.tsbuildinfo"',
+    `    if [ -s "$STRICT_BI" ]; then cp "$STRICT_BI" "$REMOTE_TMP/${REMOTE_TSC_STRICT_OUT_NAME}" || true; fi`,
     `    printf '\\n%s%s\\n' '${REMOTE_TSC_OUT_MARKER}' "$SHA" >&2`,
     '  fi',
     'fi',
@@ -185,21 +193,24 @@ export function remoteSeedPullBackLines(): string[] {
 }
 
 /**
- * Promote a pulled-back remote buildinfo (`pulledFile` + its `.paths` realpaths) to the local main seed with a `.sha`
- * stamp of `tipSha` (tsc-seed promoteMainSeed: main base only, degenerate buildinfo never promoted).
+ * Promote a pulled-back remote buildinfo (`pulledFile` + the `.paths` realpaths `pathsFile`) to the local `slot` seed;
+ * the main seed gets the `.sha` stamp of `tipSha` + the `lock=` line (tsc-seed promoteHostSeed: main base only,
+ * degenerate buildinfo never promoted).
  */
 export function promotePulledTscSeed(
+  slot: HostSeedSlot,
   pulledFile: string,
+  pathsFile: string,
   tipSha: string,
   baseRef: string,
   env: Env = process.env,
 ): SeedPromotion {
-  const file = hostTscSeedFiles(env).main
+  const file = hostTscSeedFiles(env)[slot]
   let raw: string
   let pathsText: string
   try {
     raw = readFileSync(pulledFile, 'utf8')
-    pathsText = readFileSync(`${pulledFile}${PATHS_SUFFIX}`, 'utf8')
+    pathsText = readFileSync(pathsFile, 'utf8')
   } catch (err) {
     return {
       promoted: false,
@@ -209,8 +220,8 @@ export function promotePulledTscSeed(
   }
   const paths = parseOriginPathLines(pathsText)
   if (!paths.ok) return { promoted: false, reason: paths.reason, file }
-  const promoted = promoteMainSeed({ raw, paths: paths.value }, tipSha, baseRef, env)
-  if (!promoted.promoted) return promoted
+  const promoted = promoteHostSeed(slot, { raw, paths: paths.value }, tipSha, baseRef, env)
+  if (!promoted.promoted || slot !== 'main') return promoted // only the main seed carries the exactness stamp
   const lock = lineValue(pathsText, 'lock') ?? ''
   try {
     writeFileSync(`${file}${STAMP_SUFFIX}`, stampText(tipSha, SHA_RE.test(lock) ? lock : null))
@@ -256,22 +267,40 @@ export async function shipTscSeeds(io: SeedIo): Promise<{ shipped: string[]; not
   return { shipped: [], notes: [...notes, ...staged.map(s => `${s.slot}:${why}`)] }
 }
 
-/** scp the green gate's buildinfo + `.paths` back from the remote temp dir and promote it (promotePulledTscSeed). */
+/**
+ * scp the green gate's buildinfo + `.paths` back from the remote temp dir and promote it to the main seed, then the
+ * strict-lane buildinfo (when the gate left one) to the strict seed. One outcome per slot.
+ */
 export async function pullBackTscSeed(
   io: SeedIo,
   sha: string,
   baseRef: string,
-): Promise<SeedPromotion> {
+): Promise<Record<HostSeedSlot, SeedPromotion>> {
+  const files = hostTscSeedFiles(io.env)
   const pulled = join(io.localTmp, REMOTE_TSC_OUT_NAME)
-  const remote = `${io.host}:${io.remoteTmp}/${REMOTE_TSC_OUT_NAME}`
-  for (const suffix of ['', PATHS_SUFFIX]) {
-    const res = await scp(io, `${remote}${suffix}`, `${pulled}${suffix}`)
-    if (res.code !== 0)
+  const paths = `${pulled}${PATHS_SUFFIX}`
+  const remote = (name: string) => `${io.host}:${io.remoteTmp}/${name}`
+  const failed = (slot: HostSeedSlot, reason: string): SeedPromotion => ({
+    promoted: false,
+    reason,
+    file: files[slot],
+  })
+  for (const [from, to] of [
+    [remote(REMOTE_TSC_OUT_NAME), pulled],
+    [remote(`${REMOTE_TSC_OUT_NAME}${PATHS_SUFFIX}`), paths],
+  ] as const) {
+    if ((await scp(io, from, to)).code !== 0)
       return {
-        promoted: false,
-        reason: 'pull_back_scp_failed',
-        file: hostTscSeedFiles(io.env).main,
+        main: failed('main', 'pull_back_scp_failed'),
+        strict: failed('strict', 'pull_back_scp_failed'),
       }
   }
-  return promotePulledTscSeed(pulled, sha, baseRef, io.env)
+  const main = promotePulledTscSeed('main', pulled, paths, sha, baseRef, io.env)
+  const strictPulled = join(io.localTmp, REMOTE_TSC_STRICT_OUT_NAME)
+  // A missing remote strict buildinfo (the strict lane left none) is no refresh, never a failure.
+  const strictCopied = (await scp(io, remote(REMOTE_TSC_STRICT_OUT_NAME), strictPulled)).code === 0
+  const strict = strictCopied
+    ? promotePulledTscSeed('strict', strictPulled, paths, sha, baseRef, io.env)
+    : failed('strict', 'no_buildinfo')
+  return { main, strict }
 }

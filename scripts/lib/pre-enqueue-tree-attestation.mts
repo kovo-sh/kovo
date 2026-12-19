@@ -36,21 +36,18 @@
  * Every other case runs the unchanged full gate: another fingerprint, another toolchain, expired or missing, a plan
  * error, or an unsafe test path. `KOVO_GATE_CACHE_BYPASS=1` bypasses it too.
  */
-import { execFile, spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -646,121 +643,6 @@ export async function resolveAttestedGate(
     `branch=${p.entry.branch} head=${short(p.entry.headSha)} verified=${p.entry.checks.join('+') || '-'}`,
   ]
   return { ...p, requiredLane, line: `${GATE_TREE_CACHE_HIT_TAG} ${fields.join(' ')}` }
-}
-
-// --- Content-addressed check memo (CPU-EFFICIENCY-LAYER2: b) ------------------------------------------------------
-/*
- * One clean PASS of one check kind (`tsc`, `static:<spec id>:<argv digest>`) on one immutable checkout, keyed by
- * (repository common dir, HEAD tree SHA, base commit SHA, node version, installed TypeScript version, installed-deps
- * digest, kind): `<KOVO_GATE_MEMO_DIR | ~/.cache/kovo-gate-memo>/<sha256 of the key>.json`, written tmp + rename.
- * A FAIL is never recorded; a checkout with tracked changes, `KOVO_GATE_NO_MEMO=1`, an unresolvable ref, a missing /
- * corrupt / foreign / expired (> GATE_MEMO_WINDOW_MS) entry all run the check fresh (fail open to the real check).
- */
-const GATE_MEMO_VERSION = 'gate-memo-v1'
-const GATE_MEMO_WINDOW_MS = 60 * 60_000
-/** Bounds the memo directory's file count (expired entries go first, then the oldest), not a work budget. */
-// kovo-cap: physical:GATE_MEMO_DIR_ENTRIES
-const GATE_MEMO_DIR_ENTRIES = 512
-const NO_MEMO_ENV = 'KOVO_GATE_NO_MEMO'
-const MEMO_DIR_ENV = 'KOVO_GATE_MEMO_DIR'
-const MEMO_FILE_RE = /^[0-9a-f]{64}\.json$/
-
-/** A clean checkout's memo: `hit(kind)` logs `PRE_ENQUEUE_MEMO_HIT`; `pass(kind)` records a PASS (never throws). */
-export interface GateMemo {
-  readonly tree: string
-  hit: (kind: string) => boolean
-  pass: (kind: string) => void
-}
-
-const memoLog = (line: string) => process.stderr.write(`${line}\n`)
-
-/** The memo of checkout `cwd` against base `base`; null (always run fresh) when bypassed, unresolvable or dirty. */
-export function openGateMemo(
-  cwd: string,
-  base: string,
-  env: Env,
-  now: () => number = Date.now,
-): GateMemo | null {
-  if (env[NO_MEMO_ENV] === '1') return null
-  const git = (args: string[]) => {
-    const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 1 << 20 })
-    return r.status === 0 ? String(r.stdout).trim() : null
-  }
-  const refs = git(['rev-parse', '--path-format=absolute', '--git-common-dir', 'HEAD^{tree}'])
-  const baseSha = git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`])
-  const [repo, tree] = refs?.split('\n') ?? []
-  if (!repo || !tree || !baseSha) return null
-  // Only an unmodified checkout of the tree is that tree (untracked dependency links / build info do not count).
-  if (git(['status', '--porcelain', '--untracked-files=no']) !== '') return null
-  const { deps, ts, node } = gateToolchain(cwd, now())
-  const dir = env[MEMO_DIR_ENV]?.trim() || join(homedir(), '.cache', 'kovo-gate-memo')
-  const keyOf = (kind: string) => ({
-    v: GATE_MEMO_VERSION,
-    repo,
-    tree,
-    base: baseSha,
-    node,
-    ts,
-    deps,
-    kind,
-  })
-  const fileOf = (kind: string) => join(dir, `${sha256(JSON.stringify(keyOf(kind)))}.json`)
-  const tag = (kind: string) => `check=${kind} tree=${short(tree)} base=${short(baseSha)}`
-  return {
-    tree,
-    hit: kind => {
-      const why = memoMiss(fileOf(kind), JSON.stringify(keyOf(kind)), now())
-      if (why === 'unreadable') memoLog(`PRE_ENQUEUE_MEMO_MISS ${tag(kind)} reason=${why}`)
-      if (why === null) memoLog(`PRE_ENQUEUE_MEMO_HIT ${tag(kind)}`)
-      return why === null
-    },
-    pass: kind => {
-      try {
-        mkdirSync(dir, { recursive: true })
-        const file = fileOf(kind)
-        const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
-        writeFileSync(tmp, `${JSON.stringify({ key: keyOf(kind), passedAt: now() })}\n`)
-        renameSync(tmp, file)
-        pruneGateMemo(dir, now())
-      } catch (err) {
-        memoLog(`PRE_ENQUEUE_MEMO_WRITE_FAILED ${tag(kind)} error=${(err as Error).message}`)
-      }
-    },
-  }
-}
-
-/** Why `file` is no fresh PASS of exactly `key` (null: a hit). */
-function memoMiss(file: string, key: string, now: number): string | null {
-  let text: string
-  try {
-    text = readFileSync(file, 'utf8')
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unreadable'
-  }
-  let entry: { key?: unknown; passedAt?: unknown }
-  try {
-    entry = JSON.parse(text) as typeof entry
-  } catch {
-    return 'unreadable' // a corrupt entry is a miss: the check runs fresh and rewrites it
-  }
-  if (JSON.stringify(entry?.key) !== key) return 'foreign'
-  const age = typeof entry.passedAt === 'number' ? now - entry.passedAt : -1
-  return age >= 0 && age <= GATE_MEMO_WINDOW_MS ? null : 'expired'
-}
-
-/** Drop expired entries, then the oldest beyond GATE_MEMO_DIR_ENTRIES (`PRE_ENQUEUE_MEMO_PRUNED` telemetry). */
-function pruneGateMemo(dir: string, now: number): void {
-  const entries = readdirSync(dir)
-    .filter(f => MEMO_FILE_RE.test(f))
-    .map(f => ({ f, at: statSync(join(dir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
-    .sort((a, b) => b.at - a.at)
-  const drop = entries.filter(
-    (e, i) => i >= GATE_MEMO_DIR_ENTRIES || now - e.at > GATE_MEMO_WINDOW_MS,
-  )
-  for (const e of drop) rmSync(join(dir, e.f), { force: true })
-  const capped = Math.max(0, entries.length - GATE_MEMO_DIR_ENTRIES)
-  if (capped)
-    memoLog(`PRE_ENQUEUE_MEMO_PRUNED dir_entries=${GATE_MEMO_DIR_ENTRIES} removed=${capped}`)
 }
 
 /** `node scripts/lib/pre-enqueue-tree-attestation.mts required-gate-tests`: this checkout's plan (requiredGateTests). */

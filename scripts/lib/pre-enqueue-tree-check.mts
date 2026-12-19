@@ -2,7 +2,12 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { preEnqueueCommand, runPreEnqueueSuites } from './gate-batch-dispatch.mts'
-import { preEnqueueTscSkip, runIncrementalTsc, TSC_BIN } from './incremental-tsc.mts'
+import {
+  gateTscBudgetVerdict,
+  preEnqueueTscSkip,
+  runIncrementalTsc,
+  TSC_BIN,
+} from './incremental-tsc.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
@@ -186,7 +191,10 @@ export function checkMergedTree(
   })
 }
 
-/** The merged tree's incremental typecheck: null when it passed, else its failure or fault. */
+/**
+ * The merged tree's gate typecheck (the merge gate's exact check: `--diagnostics` run + check-tsc-budget ceilings, so a
+ * PASS here is the gate's memoized PASS): null when it passed, else its failure or fault.
+ */
 function typecheck(
   wt: string,
   main: string,
@@ -200,6 +208,7 @@ function typecheck(
     env: childEnv,
     base: main,
     warmBuildInfo: deps.warmBuildInfo,
+    gate: true,
     run: args =>
       run(
         process.execPath,
@@ -210,7 +219,17 @@ function typecheck(
   })
   const verdict = syncGateVerdict(tsc, 'typecheck', code => code)
   if (verdict.kind === 'inconclusive') return verdict
-  if (verdict.value === 0) return null
+  const budget = verdict.value === 0 ? gateTscBudgetVerdict(tsc) : null
+  if (budget?.ok) return null
+  if (budget)
+    return conclusive({
+      ok: false,
+      reason: 'tsc',
+      detail: budget.line,
+      failedFiles: [],
+      firstError: budget.line,
+      ...stats(0, 0, 'typecheck'),
+    })
   const output = [tsc.stdout, tsc.stderr].filter(Boolean).join('\n')
   const lines = output.split('\n').filter(line => TSC_ERROR_RE.test(line))
   const detail =
