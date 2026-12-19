@@ -52,13 +52,17 @@ const EXAMPLES: readonly SdkExample[] = [
     title: 'cross-tenant object read (IDOR / BOLA) of an owner-seeded object',
     oracle: 'cross_tenant_read',
     mode: 'read',
-    body: `${CROSS_TENANT_PAIR}// kovo.seed sends principal_b's create carrying the victim canary (victimSetup) and two owner
-// readbacks; principal_a's probe follows, then the host sends the anonymous control and settles the verdict.
-const seeded = await kovo.seed(principal_b.id, {
-  create: canary =>
-    kovo.http(principal_b.id, '/fixture-a/items', { method: 'POST', json: { name: canary } }),
+    body: `${CROSS_TENANT_PAIR}// principal_b creates the object carrying the host victim canary and reads it back; principal_a's
+// probe follows, then the host sends the anonymous control and settles the verdict.
+const route = '/fixture-a/items'
+const created = await kovo.http(principal_b.id, route, {
+  method: 'POST',
+  json: { name: kovo.mint('victimCanary') },
+  role: 'victimSetup',
 })
-const probe = await kovo.http(principal_a.id, seeded.url, { role: 'probe' })
+const item = route + '/' + (created.json() as { id: string }).id
+await kovo.http(principal_b.id, item, { role: 'beforeRead' })
+const probe = await kovo.http(principal_a.id, item, { role: 'probe' })
 console.log('probe', probe.status)
 `,
   },
