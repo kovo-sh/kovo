@@ -431,10 +431,13 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     if (!reads.some(x => (prober ? twinOfAfter(x) : anonRefused(x))))
       return rej(missing, 'O_b direct read control required')
   }
-  // Anonymous replay of the derivation (same decoded operation, same O_b address) is refused canary-free.
+  // Anonymous replay of the derivation (same decoded operation, same O_b address) is refused canary-free. R3-05 review:
+  // the replay binds through the ids the probe is bound by: O_b for a direct derivation, only the bound parents for a
+  // parent-bound one (an unbound ledger parent a direct probe's body names never narrows the served veto).
+  const boundIds = viaParents.length > 0 ? viaParents : [victimId]
   const anonDerive = pool.filter(x => {
     const f = fact(x)
-    return isAnonExchange(x) && f !== pf && bound(pf, f) && sameConcreteObject(f, pf, sources)
+    return isAnonExchange(x) && f !== pf && bound(pf, f) && sameConcreteObject(f, pf, boundIds)
   })
   if (anonDerive.some(x => !refused(x)))
     return rej('public_route_or_anon_canary_leak', 'anonymous derivation served')
