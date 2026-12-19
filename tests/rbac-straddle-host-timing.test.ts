@@ -23,7 +23,11 @@ import {
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY, preRoundFactLogTestSeq } from './helpers/prove-host-test-ports.ts'
+import {
+  NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
+  preRoundFactLogTestSeq,
+} from './helpers/prove-host-test-ports.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'

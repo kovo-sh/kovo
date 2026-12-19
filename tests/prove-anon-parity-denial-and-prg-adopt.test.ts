@@ -23,7 +23,11 @@ import {
   missingVictimCanaryDiagnostic,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
-import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY, boundRoleWitnessTestPort } from './helpers/prove-host-test-ports.ts'
+import {
+  NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
+  boundRoleWitnessTestPort,
+} from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://o'
 const PORTS = {

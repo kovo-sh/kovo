@@ -14,7 +14,11 @@ import { observedAccessReviews } from '../src/server/storage/store-session-check
 import { recordIntentReviewCell } from '../src/server/verify/coding-prove/prove-rbac-intent-sink.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY, boundRoleWitnessTestPort } from './helpers/prove-host-test-ports.ts'
+import {
+  NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
+  boundRoleWitnessTestPort,
+} from './helpers/prove-host-test-ports.ts'
 
 const PERSONAS = [
   { id: 'lead', tenant: 'tenant-a', role: 'owner' },

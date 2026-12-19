@@ -45,7 +45,10 @@ export function wireAuthCustodyPlane(
 }
 
 /** The run fact log's wire-auth custody plane of one recorded exchange (an unbound fact log names that gap). */
-export function factLogWireAuthCustody(core: ProveHostCore, exchangeId: string): WireAuthCustodyPlane {
+export function factLogWireAuthCustody(
+  core: ProveHostCore,
+  exchangeId: string,
+): WireAuthCustodyPlane {
   const factLog = evidenceFactLog(core.evidence)
   return wireAuthCustodyPlane(factLog !== undefined, factLog?.getExchange(exchangeId))
 }

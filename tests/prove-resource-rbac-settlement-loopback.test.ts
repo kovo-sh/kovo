@@ -23,7 +23,11 @@ import {
   settleResourceScopedRbac,
 } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import { buildPersonaDirectory } from '../src/server/verify/coding-prove/support/host-persona-directory.ts'
-import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY, boundRoleWitnessTestPort } from './helpers/prove-host-test-ports.ts'
+import {
+  NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
+  boundRoleWitnessTestPort,
+} from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const TENANT = 'org-a'
