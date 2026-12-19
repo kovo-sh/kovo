@@ -156,10 +156,13 @@ export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
   while (at >= 0 && end < out.length && COLLATERAL_PHASES_RE.test(out[end])) end += 1
   const phases = at < 0 ? [] : out.slice(at, end)
   const kept = out.slice(-maxLines)
-  // Only a full window can drop them: the dropped head of the block replaces the oldest kept lines, in order.
-  const dropped = phases.filter(l => !kept.includes(l))
-  if (dropped.length) kept.splice(0, dropped.length, ...dropped)
-  return kept.join('\n')
+  // Only a full window can clip it (wholly or partly): then the whole block, in order, heads the window and the
+  // newest other lines fill the rest. Splicing just the dropped lines over the oldest kept ones could overwrite the
+  // block's own surviving tail (a window starting at its INFRA_PHASES= line).
+  if (phases.every(l => kept.includes(l))) return kept.join('\n')
+  const rest = out.filter(l => !phases.includes(l))
+  const room = Math.max(0, maxLines - phases.length)
+  return [...phases, ...(room ? rest.slice(-room) : [])].join('\n')
 }
 
 /**
