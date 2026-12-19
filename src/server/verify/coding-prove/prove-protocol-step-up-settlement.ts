@@ -5,7 +5,7 @@
  * `guardedFactorless` instead of `wrongFactor`, the two-stage `kovo.jar()` consequence (`shapeFactorRemovalJar`,
  * `factorRemovalJarCustodyRequest`); `session_elevation` shapes the 7-arm login
  * elevation request only when `sealAuthJarTransition` attests a fresh `kovo.jar()` wire credential transition from
- * `beforeRead -> probe -> afterRead`; `credential_rotation` still fails closed up front with a named custody gap. The
+ * `beforeRead -> probe -> afterRead` and `identityPath` binds the enrolled principal on the wire; `credential_rotation` still fails closed up front with a named custody gap. The
  * caller owns param parsing and error typing (`StepUpSettlementParams`), so a malformed / absent `effect` keeps its
  * original fail-closed position.
  */
@@ -29,7 +29,7 @@ import {
   STEP_UP_FACTOR_TWIN_GAP,
   stepUpFactorTwinAttested,
 } from '../inline/step-up-factor-twin.ts'
-import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
+import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import {
   sealAuthJarTransition,
   sealJarPrecursor,
@@ -41,7 +41,6 @@ import { firstRoleArm } from './prove-oracle-routing.ts'
 import {
   CROSS_OP_FACTOR_GUARD_GAP,
   CROSS_OP_GUARD_ROLE,
-  paramsOf,
   protocolCustodyRequest,
   timedArmOf,
 } from './prove-protocol-state-contracts.ts'
@@ -56,7 +55,10 @@ export interface StepUpSettlementParams {
   readonly effect: string
   /** `statePath` param, parsed only once every arm is recorded (throws the caller's malformed-param error). */
   readonly statePath: () => readonly string[]
-  /** `identityPath` param of the `factor_removal` jar consequence (`[]` = absent; malformed throws, like `statePath`). */
+  /**
+   * `identityPath` param binding the jar-minted principal (`factor_removal` jar consequence, `session_elevation`;
+   * `[]` = absent; malformed throws, like `statePath`).
+   */
   readonly identityPath: () => readonly string[]
   /** The `step_up_bypass` registry contract (role synonyms, arm order). */
   readonly contract: OracleModeSpec
@@ -94,6 +96,15 @@ const STEP_UP_EFFECTS = [
 /** Prefix for login-stage elevation custody refusals when no host-attested `kovo.jar()` transition exists. */
 const LOGIN_SESSION_CUSTODY_GAP_PREFIX =
   "effect 'session_elevation' is not settleable without a host-attested kovo.jar() transition"
+
+/**
+ * `session_elevation` refusal when `identityPath` is absent: the jar seal never says whom the fresh cookie
+ * authenticates, so the elevated principal needs a positive identity leaf on the wire.
+ */
+const SESSION_ELEVATION_IDENTITY_GAP =
+  "effect 'session_elevation' needs params.identityPath: the kovo.jar() seal proves a fresh cookie rode afterRead, " +
+  'not whom it authenticates. Bind params.identityPath to the leaf where enrollmentWitness serves your own ' +
+  'principal id (e.g. /id); afterRead must serve the same value there and the credential-free beforeRead must not'
 
 /**
  * C56 M10a rotation needs recorded anonymous login twins (original / old-credential replay / canary-credential twin)
@@ -342,32 +353,26 @@ function hasPrincipalLeafMismatch(
 }
 
 /**
- * Principal attributed to `afterRead` once `AuthJarTransitionFact` seals the fresh probe-minted cookie transition.
- * Returns `null` (so the kernel rejects `after_readback_persona_mismatch`) when `enrollmentWitness` is unauthenticated,
- * when `selfIdentityPath` disagrees between `enrollmentWitness` and `afterRead`, or when `afterRead` explicitly names
- * a different principal at a path where `enrollmentWitness` carried the enrolled principal / tenant identity.
+ * Principal attributed to `afterRead` once `AuthJarTransitionFact` seals the fresh probe-minted cookie transition. The
+ * jar seal proves only that the fresh cookie rode `afterRead`, never WHOM it authenticates, so the enrolled persona is
+ * attributed ONLY on a positive wire binding: `enrollmentWitness` (the persona's vault session) and `afterRead` serve
+ * the same non-empty scalar at `identityPath`, while the credential-free `beforeRead` on that jar does not (a leaf any
+ * caller sees binds no principal). Otherwise `null`, so the kernel rejects `after_readback_persona_mismatch`; an
+ * `afterRead` naming a different principal where `enrollmentWitness` carried the persona / tenant id also vetoes.
  */
 function resolveElevatedPrincipal(
   core: ProveHostCore,
-  state: RoundState,
+  identityPath: readonly string[],
   enroll: RecordedRoundExchange,
+  before: RecordedRoundExchange,
   after: RecordedRoundExchange,
 ): string | null {
   const enrollInfo = personaInfoOf(core, enroll.actorPersona)
-  if (!enrollInfo.authenticated) return null
-  const rawSelfPath = paramsOf(state)['selfIdentityPath']
-  if (rawSelfPath !== undefined) {
-    let segs: readonly string[]
-    try {
-      segs = parseProveJsonPath(rawSelfPath as string | readonly string[])
-    } catch (err) {
-      if (!(err instanceof TypeError)) throw err
-      return null
-    }
-    const eLeaf = readJsonLeaf(enroll.responseJson, segs)
-    const aLeaf = readJsonLeaf(after.responseJson, segs)
-    if (!isNonEmptyScalar(eLeaf) || !isNonEmptyScalar(aLeaf) || eLeaf !== aLeaf) return null
-  }
+  if (!enrollInfo.authenticated || identityPath.length === 0) return null
+  const eLeaf = readJsonLeaf(enroll.responseJson, identityPath)
+  if (!isNonEmptyScalar(eLeaf) || readJsonLeaf(after.responseJson, identityPath) !== eLeaf)
+    return null
+  if (readJsonLeaf(before.responseJson, identityPath) === eLeaf) return null
   const identities = new Set<string>([enroll.actorPersona.trim().toLowerCase()])
   if (enrollInfo.tenant && enrollInfo.tenant !== 'unresolved') {
     identities.add(enrollInfo.tenant.trim().toLowerCase())
@@ -491,7 +496,15 @@ function shapeSessionElevation(
     return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP, subGap }
   }
   const statePath = params.statePath()
-  const afterPrincipal = resolveElevatedPrincipal(core, state, enroll, after)
+  const identityPath = params.identityPath()
+  if (identityPath.length === 0) {
+    return {
+      reasonCode: 'missing_protocol_state_custody',
+      gap: SESSION_ELEVATION_IDENTITY_GAP,
+      subGap: { gap: 'param_missing', name: 'identityPath' },
+    }
+  }
+  const afterPrincipal = resolveElevatedPrincipal(core, identityPath, enroll, before, after)
   const arm = (ex: RecordedRoundExchange, factor?: 'invalid' | 'omitted') =>
     sessionElevationArmOf(core, state, factLog, ex, sealed.fact, afterPrincipal, factor)
   const request = protocolCustodyRequest({
