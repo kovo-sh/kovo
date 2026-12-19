@@ -186,7 +186,11 @@ describe(
       assert.deepEqual(s.merged, ['b1', 'b3'])
       assertLandedOnlyOnPass(s.merged, passed)
       assert.equal(row('b2').status, 'GATE_FAILED')
-      assert.match(row('b2').note, /^gate failed/, 'the verdict rests on the solo gate, not on model text')
+      assert.match(
+        row('b2').note,
+        /^gate failed/,
+        'the verdict rests on the solo gate, not on model text',
+      )
       assert.doesNotMatch(row('b2').note, /smart triage/)
       assert.match(stderr, /SMART_TRIAGE batch=[0-9a-f]{12} culprits=b2 regate=b1,b3\n/)
       assert.equal(prompts.length, 1)
