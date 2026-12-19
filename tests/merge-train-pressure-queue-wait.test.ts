@@ -1,6 +1,6 @@
 /**
  * merge-train-pressure PRESSURE-FRESH-STATS (a): admission is decided by the LIVE wait of the oldest non-held queued
- * ticket (20 min ceiling), never by the lagging landed-e2l window: nothing queued always admits, there is no queue-count
+ * ticket (20 min target), never by the lagging landed-e2l window: nothing queued always admits, there is no queue-count
  * cap, and the pressure clears the moment the old ticket is claimed or lands. In-process `admit` against a sandboxed
  * state dir (queue file, landing bus, real ledger) plus one real-process `status` run.
  */
@@ -81,7 +81,11 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
     const slow = [0, 1, 2].map(i => landed(i, 75))
     const inFlight = [ticket('agents/f0', 90, 'in_flight'), ticket('agents/f1', 40, 'in_flight')]
     const { env } = sandbox(t, [...slow, ...inFlight])
-    assert.equal(measureNormalE2l(slow, Date.now()).samplesMin.length, 3, 'the landings are in the window')
+    assert.equal(
+      measureNormalE2l(slow, Date.now()).samplesMin.length,
+      3,
+      'the landings are in the window',
+    )
     const d = await admit(REQ, env, process.pid)
     assert.deepEqual(d, {
       kind: 'admit',
@@ -89,7 +93,7 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
       why: {
         kind: 'under_target',
         prediction: { kind: 'drained', inFlight: 2 },
-        maxQueuedWaitMin: 20,
+        queuedWaitTargetMin: 20,
       },
     })
   })
@@ -101,7 +105,7 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
     assert.deepEqual(d.kind === 'admit' && d.why, {
       kind: 'under_target',
       prediction: { kind: 'waiting', queued: 15, oldestWaitMin: 15, inFlight: 0 },
-      maxQueuedWaitMin: 20,
+      queuedWaitTargetMin: 20,
     })
   })
 
@@ -109,13 +113,18 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
     const { env } = sandbox(t, [ticket('agents/old', 25), ticket('agents/new', 2)])
     const d = await admit(REQ, env, process.pid)
     assert.equal(d.kind, 'park')
-    assert.deepEqual(d.kind === 'park' && [d.prediction, d.maxQueuedWaitMin, d.position], [
+    assert.deepEqual(d.kind === 'park' && [d.prediction, d.queuedWaitTargetMin, d.position], [
       { kind: 'waiting', queued: 2, oldestWaitMin: 25, inFlight: 0 },
       20,
       1,
     ])
     // An operator-held ticket waits on purpose: never a parking trigger (its hold target has not landed).
-    const hold = { branch: 'agents/held', untilLanded: 'agents/dep', reason: 'r', at: iso(Date.now()) }
+    const hold = {
+      branch: 'agents/held',
+      untilLanded: 'agents/dep',
+      reason: 'r',
+      at: iso(Date.now()),
+    }
     const held = sandbox(t, [ticket('agents/held', 90), ticket('agents/dep', 3)], [hold])
     const h = await admit(REQ, held.env, process.pid)
     assert.deepEqual(h.kind === 'admit' && h.why.kind === 'under_target' && h.why.prediction, {
@@ -126,13 +135,22 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
     })
     // The run's own re-dispatched ticket is never waiting ahead of it.
     const own = await admit(REQ, sandbox(t, [ticket('agents/feat', 90)]).env, process.pid)
-    assert.equal(own.kind === 'admit' && own.why.kind === 'under_target' && own.why.prediction.kind, 'drained')
+    assert.equal(
+      own.kind === 'admit' && own.why.kind === 'under_target' && own.why.prediction.kind,
+      'drained',
+    )
     // A requeued ticket waits since its latest requeue.
-    const requeued = ticket('agents/rq', 60, 'queued', { requeues: [{ at: iso(Date.now() - 4 * MIN) }] })
+    const requeued = ticket('agents/rq', 60, 'queued', {
+      requeues: [{ at: iso(Date.now() - 4 * MIN) }],
+    })
     const rq = await admit(REQ, sandbox(t, [requeued]).env, process.pid)
     assert.equal(rq.kind, 'admit')
     // A queued ticket with no parseable enqueue time is an input failure: fail open, never guessed.
-    const bad = await admit(REQ, sandbox(t, [{ branch: 'agents/x', state: 'queued' }]).env, process.pid)
+    const bad = await admit(
+      REQ,
+      sandbox(t, [{ branch: 'agents/x', state: 'queued' }]).env,
+      process.pid,
+    )
     assert.equal(bad.kind === 'admit' && bad.why.kind, 'fail_open')
   })
 
@@ -144,14 +162,14 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
     assert.deepEqual(claimed.kind === 'admit' && claimed.why, {
       kind: 'under_target',
       prediction: { kind: 'waiting', queued: 1, oldestWaitMin: 5, inFlight: 1 },
-      maxQueuedWaitMin: 20,
+      queuedWaitTargetMin: 20,
     })
     s.writeQueue([landed(0, 30, 0), ticket('agents/new', 5)])
     const other = await admit({ ...REQ, stream: 'feat-2' }, s.env, process.pid)
     assert.equal(other.kind === 'admit' && other.why.kind, 'under_target')
   })
 
-  test('status (real process) prints the live queued wait, the ceiling and the landed e2l telemetry', async t => {
+  test('status (real process) prints the live queued wait, the target and the landed e2l telemetry', async t => {
     const entries = [ticket('agents/q0', 25), ticket('agents/f0', 40, 'in_flight')]
     const { env } = sandbox(t, [...entries, ...[20, 33, 35].map((m, i) => landed(i, m))])
     const r = await spawnAsync(t, process.execPath, [PRESSURE, 'status'], {
@@ -162,9 +180,12 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
     assert.equal(r.status, 0, r.stderr)
     assert.match(
       r.stdout,
-      /^queued=1 oldest_queued_wait_min=25 in_flight=1 max_queued_wait_min=20 over_target=true$/m,
+      /^queued=1 oldest_queued_wait_min=25 in_flight=1 queued_wait_target_min=20 over_target=true$/m,
     )
-    assert.match(r.stdout, /^e2l_median_min=33 e2l_samples=3 excluded_e2l_tickets=0 main_red=false$/m)
+    assert.match(
+      r.stdout,
+      /^e2l_median_min=33 e2l_samples=3 excluded_e2l_tickets=0 main_red=false$/m,
+    )
   })
 
   test('a requeued landed ticket measures its e2l from its latest requeue; bad stamps are excluded', () => {

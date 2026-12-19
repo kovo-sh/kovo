@@ -5,16 +5,16 @@
  * A queued ticket waits since its latest enqueue (max of `enqueuedAt` and every `requeues[].at`, merge-train-e2l.mts
  * `latestEnqueueMs`). Only non-held `queued` tickets ahead of the asking run count (an operator hold waits on purpose;
  * an in-flight ticket is already being gated). There is no count cap: 15 queued tickets that all entered the queue
- * minutes ago admit, one ticket waiting past the ceiling parks.
+ * minutes ago admit, one ticket waiting past the target parks.
  *
  *   - `drained`: no non-held queued ticket ahead: always admits, however slow past landings were.
- *   - `waiting`: over the ceiling iff the oldest one has waited more than PRESSURE_MAX_QUEUED_WAIT_MIN.
+ *   - `waiting`: over target iff the oldest one has waited more than PRESSURE_QUEUED_WAIT_TARGET_MS (20 min).
  *
  * The pressure clears the moment that ticket is claimed (`in_flight`) or lands: no historical window lags behind it.
  */
 
-/** Park a new non-exempt run only while some non-held queued ticket has waited longer than this. */
-export const PRESSURE_MAX_QUEUED_WAIT_MIN = 20
+/** Queue-wait target: park a new non-exempt run only while some non-held queued ticket has waited longer. */
+export const PRESSURE_QUEUED_WAIT_TARGET_MS = 20 * 60_000
 
 export type QueueWaiting = {
   readonly kind: 'waiting'
@@ -25,9 +25,7 @@ export type QueueWaiting = {
   readonly inFlight: number
 }
 
-export type Prediction =
-  | { readonly kind: 'drained'; readonly inFlight: number }
-  | QueueWaiting
+export type Prediction = { readonly kind: 'drained'; readonly inFlight: number } | QueueWaiting
 
 export type Pressure =
   | { readonly kind: 'under'; readonly prediction: Prediction }
@@ -53,13 +51,13 @@ export function predict(f: QueueWaitFacts): Prediction {
   }
 }
 
-/** Over the ceiling: some non-held queued ticket has waited longer than PRESSURE_MAX_QUEUED_WAIT_MIN. */
+/** Over target: some non-held queued ticket has waited longer than PRESSURE_QUEUED_WAIT_TARGET_MS. */
 export function assess(p: Prediction): Pressure {
   switch (p.kind) {
     case 'drained':
       return { kind: 'under', prediction: p }
     case 'waiting':
-      return p.oldestWaitMin > PRESSURE_MAX_QUEUED_WAIT_MIN
+      return p.oldestWaitMin * 60_000 > PRESSURE_QUEUED_WAIT_TARGET_MS
         ? { kind: 'over', prediction: p }
         : { kind: 'under', prediction: p }
     default:

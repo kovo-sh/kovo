@@ -21,7 +21,7 @@
  * Prediction (PRESSURE-FRESH-STATS a, merge-train-queue-wait.mts): the LIVE wait of the oldest non-held `queued` ticket
  * of `<queue dir>/merge-train-queue.json` (waiting since the latest of `enqueuedAt` and `requeues[].at`). No queued
  * ticket ahead always admits; otherwise it parks only while that oldest wait exceeds 20 min
- * (`PRESSURE_MAX_QUEUED_WAIT_MIN`). No queue-count cap and no historical window: the pressure clears the moment the
+ * (`PRESSURE_QUEUED_WAIT_TARGET_MS`). No queue-count cap and no historical window: the pressure clears the moment the
  * old ticket is claimed or lands. The in-flight count and the 60 min landed e2l median (merge-train-e2l.mts) are
  * `status` telemetry only. A run never counts its own stream's ticket as waiting ahead of it.
  *
@@ -53,10 +53,15 @@ import {
   resolveMergeTrainQueueDir,
 } from './kovo-state-dir.mts'
 import { mainLandingPathsIn, readMainLandingEventsSince } from './main-landing-bus.mts'
-import { e2lMedianMin, latestEnqueueMs, measureNormalE2l, type NormalE2l } from './merge-train-e2l.mts'
+import {
+  e2lMedianMin,
+  latestEnqueueMs,
+  measureNormalE2l,
+  type NormalE2l,
+} from './merge-train-e2l.mts'
 import { activeHold, type HoldView, type OperatorHold } from './merge-train-operator.mts'
 import {
-  PRESSURE_MAX_QUEUED_WAIT_MIN,
+  PRESSURE_QUEUED_WAIT_TARGET_MS,
   assess,
   predict,
   type Prediction,
@@ -123,7 +128,7 @@ export type Decision =
       readonly prediction: QueueWaiting
       readonly position: number
       readonly parkedCount: number
-      readonly maxQueuedWaitMin: number
+      readonly queuedWaitTargetMin: number
     }
 
 export interface AdmitRequest {
@@ -176,7 +181,7 @@ function paths(env: Env) {
 type Paths = ReturnType<typeof paths>
 
 const errText = (err: unknown): string => String((err as Error)?.message ?? err)
-const maxQueuedWaitMin = PRESSURE_MAX_QUEUED_WAIT_MIN
+const queuedWaitTargetMin = PRESSURE_QUEUED_WAIT_TARGET_MS / 60_000
 
 // ---------------------------------------------------------------------------------------------
 // Inputs (any throw here is an input failure: the caller fails open)
@@ -207,7 +212,12 @@ function readQueue(file: string): QueueDoc {
     holds?: unknown
   }
   const holds = data?.holds ?? []
-  if (!data || data.schema !== QUEUE_SCHEMA || !Array.isArray(data.entries) || !Array.isArray(holds))
+  if (
+    !data ||
+    data.schema !== QUEUE_SCHEMA ||
+    !Array.isArray(data.entries) ||
+    !Array.isArray(holds)
+  )
     throw new Error(`merge-train queue ${file} has an unexpected schema`)
   return { entries: data.entries, holds: holds as OperatorHold[] }
 }
@@ -225,7 +235,9 @@ function liveTickets(file: string, q: QueueDoc): LiveTicket[] {
     }
     const sinceMs = latestEnqueueMs(e)
     if (Number.isNaN(sinceMs))
-      throw new Error(`merge-train queue ${file}: queued ticket ${e.branch} without a parseable enqueue time`)
+      throw new Error(
+        `merge-train queue ${file}: queued ticket ${e.branch} without a parseable enqueue time`,
+      )
     const held = activeHold(q as HoldView, e.branch) !== null
     live.push({ ...ticket, state: 'queued', held, sinceMs })
   }
@@ -377,7 +389,7 @@ function decide(
   if (cur?.kind === 'released') return admitWith({ kind: 'released', cause: cur.cause })
   if (!pressure) return admitWith({ kind: 'fail_open', error: inputError ?? 'inputs unavailable' })
   if (pressure.kind === 'under')
-    return admitWith({ kind: 'under_target', prediction: pressure.prediction, maxQueuedWaitMin })
+    return admitWith({ kind: 'under_target', prediction: pressure.prediction, queuedWaitTargetMin })
   const { prediction } = pressure
   if (cur?.kind !== 'parked') {
     const park: ParkRow = {
@@ -402,7 +414,7 @@ function decide(
     prediction,
     position: positionOf(state, req.stream),
     parkedCount: parkedInOrder(state).length,
-    maxQueuedWaitMin,
+    queuedWaitTargetMin,
   }
 }
 
@@ -481,7 +493,7 @@ export async function status(env: Env) {
   }))
   return {
     kind: 'status' as const,
-    maxQueuedWaitMin,
+    queuedWaitTargetMin,
     prediction: pressure?.prediction ?? null,
     overTarget: pressure ? pressure.kind === 'over' : null,
     // Telemetry only: the landed e2l of the last 60 min (median / sample count / excluded), never a parking trigger.
@@ -565,7 +577,7 @@ function predictionText(p: Prediction): string {
 function humanDecision(d: Decision): string {
   if (d.kind === 'admit')
     return `ADMIT stream=${d.stream} why=${d.why.kind}${'reason' in d.why ? `:${d.why.reason}` : ''}`
-  return `PARK stream=${d.stream} position=${d.position}/${d.parkedCount} ${predictionText(d.prediction)} max_queued_wait_min=${d.maxQueuedWaitMin}`
+  return `PARK stream=${d.stream} position=${d.position}/${d.parkedCount} ${predictionText(d.prediction)} queued_wait_target_min=${d.queuedWaitTargetMin}`
 }
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -601,7 +613,7 @@ async function main(argv: readonly string[]): Promise<number> {
       out(
         s,
         [
-          `${s.prediction ? predictionText(s.prediction) : 'prediction=unknown'} max_queued_wait_min=${s.maxQueuedWaitMin} over_target=${s.overTarget}`,
+          `${s.prediction ? predictionText(s.prediction) : 'prediction=unknown'} queued_wait_target_min=${s.queuedWaitTargetMin} over_target=${s.overTarget}`,
           `e2l_median_min=${s.e2lMedianMin ?? 'none'} e2l_samples=${s.e2lSamples} excluded_e2l_tickets=${s.excludedE2lTickets} main_red=${s.mainRed}`,
           `parked=${s.parkedCount}${s.parked.map(x => ` ${x.stream}(${x.priority})`).join('')}`,
           `last_release=${s.lastRelease ? `${s.lastRelease.stream}@${s.lastRelease.at} via ${s.lastRelease.cause.kind}` : 'none'}`,

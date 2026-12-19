@@ -54,7 +54,7 @@ export type AdmitWhy =
   | {
       readonly kind: 'under_target'
       readonly prediction: Prediction
-      readonly maxQueuedWaitMin: number
+      readonly queuedWaitTargetMin: number
     }
   | { readonly kind: 'released'; readonly cause: ReleaseCause }
   | { readonly kind: 'fail_open'; readonly error: string }

@@ -81,7 +81,7 @@ function remoteRecord(dir: string): void {
   )
 }
 
-/** Over target: 5 queued tickets waiting 50 min (over the 20 min ceiling), so a normal implement run parks. */
+/** Over target: 5 queued tickets waiting 50 min (over the 20 min target), so a normal implement run parks. */
 function overTarget(dir: string): void {
   const enqueuedAt = new Date(Date.now() - 50 * MIN).toISOString()
   const entries = Array.from({ length: 5 }, (_, i) => ({
