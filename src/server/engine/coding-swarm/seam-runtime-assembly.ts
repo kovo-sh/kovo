@@ -219,6 +219,7 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     ...(view.credentialFingerprint ? { credentialFingerprint: view.credentialFingerprint } : {}),
     ...(view.wireRequest ? { wireRequest: view.wireRequest } : {}),
     ...(view.egressIp ? { egressIp: view.egressIp } : {}),
+    ...(view.evidenceInvalid ? { evidenceInvalid: view.evidenceInvalid } : {}),
   }
 }
 

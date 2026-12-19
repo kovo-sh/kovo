@@ -116,6 +116,8 @@ export interface EngineHttpResponse {
   readonly wireRequest?: RuntimeWireRequestAttestation
   /** Broker-observed local socket address the exchange egressed from; absent = unattested. */
   readonly egressIp?: string
+  /** The broker's stale-generation tag (`responseEvidenceInvalidOf`); absent = no tag. */
+  readonly evidenceInvalid?: 'stale_generation'
   readonly stateMutated?: boolean
   readonly crossTenantData?: boolean
   readonly durationMs?: number

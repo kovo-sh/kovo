@@ -83,6 +83,7 @@ export type BindingLedgerRefusalCode =
   | 'exchange_unknown'
   | 'exchange_id_ambiguous'
   | 'unstamped_host_order'
+  | 'stale_generation'
   | 'principal_not_host_attested'
   | 'method_mismatch'
   | 'status_mismatch'

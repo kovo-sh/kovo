@@ -522,6 +522,7 @@ export function recordPreparedExchange(
       ...(res.headerCustody ? { headerCustody: res.headerCustody } : {}),
       ...(res.wireRequest ? { wireRequest: res.wireRequest } : {}),
       ...(res.egressIp ? { egressIp: res.egressIp } : {}),
+      ...(res.evidenceInvalid ? { evidenceInvalid: res.evidenceInvalid } : {}),
       actorPersona: persona,
       actorTenant: pInfo.tenant,
       actorRole: pInfo.role,

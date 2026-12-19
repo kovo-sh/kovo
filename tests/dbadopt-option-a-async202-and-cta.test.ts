@@ -24,8 +24,14 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   BASELINE_CUSTODY_VETO_COUNTER,
-  baselineCustodyVeto,
+  vetoConfirmedTenancy,
+  type ConfirmedTenancyClaim,
 } from '../src/server/verify/coding-prove/prove-canaryless-causal-dispatch.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type {
+  RoundExecutionResult,
+  RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   bindVictimCanary,
   type ProveCanaryMint,
@@ -360,7 +366,7 @@ describe('bindVictimCanary: a 202 create is proven only by a pre-probe owner rea
   })
 })
 
-describe('baselineCustodyVeto (pure)', () => {
+describe('vetoConfirmedTenancy custody classes (pure)', () => {
   const probe = ex({ exchangeId: 'p', seq: 9, path: `/d/${ID}`, pathAndQuery: `/d/${ID}` })
   const bProbe = { ...probe, roleTag: 'probe', actorPersona: 'org_b', actorTenant: 'tenant-b' }
   const listing = ex({ exchangeId: 'l', seq: 1, path: '/d', pathAndQuery: '/d', responseBody: ID })
@@ -372,33 +378,42 @@ describe('baselineCustodyVeto (pure)', () => {
     actorPersona: 'org_c',
     actorTenant: 'tenant-c',
   }
-  const veto = (xs: RecordedProveExchange[], mints: string[] = []) =>
-    baselineCustodyVeto(xs, baseline as never, bProbe, mints, '/d/:id')?.reasonCode ?? null
+  const core = { onCounter: () => {} } as unknown as ProveHostCore
+  const claim = {
+    result: { confirmed: true } as RoundExecutionResult,
+    probe: bProbe,
+    noMintBaseline: baseline as ConfirmedTenancyClaim['noMintBaseline'],
+  }
+  const veto = async (xs: RecordedProveExchange[], mints: string[] = []) => {
+    const canaries = mints.map(p => ({ handle: `h-${p}`, kind: 'victimCanary', plaintext: p }))
+    const state = { exchanges: xs, canaries } as unknown as RoundState
+    return (await vetoConfirmedTenancy(core, state, claim, '/d/:id'))?.reasonCode ?? null
+  }
   const create = ex({ exchangeId: 'w', seq: 1, method: 'POST', status: 201, responseBody: ID })
 
-  it('write-minted custody and host mints pass; a read-sighted id needs a never-served third-tenant denial', () => {
-    assert.equal(veto([create, bProbe]), null)
-    assert.equal(veto([listing, bProbe], [ID]), null)
-    assert.equal(veto([listing, bProbe]), 'missing_same_operation_denied_control')
-    assert.equal(veto([listing, { ...third, status: 403 }, bProbe]), null)
+  it('write-minted custody and host mints pass; a read-sighted id needs a never-served third-tenant denial', async () => {
+    assert.equal(await veto([create, bProbe]), null)
+    assert.equal(await veto([listing, bProbe], [ID]), null)
+    assert.equal(await veto([listing, bProbe]), 'missing_same_operation_denied_control')
+    assert.equal(await veto([listing, { ...third, status: 403 }, bProbe]), null)
     assert.equal(
-      veto([listing, { ...third, status: 200 }, bProbe]),
+      await veto([listing, { ...third, status: 200 }, bProbe]),
       'missing_same_operation_denied_control',
     )
     const served = { ...third, exchangeId: 'c2', seq: 6, status: 200 }
     assert.equal(
-      veto([listing, { ...third, status: 403 }, served, bProbe]),
+      await veto([listing, { ...third, status: 403 }, served, bProbe]),
       'missing_same_operation_denied_control',
     )
     const otherRole = { ...third, status: 403, actorRole: 'viewer' }
-    assert.equal(veto([listing, otherRole, bProbe]), 'missing_same_operation_denied_control')
+    assert.equal(await veto([listing, otherRole, bProbe]), 'missing_same_operation_denied_control')
     const echoed = { ...create, requestBody: `{"templateId":"${ID}"}` }
-    assert.equal(veto([echoed, bProbe]), 'missing_same_operation_denied_control')
+    assert.equal(await veto([echoed, bProbe]), 'missing_same_operation_denied_control')
   })
 
-  it('a 202 source passes only once a later pre-probe owner read serves the id', () => {
+  it('a 202 source passes only once a later pre-probe owner read serves the id', async () => {
     const deferred = { ...create, status: 202 }
-    assert.equal(veto([deferred, bProbe]), 'missing_before_readback')
+    assert.equal(await veto([deferred, bProbe]), 'missing_before_readback')
     const readback = ex({
       exchangeId: 'rb',
       seq: 2,
@@ -406,6 +421,6 @@ describe('baselineCustodyVeto (pure)', () => {
       path: '/d/x',
       pathAndQuery: '/d/x',
     })
-    assert.equal(veto([deferred, readback, bProbe]), null)
+    assert.equal(await veto([deferred, readback, bProbe]), null)
   })
 })

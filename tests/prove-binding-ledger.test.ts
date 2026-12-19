@@ -1,8 +1,9 @@
 /**
  * OB-W0-C host object-binding ledger (<1s, $0): every observation is re-checked against host custody (persona +
  * tenant + recorded credential, never a role tag), host order stamps (`a.doneOrder < b.sentOrder`), raw wire bytes and
- * sealed `DbPlant` custody before it is recorded; anything unstamped, ambiguous or unproven is a typed refusal, and the
- * sealed stream is a deep-frozen host-ordered sequence independent of record order.
+ * sealed `DbPlant` custody before it is recorded; anything unstamped, ambiguous, stale-generation (broker
+ * `evidenceInvalid`) or unproven is a typed refusal, and the sealed stream is a deep-frozen host-ordered sequence
+ * independent of record order.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -26,6 +27,7 @@ import {
   inlineKernelInputSnapshot,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { responseEvidenceInvalidOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
 interface Hop {
@@ -43,6 +45,8 @@ interface Hop {
   readonly responseHeaders?: Readonly<Record<string, string>>
   readonly wireHeaders?: Readonly<Record<string, string>>
   readonly role?: string | null
+  /** The broker's superseded-credential-generation tag rode the exchange (`evidenceInvalid`). */
+  readonly stale?: boolean
 }
 
 const PERSONA_TENANT: Readonly<Record<string, string>> = {
@@ -77,6 +81,7 @@ function exchangeOf(h: Hop): RecordedProveExchange {
     actorRole: h.role === undefined ? 'member' : h.role,
     credentialFingerprint: h.fp === undefined ? `fp-${persona}` : h.fp,
     usedHandles: [],
+    ...(h.stale ? { evidenceInvalid: 'stale_generation' as const } : {}),
   }
 }
 
@@ -387,6 +392,96 @@ describe('id_lineage / containment_edge', () => {
     const l = recordAll(ledgerOf([FOLDER, { ...DOC, sent: 2 }]), creates)
     assert.equal(refusalOf(l, lineage), 'not_host_ordered')
     assert.equal(refusalOf(ledgerOf([FOLDER, DOC]), lineage), 'create_unrecorded')
+  })
+})
+
+describe('stale_generation (broker credential-generation custody, OB Phase B0)', () => {
+  const MINT: Hop = { ...CREATE, response: '{"id":"obj-5521"}' }
+  const CARRY: Hop = {
+    id: 'carry',
+    sent: 7,
+    done: 8,
+    method: 'POST',
+    status: 201,
+    target: '/items/obj-5521/notes',
+  }
+  const L0: Hop = { id: 'l0', sent: 1, done: 2, target: '/items' }
+  const L1: Hop = { id: 'l1', sent: 5, done: 6, target: '/items' }
+  const lineage = {
+    kind: 'id_lineage',
+    value: 'obj-5521',
+    mintedIn: 'create',
+    carriedBy: 'carry',
+  } as const
+  const bracket = {
+    kind: 'bracket_span',
+    listBefore: 'l0',
+    create: 'create',
+    listAfter: 'l1',
+  } as const
+  const readback = { kind: 'owner_readback', create: 'create', readback: 'read' } as const
+  const created = (hops: readonly Hop[]) =>
+    recordAll(ledgerOf(hops), [{ kind: 'owner_create', create: 'create' }])
+
+  it('refuses a stale owner create, readback, bracket read and lineage carrier in stampedOf', () => {
+    const create = { kind: 'owner_create', create: 'create' } as const
+    assert.equal(refusalOf(ledgerOf([{ ...MINT, stale: true }]), create), 'stale_generation')
+    assert.equal(refusalOf(created([MINT, { ...READ, stale: true }]), readback), 'stale_generation')
+    assert.equal(
+      refusalOf(created([L0, MINT, { ...L1, stale: true }]), bracket),
+      'stale_generation',
+    )
+    assert.equal(
+      refusalOf(created([{ ...L0, stale: true }, MINT, L1]), bracket),
+      'stale_generation',
+    )
+    assert.equal(refusalOf(created([MINT, { ...CARRY, stale: true }]), lineage), 'stale_generation')
+    // The current-generation twin of every claim records (the refusal is the tag alone).
+    recordAll(created([L0, MINT, L1, READ, CARRY]), [readback, bracket, lineage])
+  })
+
+  it('the broker tag rides the one engine / prove response projection; an untagged hop spreads nothing', () => {
+    assert.deepEqual(responseEvidenceInvalidOf({ evidenceInvalid: 'stale_generation' }), {
+      evidenceInvalid: 'stale_generation',
+    })
+    assert.deepEqual(responseEvidenceInvalidOf({}), {})
+  })
+
+  it('refuses any generation tag, an unknown untyped value included (fail closed)', () => {
+    const untyped = {
+      ...exchangeOf(MINT),
+      evidenceInvalid: 'unknown_tag',
+    } as unknown as RecordedProveExchange
+    const l = openBindingLedger({
+      exchanges: [untyped],
+      hostOrder: () => ({ sentOrder: 3, doneOrder: 4 }),
+      personas: [personaOf('alice')],
+    })
+    assert.equal(refusalOf(l, { kind: 'owner_create', create: 'create' }), 'stale_generation')
+  })
+
+  it('a stale exchange keeps its veto weight: it never mints, and still voids a lineage it carried early', () => {
+    const early: Hop = { id: 'early', sent: 1, done: 2, target: '/items/obj-5521', stale: true }
+    assert.equal(refusalOf(created([early, MINT, CARRY]), lineage), 'lineage_value_not_fresh')
+  })
+
+  it('the live seal keeps a stale create as a typed refusal and seals no principal for it', () => {
+    const sealed = sealHostBindingLedger({
+      kind: 'live',
+      source: {
+        exchanges: [{ ...MINT, stale: true }, READ].map(exchangeOf),
+        hostOrder: id =>
+          id === 'create' ? { sentOrder: 3, doneOrder: 4 } : { sentOrder: 5, doneOrder: 6 },
+        personas: [personaOf('alice')],
+      },
+      claims: [{ kind: 'owner_create', create: 'create' }, readback],
+    })
+    assert.deepEqual(sealed.entries, [])
+    assert.deepEqual(
+      sealed.refusals.map(r => r.code),
+      ['stale_generation', 'stale_generation'],
+    )
+    assert.deepEqual(sealed.principals, [])
   })
 })
 

@@ -138,6 +138,8 @@ export interface RuntimeHttpResponse {
   readonly wireRequest?: RuntimeWireRequestAttestation
   /** Broker-observed local socket address of the exchange (never script-supplied); absent = unattested. */
   readonly egressIp?: string
+  /** The broker's tag of a hop sent under a superseded persona credential generation; absent = no tag. */
+  readonly evidenceInvalid?: 'stale_generation'
 }
 
 /** A broker-observed wire template (method + path template); never carries credential values. */

@@ -14,7 +14,8 @@
  *   - `planted_row_custody`: a planted marker whose every holder vaults the identical sealed `DbPlant` row (legacy
  *     `{ table, pk }` handles never close custody), read back by a holder and never sent by a non-holder.
  * Host order is the round's monotonic send / completion stamps (`prove-host-order.ts`): `a` precedes `b` only when
- * `a.doneOrder < b.sentOrder`. An unstamped, duplicated or unknown exchange never enters an observation (fail closed).
+ * `a.doneOrder < b.sentOrder`. An unstamped, duplicated, unknown or stale-generation (broker `evidenceInvalid`) exchange
+ * never enters an observation (fail closed); it keeps its veto weight in the lineage / planted-marker scans.
  *
  * The ledger is an immutable value (no per-run state to dispose); it never decides a binding: the kernel re-checks
  * every leg on the sealed view.
@@ -137,6 +138,11 @@ function stampedOf(l: BindingLedger, id: string): Check<Stamped> {
     return no('exchange_id_ambiguous', `exchange id ${id} is recorded twice`)
   if (slot.kind === 'unstamped')
     return no('unstamped_host_order', `exchange ${id} has no host order span`)
+  // Any broker generation tag (an unknown value from untyped JSON included) voids credit: a superseded credential
+  // generation's exchange never stands as an owner create, readback, bracket read, lineage carrier or containment hop.
+  const tag: unknown = slot.exchange.evidenceInvalid
+  if (tag !== undefined && tag !== null)
+    return no('stale_generation', `exchange ${id} rode a superseded credential generation`)
   return ok(slot)
 }
 

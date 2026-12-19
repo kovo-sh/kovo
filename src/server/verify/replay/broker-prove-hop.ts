@@ -23,6 +23,7 @@ import {
   responseBinaryCustodyOf,
   responseCredentialAttestationOf,
   responseEgressAttestationOf,
+  responseEvidenceInvalidOf,
   responseHeaderCustodyOf,
   responseTrailersOf,
   responseWireRequestAttestationOf,
@@ -143,5 +144,6 @@ export function recordBrokerProveHop(hop: {
     ...responseCredentialAttestationOf(res),
     ...responseWireRequestAttestationOf(hop.scriptRequest.headers, hop.brokerRequest, res),
     ...responseEgressAttestationOf(res),
+    ...responseEvidenceInvalidOf(res),
   }
 }
