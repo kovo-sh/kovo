@@ -372,7 +372,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   // External report intake: validate fail-fast before touching SQLite (stamped on the run once it exists).
   let externalReport: ExternalReportIntake | null = null
   try {
-    externalReport = opts.reportPath ? inspectExternalReport(opts.reportPath) : null
+    externalReport = opts.reportPath ? inspectExternalReport(opts.reportPath, opts.focusReport ? 'focus' : 'full') : null
   } catch (err) {
     console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
     return 1

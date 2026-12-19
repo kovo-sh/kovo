@@ -7,7 +7,8 @@
  *
  * Benchmark firewall: `stampExternalReportIntake` writes the durable `run.external_report_intake` run event carrying
  * `scoredBenchmarkEligible: false` before the run starts, so a report-assisted run is permanently marked in its own
- * `kovo.sqlite` and can never be scored as an unassisted run. The intake is independent of `KOVO_VARIANT_LEADS_PATH`
+ * `kovo.sqlite` and can never be scored as an unassisted run. `--focus-report` stamps `focusReport: true` on the same
+ * intake (still `scoredBenchmarkEligible: false`): the engine then boots a seeded-lead micro-run over the report. The intake is independent of `KOVO_VARIANT_LEADS_PATH`
  * (the sanctioned assisted-arm `/surface/` leads), which it neither reads nor sets.
  */
 import { createHash, randomUUID } from 'node:crypto'
@@ -57,7 +58,12 @@ export interface ExternalReportIntake {
   /** A report-assisted run is never benchmark-eligible (durable provenance; see module doc). */
   readonly scoredBenchmarkEligible: false
   readonly disposition: 'unverified_hypotheses'
+  /** `--focus-report`: the run focuses on this report's leads (present only then; absent = a full scan). */
+  readonly focusReport?: true
 }
+
+/** How a `--report` run boots: a full scan beside the report, or a `--focus-report` seeded-lead micro-run. */
+type ExternalReportScope = 'full' | 'focus'
 
 function intakeWithDigest(intake: ExternalReportIntake): ExternalReportIntake {
   // Keep the existing enumerable metadata shape. The stamp serializes the host-only digest explicitly.
@@ -110,7 +116,10 @@ function streamReport(path: string, stage?: { fd: number; expectedBytes: number 
 }
 
 /** Snapshot the content identity of an absolute, regular operator `--report` file. */
-export function inspectExternalReport(path: string): ExternalReportIntake {
+export function inspectExternalReport(
+  path: string,
+  scope: ExternalReportScope = 'full',
+): ExternalReportIntake {
   if (!isAbsolute(path)) throw new Error('--report: path must be absolute')
   return intakeWithDigest({
     sourcePath: path,
@@ -118,6 +127,7 @@ export function inspectExternalReport(path: string): ExternalReportIntake {
     ...streamReport(path),
     scoredBenchmarkEligible: false,
     disposition: 'unverified_hypotheses',
+    ...(scope === 'focus' ? { focusReport: true as const } : {}),
   })
 }
 
@@ -130,7 +140,8 @@ export function stampExternalReportIntake(
   storage.event(
     runId,
     EXTERNAL_REPORT_INTAKE_EVENT,
-    `External report intake (${intake.bytes} bytes) at /kovo-shared/${intake.sharedDoc}: unverified hypotheses; ` +
+    `External report intake (${intake.bytes} bytes) at /kovo-shared/${intake.sharedDoc}: unverified hypotheses` +
+      `${intake.focusReport ? ' (focus-report micro-run)' : ''}; ` +
       'this run is not benchmark-eligible.',
     { ...intake, sha256: intake.sha256 },
   )
@@ -165,6 +176,7 @@ export function readExternalReportIntake(
     !/^[a-f0-9]{64}$/.test(d.sha256) ||
     d.scoredBenchmarkEligible !== false ||
     d.disposition !== 'unverified_hypotheses' ||
+    (d.focusReport !== undefined && d.focusReport !== true) ||
     !isAbsolute(d.sourcePath) ||
     d.sharedDoc !== sharedDocFor(d.sourcePath) // the plane doc name is derived, never trusted from the row
   ) {
@@ -177,6 +189,7 @@ export function readExternalReportIntake(
     sha256: d.sha256,
     scoredBenchmarkEligible: d.scoredBenchmarkEligible,
     disposition: d.disposition,
+    ...(d.focusReport === true ? { focusReport: true as const } : {}),
   })
 }
 

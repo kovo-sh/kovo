@@ -6,7 +6,7 @@
  *     counts + the `$0` repo topology head, inlined once so checkpoint resets re-deliver it verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers the Root
  *     slices into parallel worker areas and the run-shared wire index, plus one non-mandatory class-balance cue
- *     (`classBalanceLine`).
+ *     (`classBalanceLine`), and on a `--focus-report` run 2 factual lines naming the staged report doc.
  *   - `renderRootWorkerBrief()` — the FULL, untruncated brief a Root-spawned sub-worker reads before its first turn
  *     (both modes run the full Script API: `audit` source-first, `verify` probe-first). Briefs carry only the assignment: the
  *     goal and workflow line already sit in the worker system prompt. A `spawn_worker` lens / attempt / lead focus
@@ -51,6 +51,19 @@ export interface RootBriefFacts {
   readonly maxChildren: number
   /** Model-visible path of the run-shared wire index (its frame count is a settlement fact, never a Turn-0 one). */
   readonly wireIndex: { readonly path: string }
+  /** `--focus-report` seeded-lead micro-run: the staged report's plane doc (absent on every other run). */
+  readonly focusReport?: { readonly sharedDoc: string }
+}
+
+/** The 2 factual `--focus-report` lines (none on any other run, so their briefs stay byte-identical). */
+function focusReportLines(focus: RootBriefFacts['focusReport']): string[] {
+  if (focus === undefined) return []
+  return [
+    `Focus report: /kovo-shared/${focus.sharedDoc} holds the operator's seeded leads (unverified hypotheses; ` +
+      'rg / jq it and hand each lead to a worker brief).',
+    'This --focus-report run skipped the deterministic floor crawl and the depth-0 browser seed; a lead counts ' +
+      'only once kovo-run --prove confirms it through the kernel.',
+  ]
 }
 
 /** The shared-plane pointers the Root slices into disjoint worker areas (white-box adds the repo topology docs). */
@@ -92,6 +105,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
     planePointersLine(f.targetMode),
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
+    ...focusReportLines(f.focusReport),
   ].join('\n')
 }
 

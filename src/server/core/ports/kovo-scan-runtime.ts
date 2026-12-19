@@ -1144,6 +1144,12 @@ export interface KovoEngineConfig {
   readonly signal?: AbortSignal
   /** Root Agent sub-worker topology; absent => budget/window-scaled (`resolveMaxSubWorkers`). */
   readonly concurrencyTopology?: KovoConcurrencyTopology
+  /**
+   * `--focus-report` seeded-lead micro-run over the operator report staged at `/kovo-shared/<sharedDoc>`: the engine
+   * skips the full floor crawl and the depth-0 browser seed, keeping the 1-GET/persona auth preflight. Absent = the
+   * full boot (every run without `--focus-report`).
+   */
+  readonly focusReport?: { readonly sharedDoc: string }
 }
 
 export interface KovoEngineResult {

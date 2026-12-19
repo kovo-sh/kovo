@@ -8,7 +8,8 @@
  * LLM turn when broker custody reports every authenticated persona `degraded` (or, Residual Heuristic (Debt), every
  * one was answered 401 on every floor send). Once it passes, the depth-0 landing browser / bundle seed
  * (`runDepthZeroBrowserBootstrap`) starts: concurrently with Root Turn 0 in agentic mode, awaited in `--no-llm` mode,
- * and settled before any shared-plane / board teardown on every exit path. A bound model then runs on top:
+ * and settled before any shared-plane / board teardown on every exit path. `--focus-report` (`cfg.focusReport`) swaps
+ * the floor crawl for one GET per persona and skips the seed (`focus-report-boot.ts`). A bound model then runs on top:
  *   - ONE Universal Root Agent from Turn 0 (`worker-loop.ts` role `root`, `root-session.ts`): `bash` / `kovo-run` /
  *     `kovo-board` plus the run-constant control tools of its `RootOrchestrator` (`root-orchestration.ts`):
  *     `spawn_worker({ mode: audit | verify })` into the host-owned `SwarmWorkerPool` (`swarm-worker-loop.ts`) up to the
@@ -53,6 +54,7 @@ import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { renderRootBrief } from './coordinator-prompts.ts'
 import { boardFloorConfirmations, reconcileBoardLedger } from './host-confirmation-boarding.ts'
+import { runFocusReportAuthPreflight } from './focus-report-boot.ts'
 import { absorbRootProviderOutages } from './root-provider-outage.ts'
 import { ProveRejectTally, ProveTransportErrorLedger } from './root-finish-telemetry.ts'
 import { foldExploreRound } from './kovo-run-diff.ts'
@@ -218,6 +220,7 @@ function renderRootBriefFor(i: RootBriefInput): string {
     orientationCard: card.text,
     maxChildren: i.maxChildren,
     wireIndex: { path: planePath(plane, WIRE_INDEX_FILE) },
+    ...(cfg.focusReport ? { focusReport: cfg.focusReport } : {}),
   })
 }
 
@@ -624,16 +627,18 @@ async function runCodingSwarmCoordinator(
   let agentic: AgenticOutcome | null = null
   let seed: Promise<void> = Promise.resolve()
   try {
-    const floor = await runSwarmDeterministicFloor({
-      rt: srt,
-      personas: swarmFloorPersonasOf(srt.personas),
-      target: cfg.target,
-      ledger,
-      shouldStop: () => !gate.open(),
-      counterPrefix: 'coding_swarm',
-    })
-    boardFloorConfirmations(board, ledger, FLOOR_ID, floor.confirmations, counter)
-    const floorSummary = floorSummaryFact(floor)
+    const boot = { rt: srt, personas: swarmFloorPersonasOf(srt.personas), target: cfg.target, ledger }
+    const shouldStop = () => !gate.open()
+    let floorSummary: string
+    if (cfg.focusReport === undefined) {
+      const floor = await runSwarmDeterministicFloor({ ...boot, shouldStop, counterPrefix: 'coding_swarm' })
+      boardFloorConfirmations(board, ledger, FLOOR_ID, floor.confirmations, counter)
+      floorSummary = floorSummaryFact(floor)
+    } else {
+      // `--focus-report`: 1 GET per persona instead of the floor crawl (the preflight below reads its sends).
+      const { sharedDoc } = cfg.focusReport
+      floorSummary = await runFocusReportAuthPreflight({ ...boot, shouldStop, counter, sharedDoc })
+    }
     board.postNote(FLOOR_ID, floorSummary)
     const authenticated = (srt.personas ?? []).filter(p => p.authenticated).map(p => p.id)
     const seeded = authenticatedPersonaSends(ledger.sendsByPersona, srt.personas)
@@ -645,6 +650,8 @@ async function runCodingSwarmCoordinator(
       gate.stop('persona_auth_unhealthy_preflight')
     } else if (browserFloor === 'skip') {
       counter('floor.browser_bootstrap_skipped')
+    } else if (cfg.focusReport !== undefined) {
+      counter('focus_report.browser_seed_skipped')
     } else if (gate.open()) {
       // Dead sessions failed fast above; the seed's own rounds are admitted by the gate (deadline + USD).
       seed = launchDepthZeroSeed({
