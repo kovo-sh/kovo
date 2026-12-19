@@ -13,7 +13,16 @@
  * dispatchers never rewrite each other's rows; a recovery racing another one is idempotent (the second finds the
  * bundle gone and resolves it `gone`).
  */
-import { appendFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import {
@@ -55,10 +64,31 @@ export function strandedLedgerPath(env: NodeJS.ProcessEnv): string {
   return join(resolveKovoStateDir(env), STRANDED_BUNDLE_LEDGER)
 }
 
+/** True when `file` is non-empty and its last byte is not a newline (a torn append a power cut left behind). */
+function endsTorn(file: string): boolean {
+  let fd: number
+  try {
+    fd = openSync(file, 'r')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw err
+  }
+  try {
+    const { size } = fstatSync(fd)
+    if (size === 0) return false
+    const last = Buffer.alloc(1)
+    readSync(fd, last, 0, 1, size - 1)
+    return last[0] !== 0x0a
+  } finally {
+    closeSync(fd)
+  }
+}
+
 function append(env: NodeJS.ProcessEnv, row: StrandedBundle | Resolution): void {
   const file = strandedLedgerPath(env)
   mkdirSync(dirname(file), { recursive: true })
-  appendFileSync(file, `${JSON.stringify(row)}\n`)
+  // A torn last row must not swallow this one: start on a fresh line (the torn row stays unreadable, never fatal).
+  appendFileSync(file, `${endsTorn(file) ? '\n' : ''}${JSON.stringify(row)}\n`)
 }
 
 /** Record a REMOTE_BUNDLE_KEPT result for recovery when `host` is next reachable. */
@@ -130,7 +160,9 @@ export type StrandedRecoveryIo = {
 export async function recoverStrandedBundles(io: StrandedRecoveryIo): Promise<number> {
   const { pending, unreadable } = pendingStrandedBundles(io.env)
   if (unreadable) {
-    io.say(`[pool-scheduler] stranded-bundle ledger: ${unreadable} unreadable row(s) skipped (${strandedLedgerPath(io.env)})`)
+    io.say(
+      `[pool-scheduler] stranded-bundle ledger: ${unreadable} unreadable row(s) skipped (${strandedLedgerPath(io.env)})`,
+    )
   }
   let resolved = 0
   for (const row of pending) {
@@ -159,44 +191,67 @@ async function recoverOne(io: StrandedRecoveryIo, row: StrandedBundle): Promise<
     sshOpts,
   )
   if (probe.code === 1) {
-    io.say(`[pool-scheduler] REMOTE_BUNDLE_GONE ${tag} (${io.host}:${remoteBundle} no longer exists)`)
+    io.say(
+      `[pool-scheduler] REMOTE_BUNDLE_GONE ${tag} (${io.host}:${remoteBundle} no longer exists)`,
+    )
     return { outcome: 'gone', ref: null }
   }
   if (probe.code !== 0) {
-    io.say(`[pool-scheduler] stranded bundle check failed ${tag}: ${probe.stderr || probe.error || `exit ${probe.code}`}`)
+    io.say(
+      `[pool-scheduler] stranded bundle check failed ${tag}: ${probe.stderr || probe.error || `exit ${probe.code}`}`,
+    )
     return 'transport'
   }
   const local = join(io.localTmp, `stranded-${row.runId}.bundle`)
   try {
     const connectSec = String(Math.max(1, Math.ceil(io.sshTimeoutMs / 1000)))
     const scpArgs = ['-q', '-o', `ConnectTimeout=${connectSec}`, '-o', 'BatchMode=yes', '--']
-    const scp = await io.execCmd(io.scpBin, [...scpArgs, `${io.host}:${remoteBundle}`, local], { env: io.env })
+    const scp = await io.execCmd(io.scpBin, [...scpArgs, `${io.host}:${remoteBundle}`, local], {
+      env: io.env,
+    })
     if (scp.code !== 0) {
       io.say(`[pool-scheduler] stranded bundle copy failed ${tag}: ${scp.stderr || scp.error}`)
       return 'retry'
     }
     const outRef = `refs/kovo-out/${row.runId}`
     // No `--force` / `+`: the branch only fast-forwards (a branch that moved elsewhere meanwhile is never rewound).
-    const ffArgs = ['-C', io.repoDir, ...TRANSIENT_FETCH_GIT_CONFIG, 'fetch', '--quiet', '--no-tags']
+    const ffArgs = [
+      '-C',
+      io.repoDir,
+      ...TRANSIENT_FETCH_GIT_CONFIG,
+      'fetch',
+      '--quiet',
+      '--no-tags',
+    ]
     const branchRef = `refs/heads/${row.branch}`
-    const ff = await io.execCmd('git', [...ffArgs, local, `${outRef}:${branchRef}`], { env: io.env })
+    const ff = await io.execCmd('git', [...ffArgs, local, `${outRef}:${branchRef}`], {
+      env: io.env,
+    })
     let result: { outcome: 'fetched' | 'parked'; ref: string }
     if (ff.code === 0) result = { outcome: 'fetched', ref: branchRef }
     else {
       const parkRef = `refs/kovo-stranded/${row.runId}`
-      const park = await io.execCmd('git', transientBundleFetchArgv(io.repoDir, local, [`+${outRef}:${parkRef}`]), {
-        env: io.env,
-      })
+      const park = await io.execCmd(
+        'git',
+        transientBundleFetchArgv(io.repoDir, local, [`+${outRef}:${parkRef}`]),
+        {
+          env: io.env,
+        },
+      )
       if (park.code !== 0) {
         io.say(`[pool-scheduler] stranded bundle fetch failed ${tag}: ${park.stderr || park.error}`)
         return 'retry'
       }
-      io.say(`[pool-scheduler] stranded bundle ${tag}: ${branchRef} not fast-forwardable (${ff.stderr.trim()})`)
+      io.say(
+        `[pool-scheduler] stranded bundle ${tag}: ${branchRef} not fast-forwardable (${ff.stderr.trim()})`,
+      )
       result = { outcome: 'parked', ref: parkRef }
     }
     const rm = await removeRemoteTmp({ ...io, remoteTmp: row.remoteTmp })
     const kept = rm.code === 0 ? '' : ` (remote dir not removed: ${rm.stderr || rm.error})`
-    io.say(`[pool-scheduler] REMOTE_BUNDLE_RECOVERED ${tag} outcome=${result.outcome} ref=${result.ref}${kept}`)
+    io.say(
+      `[pool-scheduler] REMOTE_BUNDLE_RECOVERED ${tag} outcome=${result.outcome} ref=${result.ref}${kept}`,
+    )
     return result
   } finally {
     rmSync(local, { force: true })
