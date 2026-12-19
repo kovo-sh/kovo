@@ -18,9 +18,9 @@
  *    holds, at a position the baseline held another scalar at (and its pre-probe re-read agrees with the baseline), the
  *    exact typed scalar a pre-probe non-read of the prober's own principal was served at that create position. None:
  *    `not_applicable` (the K6 field miss stands); several: `attach_container_ambiguous`.
- *  - `rehome_seizure` (CC-R4, any other probe no attach names): the prober's reads of the owner readback's exact request
- *    line around the probe (`proberBefore`: latest before, `proberAfter`: earliest after; either missing:
- *    `not_applicable`), and the owner's older twin: the owner's earliest read after the readback of the ONE twin line
+ *  - `rehome_seizure` (CC-R4, any other probe no attach names, an owner readback not `2xx`): the prober's reads of the
+ *    owner readback's exact request line around the probe (`proberBefore`: latest before, `proberAfter`: earliest
+ *    after; either missing: `not_applicable`), and the owner's older twin: the owner's earliest read after the readback of the ONE twin line
  *    (the readback's line with every segment spelling one handle swapped for another, `ownerTwinAfter`) and the ONE
  *    pre-probe owner non-read whose response holds that twin handle as a typed scalar (`ownerTwinCreate`). No twin:
  *    `seizure_owner_twin_missing`; several lines or creates: `seizure_owner_twin_ambiguous`.
@@ -242,6 +242,8 @@ function rehomeSeizureOf(
   decode: (exchange: RecordedProveExchange) => CodecDocument,
 ): RehomeTargetResult {
   const { probe, readback } = claim
+  // Shape only (the kernel judges the denial): an owner readback still served is no seizure (the K6 field miss stands).
+  if (readback.status >= 200 && readback.status < 300) return NOT_APPLICABLE
   const line = lineOf(readback)
   const proberRead = (e: RecordedProveExchange): boolean =>
     e.actorPersona === probe.actorPersona && lineOf(e) === line
