@@ -52,7 +52,11 @@ test('a remote session starts no listener and leads with the key route in a remo
   assert.equal(spawned, 0)
   assert.equal(result.kind, 'remote')
   assert.match(result.reason, /https:\/\/openrouter\.ai\/settings\/keys/)
-  assert.ok(result.reason.includes('then run this in your own terminal (not through the agent): ~/.kovo/bin/kovo setup --key-prompt'))
+  assert.ok(
+    result.reason.includes(
+      'then run this in your own terminal (not through the agent): ~/.kovo/bin/kovo setup --key-prompt',
+    ),
+  )
   assert.match(result.reason, /Tell the agent when it is done/)
   assert.match(result.reason, /Fallback: add export OPENROUTER_API_KEY=<key>/)
   assert.doesNotMatch(result.reason, /localhost/)

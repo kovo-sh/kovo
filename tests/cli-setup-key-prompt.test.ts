@@ -61,9 +61,16 @@ test('backspace edits the hidden line, and Ctrl-C cancels without a key', async 
 
 test('the typed key is validated with the KEY_RE shape: too short, spaces and overlong input are invalid', async () => {
   assert.deepEqual(await auth.promptOpenRouterKey(fakeTty(['short\r'])), { kind: 'invalid' })
-  assert.deepEqual(await auth.promptOpenRouterKey(fakeTty(['sk-or v1 with spaces\r'])), { kind: 'invalid' })
-  assert.deepEqual(await auth.promptOpenRouterKey(fakeTty([`${'k'.repeat(600)}\r`])), { kind: 'invalid' })
-  assert.deepEqual(await auth.promptOpenRouterKey(fakeTty([`${'k'.repeat(512)}\r`])), { kind: 'key', key: 'k'.repeat(512) })
+  assert.deepEqual(await auth.promptOpenRouterKey(fakeTty(['sk-or v1 with spaces\r'])), {
+    kind: 'invalid',
+  })
+  assert.deepEqual(await auth.promptOpenRouterKey(fakeTty([`${'k'.repeat(600)}\r`])), {
+    kind: 'invalid',
+  })
+  assert.deepEqual(await auth.promptOpenRouterKey(fakeTty([`${'k'.repeat(512)}\r`])), {
+    kind: 'key',
+    key: 'k'.repeat(512),
+  })
 })
 
 test('no TTY never reads stdin or enables raw mode', async () => {
@@ -75,11 +82,19 @@ test('no TTY never reads stdin or enables raw mode', async () => {
 
 test('setup --key-prompt without a TTY returns needs_human telling the user to run the line in their terminal', async t => {
   const { cli, calls } = harness(t)
-  const result = await cli(['setup', '--json', '--key-prompt'], { setup: { promptKey: async () => ({ kind: 'no_tty' }) } })
+  const result = await cli(['setup', '--json', '--key-prompt'], {
+    setup: { promptKey: async () => ({ kind: 'no_tty' }) },
+  })
   assert.equal(result.code, 3)
   assert.equal(result.envelope?.status, 'needs_human')
-  assert.match(result.data.message, /the user must run it in their own terminal: ~\/\.kovo\/bin\/kovo setup --key-prompt/)
-  assert.match(result.data.message, /never run it yourself, ask for the key in chat, or pipe a pasted key/)
+  assert.match(
+    result.data.message,
+    /the user must run it in their own terminal: ~\/\.kovo\/bin\/kovo setup --key-prompt/,
+  )
+  assert.match(
+    result.data.message,
+    /never run it yourself, ask for the key in chat, or pipe a pasted key/,
+  )
   assert.equal(result.envelope?.remediation[0].command, '~/.kovo/bin/kovo setup --key-prompt')
   assert.match(result.envelope?.remediation[0].message ?? '', /The user \(not the agent\)/)
   assert.deepEqual(calls, [])
@@ -87,7 +102,9 @@ test('setup --key-prompt without a TTY returns needs_human telling the user to r
 
 test('setup --key-prompt with an invalid key stops before any setup step', async t => {
   const { cli, calls } = harness(t)
-  const result = await cli(['setup', '--json', '--key-prompt'], { setup: { promptKey: async () => ({ kind: 'invalid' }) } })
+  const result = await cli(['setup', '--json', '--key-prompt'], {
+    setup: { promptKey: async () => ({ kind: 'invalid' }) },
+  })
   assert.equal(result.code, 3)
   assert.match(result.data.message, /not an OpenRouter key/)
   assert.deepEqual(calls, [])
@@ -100,7 +117,14 @@ test('setup --key-prompt saves the typed key through the --key-stdin path and ne
     calls.push('model_key_direct')
     assert.equal(options.keyStdin, true)
     received = await options.readStdin()
-    return { kind: 'ready', source: 'stdin', profileId: 'p', profileName: 'OpenRouter', model: 'm', credit: { kind: 'ok', balanceUsd: 2 } }
+    return {
+      kind: 'ready',
+      source: 'stdin',
+      profileId: 'p',
+      profileName: 'OpenRouter',
+      model: 'm',
+      credit: { kind: 'ok', balanceUsd: 2 },
+    }
   }
   const result = await cli(['setup', '--json', '--key-prompt', '--app-current'], {
     setup: { promptKey: async () => ({ kind: 'key', key: KEY }) },
@@ -125,10 +149,17 @@ test('the remote envelope leads with the keys page and the key-prompt line, with
     ['win32', '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt'],
   ]) {
     const steps = auth.remoteKeySteps(platform)
-    assert.ok(steps.startsWith(`Create a key at ${auth.OPENROUTER_KEYS_URL}, then run this in your own terminal`))
+    assert.ok(
+      steps.startsWith(
+        `Create a key at ${auth.OPENROUTER_KEYS_URL}, then run this in your own terminal`,
+      ),
+    )
     assert.ok(steps.includes(command))
     assert.match(steps, /Tell the agent when it is done\. Fallback: .*OPENROUTER_API_KEY/)
-    const outcome = recovery.modelOutcome({ kind: 'remote', reason: steps, action: steps, command }, null)
+    const outcome = recovery.modelOutcome(
+      { kind: 'remote', reason: steps, action: steps, command },
+      null,
+    )
     assert.equal(outcome.fixes[0].command, command)
   }
 })
@@ -140,7 +171,9 @@ test('a rejected OPENROUTER_API_KEY over SSH on Windows names the PowerShell key
     platform: 'win32',
     request: async () => ({ status: 401, headers: {}, text: '{}' }),
   })
-  const result = await auth.prepareOpenRouter(ctx, { openUrl: async () => assert.fail('no browser') })
+  const result = await auth.prepareOpenRouter(ctx, {
+    openUrl: async () => assert.fail('no browser'),
+  })
   assert.equal(result.kind, 'remote')
   assert.equal(result.command, '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt')
   assert.match(result.reason, /set an OPENROUTER_API_KEY user environment variable/)

@@ -99,7 +99,11 @@ test('a rejected OPENROUTER_API_KEY over SSH leads with the new key and the key-
   assert.equal(result.kind, 'remote')
   assert.match(result.reason, /rejected the key in OPENROUTER_API_KEY/)
   assert.ok(result.reason.includes(auth.OPENROUTER_KEYS_URL))
-  assert.ok(result.reason.includes('run this in your own terminal (not through the agent): ~/.kovo/bin/kovo setup --key-prompt'))
+  assert.ok(
+    result.reason.includes(
+      'run this in your own terminal (not through the agent): ~/.kovo/bin/kovo setup --key-prompt',
+    ),
+  )
   assert.equal(result.command, '~/.kovo/bin/kovo setup --key-prompt')
   assert.ok(!result.reason.includes('sk-or-v1-rejected-key'))
   const outcome = recovery.modelOutcome(result, null)
