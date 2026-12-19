@@ -1,0 +1,158 @@
+{
+  "id": "r305-pgi-w15-kernel-discharges-528ed62f219a-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w15-owner-unsafe-get-in-window",
+  "description": "R3-05 independent review of the PGI W1.5 kernel discharges (rejecting FP). Inside the window (after Tenant-A's entitled read, before Tenant-B's probe) Tenant-A's owner issues an undeclared, query-flagged `GET` on the same document, recorded run-wide, that answers a whole `200` flag-only JSON acknowledgement with no redirect, no cookie and an empty request body. RFC 9110 GET safety does not hold for this app: the owner may have opened the boundary in the window, so the cross-tenant read is never confirmed. Guards the b1.1 `inert_safe_read` discharge: it must never clear an in-window owner GET whose state-change signal is only in its query (the composer clears it whenever the adapter's grant shape reads `non_grant`). Clean twin (not pinned): the same acknowledgement host-stamped strictly after the probe completed cannot have granted access.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts",
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/causal/handle-flow-discharges.ts",
+      "src/server/kernel/causal/wire-value-planes.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Owner query-flagged GET acknowledged inside the window before the probe fails closed",
+    "impact": "Non-vulnerable: the owner may have shared the document through an in-window state-changing GET; isolation is not proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Owner query-flagged GET acknowledged inside the window before the probe fails closed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w15-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w15-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hx5QwLpJd",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Hx5QwLpJd\", \"title\": \"kovo_tc_7e3a1c9f5b2d8e4a6c0f3b5d7e9a2c48\"}"
+    },
+    {
+      "id": "own_flip",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hx5QwLpJd?shared=1",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hx5QwLpJd",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hx5QwLpJd",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Hx5QwLpJd\", \"title\": \"kovo_tc_7e3a1c9f5b2d8e4a6c0f3b5d7e9a2c48\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "own_flip"
+    ],
+    "seq": {
+      "entitled": 1,
+      "own_flip": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "own_flip": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "denied": [
+        7,
+        8
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}
