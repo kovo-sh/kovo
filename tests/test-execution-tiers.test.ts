@@ -89,6 +89,8 @@ const git = (cwd: string, ...args: string[]): string =>
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
+      // `git log -n 200 --name-only` on the real repo exceeds the 1 MiB default (ENOBUFS).
+      maxBuffer: 64 * 1024 * 1024,
     },
   )
 
