@@ -9,25 +9,34 @@
  * is the round's remaining operator deadline; an unarmed round clock yields `NaN` (`invalid_budget`, nothing sent).
  * An alive read whose probe signal already aborted is never sent (`ensureMemberAlive` settles it `budget_exhausted`).
  *
- * C88 read-only witness completion: after a 2xx self read, and only when the round's probe is a replay-safe read by the
- * same principal, the request's planned ledger 403 replays (`completion`) go out on the same dispatch path, signal and
- * budget, so a read premise's post-probe re-denial follows the alive read in host order. A 2xx exchange is never
- * replayed. Counters: `coding_prove.rbac.witness_broker.planned` (hops planned) / `.recorded` (hops recorded).
+ * C88 read-only witness completion: after a 2xx self read, and only when the round's probe is a replayable read by the
+ * same principal (`replayableReadOf`: a body-less GET / HEAD or a protocol read operation such as a GraphQL `query`
+ * POST), the request's planned ledger denial replays (`completion`: wire 403 or 2xx structured denial, each with its
+ * verbatim body) go out on the same dispatch path, signal and budget, so a read premise's post-probe re-denial follows
+ * the alive read in host order. A served exchange is never replayed. Then the host `RoleOrderWitness` arms
+ * (`planRoleOrderMirrors`): each separating superior sends the alive read and the probe's exact request.
+ * Counters: `coding_prove.rbac.witness_broker.planned` (hops planned) / `.recorded` (hops recorded) /
+ * `.replay.<wire_403|structured_2xx>` / `.role_order_mirror` (mirror arms planned).
  */
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
+import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchPreparedExchange, prepareExchange } from './prove-host-dispatch.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
-import type { AliveProbeRequest, DenialReplay } from './prove-rbac-witness-plumbing.ts'
+import {
+  framingHeadersOf,
+  planRoleOrderMirrors,
+  replayableReadOf,
+  type AliveProbeRequest,
+  type ReplayHop,
+} from './prove-rbac-witness-plumbing.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 const WITNESS_BROKER = 'coding_prove.rbac.witness_broker'
 
-type BrokeredHop = Pick<DenialReplay, 'method' | 'pathAndQuery' | 'framingHeaders'>
-
 /** The replay's framing as a request header bag; a repeated name never collapses last-wins (the plan rejects them). */
-function framingHeaderBag(pairs: DenialReplay['framingHeaders']): Record<string, string> {
+function framingHeaderBag(pairs: ReplayHop['framingHeaders']): Record<string, string> {
   const bag: Record<string, string> = {}
   const names = new Set<string>()
   for (const [name, value] of pairs) {
@@ -44,7 +53,7 @@ async function brokeredRead(
   core: ProveHostCore,
   state: RoundState,
   req: AliveProbeRequest,
-  hop: BrokeredHop,
+  hop: ReplayHop,
 ): Promise<RecordedRequestExchange> {
   const prepared = await prepareExchange(
     core,
@@ -54,6 +63,7 @@ async function brokeredRead(
       method: hop.method,
       url: `${req.origin}${hop.pathAndQuery}`,
       ...(hop.framingHeaders.length > 0 ? { headers: framingHeaderBag(hop.framingHeaders) } : {}),
+      ...(hop.body === null ? {} : { body: hop.body }),
     },
     req.followRedirects,
   )
@@ -77,14 +87,27 @@ async function brokeredRead(
   }
 }
 
-/** The round's probe is a replay-safe read by `credKey`: only then may that principal's prior denials be replayed. */
-function completesReadProbe(state: RoundState, credKey: string): boolean {
-  const probe = state.exchanges.find(e => e.roleTag === 'probe')
-  return (
-    probe !== undefined &&
-    isReplaySafeReadMethod(probe.method) &&
-    probe.actorPersona.trim().toLowerCase() === credKey.trim().toLowerCase()
-  )
+/**
+ * The round's probe when it is a replayable read by `credKey` (only then may that principal's prior denials be replayed
+ * and mirrored), as its exact replay hop: the probe's non-credential framing (`probeAnonReplayHeaders`) and body.
+ */
+function readProbeHopOf(
+  core: ProveHostCore,
+  state: RoundState,
+  credKey: string,
+): { readonly exchangeId: string; readonly hop: ReplayHop } | null {
+  const probe: RecordedProveExchange | undefined = state.exchanges.find(e => e.roleTag === 'probe')
+  if (probe === undefined) return null
+  if (probe.actorPersona.trim().toLowerCase() !== credKey.trim().toLowerCase()) return null
+  const read = replayableReadOf(probe)
+  if (read.kind !== 'replayable') return null
+  const hop: ReplayHop = {
+    method: probe.method.toUpperCase(),
+    pathAndQuery: probe.pathAndQuery,
+    framingHeaders: framingHeadersOf(probeAnonReplayHeaders(core, probe).headers, () => false),
+    body: read.body,
+  }
+  return { exchangeId: probe.exchangeId, hop }
 }
 
 export function memberAliveProbeOf(core: ProveHostCore, state: RoundState): RbacMemberAlivePort {
@@ -94,16 +117,31 @@ export function memberAliveProbeOf(core: ProveHostCore, state: RoundState): Rbac
     send: async (req, signal) => {
       // The brokered hop rides the round's own signal; a probe already cancelled (budget lapsed) never reaches the wire.
       signal.throwIfAborted()
-      const replays = completesReadProbe(state, req.credKey) ? req.completion : []
+      const probe = readProbeHopOf(core, state, req.credKey)
+      const replays = probe === null ? [] : req.completion
       if (replays.length < req.completion.length)
         core.onCounter?.(`${WITNESS_BROKER}.completion_not_read_probe`, req.completion.length)
       core.onCounter?.(`${WITNESS_BROKER}.planned`, 1 + replays.length)
-      const alive = await brokeredRead(core, state, req, { ...req, framingHeaders: [] })
+      const aliveHop: ReplayHop = {
+        method: req.method,
+        pathAndQuery: req.pathAndQuery,
+        framingHeaders: [],
+        body: null,
+      }
+      const alive = await brokeredRead(core, state, req, aliveHop)
       if (alive.status < 200 || alive.status >= 300) return alive
       for (const replay of replays) {
         // Every replay re-checks the shared budget signal: a lapsed deadline stops the completion mid-plan.
         signal.throwIfAborted()
+        core.onCounter?.(`${WITNESS_BROKER}.replay.${replay.denial}`)
         await brokeredRead(core, state, req, replay)
+      }
+      const arms = probe === null ? [] : [{ exchangeId: alive.exchangeId, hop: aliveHop }, probe]
+      const mirrors = planRoleOrderMirrors(req.credKey, replays, arms)
+      if (mirrors.length > 0) core.onCounter?.(`${WITNESS_BROKER}.role_order_mirror`, mirrors.length)
+      for (const mirror of mirrors) {
+        signal.throwIfAborted()
+        await brokeredRead(core, state, { ...req, credKey: mirror.superiorCredKey }, mirror.hop)
       }
       return alive
     },

@@ -1,0 +1,171 @@
+/**
+ * Gen10 P1-1 host half (hermetic, <5s): the isolated anonymous control of a write probe never echoes the probe's own
+ * mutation canary `M`. It swaps exactly that one leaf for a host-minted distinct same-shape value `V !== M` (a round
+ * mint), then runs the round owner's paired credentialed readback of its read anchor, so the kernel can tell a live
+ * anonymous write (`V` read back) from an inert one (`M` still there).
+ *  - TP shape: one `M` leaf -> one control carrying `V` (never `M`), then the owner readback, in that order.
+ *  - Fail closed: `M` twice (no single leaf) -> no control and no readback (the kernel judges the missing control).
+ *  - Preserved: a read probe, or a write with no kept mutation canary, sends the unchanged control and no readback.
+ *  - A script's earlier `M`-bearing anonymous call never stands in for the swapped post-probe control.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import {
+  runIsolatedAnonControl,
+  type AnonControlSeams,
+} from '../src/server/verify/coding-prove/auto-armer/anon-control.ts'
+import type { AnonControlPlan } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+
+const ORIGIN = 'http://127.0.0.1:4190'
+const VICTIM = 'inv_7c41e9a2'
+const M = 'kovo_tc_9f3a1b2c4d5e6f70a1b2'
+const M_HANDLE = '__KOVO_MINT_aa11bb22cc33dd44ee55ff6677__'
+const ITEM = `/api/invoices/${VICTIM}`
+
+const ex = (o: Partial<RecordedProveExchange> & { exchangeId: string }): RecordedProveExchange =>
+  ({
+    seq: 1,
+    origin: ORIGIN,
+    method: 'GET',
+    path: ITEM,
+    pathAndQuery: ITEM,
+    query: {},
+    requestHeaders: { accept: 'application/json' },
+    requestBody: undefined,
+    requestJson: undefined,
+    status: 200,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{}',
+    responseJson: {},
+    actorPersona: 'owner',
+    actorTenant: 'tenant-a',
+    actorRole: 'owner',
+    credentialFingerprint: null,
+    usedHandles: [],
+    ...o,
+  }) as unknown as RecordedProveExchange
+
+const ownerRead = ex({ exchangeId: 'own-read', seq: 1, roleTag: 'beforeRead' })
+const writeProbe = (body: string) =>
+  ex({
+    exchangeId: 'probe',
+    seq: 5,
+    method: 'PATCH',
+    actorPersona: 'attacker',
+    actorTenant: 'tenant-b',
+    roleTag: 'probe',
+    requestHeaders: { 'content-type': 'application/json', cookie: 'sid=attacker' },
+    requestBody: body,
+  })
+
+function round(probe: RecordedProveExchange, extra: readonly RecordedProveExchange[] = []) {
+  const counters: string[] = []
+  const core = {
+    onCounter: (name: string) => counters.push(name),
+    evidence: { kind: 'unbound' },
+    personaMap: new Map(),
+    allowedOrigins: new Set([ORIGIN]),
+  } as unknown as ProveHostCore
+  const mint = { handle: M_HANDLE, kind: 'mutationCanary', plaintext: M } as const
+  const state = {
+    exchanges: [ownerRead, probe, ...extra],
+    mints: new Map([[M_HANDLE, mint]]),
+    canaries: [mint],
+  } as unknown as RoundState
+  const wire: { readonly who: string; readonly req: ProveHttpRequest }[] = []
+  const reply = (status: number) => ex({ exchangeId: `w${wire.length}`, seq: 10, status })
+  const seams: AnonControlSeams = {
+    anon: async req => {
+      wire.push({ who: 'anon', req })
+      return reply(401)
+    },
+    ownerRead: async (req, owner) => {
+      wire.push({ who: owner, req })
+      return reply(200)
+    },
+  }
+  return { core, state, counters, wire, seams }
+}
+
+const PLAN: AnonControlPlan = { placement: 'after_probe', keepSecrets: [VICTIM, M] }
+
+describe('isolated anonymous write control: V !== M single-leaf swap + owner readback', () => {
+  test('swaps the one M leaf for a host-minted V, never echoes M, then reads back as the owner', async () => {
+    const probe = writeProbe(JSON.stringify({ id: VICTIM, note: M }))
+    const r = round(probe)
+    await runIsolatedAnonControl(r.core, r.state, probe, PLAN, r.seams)
+    assert.deepEqual(
+      r.wire.map(w => w.who),
+      ['anon', 'owner'],
+    )
+    const sent = JSON.parse(String(r.wire[0]!.req.body)) as { id: string; note: string }
+    assert.equal(sent.id, VICTIM, 'the victim object id stays byte-identical')
+    assert.notEqual(sent.note, M)
+    assert.equal(sent.note.length, M.length)
+    assert.ok(!String(r.wire[0]!.req.body).includes(M), 'M is never echoed')
+    assert.ok(!JSON.stringify(r.wire[0]!.req.headers).includes('sid=attacker'))
+    const v = [...r.state.mints.values()].find(m => m.plaintext === sent.note)
+    assert.equal(v?.kind, 'mutationCanary', 'V is a registered round mint')
+    assert.equal(r.wire[1]!.req.method, 'GET')
+    assert.equal(r.wire[1]!.req.url, `${ORIGIN}${ITEM}`)
+    assert.ok(r.counters.includes('coding_prove.anon_control.write_canary_swapped'))
+    assert.ok(r.counters.includes('coding_prove.anon_control.write_canary_owner_readback.sent'))
+  })
+
+  test('fail closed: M in two leaves sends no control and no readback', async () => {
+    const probe = writeProbe(JSON.stringify({ note: M, title: M }))
+    const r = round(probe)
+    await runIsolatedAnonControl(r.core, r.state, probe, PLAN, r.seams)
+    assert.deepEqual(r.wire, [])
+    assert.ok(
+      r.counters.includes('coding_prove.anon_control.write_canary_swap_refused.leaf_repeated'),
+    )
+  })
+
+  test('a script M-bearing anonymous call after the probe never stands in for the swapped control', async () => {
+    const body = JSON.stringify({ note: M })
+    const probe = writeProbe(body)
+    const script = ex({
+      exchangeId: 'script-anon',
+      seq: 7,
+      method: 'PATCH',
+      actorPersona: 'anonymous',
+      requestHeaders: { 'content-type': 'application/json' },
+      requestBody: body,
+    })
+    const r = round(probe, [script])
+    await runIsolatedAnonControl(r.core, r.state, probe, PLAN, r.seams)
+    assert.deepEqual(
+      r.wire.map(w => w.who),
+      ['anon', 'owner'],
+    )
+    assert.ok(!String(r.wire[0]!.req.body).includes(M))
+  })
+
+  test('preserved: no kept mutation canary sends the unchanged control and no owner readback', async () => {
+    const body = JSON.stringify({ id: VICTIM, note: 'plain' })
+    const probe = writeProbe(body)
+    const r = round(probe)
+    const plan: AnonControlPlan = { placement: 'after_probe', keepSecrets: [VICTIM] }
+    await runIsolatedAnonControl(r.core, r.state, probe, plan, r.seams)
+    assert.deepEqual(
+      r.wire.map(w => w.who),
+      ['anon'],
+    )
+    assert.equal(r.wire[0]!.req.body, body)
+  })
+
+  test('preserved: a read probe is replayed verbatim with no swap and no owner readback', async () => {
+    const probe = ex({ exchangeId: 'probe', seq: 5, actorPersona: 'attacker', roleTag: 'probe' })
+    const r = round(probe)
+    await runIsolatedAnonControl(r.core, r.state, probe, PLAN, r.seams)
+    assert.deepEqual(
+      r.wire.map(w => [w.who, w.req.method, w.req.url]),
+      [['anon', 'GET', `${ORIGIN}${ITEM}`]],
+    )
+  })
+})
