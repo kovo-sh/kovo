@@ -14,7 +14,7 @@
  * / local `pool-scheduler.mjs remote-gate --host <h>` processes) blocks ONLY the hot node, and a
  * global congestion window persisted as `aimdState` in the queue file halves (+60s cooldown) on >= 2
  * provider rate-limit events (429 / 529 / `<synthetic>` handoff, read from reaped worker logs) in 5m,
- * ramping +2 per clean 60s back to `--hard-cap` (default + ceiling 32).
+ * ramping +2 per clean 60s while the window is full (no fixed ceiling; health + congestion only).
  * Each tick spawns at most `SPAWN_BURST_PER_NODE` jobs per eligible node.
  *
  * Merge modes for `implement`: inline (default; `kovo-dispatch --auto-merge --auto-repair 2`) or
@@ -25,8 +25,8 @@
  * Usage (every command accepts `--queue <path>`):
  *   add --stream <s> --prompt-file <p> --files <csv> [--priority 50] [--mode implement|research]
  *       [--model opus|fable] [--kernel-review] [--timeout-sec 1800]
- *   cancel --stream <s> | status [--json] | tick [--hard-cap 32] [--decoupled-merge]
- *   [--dry-run] [--json] | run [--interval-sec 15] [--hard-cap 32] [--decoupled-merge]
+ *   cancel --stream <s> | status [--json] | tick [--decoupled-merge]
+ *   [--dry-run] [--json] | run [--interval-sec 15] [--decoupled-merge]
  *   [--stop-when-empty]
  *
  * Exit codes: 0 ok, 1 bad input, 2 duplicate active stream / corrupt queue / lock timeout.
@@ -42,7 +42,7 @@ import { createLockFile, readLockFile, removeLockIf } from './lib/file-lock.mts'
 import { MERGE_LOCK_NAME } from './lib/kovo-dispatch-results.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import {
-  HARD_MAX_CONCURRENT,
+  MIN_CWND,
   computeDynamicSlotBudget,
   createInitialAimdState,
   evaluateNodeHealth,
@@ -75,7 +75,7 @@ export const SPAWN_BURST_PER_NODE = 2
 const LOG_TAIL_BYTES = 64 * 1024
 const KB_PER_GB = 1024 * 1024
 const DEFAULTS = { priority: 50, mode: 'implement', model: 'opus', timeoutSec: 1800 }
-Object.assign(DEFAULTS, { hardCap: HARD_MAX_CONCURRENT, intervalSec: 15 })
+Object.assign(DEFAULTS, { intervalSec: 15 })
 const STREAM_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const LOCK_STALE_MS = 30_000
 const LOCK_RETRY_MS = 50
@@ -462,7 +462,6 @@ const REAP_KEYS = ['id', 'stream', 'status', 'exitCode']
 const DISPATCH_KEYS = ['id', 'stream', 'mode', 'mergeMode', 'priority', 'pid', 'log']
 
 const TICK_DEFAULTS = {
-  hardCap: DEFAULTS.hardCap,
   spawnBurstPerNode: SPAWN_BURST_PER_NODE,
   decoupledMerge: false,
   healthThresholds: {},
@@ -510,9 +509,6 @@ const AIMD_KEYS = ['effectiveLimit', 'allowedNewSpawns', 'eligibleNodes', 'block
 export function runTick(opts = {}) {
   const given = Object.entries(opts).filter(([, v]) => v !== undefined)
   const o = { ...TICK_DEFAULTS, queuePath: defaultQueuePath(), ...Object.fromEntries(given) }
-  if (!Number.isInteger(o.hardCap) || o.hardCap < 1 || o.hardCap > HARD_MAX_CONCURRENT)
-    throw fail(`hardCap must be an int in [1, ${HARD_MAX_CONCURRENT}] (got ${o.hardCap})`)
-  const aimdOpts = { hardCap: o.hardCap }
   // Slow probes (pool-scheduler SSH, ps, git) run BEFORE the queue lock: the locked section below is
   // a short read-modify-write, so the merge sweeper's patches never wait on (or clobber) a probe.
   const pool = o.getPoolStatus()
@@ -521,15 +517,16 @@ export function runTick(opts = {}) {
   const body = q => {
     const nowMs = o.now().getTime()
     const { events, rateLimits } = reapFinished(q, o, nowMs)
-    const prevAimd = q.aimdState ?? createInitialAimdState(nowMs, aimdOpts)
-    q.aimdState = updateAimdState(prevAimd, rateLimits, nowMs, aimdOpts)
+    const inFlight = q.items.filter(i => i.status === 'running').length
+    const prevAimd = q.aimdState ?? createInitialAimdState(nowMs)
+    q.aimdState = updateAimdState(prevAimd, rateLimits, nowMs, inFlight)
     if (q.aimdState.cwnd < prevAimd.cwnd) {
       const { cwnd, cooldownUntilMs } = q.aimdState
       events.push({ event: 'AIMD_BACKOFF', from: prevAimd.cwnd, cwnd, cooldownUntilMs })
     }
     const nodes = buildNodeMetrics(pool, localSignals)
     const running = q.items.filter(i => i.status === 'running').length
-    const opts = { ...o.healthThresholds, ...aimdOpts }
+    const opts = { ...o.healthThresholds }
     const budget = computeDynamicSlotBudget({
       nodes,
       runningCount: running,
@@ -562,11 +559,10 @@ export function runTick(opts = {}) {
 // ---------------------------------------------------------------- CLI
 
 const STRING_FLAGS = ['stream', 'prompt-file', 'files', 'priority', 'mode', 'model', 'queue']
-STRING_FLAGS.push('timeout-sec', 'hard-cap', 'interval-sec')
+STRING_FLAGS.push('timeout-sec', 'interval-sec')
 const BOOL_FLAGS = ['kernel-review', 'dry-run', 'json', 'stop-when-empty', 'decoupled-merge']
 const INT_FLAGS = { priority: [-1e9, 1e9], timeoutSec: [1, 7 * 24 * 3600] }
-const CAP_RANGE = [1, HARD_MAX_CONCURRENT]
-Object.assign(INT_FLAGS, { hardCap: CAP_RANGE, intervalSec: [1, 86400] })
+Object.assign(INT_FLAGS, { intervalSec: [1, 86400] })
 const camel = k => k.replace(/-(\w)/g, (_, c) => c.toUpperCase())
 
 export function parseArgs(argv) {
@@ -596,7 +592,6 @@ export function parseArgs(argv) {
 /** Resolve tick admission/merge flags (inline merge unless `--decoupled-merge`). */
 export function resolveTickFlags(o) {
   return {
-    hardCap: o.hardCap ?? DEFAULTS.hardCap,
     decoupledMerge: Boolean(o.decoupledMerge),
   }
 }
@@ -650,7 +645,7 @@ function printStatus(queuePath, json) {
   const line = nodes.map(nodeLine).join(' ')
   log(`pool ${line || '(none)'}${poolError ? ` error=${poolError}` : ''}`)
   log(
-    `aimd cwnd=${aimdState?.cwnd ?? DEFAULTS.hardCap} cooldownUntil=${aimdState?.cooldownUntilMs ?? 0}`,
+    `aimd cwnd=${aimdState?.cwnd ?? MIN_CWND} cooldownUntil=${aimdState?.cooldownUntilMs ?? 0}`,
   )
 }
 

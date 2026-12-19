@@ -97,7 +97,7 @@ export const SHARED_SPINE_RULE_TEXT = `R5 scope extension: engine-local surface 
   (detectOperationProtocol, extractRouteFamily, wireTemplateIdentity),
   verify/coding-prove/**, and engine/coding-swarm/seam-runtime-bridge.ts; engines differ ONLY in coordination
   topology. Allowlist: mapping the shared OperationProtocol onto an engine enum, comparing an already-classified
-  protocol value, and comments/docs. tests/engine-surface-parity-contract.test.ts pins the parity.`
+  protocol value, and comments/docs.`
 const FRAMEWORK_HEURISTIC_PREFIXES = ['src/server/discovery/', 'src/server/app/']
 const inFrameworkHeuristicScope = (file) => {
   const normalized = posix.normalize(file)

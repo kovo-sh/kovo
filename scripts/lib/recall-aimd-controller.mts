@@ -8,15 +8,17 @@
  *      A hot node blocks ONLY itself; the other nodes stay eligible.
  *   2. A global congestion window (`updateAimdState`) driven by provider rate-limit / `<synthetic>`
  *      handoff events: multiplicative decrease (halve, floor 2) + 60s cooldown on >= 2 events inside a
- *      5-minute sliding window; additive increase (+2 per clean 60s) back up to the hard cap.
+ *      5-minute sliding window; additive increase (+2 per clean 60s) only while the window is full
+ *      (`inFlight >= cwnd`, RFC 7661 window validation), so the window tracks real demand with no
+ *      fixed ceiling.
  *
  * `computeDynamicSlotBudget` folds both into `allowedNewSpawns`. Every function is pure (callers pass
- * `nowMs` and metrics), and the concurrency ceiling is never above `hardCap` (default 32).
+ * `nowMs` and metrics). There is no fixed concurrency ceiling: per-node physical health and provider
+ * congestion are the only brakes.
  *
  * Zero dependencies.
  */
 
-export const HARD_MAX_CONCURRENT = 32
 export const MIN_CWND = 2
 export const RATE_LIMIT_WINDOW_MS = 5 * 60_000
 export const RATE_LIMIT_DECREASE_THRESHOLD = 2
@@ -47,15 +49,9 @@ export type NodeMetrics = Record<string, unknown>
 /** Global AIMD congestion-window state persisted by the feeder between ticks. */
 export interface AimdState {
   cwnd: number
-  hardCap: number
   cooldownUntilMs: number
   lastCleanIncreaseMs: number
   recentRateLimits: number[]
-}
-
-/** AIMD options: an optional hard cap override (positive integer). */
-export interface AimdOpts {
-  hardCap?: number
 }
 
 /** A node blocked from new spawns, with the reasons. */
@@ -70,7 +66,7 @@ export interface SlotBudgetInput {
   runningCount: number
   aimdState: AimdState
   nowMs: number
-  opts?: AimdOpts & HealthThresholdOpts
+  opts?: HealthThresholdOpts
 }
 
 /** Spawn budget for the feeder right now. */
@@ -118,13 +114,6 @@ export function parseLinuxPsi(content: unknown): number | null {
 
 function finiteOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
-}
-
-function assertPositiveInteger(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
-    throw new RangeError(`[recall-aimd] ${name} must be a positive integer (got ${String(value)})`)
-  }
-  return value
 }
 
 /**
@@ -185,12 +174,10 @@ export function isRateLimitEvent(event: unknown): boolean {
   return RATE_LIMIT_STATUS_RE.test(trimmed) || SYNTHETIC_HANDOFF_RE.test(trimmed)
 }
 
-/** Initial AIMD state: the window opens at the hard cap with no cooldown and no recent rate limits. */
-export function createInitialAimdState(nowMs: number, opts: AimdOpts = {}): AimdState {
-  const hardCap = assertPositiveInteger(opts.hardCap ?? HARD_MAX_CONCURRENT, 'hardCap')
+/** Initial AIMD state: the window opens at the floor with no cooldown and no recent rate limits. */
+export function createInitialAimdState(nowMs: number): AimdState {
   return {
-    cwnd: hardCap,
-    hardCap,
+    cwnd: MIN_CWND,
     cooldownUntilMs: 0,
     lastCleanIncreaseMs: nowMs,
     recentRateLimits: [],
@@ -198,7 +185,8 @@ export function createInitialAimdState(nowMs: number, opts: AimdOpts = {}): Aimd
 }
 
 /**
- * Pure AIMD transition. `prevState` may be null/undefined for the initial state.
+ * Pure AIMD transition. `prevState` may be null/undefined for the initial state. `inFlight` is the
+ * number of workers currently running: the window grows only while it is saturated.
  * Rate-limit timestamps that triggered a decrease are consumed so the next halving needs a fresh burst;
  * events arriving during cooldown are retained and can trigger the next decrease once it expires.
  */
@@ -206,17 +194,14 @@ export function updateAimdState(
   prevState: AimdState | null | undefined,
   events: readonly unknown[] | null | undefined,
   nowMs: number,
-  opts: AimdOpts = {},
+  inFlight: number,
 ): AimdState {
   if (!Number.isFinite(nowMs))
     throw new RangeError(`[recall-aimd] nowMs must be finite (got ${String(nowMs)})`)
-  const base = prevState ?? createInitialAimdState(nowMs, opts)
-  const hardCap = assertPositiveInteger(
-    opts.hardCap ?? base.hardCap ?? HARD_MAX_CONCURRENT,
-    'hardCap',
-  )
-  const floor = Math.min(MIN_CWND, hardCap)
-  let cwnd = Math.max(floor, Math.min(hardCap, Math.floor(finiteOrNull(base.cwnd) ?? hardCap)))
+  const base = prevState ?? createInitialAimdState(nowMs)
+  const floor = MIN_CWND
+  let cwnd = Math.max(floor, Math.floor(finiteOrNull(base.cwnd) ?? floor))
+  const saturated = Math.max(0, Math.floor(finiteOrNull(inFlight) ?? 0)) >= cwnd
   let cooldownUntilMs = finiteOrNull(base.cooldownUntilMs) ?? 0
   let lastCleanIncreaseMs = finiteOrNull(base.lastCleanIncreaseMs) ?? nowMs
 
@@ -237,11 +222,11 @@ export function updateAimdState(
   } else if (!inCooldown && nowMs - lastCleanIncreaseMs >= CLEAN_INCREASE_INTERVAL_MS) {
     const cleanSince = nowMs - CLEAN_INCREASE_INTERVAL_MS
     if (!recent.some(atMs => atMs > cleanSince)) {
-      cwnd = Math.min(hardCap, cwnd + ADDITIVE_INCREASE_STEP)
+      if (saturated) cwnd += ADDITIVE_INCREASE_STEP
       lastCleanIncreaseMs = nowMs
     }
   }
-  return { cwnd, hardCap, cooldownUntilMs, lastCleanIncreaseMs, recentRateLimits: recent }
+  return { cwnd, cooldownUntilMs, lastCleanIncreaseMs, recentRateLimits: recent }
 }
 
 /** Fold node health + the AIMD window into the number of workers the feeder may spawn right now. */
@@ -255,7 +240,6 @@ export function computeDynamicSlotBudget({
   if (!aimdState || typeof aimdState !== 'object')
     throw new TypeError('[recall-aimd] aimdState is required')
   const running = Math.max(0, Math.floor(finiteOrNull(runningCount) ?? 0))
-  const hardCap = assertPositiveInteger(opts.hardCap ?? HARD_MAX_CONCURRENT, 'hardCap')
   const eligibleNodes: string[] = []
   const blockedNodes: BlockedNode[] = []
   for (const [index, node] of (Array.isArray(nodes) ? nodes : []).entries()) {
@@ -264,10 +248,7 @@ export function computeDynamicSlotBudget({
     if (health.eligible) eligibleNodes.push(name)
     else blockedNodes.push({ name, reasons: health.reasons })
   }
-  const effectiveLimit = Math.max(
-    0,
-    Math.min(Math.floor(finiteOrNull(aimdState.cwnd) ?? 0), hardCap),
-  )
+  const effectiveLimit = Math.max(0, Math.floor(finiteOrNull(aimdState.cwnd) ?? 0))
   if (nowMs < (finiteOrNull(aimdState.cooldownUntilMs) ?? 0)) {
     return {
       allowedNewSpawns: 0,
