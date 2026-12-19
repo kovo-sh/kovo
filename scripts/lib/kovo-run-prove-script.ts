@@ -372,11 +372,12 @@ function formatHttpCall(
 
 /**
  * The awaited response expression of one `kovo.http` call filling settlement slot `role`: the probe is a `kovo.diff`
- * probe arm (the host arms its pre-probe controls on it), any other slot a `kovo.bind` of the response.
+ * probe arm (the host arms its pre-probe controls on it), any other slot a `kovo.bind` of the response. The probe
+ * thunk is `async`: its call args may `await cap(rN, ...)` a prior step's capture (`await` is illegal in a sync arrow).
  */
 function slottedCallExpr(call: string, role: ProveExchangeRole | undefined): string {
   if (role === undefined) return `await ${call}`
-  if (role === 'probe') return `(await kovo.diff({ probe: () => ${call} })).probe`
+  if (role === 'probe') return `(await kovo.diff({ probe: async () => ${call} })).probe`
   return `await ${call}.then(res => (kovo.bind({ ${role}: res }), res))`
 }
 
