@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { claimedP0IdsOfMessage } from '../scripts/lib/merge-train-claimed-p0s.mts'
 import { closeLandedFixes } from '../scripts/lib/post-merge-p0-dispatch.mts'
 import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
 
@@ -102,4 +103,10 @@ test('a Closes-post-review id with no open P0 finding closes nothing and does no
     lines.some(l => l.startsWith(`POST_MERGE_P0_CLOSE_SKIPPED id=${other} `)),
     lines.join('\n'),
   )
+})
+
+test('claimedP0IdsOfMessage dedupes both trailer kinds and claims nothing from a trailer-free message', () => {
+  const msg = `fix: a\n\nbody\n\nFixes-post-merge: ${P0}\nCloses-post-review: ${P0}\nCloses-post-review: r305-b\n${CO}`
+  assert.deepEqual(claimedP0IdsOfMessage(msg), [P0, 'r305-b'])
+  assert.ok(!claimedP0IdsOfMessage('fix: none\n\nbody mentions no claim').length)
 })
