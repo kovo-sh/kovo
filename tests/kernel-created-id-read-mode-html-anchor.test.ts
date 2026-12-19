@@ -297,6 +297,15 @@ describe('CANARY10 read-mode HTML anchor: clean-twin rejections (0 FP)', () => {
       UNBOUND,
     )
   })
+  it('a refused PRG never falls through to the owner show-page anchor (OB sign-off gap 2)', () => {
+    // The create's PRG `Location` declares object 43; the owner page and the probe read 42 (a pre-existing view that
+    // renders the new title). The k2 PRG leg refuses (42 is not the created node), and that refusal is final: the legacy
+    // owner-readback anchor never re-binds 42 (before the fix it did, and this clean twin confirmed).
+    assert.equal(
+      verdict({ create: { headers: { location: '/submissions/43/' } } }),
+      UNBOUND,
+    )
+  })
   it('another mutation redirected to the id without naming it (a re-issued container) rejects', () => {
     const again: Spec = {
       id: 'owner_again',
