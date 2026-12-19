@@ -133,6 +133,8 @@ export type VaultSubstitution =
       readonly wire: string
       readonly labeled: string
       readonly slots: number
+      /** Every substituted raw value with its stable label (the caller masks its echo on every egress). */
+      readonly used: readonly NamedSecret[]
     }
   | { readonly kind: 'refused'; readonly reason: VaultSubstitutionRefusal }
 
@@ -149,6 +151,7 @@ export function substituteVaultPlaceholders(
   let wire = text
   let labeled = text
   let slots = 0
+  const used: NamedSecret[] = []
   for (const custody of custodies) {
     for (const [placeholder, entry] of custody.placeholders) {
       if (!text.includes(placeholder)) continue
@@ -157,8 +160,9 @@ export function substituteVaultPlaceholders(
       if ('refused' in resolved) return { kind: 'refused', reason: resolved.refused }
       wire = wire.split(placeholder).join(resolved.value)
       labeled = labeled.split(placeholder).join(secretLabel(entry))
+      used.push({ placeholder: secretLabel(entry), value: resolved.value })
       slots++
     }
   }
-  return { kind: 'substituted', wire, labeled, slots }
+  return { kind: 'substituted', wire, labeled, slots, used }
 }

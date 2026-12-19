@@ -34,6 +34,7 @@ import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import { carriesRoundSecretPlaceholder, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
 import {
   JAR_VAULT_SECRET_SUBSTITUTED_COUNTER,
+  maskHopVaultEcho,
   NO_HOP_VAULT_SECRETS,
   substituteHopVaultSecrets,
   type HopSecretPlane,
@@ -470,9 +471,15 @@ export function recordPreparedExchange(
 ): RecordedRoundExchange {
   const { res } = sent
   const { persona, rawReq, resolvedUrl, usedHandles } = p
-  // 204 / HEAD / header-less transports: never let an absent body or header map crash the round.
-  const resHeaders: Readonly<Record<string, string>> = res.headers ?? {}
-  const resBody = typeof res.body === 'string' ? res.body : ''
+  // 204 / HEAD / header-less transports: never let an absent body or header map crash the round. A substituted vault
+  // value a target echoes back is masked before the round records (and the script reads) the response.
+  const echo = maskHopVaultEcho(p.vaultSecrets, {
+    headers: res.headers ?? {},
+    body: typeof res.body === 'string' ? res.body : '',
+    trailers: res.trailers,
+    binaryCustody: res.binaryCustody,
+  })
+  const { headers: resHeaders, body: resBody } = echo
   const pInfo = personaInfoOf(core, persona)
   const attested = res.credentialFingerprint
   const credFp = exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested })
@@ -482,7 +489,7 @@ export function recordPreparedExchange(
       ? { headers: p.vaultSecrets.labeledHeaders, body: p.vaultSecrets.labeledBody }
       : { headers: p.resolvedHeaders, body: p.resolvedBody }
   const committed = commitRoundExchange(core, state, {
-    recorderExchangeId: resHeaders[EXCHANGE_ID_HEADER] ?? null,
+    recorderExchangeId: res.headers?.[EXCHANGE_ID_HEADER] ?? null,
     persona,
     usedHandles,
     status: res.status,
@@ -508,8 +515,8 @@ export function recordPreparedExchange(
       responseHeaders: resHeaders,
       responseBody: resBody,
       responseJson: parseStructuredProveResponse(resBody, resHeaders),
-      ...(res.binaryCustody ? { binaryCustody: res.binaryCustody } : {}),
-      ...(res.trailers ? { responseTrailers: res.trailers } : {}),
+      ...(echo.binaryCustody ? { binaryCustody: echo.binaryCustody } : {}),
+      ...(echo.trailers ? { responseTrailers: echo.trailers } : {}),
       ...(res.headerCustody ? { headerCustody: res.headerCustody } : {}),
       ...(res.wireRequest ? { wireRequest: res.wireRequest } : {}),
       ...(res.egressIp ? { egressIp: res.egressIp } : {}),

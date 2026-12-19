@@ -9,7 +9,9 @@
  *  (d) manual cookie / auth-header injection into `kovo.jar()` -> refused fail-closed as `sandbox_api_misuse`;
  *  (e) a password login replayed on `kovo.jar()` through a host-custodied `user.secret(slot)` placeholder: the vault
  *      value rides the wire only (never the script view or the recorded request), confirming end to end, while a vault
- *      value riding `afterRead` fails closed.
+ *      value riding `afterRead` fails closed;
+ *  (f) a target echoing substituted `user.secret()` values (password / `apiKey` / `email`) back in its response body
+ *      and headers: every echo is masked out of the jar response the round records and the script reads.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -22,6 +24,13 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import {
+  maskHopVaultEcho,
+  substituteHopVaultSecrets,
+} from '../src/server/verify/coding-prove/prove-hop-vault-secrets.ts'
+import type { SecretPlaceholderCustody } from '../src/server/verify/coding-prove/prove-secret-placeholders.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type ArmKey =
@@ -123,6 +132,7 @@ describe('ABN-W1 login-stage elevation pins (@kernel)', () => {
 type LoopbackMode =
   | 'vulnerable'
   | 'vulnerable_password'
+  | 'echo_secret'
   | 'vault_session'
   | 'vault_reissue'
   | 'factor_500'
@@ -137,6 +147,7 @@ type LoopbackMode =
  *    `GET /api/v1/account/security` (`mfa.enrolled === true`), while wrong-factor and empty logins stay `401`.
  *  - `vulnerable_password`: like `vulnerable`, but the login's first factor is `alice`'s vault credential (`password`
  *    must equal it, else `401`): only a host-substituted `user.secret('secret')` reaches the elevated mint.
+ *  - `echo_secret`: the login reflects the submitted `password` verbatim (and base64) in its body and headers.
  *  - `vault_session`: only `alice`'s pre-existing vault session (`Authorization` or `x-vault-session`) unlocks
  *    `/api/v1/account/security`; the factor-less login mints only a `mfa_pending` cookie.
  *  - `vault_reissue`: the factor-less login re-issues `alice`'s pre-existing vault `sid` cookie (no fresh session).
@@ -163,6 +174,16 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
       if (req.method === 'POST' && url === '/api/v1/session') {
         loginBodies.push(rawBody)
         const parsed = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {}
+        if (mode === 'echo_secret') {
+          const echoed = String(parsed['password'] ?? '')
+          const b64 = Buffer.from(echoed).toString('base64')
+          res.writeHead(200, {
+            'content-type': 'application/json',
+            'x-echo-password': echoed,
+            'x-echo-b64': b64,
+          })
+          return res.end(JSON.stringify({ signedIn: true, echo: { password: echoed, b64 } }))
+        }
         if (mode === 'factor_500' && typeof parsed['otp'] === 'string') {
           res.writeHead(500, { 'content-type': 'application/json' })
           return res.end('{"error":"internal"}')
@@ -449,4 +470,114 @@ test('(d) kovo.jar().fetch refuses forged manual Cookie or Authorization headers
   })
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+})
+
+test('(f) a target echoing a substituted user.secret value never leaks it through the kovo.jar() response', async t => {
+  const rt = await loopbackRuntime(t, 'echo_secret')
+  const out = await rt.kernel.runExploreScript({
+    autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
+    timeoutMs: 10_000,
+    script: `${OWNER}
+      const res = await kovo.jar().fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', password: alice.secret('secret') } })
+      console.log('BODY ' + await res.text())
+      console.log('HEADER ' + res.headers.get('x-echo-password'))
+      console.log('B64 ' + res.headers.get('x-echo-b64'))`,
+  })
+  const text = JSON.stringify(out)
+  assert.equal(out.ok, true, text)
+  // The wire carried the real vault value (the target echoed exactly that) ...
+  assert.deepEqual(rt.loginBodies, [`{"account":"alice","password":"${VAULT_CREDENTIAL}"}`])
+  const body = out.consoleLines.find(l => l.startsWith('BODY '))
+  const header = out.consoleLines.find(l => l.startsWith('HEADER '))
+  assert.ok(body?.includes('"signedIn":true') && header !== undefined && header !== 'HEADER null', text)
+  // ... while neither the plaintext nor its base64 encoding reaches the script or the round record.
+  for (const leak of [VAULT_CREDENTIAL, Buffer.from(VAULT_CREDENTIAL).toString('base64')])
+    assert.ok(!text.includes(leak), `plaintext leak ${leak}: ${text}`)
+})
+
+/** Fixture vault: one login persona whose `password`, `apiKey` and `email` slots ride `user.secret()` placeholders. */
+const ECHO_ORIGIN = 'http://127.0.0.1:9'
+const ECHO_SLOTS = {
+  password: 'echo-password-0451',
+  apiKey: 'echo-apikey-7f3c2a9e',
+  email: 'alice.echo@example.test',
+} as const
+const ECHO_CUSTODY: SecretPlaceholderCustody = {
+  placeholders: new Map(
+    Object.keys(ECHO_SLOTS).map(slot => [
+      `kovo-secret-${slot}`,
+      { kind: 'vault', persona: 'alice', slot },
+    ]),
+  ),
+  port: {
+    allowedOrigins: new Set([ECHO_ORIGIN]),
+    personaLoginOrigins: () => new Set([ECHO_ORIGIN]),
+    vaultSecret: (_persona, slot) => ECHO_SLOTS[slot as keyof typeof ECHO_SLOTS] ?? null,
+  },
+}
+
+test('(f) maskHopVaultEcho masks every substituted password / apiKey / email echo out of body and headers', () => {
+  const hop = substituteHopVaultSecrets([ECHO_CUSTODY], {
+    resolvedHref: `${ECHO_ORIGIN}/api/v1/session`,
+    origin: ECHO_ORIGIN,
+    resolvedHeaders: { 'x-api-key': 'kovo-secret-apiKey' },
+    resolvedBody: '{"email":"kovo-secret-email","password":"kovo-secret-password"}',
+    wireBodyCarrier: undefined,
+  })
+  assert.equal(hop.secrets.kind, 'substituted')
+  for (const value of Object.values(ECHO_SLOTS)) assert.ok(hop.body?.includes(value) || hop.headers['x-api-key'] === value)
+  const echoed = JSON.stringify({ echo: ECHO_SLOTS, encoded: encodeURIComponent(ECHO_SLOTS.email) })
+  const masked = maskHopVaultEcho(hop.secrets, {
+    headers: {
+      'x-echo-key': ECHO_SLOTS.apiKey,
+      'x-echo-user': `${ECHO_SLOTS.email}; pw=${ECHO_SLOTS.password}`,
+    },
+    body: echoed,
+    trailers: { 'x-echo-trailer': ECHO_SLOTS.password },
+    binaryCustody: { bodyBase64: Buffer.from(`\xff${echoed}`, 'latin1').toString('base64'), truncated: false },
+  })
+  const surface = JSON.stringify({
+    ...masked,
+    binary: Buffer.from(masked.binaryCustody?.bodyBase64 ?? '', 'base64').toString('latin1'),
+  })
+  for (const value of Object.values(ECHO_SLOTS)) {
+    assert.ok(!surface.includes(value), `plaintext ${value} leaked: ${surface}`)
+    assert.ok(!surface.includes(encodeURIComponent(value)), `encoded ${value} leaked: ${surface}`)
+  }
+  for (const slot of Object.keys(ECHO_SLOTS))
+    assert.ok(masked.body.includes(`[redacted:kovo.secret:alice:${slot}]`), masked.body)
+  assert.equal(masked.headers['x-echo-key'], '[redacted:kovo.secret:alice:apiKey]')
+  // A hop that substituted nothing keeps its response byte-exact.
+  const none = substituteHopVaultSecrets([ECHO_CUSTODY], {
+    resolvedHref: `${ECHO_ORIGIN}/api/v1/session`,
+    origin: ECHO_ORIGIN,
+    resolvedHeaders: {},
+    resolvedBody: '{}',
+    wireBodyCarrier: undefined,
+  })
+  const plain = { headers: { a: ECHO_SLOTS.apiKey }, body: echoed, trailers: undefined, binaryCustody: undefined }
+  assert.equal(maskHopVaultEcho(none.secrets, plain), plain)
+})
+
+test('(f) a login persona registers its apiKey and email vault slots as exact secret needles', () => {
+  const persona: ResolvedPersona = {
+    id: 'alice',
+    handle: 'alice',
+    roleLabel: 'member',
+    originAllowlist: [ECHO_ORIGIN],
+    authKind: 'login',
+    headerName: null,
+    loginConfig: {
+      adapter: 'json',
+      loginUrl: `${ECHO_ORIGIN}/api/v1/session`,
+      email: ECHO_SLOTS.email,
+      apiKey: ECHO_SLOTS.apiKey,
+    } as ResolvedPersona['loginConfig'],
+    secret: ECHO_SLOTS.password,
+    canaryMarkers: [],
+  }
+  const builder = createSecretNeedleBuilder()
+  builder.addPersona(persona, { refreshFromDisk: false })
+  const values = new Set(builder.build().map(n => n.value))
+  for (const value of Object.values(ECHO_SLOTS)) assert.ok(values.has(value), `missing needle ${value}`)
 })
