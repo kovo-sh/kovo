@@ -68,7 +68,8 @@ describe('registry worked examples carry their contract', () => {
     assert.equal(ex.match(/kovo\.bind\(\{ afterRead: /g)?.length, 2, 'one afterRead per twin')
     assert.doesNotMatch(ex, /role: /)
     assert.equal(ex.match(/kovo\.mint\('mutationCanary'\)/g)?.length, 2, 'one fresh mint per twin')
-    const barrier = 'kovo.bind({ parallel: await kovo.sync(Array.from({ length: N }, () => redeem)) })'
+    const barrier =
+      'kovo.bind({ parallel: await kovo.sync(Array.from({ length: N }, () => redeem)) })'
     assert.match(ex, /const redeem = \(\) => kovo\.http\([^\n]*\)\n/)
     assert.ok(ex.includes(barrier), 'the parallel twin is ONE kovo.sync barrier bound as parallel')
     assert.ok(
