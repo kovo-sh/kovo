@@ -13,7 +13,7 @@ export type ConfigureParamKind = 'path' | 'string' | 'object' | 'json'
 /**
  * Host-read params no registry mode declares (`mode`, `vulnClass`, the white-box `handler` object, ...), including
  * `self_role_grant`'s white-box restriction citation (`restrictionAnchor: 'relPath:line'` + the declared
- * `restriction`, `prove-authz-settlement-dispatch.ts`).
+ * `restriction`, `oracles/intra-tenant-rbac/self-role-grant.variant.ts`).
  */
 const HOST_PARAM_KINDS: ReadonlyArray<readonly [string, ConfigureParamKind]> = [
   ['mode', 'string'],

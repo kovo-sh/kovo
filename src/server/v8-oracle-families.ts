@@ -26,7 +26,6 @@ export {
   resolveUniversalPrimitive,
   isMaskedReadPayload,
   distinctSurfaceCount,
-  authDeniedStatus,
   evaluateJsonPathNumber,
   evaluateQuantityInvariant,
 } from './kernel/oracles/family-2.ts'

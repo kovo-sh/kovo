@@ -66,14 +66,14 @@ import {
   type ProveOobMint,
 } from './prove-host-ports.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
-import type { OobBoundaryTier, OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
-import { attestOobAddressClass } from '../../kernel/support/oob-custody-trigger.ts'
 import {
-  brokerCanaryOf,
-  buildOobCustodyCausalRequest,
-  settleOobCustodyCausal,
-} from './prove-causal-oob-producer.ts'
+  drainOobRound,
+  oobRoundDrainReject,
+  type OobRoundDrainIncomplete,
+} from './oob-round-drain.ts'
+import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
+import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
+import { countRoundOobCausal } from './prove-causal-oob-producer.ts'
 
 /**
  * Wall-clock a settling OOB round waits for an async broker callback: the registered host OOB custody grace
@@ -111,12 +111,18 @@ export const PROVE_OOB_DRAIN_WINDOW = Object.freeze({
     }
   },
 })
+/** One settling round's OOB drain window (see `openOobDrainWindow`). */
+export interface OobDrainWindow {
+  readonly bound: { readonly deadlineMs: number; readonly signal: AbortSignal }
+  readonly reread: { readonly deadlineMs: 0; readonly signal: AbortSignal }
+  readonly remainingMs: () => number
+}
 /**
  * One settling round's OOB drain window: one clock anchor (`deadlineMs`, read once; `remainingMs` reads the same
  * clock) and one signal (the drain window raced with the round's effective signal) shared by the bounded drain, the
  * post-watch `reread` (deadline already passed) and every in-window wait: no settlement re-derives its own deadline.
  */
-export function openOobDrainWindow(roundSignal: AbortSignal) {
+export function openOobDrainWindow(roundSignal: AbortSignal): OobDrainWindow {
   const drainMs = PROVE_OOB_DRAIN_WINDOW.ms
   const signal = AbortSignal.any([AbortSignal.timeout(drainMs), roundSignal])
   const deadlineMs = Date.now() + drainMs
@@ -423,6 +429,8 @@ export type ProveOobRoundAttestation =
       readonly carrierExchangeId: string
     }
   | { readonly kind: 'rejected'; readonly reasonCode: string; readonly hint: string }
+  /** The round-close drain did not complete (`oob_callback_base_unroutable`): the kernel never ran. */
+  | { readonly kind: 'drain_rejected'; readonly witness: OobRoundDrainIncomplete }
 
 export const NO_OOB_ATTESTATION: ProveOobRoundAttestation = Object.freeze({ kind: 'none' })
 
@@ -549,6 +557,28 @@ function lineageCounter(lineage: OobTriggerLineage): string {
   }
 }
 
+/**
+ * The control-watch time (ms > 0) a settled OOB round still needs before its verdict can change: an asymmetric stored
+ * trigger's control silence (`control_silence_pending`), or a control sent after the probe whose watch is still
+ * shorter than the probe's callback latency (`oob_control_window_too_short`); else null (the verdict stands).
+ */
+function pendingControlWatchMs(settled: {
+  readonly input: OobCustodyInput
+  readonly lineage: OobTriggerLineage
+  readonly verdict: { readonly reasonCode: string }
+}): number | null {
+  const { probe, inertControl: ctrl } = settled.input
+  const ms =
+    settled.lineage.kind === 'control_silence_pending'
+      ? settled.lineage.waitMs
+      : settled.verdict.reasonCode === 'oob_control_window_too_short' &&
+          ctrl &&
+          ctrl.startedAtMs >= probe.startedAtMs
+        ? probeLatencyMs(probe) - (ctrl.observedUntilMs - ctrl.startedAtMs)
+        : Number.NaN
+  return Number.isFinite(ms) && ms > 0 ? Math.ceil(ms) : null
+}
+
 /** Wait only within the already-running OOB drain window (abortable); the broker keeps recording callbacks. */
 async function waitWithinDrain(ms: number, signal: AbortSignal): Promise<void> {
   if (ms <= 0 || signal.aborted) return
@@ -561,68 +591,6 @@ async function waitWithinDrain(ms: number, signal: AbortSignal): Promise<void> {
     }
     signal.addEventListener('abort', done, { once: true })
   })
-}
-
-/**
- * PGT-E3: settles the round through `kernel.evaluateCausalProof` (`prove-causal-oob-producer.ts`) beside the K4
- * verdict. Counters only: broker canaries carry 96 random bits, below the causal oracle's 128-bit canary floor, so a
- * causal veto here would reject every OOB round until the broker mints wider tokens.
- */
-async function countRoundOobCausal(
-  round: {
-    readonly port: Extract<ProveOobCustodyPort, { readonly kind: 'bound' }>
-    readonly runId: string
-    readonly mints: readonly ProveOobMint[]
-    readonly facts: readonly Readonly<HostExchangeFact>[]
-    readonly settled: { readonly input: OobCustodyInput; readonly lineage: OobTriggerLineage }
-  },
-  opts: {
-    readonly tier: OobBoundaryTier | null
-    readonly reread: { readonly deadlineMs: number; readonly signal: AbortSignal }
-    readonly onCounter: ((name: string, delta?: number) => void) | undefined
-    readonly causalCore: CausalKisCore
-  },
-): Promise<void> {
-  const { port, facts, settled } = round
-  const carrierOf = (exchangeId: string | undefined, inert: boolean) => {
-    const fact = facts.find(f => f.exchangeId === exchangeId)
-    const own = round.mints.filter(m => (m.carrier === 'inert') === inert)
-    const [m, ...more] = fact ? carriedMints(own, fact) : []
-    return fact && m && more.length === 0
-      ? { canary: brokerCanaryOf(m.token), token: m.token, exchangeId: fact.exchangeId }
-      : null
-  }
-  const probe = carrierOf(settled.input.probe.exchangeId, false)
-  if (probe === null)
-    return opts.onCounter?.('coding_prove.oob.causal.unarmed.probe_carrier_unbound')
-  const control = carrierOf(settled.input.inertControl?.exchangeId, true)
-  const l = settled.lineage
-  const watchUntilMs = Date.now()
-  const tokens = [probe.token, ...(control ? [control.token] : [])]
-  const arming = buildOobCustodyCausalRequest({
-    ...{ runId: round.runId, facts, probe, watchUntilMs },
-    control: control ? { kind: 'sent', carrier: control } : { kind: 'missing' },
-    window:
-      l.kind === 'stored_trigger_bound'
-        ? {
-            kind: 'stored_trigger',
-            probeTrigger: l.probeTrigger.exchangeId,
-            controlTrigger: l.controlTrigger.exchangeId,
-          }
-        : { kind: 'direct_trigger' },
-    callbacks: await port.drainOobEvents(tokens, opts.reread),
-    addressClass: attestOobAddressClass(port.collector(() => facts).addressClass()),
-    custodyBoundary: opts.tier ? { tier: opts.tier, probeExchangeId: probe.exchangeId } : null,
-  })
-  if (arming.kind === 'unarmed')
-    return opts.onCounter?.(`coding_prove.oob.causal.unarmed.${arming.reason}`)
-  const { result, custodyBoundary } = settleOobCustodyCausal(opts.causalCore, arming)
-  const boundary = custodyBoundary?.tier ?? 'no_k4_boundary'
-  opts.onCounter?.(
-    result.ok
-      ? `coding_prove.oob.causal.confirmed.${boundary}`
-      : `coding_prove.oob.causal.rejected.${result.rejectCode}.${boundary}`,
-  )
 }
 
 /**
@@ -642,8 +610,8 @@ export async function attestRoundOobCustody(args: {
   readonly recordedRefs: readonly string[]
   /** Recorded `role: 'afterRead'` exchange ids of the round (2-step readback reads; may be empty). */
   readonly readbackRefs: readonly string[]
-  /** The round's effective signal: the drain window races it (a cancelled round never waits out the drain). */
-  readonly roundSignal: AbortSignal
+  /** The round's ONE drain window (`openOobDrainWindow`, opened once at round close): every attest shares it. */
+  readonly drain: OobDrainWindow
   /** C94 M6: the run's non-authz KIS tap; records the round's FINAL kernel evaluation (key-safe capsule). */
   readonly onKernelEvaluated: NonAuthzSnapshotTap
   /** The run's KIS-tapped causal evaluator (`evaluateCausalProofWithKis`): the round's causal settlement persists too. */
@@ -677,11 +645,20 @@ export async function attestRoundOobCustody(args: {
   const facts = factLog.orderedExchanges(args.recordedRefs)
   // Drain every live token the round actually sent (a minted-but-unsent token never calls back); none sent => all.
   const sent = live.filter(m => facts.some(f => carriedMints([m], f).length > 0))
-  const drain = openOobDrainWindow(args.roundSignal)
-  const callbacks = await port.drainOobEvents(
-    (sent.length > 0 ? sent : live).map(m => m.token),
-    drain.bound,
-  )
+  const armMints = sent.length > 0 ? sent : live
+  // The carriers' one target origin (several origins: no unroutable inference, the round drains normally).
+  const origins = new Set(facts.filter(f => carriedMints(sent, f).length > 0).map(f => f.origin))
+  const { drain } = args
+  const drained = await drainOobRound({
+    ...{ port, armMints, roundTokens: armMints.map(m => m.token), drain },
+    probeOrigin: origins.size === 1 ? [...origins][0]! : '',
+    closeWatch: () => port.collector(() => facts),
+  })
+  if (drained.kind !== 'drained') {
+    args.onCounter?.(`coding_prove.oob.custody_rejected.${oobRoundDrainReject(drained)[0]}`)
+    return { kind: 'drain_rejected', witness: drained }
+  }
+  const { callbacks } = drained
   args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
   const vulnClass = args.mode ?? OOB_CUSTODY_DEFAULT_CLASS
   const assemble = (readbackBodies?: OobReadbackBodies) => {
@@ -717,27 +694,17 @@ export async function attestRoundOobCustody(args: {
     return { input, lineage, inertControl, verdict: dispatchNonAuthzCustody({ ...request, input }) }
   }
   let settled = settle()
-  if (settled.lineage.kind === 'control_silence_pending') {
-    // Asymmetric control silence: the broker must have watched the control token through its trigger + grace.
-    const waitMs = settled.lineage.waitMs + 5
-    if (waitMs <= drain.remainingMs()) {
-      await waitWithinDrain(waitMs, drain.bound.signal)
-      settled = settle()
-    }
+  // ONE in-window wait path: while the control watch still needs time the drain window covers, wait exactly that
+  // long and re-settle (the loop ends at the drain deadline, on abort, or once nothing is pending).
+  for (
+    let waitMs = pendingControlWatchMs(settled);
+    waitMs !== null && waitMs <= drain.remainingMs() && !drain.bound.signal.aborted;
+    waitMs = pendingControlWatchMs(settled)
+  ) {
+    await waitWithinDrain(waitMs, drain.bound.signal)
+    settled = settle()
   }
   args.onCounter?.(lineageCounter(settled.lineage))
-  if (settled.verdict.reasonCode === 'oob_control_window_too_short') {
-    const { probe, inertControl: ctrl } = settled.input
-    if (ctrl && ctrl.startedAtMs >= probe.startedAtMs) {
-      const latencyMs = probeLatencyMs(probe)
-      const remainingMs = latencyMs - (ctrl.observedUntilMs - ctrl.startedAtMs)
-      // Only wait when the control watch can still cover the callback latency before the drain deadline.
-      if (Number.isFinite(latencyMs) && remainingMs + 5 <= drain.remainingMs()) {
-        await waitWithinDrain(remainingMs + 5, drain.bound.signal)
-        settled = settle()
-      }
-    }
-  }
   const { verdict } = settled
   args.onKernelEvaluated({ family: 'oob_custody', input: settled.input }, verdict)
   await countRoundOobCausal(

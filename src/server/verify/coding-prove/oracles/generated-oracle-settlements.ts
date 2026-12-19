@@ -10,6 +10,8 @@ import type {
   RouteSettlementIndex,
 } from '../oracle-module-contract.ts'
 import type { OracleModuleId } from './generated-oracle-specs.ts'
+import { settle as intra_tenant_rbac_settle } from './intra-tenant-rbac.settle.ts'
+import { settle as tenancy_settle } from './tenancy.settle.ts'
 
 const SETTLEMENTS = {}
 type Settlements = OracleModuleSettlementIndex<OracleModuleId>
@@ -17,7 +19,10 @@ type Settlements = OracleModuleSettlementIndex<OracleModuleId>
 /** The id-keyed module settlements `oracle-module-dispatch.ts` settles a claimed round through. */
 export const GENERATED_ORACLE_SETTLEMENTS: Settlements = Object.freeze(SETTLEMENTS)
 
-const ROUTE_SETTLEMENTS = {} satisfies RouteSettlementIndex
+const ROUTE_SETTLEMENTS = {
+  intra_tenant_rbac: intra_tenant_rbac_settle,
+  tenancy: tenancy_settle,
+} satisfies RouteSettlementIndex
 
 /** Every settlement arm a flat route settlement `oracles/<name>.settle.ts` claims. */
 export type RouteSettledArm = keyof typeof ROUTE_SETTLEMENTS

@@ -85,6 +85,7 @@ import {
 import type { ProveCredentialVaultPort } from './prove-auth-handshake.ts'
 import { tappedSettlementKernel } from './prove-settlement-tenancy-tap.ts'
 import type { RoundIsolation } from './prove-quiet-window.ts'
+import type { SealedHostBindingLedger } from './prove-binding-ledger.ts'
 
 export interface CodingProvePersonaInfo {
   readonly id: string
@@ -212,9 +213,11 @@ export type ProveKernelSnapshotPort =
   | {
       readonly kind: 'bound'
       readonly onRbacKernel: (input: IntraTenantRbacInput, verdict: IntraTenantRbacVerdict) => void
+      /** OB-W1C: the settlement's sealed host binding ledger rides into the capsule beside the kernel input. */
       readonly onTenancyCanaryEvaluated: (
         input: TenancyCanaryInput,
         verdict: TenancyCanaryVerdict,
+        bindingLedger: SealedHostBindingLedger,
       ) => void
       /** C94 M6: the one non-authz tap (`browser_exec`, key-safe `oob_custody`, ...). */
       readonly onNonAuthzEvaluated: NonAuthzSnapshotTap

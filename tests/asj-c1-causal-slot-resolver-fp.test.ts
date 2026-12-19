@@ -19,7 +19,7 @@ import {
   kovoUsersApi,
   type KovoUsersDeps,
 } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
-import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-bracket.ts'
+import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import {
   resolveCausalSlot,
   type CausalSlotExchange,

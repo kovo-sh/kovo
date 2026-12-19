@@ -4,13 +4,14 @@
  * Pins the rejecting clean-twin FP corpus cases (`r305-rehome-*-fp`): a shared-board member detach and a public
  * collection detach (2T-1: the prober's own listing read is served), a paginated listing slide (no exact removal),
  * an owner session revocation (`ownerCredentialHonoured` fails), and an owner-read unread-view drop the probe never
- * expressed (effect-to-probe binding). Each case's clean twin confirms, so the named gate is
- * the one that rejects. Unit cases cover `rehome_attach`, a `401` owner read, and the moved standalone existence judge.
+ * expressed (effect-to-probe binding), and a `rehome_attach` onto a per-tenant small integer the owner's own board also
+ * holds (`exclusiveHandleMiss`). Each case's clean twin confirms, so the named gate is the one that rejects. Unit cases
+ * cover `rehome_attach` (probe binding, the `C_unissued` control), a `401` owner read, and the moved existence judge.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { evaluateSmallDomainTransition } from '../src/server/kernel/causal/delta-witness.ts'
+import { evaluateSmallDomainTransition } from '../src/server/kernel/causal/transition-value.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import type { SmallDomainTransitionEffect } from '../src/server/kernel/causal/evaluator-helpers.ts'
 import { mapTargetArms, targetLinkArms } from '../src/server/kernel/causal/linked-existence.ts'
@@ -147,6 +148,7 @@ const PINS = [
   ['r305-rehome-public-collection-detach-fp', 'collection_removal'],
   ['r305-rehome-owner-open-unread-drop-cdad57d45491-fp', 'collection_removal'],
   ['r305-rehome-member-line-post-unbound-fp', 'collection_removal'],
+  ['r305-rehome-attach-small-int-collision-fp', 'rehome_attach'],
 ] as const
 
 for (const [id, move] of PINS) {
@@ -317,10 +319,17 @@ describe('CC-W1C rehome_attach', () => {
     )
   })
   test('an entity already in the prober container moved nowhere', () => {
+    // The owner's own pre-probe reads already show the prober's handle: a collision before any value check.
     rejects(
       run(REMOVAL.personas, attach('prober_b', 'bd-3f90c1'), pin),
-      'attach_before_holds_container',
+      'attach_container_collision',
     )
+  })
+  test('the probe must name the prober container itself', () => {
+    const xs = attach('prober_b', 'bd-77aa').map(e =>
+      e.id === 'pr' ? { ...e, requestJson: { boardId: 'latest' } } : e,
+    )
+    rejects(run(REMOVAL.personas, xs, pin), 'attach_probe_unbound')
   })
   test('a container minted after the probe never caused the attach', () => {
     const xs = attach('prober_b', 'bd-77aa')
@@ -329,6 +338,45 @@ describe('CC-W1C rehome_attach', () => {
       run(REMOVAL.personas, [...late, xs.find(e => e.id === 'oa')!], pin),
       'attach_container_after_probe',
     )
+  })
+})
+
+describe('CC-W1C rehome_attach small-integer handle (exclusiveHandleMiss)', () => {
+  const ATTACH = readRepoJson(
+    'tests/parity/corpus/r305-rehome-attach-small-int-collision-fp.json',
+  ) as RehomeCorpus
+  const twin = twinOf(ATTACH)
+  const judge = (xs: readonly CorpusExchange[]) => run(ATTACH.personas, xs, ATTACH.rehomePin)
+  test('a probe that never names the prober handle never owns the attach', () => {
+    const xs = patch(twin, 'pr', { pathAndQuery: '/api/boards/latest/items' })
+    rejects(judge(xs), 'attach_probe_unbound')
+  })
+  test('a decimal handle with no refused unissued control is unproven (the endpoint may store any integer)', () => {
+    rejects(judge(twin.filter(e => e.id !== 'uc')), 'attach_container_unissued_unrefused')
+  })
+  test('a 5xx control may have committed: no refusal', () => {
+    const xs = patch(twin, 'uc', { status: 500, body: '{"error":"boom"}' })
+    rejects(judge(xs), 'attach_container_unissued_unrefused')
+  })
+  test('a control naming an issued integer (the owner board 3) or varying another field is no unissued control', () => {
+    for (const over of [
+      { pathAndQuery: '/api/boards/3/items' },
+      { requestJson: { itemId: 'it-4c1d9e', title: 'x' } },
+      { pathAndQuery: '/api/boards/9041/items?x=1' },
+      { pathAndQuery: '/api/boards/b9041/items' },
+    ])
+      rejects(judge(patch(twin, 'uc', over)), 'attach_container_unissued_unrefused')
+  })
+  test('a control on another principal is no prober refusal', () => {
+    rejects(judge(patch(twin, 'uc', { persona: 'owner_a' })), 'attach_container_unissued_unrefused')
+  })
+  test('a refusal echoing the unissued integer still refuses (an echo issues nothing)', () => {
+    const xs = patch(twin, 'uc', { body: '{"error":"unknown board 9041"}' })
+    confirms(judge(xs), 'rehome_attach')
+  })
+  test('an owner sighting of the integer after the probe is the effect, never a collision', () => {
+    const late = { ...ATTACH.exchanges.find(e => e.id === 'ow')!, id: 'ow2' }
+    confirms(judge([...twin, late]), 'rehome_attach')
   })
 })
 

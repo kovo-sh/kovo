@@ -44,6 +44,15 @@ export function wireAuthCustodyPlane(
     : { kind: 'unprojected', reason: 'broker_unprojected' }
 }
 
+/** The run fact log's wire-auth custody plane of one recorded exchange (an unbound fact log names that gap). */
+export function factLogWireAuthCustody(
+  core: ProveHostCore,
+  exchangeId: string,
+): WireAuthCustodyPlane {
+  const factLog = evidenceFactLog(core.evidence)
+  return wireAuthCustodyPlane(factLog !== undefined, factLog?.getExchange(exchangeId))
+}
+
 /**
  * The round's recorded exchanges as kernel fact inputs (raw wire bytes from the fact log when bound). C104a W1: each
  * carries its host fact's broker wire-auth custody plane as `wireAuthCustody`, the one field the fact-graph builder

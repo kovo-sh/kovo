@@ -4,7 +4,7 @@
  *   setup() > control(s)? > observe(s) > probe(s) > observe(s)
  *
  * where `s` is what `setup` returned (`undefined` without one). Each phase runs in its own async context: an
- * {@link ExchangeScope} (`prove-bracket.ts`) records every `kovo.http` / `user.fetch` exchange it sends, and the arm
+ * {@link ExchangeScope} (`prove-exchange-scope.ts`) records every `kovo.http` / `user.fetch` exchange it sends, and the arm
  * store below carries the active phase across nested `fetch()` / browser calls, so a `user.newPage()` opened inside
  * an arm is that arm's own blank browser context and is closed when the arm ends (no cookie / storage bleed between
  * `control` and `probe`).
@@ -65,7 +65,7 @@ import {
   runExchangeScope,
   type ChoreographyDeps,
   type ScriptCallback,
-} from './prove-bracket.ts'
+} from './prove-exchange-scope.ts'
 import {
   causalSlotRefusalMessage,
   resolveCausalSlot,
@@ -280,7 +280,7 @@ async function runDiffPhase(
   }
   let ran: Awaited<ReturnType<typeof runExchangeScope>>
   try {
-    ran = await diffArmStore.run(arm, () => runExchangeScope({ role: null, seriesRead: false }, fn))
+    ran = await diffArmStore.run(arm, () => runExchangeScope({ seriesRead: false }, fn))
   } finally {
     for (const page of arm.pages.splice(0)) if (!page.isClosed()) await page.close()
   }

@@ -171,6 +171,7 @@ describe('seed adoption rule 3: every non-owner principal parent must be owner-a
       markerCol: 'body',
       pk: '703',
       fkParents: [ownerEdge('owner_id')],
+      ownerFkWalk: 'owned',
     })
     assert.deepEqual(custodyOf(M.ownerOnly), {
       plaintext: M.ownerOnly,
@@ -179,6 +180,7 @@ describe('seed adoption rule 3: every non-owner principal parent must be owner-a
       markerCol: 'body',
       pk: '704',
       fkParents: [ownerEdge('creator_id'), ownerEdge('owner_id')],
+      ownerFkWalk: 'owned',
     })
     assert.deepEqual(custodyOf(M.walkOwnTenantStaff), {
       plaintext: M.walkOwnTenantStaff,
@@ -187,6 +189,7 @@ describe('seed adoption rule 3: every non-owner principal parent must be owner-a
       markerCol: 'body',
       pk: '802',
       fkParents: [],
+      ownerFkWalk: 'owned',
     })
   })
 

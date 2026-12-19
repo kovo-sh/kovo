@@ -37,9 +37,13 @@ import { specId, type StaticCheckSpec } from './static-check-specs.mts'
 type Env = NodeJS.ProcessEnv
 const GATE_MEMO_VERSION = 'gate-memo-v2'
 const GATE_MEMO_WINDOW_MS = 60 * 60_000
-/** Bounds the memo directory's file count (expired entries go first, then the oldest), not a work budget. */
+/**
+ * Bounds the memo directory's file count (expired entries go first, then the oldest), not a work budget. One gated
+ * tree writes ~50 entries, so this holds ~160 trees: a busy merge train's whole GATE_MEMO_WINDOW_MS, never a few
+ * minutes of it (~4 MB of one-line JSON files).
+ */
 // kovo-cap: physical:GATE_MEMO_DIR_ENTRIES
-const GATE_MEMO_DIR_ENTRIES = 512
+const GATE_MEMO_DIR_ENTRIES = 8192
 const NO_MEMO_ENV = 'KOVO_GATE_NO_MEMO'
 const MEMO_DIR_ENV = 'KOVO_GATE_MEMO_DIR'
 const MEMO_FILE_RE = /^[0-9a-f]{64}\.json$/

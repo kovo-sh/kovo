@@ -33,7 +33,10 @@ import {
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import type { FreshTenantAttestation } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
+import {
+  createHostFreshTenantAttestation,
+  type FreshTenantAttestation,
+} from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import {
   projectFactEvidence,
   type CustodyArm,
@@ -868,7 +871,9 @@ describe('C95-S4 bridge prereqs: run-wide grant provenance, entity tenancy, id-a
     requestHeaders: plane('owner'),
     ...jsonRes(200, { users: [{ id: value }] }),
   })
-  const ATTESTED: FreshTenantAttestation = {
+  // The host provisioning boundary's sealed attestation (object identity): a structural copy stays unattested.
+  const ATTESTED: FreshTenantAttestation = createHostFreshTenantAttestation()
+  const FORGED: FreshTenantAttestation = {
     kind: 'attested',
     freshTenantsAttested: true,
     noPreRunCrossTenantLinks: true,
@@ -943,12 +948,16 @@ describe('C95-S4 bridge prereqs: run-wide grant provenance, entity tenancy, id-a
       reason(unattested, 'causal_premise_unmet'),
       'causal_prior_grant_unproven:unattested_cross_tenant_link',
     )
-    const attested: FreshTenantAttestation = {
-      kind: 'attested',
-      freshTenantsAttested: true,
-      noPreRunCrossTenantLinks: true,
-    }
-    ok(kernel.evaluateCausalProof(crossRequest([['list', listing]], round, {}, attested)))
+    ok(kernel.evaluateCausalProof(crossRequest([['list', listing]], round, {}, ATTESTED)))
+    // A JSON-decoded (replay capsule) or spread copy of the attestation is never the host seal: it stays unattested.
+    for (const forged of [FORGED, JSON.parse(JSON.stringify(ATTESTED)), { ...ATTESTED }])
+      assert.equal(
+        reason(
+          kernel.evaluateCausalProof(crossRequest([['list', listing]], round, {}, forged)),
+          'causal_premise_unmet',
+        ),
+        'causal_prior_grant_unproven:unattested_cross_tenant_link',
+      )
   })
 
   const SEEDED_ROUND = CROSS_STEPS.filter(([t]) => t !== 'create').map(([t, raw]): Step =>

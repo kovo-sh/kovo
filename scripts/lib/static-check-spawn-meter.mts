@@ -26,10 +26,12 @@ const STATIC_CHECK_SPAWN_CEILING = 4
 /**
  * Shrink-only (entry ceiling in `scripts/check-zero-contention-registries.ts`): registered checks that spawn per
  * commit or per file on main today (measured with this meter). They still report their count; an entry leaves when
- * the check batches its calls (one `git log` / `git cat-file --batch` / one `oxfmt` over every file).
+ * the check batches its calls (one `git log` / `git cat-file --batch` / one `oxfmt` over every file). Measure every
+ * scope mode's registry (`full`, `scripts-only`, `docs-only`): `check-kernel-review.ts` only registers outside `full`.
  */
 const SPAWN_CEILING_DEBT: readonly string[] = [
   'scripts/check-contract-change.ts',
+  'scripts/check-kernel-review.ts',
   'scripts/check-layer-boundaries.ts',
   'scripts/check-no-oss-vuln-leaks.mts',
   'scripts/check-oxfmt-changed.mjs',

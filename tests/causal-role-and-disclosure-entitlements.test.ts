@@ -32,9 +32,9 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   SENSITIVE_DISCLOSURE_ORACLE,
+  settleSensitiveDisclosureCausal,
   settleSensitiveDisclosureRound,
 } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
-import { settleSensitiveDisclosureCausal } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'

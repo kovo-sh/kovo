@@ -51,7 +51,17 @@ export function plantedRowSeamFixture(seed: string): PlantedRowSeamFixture {
     seedCustody: {
       kind: 'db_planted',
       markers: [marker],
-      rows: [{ plaintext: marker, table, pkCol: 'id', markerCol: 'title', pk, fkParents: [] }],
+      rows: [
+        {
+          plaintext: marker,
+          table,
+          pkCol: 'id',
+          markerCol: 'title',
+          pk,
+          fkParents: [],
+          ownerFkWalk: 'owned',
+        },
+      ],
     },
   }
   const prober: InProcessPersonaConfig = {

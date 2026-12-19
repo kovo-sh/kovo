@@ -24,6 +24,13 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
+import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+
+/** A tenancy evaluation with no binding claims (the tap still carries a sealed, empty ledger). */
+const NO_BINDING_LEDGER = sealHostBindingLedger({
+  kind: 'replay',
+  recorded: { entries: [], refusals: [], principals: [] },
+})
 
 const CORPUS = join(
   import.meta.dirname,
@@ -163,7 +170,7 @@ function persistLive(input: TenancyCanaryInput) {
     new Map<string, ResolvedPersona>(),
   )
   const verdict = evaluateTenancyCanary(input)
-  taps.onTenancyCanaryEvaluated(input, verdict)
+  taps.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER)
   assert.equal(rows.length, 1, 'every tenancy evaluation persists exactly one capsule')
   const parsed = parseKernelInputSnapshot(rows[0]!)
   assert.ok(parsed, 'persisted tenancy capsule must parse')

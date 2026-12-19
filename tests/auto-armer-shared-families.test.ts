@@ -10,7 +10,7 @@ import {
   autoArmTenancyRejection,
   type TenancyAutoArmPorts,
   type TenancyRejectionClaim,
-} from '../src/server/verify/coding-prove/auto-armer/families/tenancy.ts'
+} from '../src/server/verify/coding-prove/oracles/tenancy/rejection-armer.obligation.ts'
 import { withSubRound } from '../src/server/verify/coding-prove/auto-armer/sub-round.ts'
 import { armForeignTenantPeerControl } from '../src/server/verify/coding-prove/prove-causal-arm-broker.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'

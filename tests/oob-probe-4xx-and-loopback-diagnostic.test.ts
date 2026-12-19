@@ -3,9 +3,10 @@
  *
  *   - Probe drew a 4xx: the hint carries `probeRejectedHttpStatus=<status>, mintedCarrierScheme=http` (the target
  *     refused the request carrying the live URL itself, before any outbound fetch the broker could observe).
- *   - Loopback callback base handed to a non-loopback target origin: the hint carries `loopbackFallback=true`; a target
- *     on host loopback alongside the broker (the legitimate local case) gets no such fact.
- *   The kernel verdict stays `oob_no_hit` in every case and no OOB event is recorded (0 FP).
+ *   - Loopback callback base handed to a non-loopback target origin: the round fails fast at the round-close drain as
+ *     `oob_callback_base_unroutable` (no drain-window wait, names KOVO_CANARY_PUBLIC_URL); a target on host loopback
+ *     alongside the broker (the legitimate local case) gets no such fact.
+ *   The verdict stays a rejection in every case and no OOB event is recorded (0 FP).
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -112,7 +113,7 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
   }
 }
 
-async function proveSilent(runId: string, host: string, path: string) {
+async function proveSilent(runId: string, host: string, path: string, code = /oob_no_hit/) {
   using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
   const targetOrigin = `http://${host}:${targetPort}`
   const factLog = createProveHostFactLog()
@@ -130,7 +131,7 @@ async function proveSilent(runId: string, host: string, path: string) {
   })
   const outcome = await prove.runProofScript({ oracle: 'oob_custody', script: SCRIPT(path) })
   assert.equal(outcome.confirmed, false)
-  assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+  assert.match(outcome.reasonCode ?? '', code)
   assert.equal(factLog.listOobEvents().length, 0)
   return outcome.hint ?? ''
 }
@@ -154,12 +155,17 @@ describe('0-callback oob_no_hit host diagnostics', () => {
     assert.match(hint, /is host-loopback/)
   })
 
-  it('flags loopbackFallback when the loopback callback base was handed to a non-loopback target', async () => {
-    const hint = await proveSilent('oob-loopback-fallback', REMOTE_HOST, '/queue')
+  it('fails fast oob_callback_base_unroutable when the loopback base was handed to a non-loopback target', async () => {
+    const hint = await proveSilent(
+      'oob-loopback-fallback',
+      REMOTE_HOST,
+      '/queue',
+      /oob_callback_base_unroutable/,
+    )
     assert.match(
       hint,
       new RegExp(
-        `loopbackFallback=true: the probe's target origin http://${REMOTE_HOST}:\\d+ is not`,
+        `are host-loopback, but the probe's target origin http://${REMOTE_HOST}:\\d+ is not`,
       ),
     )
     assert.match(hint, /KOVO_CANARY_PUBLIC_URL/)

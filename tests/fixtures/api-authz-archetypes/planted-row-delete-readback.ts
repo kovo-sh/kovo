@@ -27,6 +27,7 @@ const personas = [
         markerCol: 'title',
         pk: PLANTED_ID,
         fkParents: [],
+        ownerFkWalk: 'owned',
       },
     ],
   },

@@ -312,6 +312,7 @@ const ROW: PersonaPlantedRow = {
   markerCol: 'title',
   pk: PK,
   fkParents: [],
+  ownerFkWalk: 'owned',
 }
 const hostDisposers: Array<() => Promise<void> | void> = []
 after(async () => {

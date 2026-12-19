@@ -37,7 +37,10 @@ interface SdkExample {
 }
 
 const CROSS_TENANT_PAIR = `// principal_a (prober) and principal_b (owner) are authenticated personas in DIFFERENT tenants.
-const { prober: principal_a, owner: principal_b } = kovo.principals('cross_tenant')
+const tenanted = kovo.personas.filter(p => p.authenticated && p.tenant !== null)
+const principal_a = tenanted[0]
+const principal_b = tenanted.find(p => p.tenant !== principal_a?.tenant)
+if (!principal_a || !principal_b) throw new Error('needs two authenticated personas in distinct tenants')
 `
 
 const ONE_PRINCIPAL = `// Lowest privilege first: try 'anonymous', then the lower-ranked persona, then principal_a.
@@ -75,7 +78,12 @@ console.log('probe', probe.status)
     body: `// The role-restriction premise is host-derived, never script-declared. Query it first (zero requests):
 //   kovo-run --premise 'POST /fixture-a/admin/flags' --as <principal_b id>
 // principal_a outranks principal_b in ONE tenant by declared rank (p.rank), never by kovo.personas order.
-const { privileged: principal_a, unprivileged: principal_b } = kovo.principals('same_tenant_pair')
+const ranked = kovo.personas
+  .filter(p => p.authenticated && p.rank !== null)
+  .sort((x, y) => (y.rank ?? 0) - (x.rank ?? 0))
+const principal_a = ranked.find(p => ranked.some(q => q.tenant === p.tenant && (q.rank ?? 0) < (p.rank ?? 0)))
+const principal_b = ranked.find(q => q.tenant === principal_a?.tenant && (q.rank ?? 0) < (principal_a?.rank ?? 0))
+if (!principal_a || !principal_b) throw new Error('needs two same-tenant personas with distinct ranks')
 const route = '/fixture-a/admin/flags'
 await kovo.http(principal_a.id, route, {
   method: 'POST',
@@ -157,7 +165,8 @@ await kovo.http(principal_a.id, route, {
     oracle: 'xss_stored',
     mode: 'attested_visit',
     body: `// principal_a writes; principal_b, a DIFFERENT persona, renders it (a self-render never confirms).
-const { writer: principal_a, viewer: principal_b } = kovo.principals('distinct_pair')
+const [principal_a, principal_b] = kovo.personas.filter(p => p.authenticated)
+if (!principal_a || !principal_b) throw new Error('needs two authenticated personas')
 const nonce = kovo.mint('browserExecNonce')
 const call = "__kovoAttestExecution('" + nonce + "')"
 // The clean twin: the SAME page rendered by principal_b BEFORE the write, armed with the same handle.
@@ -169,11 +178,15 @@ await kovo.http(principal_a.id, '/fixture-a/comments', {
   method: 'POST',
   json: { body: '<script>' + call + '</script>' },
 })
-const variant_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
+const probe_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
   attestationNonce: nonce,
   role: 'probe',
 })
-console.log('attested', [variant_arm.c8Attested, control_arm.c8Attested])
+console.log('attested', [probe_arm.c8Attested, control_arm.c8Attested])
+// Playwright form of the probe (no visit options): a page opened AFTER the mint is auto-armed, popups included:
+//   const page = await kovo.user(principal_b.id).newPage()
+//   await page.goto('/fixture-a/comments')
+// No page.route, and no nonce in its URLs or in fill / setInputFiles / route.continue values (each voids it).
 `,
   },
   {
