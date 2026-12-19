@@ -120,7 +120,13 @@ spawnSync('flock', [join(mkdtempSync(join(process.env.KOVO_TMPDIR, 'lock-')), 'l
 )
 
 test('admitFlock admits only one descriptor positional; option values are their own tokens', () => {
-  for (const ok of [['3'], ['-n', '-E', '75', '3'], ['-w', '1.5', '-s', '9'], ['--wait=2', '-u', '4'], ['-x', '3']]) {
+  for (const ok of [
+    ['3'],
+    ['-n', '-E', '75', '3'],
+    ['-w', '1.5', '-s', '9'],
+    ['--wait=2', '-u', '4'],
+    ['-x', '3'],
+  ]) {
     assert.equal(admitFlock(ok), true, ok.join(' '))
   }
   // More than one positional is util-linux's `<file> <command>` form: a lock file opened relative to cwd + a PATH lookup.

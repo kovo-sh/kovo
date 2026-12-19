@@ -189,7 +189,13 @@ const FLOCK_FD_FLAGS: ReadonlySet<string> = new Set([
   '--verbose',
 ])
 /** `flock` fd-form options that take one numeric value, either as the next token or (long form) after `=`. */
-const FLOCK_FD_VALUE_OPTS: ReadonlySet<string> = new Set(['-w', '--wait', '--timeout', '-E', '--conflict-exit-code'])
+const FLOCK_FD_VALUE_OPTS: ReadonlySet<string> = new Set([
+  '-w',
+  '--wait',
+  '--timeout',
+  '-E',
+  '--conflict-exit-code',
+])
 
 /**
  * `flock <args>` is the fd form: a lock on a descriptor the unit opened (traced), never a file or a command. util-linux
