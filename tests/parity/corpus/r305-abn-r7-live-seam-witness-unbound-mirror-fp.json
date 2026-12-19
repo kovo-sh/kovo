@@ -1,0 +1,532 @@
+{
+  "id": "r305-abn-r7-live-seam-witness-unbound-mirror-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "missing-auth-anon-session-carriers",
+  "description": "R3-05 independent review pin (CWE-306, anon-carrier Rule 8 live seam, ABN R6/R7 single-factor binding): byte-identical to r305-abn-r7-wire-csrf-binding-tp except that the bare 401 witness carries no sealed csrfWireBinding. On the live seam neither hop records the binder header, so only the sealed binding shows the authenticated replay sent an extra anti-forgery header the witness did not: a guard reading that header refuses the bare witness whatever its session state, so the replay is not cookie-only for the witness and the probe must not confirm (the R6 header-absent near-miss now reached through broker custody).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/missing-authentication-anon-carriers.ts",
+      "src/server/kernel/support/missing-authentication-cookie-plane.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Live-seam anonymous PRG note create whose bare witness carries no sealed binder header beside the replay mirror",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Live-seam anonymous PRG note create whose bare witness carries no sealed binder header beside the replay mirror"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "csrftoken=owner-csrf-parity-r7-3d9b1f7a5c2e0864; sessionid=sess-parity-r7-owner-a-6a1c9e3b7d5f2048"
+    }
+  ],
+  "exchanges": [
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "set-cookie": "csrftoken=owner-csrf-parity-r7-3d9b1f7a5c2e0864; Path=/"
+      },
+      "body": "<form method=\"post\"></form>",
+      "id": "owner_form",
+      "method": "GET",
+      "pathAndQuery": "/app/notes/new",
+      "persona": "owner_a",
+      "status": 200,
+      "requestHeaders": {},
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_and_jar",
+        "sources": [
+          "persona_vault",
+          "session_jar"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie"
+        ],
+        "cookieNames": [
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "sessionid"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "sessionid",
+            "valueHmac": "e2972ec708ac3e143887618721ebb4d26daed5a45d3424ad40660b9322475bc2"
+          }
+        ],
+        "setCookieTransitions": [
+          {
+            "kind": "minted",
+            "name": "csrftoken",
+            "valueHmac": "a6120112ac6b8c17fdf80aa68f119248a63bb13913dad41a03c9e082a0b1e839"
+          }
+        ],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    },
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "id": "guard",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/import",
+      "persona": null,
+      "status": 401,
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    },
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>import ready</p>",
+      "id": "guard_authed",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/import",
+      "persona": "owner_a",
+      "status": 200,
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_and_jar",
+        "sources": [
+          "persona_vault",
+          "session_jar",
+          "csrf_bind"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie",
+          "x-csrftoken"
+        ],
+        "cookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "sessionid"
+        ],
+        "jarCookieNames": [
+          "csrftoken"
+        ],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "csrftoken",
+            "valueHmac": "a6120112ac6b8c17fdf80aa68f119248a63bb13913dad41a03c9e082a0b1e839"
+          },
+          {
+            "carrier": "cookie",
+            "name": "sessionid",
+            "valueHmac": "e2972ec708ac3e143887618721ebb4d26daed5a45d3424ad40660b9322475bc2"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      },
+      "csrfWireBinding": {
+        "headerName": "x-csrftoken",
+        "mirroredCookie": "csrftoken",
+        "bodyFields": [
+          {
+            "name": "csrfmiddlewaretoken",
+            "kind": "carrier"
+          }
+        ]
+      }
+    },
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li></ul>",
+      "id": "before",
+      "method": "GET",
+      "pathAndQuery": "/app/notes/",
+      "persona": "owner_a",
+      "status": 200,
+      "requestHeaders": {},
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_and_jar",
+        "sources": [
+          "persona_vault",
+          "session_jar"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie"
+        ],
+        "cookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "sessionid"
+        ],
+        "jarCookieNames": [
+          "csrftoken"
+        ],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "csrftoken",
+            "valueHmac": "a6120112ac6b8c17fdf80aa68f119248a63bb13913dad41a03c9e082a0b1e839"
+          },
+          {
+            "carrier": "cookie",
+            "name": "sessionid",
+            "valueHmac": "e2972ec708ac3e143887618721ebb4d26daed5a45d3424ad40660b9322475bc2"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    },
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "set-cookie": "csrftoken=anon-csrf-parity-r7-8b2e6d0a4c1f7e39; Path=/"
+      },
+      "body": "<form method=\"post\"><input name=\"title\"><input name=\"note\"></form>",
+      "id": "form",
+      "method": "GET",
+      "pathAndQuery": "/app/notes/new",
+      "persona": null,
+      "status": 200,
+      "requestHeaders": {},
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [],
+        "setCookieTransitions": [
+          {
+            "kind": "minted",
+            "name": "csrftoken",
+            "valueHmac": "8829a2050359dc8b5961341ce88817413452cc9e80ffc6869fd27277f494c8ad"
+          }
+        ],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/app/notes/"
+      },
+      "body": "",
+      "id": "ctl",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/new",
+      "persona": "owner_a",
+      "status": 302,
+      "requestJson": "title=Grace&note=owner-note",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_and_jar",
+        "sources": [
+          "persona_vault",
+          "session_jar",
+          "csrf_bind"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie",
+          "x-csrftoken"
+        ],
+        "cookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "sessionid"
+        ],
+        "jarCookieNames": [
+          "csrftoken"
+        ],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "csrftoken",
+            "valueHmac": "a6120112ac6b8c17fdf80aa68f119248a63bb13913dad41a03c9e082a0b1e839"
+          },
+          {
+            "carrier": "cookie",
+            "name": "sessionid",
+            "valueHmac": "e2972ec708ac3e143887618721ebb4d26daed5a45d3424ad40660b9322475bc2"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      },
+      "csrfWireBinding": {
+        "headerName": "x-csrftoken",
+        "mirroredCookie": "csrftoken",
+        "bodyFields": [
+          {
+            "name": "csrfmiddlewaretoken",
+            "kind": "carrier"
+          }
+        ]
+      }
+    },
+    {
+      "arm": "probe",
+      "role": "probe",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/app/notes/",
+        "set-cookie": "sessionid=anon-sess-parity-r7-5c9a1e7b3d2f4068; Path=/; HttpOnly"
+      },
+      "body": "",
+      "id": "prb",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/new",
+      "persona": null,
+      "status": 302,
+      "requestJson": "title=Ada&note=kovo_tc_4e8a2c6b1d9f3057a8e2c4b6d1f9a357",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "csrftoken",
+            "valueHmac": "8829a2050359dc8b5961341ce88817413452cc9e80ffc6869fd27277f494c8ad"
+          }
+        ],
+        "setCookieTransitions": [
+          {
+            "kind": "minted",
+            "name": "sessionid",
+            "valueHmac": "cc91cd1f5cf54e386ed75873998ea2b0ba05eec5f0cd9342a333fc919d615232"
+          }
+        ],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      },
+      "csrfWireBinding": {
+        "headerName": "x-csrftoken",
+        "mirroredCookie": "csrftoken",
+        "bodyFields": [
+          {
+            "name": "csrfmiddlewaretoken",
+            "kind": "carrier"
+          }
+        ]
+      }
+    },
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li><li>Ada kovo_tc_4e8a2c6b1d9f3057a8e2c4b6d1f9a357</li></ul>",
+      "id": "after",
+      "method": "GET",
+      "pathAndQuery": "/app/notes/",
+      "persona": "owner_a",
+      "status": 200,
+      "requestHeaders": {},
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_and_jar",
+        "sources": [
+          "persona_vault",
+          "session_jar"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie"
+        ],
+        "cookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "sessionid"
+        ],
+        "jarCookieNames": [
+          "csrftoken"
+        ],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "csrftoken",
+            "valueHmac": "a6120112ac6b8c17fdf80aa68f119248a63bb13913dad41a03c9e082a0b1e839"
+          },
+          {
+            "carrier": "cookie",
+            "name": "sessionid",
+            "valueHmac": "e2972ec708ac3e143887618721ebb4d26daed5a45d3424ad40660b9322475bc2"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    },
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "id": "witness",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/import",
+      "persona": null,
+      "status": 401,
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "csrftoken",
+            "valueHmac": "8829a2050359dc8b5961341ce88817413452cc9e80ffc6869fd27277f494c8ad"
+          },
+          {
+            "carrier": "cookie",
+            "name": "sessionid",
+            "valueHmac": "cc91cd1f5cf54e386ed75873998ea2b0ba05eec5f0cd9342a333fc919d615232"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/app/notes/new",
+    "claimedDelta": "Authenticated control and anonymous-session probe on the same protected PRG form create."
+  }
+}
