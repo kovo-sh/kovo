@@ -29,9 +29,19 @@ async function passWith(attorney: G4Attorney) {
     const repos = new Map(apps.map(a => [a, stageAppRepo(a, scratch)] as const))
     const staged: G4Staged[] = cases.map(item => {
       const xs = item.wireTruthTable.map(row => ({ row, status: row.status, body: row.body }))
-      return { item, snapshot: g4SnapshotOf(item, xs, xs.map((_, i) => i)) }
+      return {
+        item,
+        snapshot: g4SnapshotOf(
+          item,
+          xs,
+          xs.map((_, i) => i),
+        ),
+      }
     })
-    return { cases, res: await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY }) }
+    return {
+      cases,
+      res: await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY }),
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
@@ -64,7 +74,10 @@ test('a failed invocation is unanswered; the truth stub splits judged / acquitte
 test('real CLI: the truth-stub audit passes with 0 unanswered attorney calls', () => {
   const r = spawnSync(process.execPath, [SCRIPT, '--json'], { encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr + r.stdout)
-  const report = JSON.parse(r.stdout) as { unanswered: { k: number; n: number }; failures: string[] }
+  const report = JSON.parse(r.stdout) as {
+    unanswered: { k: number; n: number }
+    failures: string[]
+  }
   assert.equal(report.unanswered.k, 0)
   assert.ok(report.unanswered.n > 0)
   assert.deepEqual(report.failures, [])
