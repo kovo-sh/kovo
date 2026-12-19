@@ -171,4 +171,20 @@ describe('session static-pass memo', () => {
     // A settled scope drops its table.
     await withSessionStaticMemo(async () => assert.equal(pass(copyOf(src)).memo?.kind, 'miss'))
   })
+
+  test('a file a grammar bound left unparsed (no counted fault) is never stored', async () => {
+    // A worker-side bound (`maxCstNodes` here; a call timeout / parse cancel in production) returns an unparsed
+    // `budget_exceeded` file without bumping the client's fault counter: the partial analysis must not be reused.
+    const src = checkout()
+    writeFileSync(join(src, 'app/bulk.py'), 'a=1\n'.repeat(60_000))
+    await withSessionStaticMemo(async () => {
+      const first = pass(copyOf(src))
+      assert.equal(first.memo?.kind, 'miss')
+      assert.equal(first.memo?.stored, false, JSON.stringify(first.memo))
+      assert.equal(first.memo?.reason, 'not_reusable')
+      const second = pass(copyOf(src))
+      assert.equal(second.memo?.kind, 'miss', 'the bounded partial is re-analysed, never a hit')
+      assert.ok(second.grammarCalls > 0)
+    })
+  })
 })
