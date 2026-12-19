@@ -13,8 +13,9 @@
  *    `../wire-value-planes.ts`), non-volatile header values and every credential value the broker does not attest it
  *    injected from a persona vault (`wireAuthCustody`): the values the request literally carries, the only plane the
  *    kernel's exemptions read. `sent.readings`: the link closure of the target, of every string leaf and of every form
- *    field value, every form field name, and every credential value's base64 (RFC 7617 Basic `user-id:password`)
- *    readings, relay candidates only. `blind` (fail closed) on an undecodable segment, query, lossy, undecodable or
+ *    field value, every form field name, the leaf readings of a JSON document a form-declared body embeds (whole, or
+ *    as one field name or value: a decoder may read either codec), and every credential value's base64 (RFC 7617 Basic
+ *    `user-id:password`) readings, relay candidates only. `blind` (fail closed) on an undecodable segment, query, lossy, undecodable or
  *    non-JSON non-form request body (a repeated form key or malformed escape too), or an unreadable (masked,
  *    malformed) unattested credential.
  *  - `issued`: JSON response body leaves (wire numerals plus their decoded reading), `Location` target values and `Set-Cookie` values; `null` on a partial,
@@ -42,6 +43,7 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
   type SpelledJsonLeaf,
+  type WireJson,
 } from '../../../core/json/wire-json.ts'
 import {
   foldSealedOutcome,
@@ -172,7 +174,11 @@ const addStringLeaf = (leaf: string, out: Set<string>): void => addLinkClosure(l
  * `false`: not one unambiguous, complete document (a repeated key, malformed, cut or past the ceiling), fail closed.
  */
 function eachWireJsonLeaf(text: string, visit: (leaf: SpelledJsonLeaf) => void): boolean {
-  const wj = parseWireJsonText(text)
+  return eachParsedJsonLeaf(parseWireJsonText(text), visit)
+}
+
+/** {@link eachWireJsonLeaf} over an already lexed wire text. */
+function eachParsedJsonLeaf(wj: WireJson, visit: (leaf: SpelledJsonLeaf) => void): boolean {
   if (wj.kind !== 'unique') return false
   const stack: unknown[] = [spelledJsonReading(wj)]
   while (stack.length > 0) {
@@ -330,6 +336,7 @@ function formBodyValues(
   for (const v of request.values) {
     // The form codec's own reading only (`form:` keys): never the fact graph's derived operation args.
     if (v.plane !== 'request_body' || v.role === 'raw' || !v.key.startsWith('form:')) continue
+    if (!embeddedJsonReadings(v.value, readings)) return false
     if (v.role === 'key') {
       readings.add(v.value)
       continue
@@ -338,6 +345,18 @@ function formBodyValues(
     addStringLeaf(v.value, readings)
   }
   return true
+}
+
+/**
+ * A JSON document a form-declared request embeds (the whole body, a field name or a field value) adds its leaves'
+ * relay readings: a server decoder may read either codec, so `readings` keeps the union of both decoders' readings.
+ * Veto polarity only: never `held`, so no JSON reading ever widens an exemption. Text no JSON decoder reads whole adds
+ * nothing; a repeated-key or over-ceiling document is `false` (an ambiguous plane, fail closed).
+ */
+function embeddedJsonReadings(text: string, readings: Set<string>): boolean {
+  const wj = parseWireJsonText(text)
+  if (wj.kind === 'invalid_or_truncated') return wj.reason !== 'budget_exceeded'
+  return eachParsedJsonLeaf(wj, leaf => addRelayLeaf(leaf, readings))
 }
 
 /**
@@ -352,6 +371,7 @@ function sentPlanes(p: FactEvidenceProjection, arm: CustodyArm, forms: FormView)
   if (body === null) return BLIND
   if (body !== '' && requestMediaType(arm.fact) === 'application/x-www-form-urlencoded') {
     if (!formBodyValues(forms(), arm.fact, held, readings)) return BLIND
+    if (!embeddedJsonReadings(body, readings)) return BLIND
   } else if (body !== '') {
     const read = eachWireJsonLeaf(body, leaf => {
       held.add(leaf.spelling)
