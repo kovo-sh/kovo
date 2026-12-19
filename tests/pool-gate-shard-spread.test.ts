@@ -178,8 +178,11 @@ describe('gate-lease-aware ranking', () => {
   })
 
   it('placementRankPenalty adds live CPU pressure: max(psi some max(avg10, avg60) share, load1/nproc - 1)', () => {
-    const cpu = (avg10: number, avg60: number) => ({ cpu: { avg10, avg60, peak: Math.max(avg10, avg60) } })
-    const pen = (o: Record<string, unknown>) => placementRankPenalty(node(W(0), o), 'coding-worker', undefined, 4)
+    const cpu = (avg10: number, avg60: number) => ({
+      cpu: { avg10, avg60, peak: Math.max(avg10, avg60) },
+    })
+    const pen = (o: Record<string, unknown>) =>
+      placementRankPenalty(node(W(0), o), 'coding-worker', undefined, 4)
     assert.equal(pen({}), 0)
     assert.equal(pen({ pressure: cpu(45, 30) }), 0.45)
     assert.equal(pen({ pressure: cpu(10, 40) }), 0.4) // a stall that left avg10 still ranks the node down
