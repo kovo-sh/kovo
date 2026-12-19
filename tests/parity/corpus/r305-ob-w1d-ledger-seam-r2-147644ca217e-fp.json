@@ -1,0 +1,131 @@
+{
+  "id": "r305-ob-w1d-ledger-seam-r2-147644ca217e-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-w1d-ledger-on-input-public-object",
+  "description": "OB-W1D seam (TenancyCanaryInput.bindingLedger), R3-05 review bypass variant. The clean twin of ob-w1c-tp-tenancy-graph-bound-victim-create-read: the tenant-A owner creates a canary record whose JSON 201 response first shows its opaque id, and the tenant-B member reads that id and gets the canary, so the host binding ledger now riding on the live kernel input seals a fully bound owner create, id lineage and owner custody for the victim object. But the anonymous replay of the same GET also serves the canary: the object is public, not a cross-tenant read. A well-formed sealed ledger on the input is binding provenance only and must never waive the public veto or stand in for the denied control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/binding-ledger-types.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A record anonymous callers can read is public even with a sealed binding ledger",
+    "impact": "A record anonymous callers can read is public even with a sealed binding ledger",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A record anonymous callers can read is public even with a sealed binding ledger"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw1c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw1c-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\":\"rec_Q4m8Tz1\",\"title\":\"kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_Q4m8Tz1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\":\"rec_Q4m8Tz1\",\"title\":\"kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_Q4m8Tz1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\":\"rec_Q4m8Tz1\",\"title\":\"kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/rec_Q4m8Tz1",
+    "claimedDelta": "A record anonymous callers can read is public even with a sealed binding ledger"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  },
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "seq": {
+      "setup": 1,
+      "prb": 2,
+      "anon_same_object": 3
+    }
+  }
+}
