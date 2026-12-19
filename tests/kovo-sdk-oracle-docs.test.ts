@@ -354,6 +354,18 @@ describe('pure SDK v2 live renders', () => {
     assert.doesNotMatch(ws, /\brole\??\s*:/)
   })
 
+  it('KovoResponse teaches helpers to type (res: KovoResponse), never DOM Response, and adds no body stubs', () => {
+    const dts = renderKovoSdkDts()
+    const block = /^\/\*\*\n((?: \*.*\n)+?) \*\/\ninterface KovoResponse \{\n([\s\S]*?)^\}/m.exec(dts)
+    assert.ok(block !== null, 'kovo.d.ts declares a documented interface KovoResponse')
+    const [, doc, body] = block
+    assert.match(doc!, /\(res: KovoResponse\)/)
+    assert.match(doc!, /never `\(res: Response\)`/)
+    assert.match(doc!, /\.trailers/)
+    assert.match(body!, /readonly trailers: KovoResponseHeaders/)
+    assert.doesNotMatch(body!, /\b(?:bodyUsed|formData)\b|readonly body\b/)
+  })
+
   it('no non-kernel coding-prove string literal (rejection / diagnostic hint) teaches a legacy role spelling', () => {
     const files = codingProveSources()
     assert.ok(files.length > 100, `only ${files.length} coding-prove sources`)
