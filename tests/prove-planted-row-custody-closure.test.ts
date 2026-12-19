@@ -50,7 +50,11 @@ const CUSTODY = {
 const SEALED = sealPlantedRow(MARKER, CUSTODY)
 const LEGACY: PersonaPlantedRow = { plaintext: MARKER, table: 'notes', pk: '7301' }
 /** The same host row whose sealed owner-FK walk reached another tenant's anchor. */
-const FOREIGN: PersonaPlantedRow = { plaintext: MARKER, ...CUSTODY, ownerFkWalk: 'owner_fk_foreign' }
+const FOREIGN: PersonaPlantedRow = {
+  plaintext: MARKER,
+  ...CUSTODY,
+  ownerFkWalk: 'owner_fk_foreign',
+}
 /** A custody-tagged row stripped of its sealed walk outcome (a hand-written / pre-OB-W1B persona-file row). */
 const { ownerFkWalk: _walk, ...UNATTESTED } = SEALED
 
@@ -256,7 +260,10 @@ describe('sealed owner-FK walk (owner_fk_foreign never masquerades as same-tenan
       gap: 'unattested_read_seed',
     })
     // A foreign co-owner handle breaks the closure even beside an owned sealed row of the identical host row.
-    const mixed = [{ id: 'alice', seedRows: [SEALED] }, { id: 'carol', seedRows: [FOREIGN] }]
+    const mixed = [
+      { id: 'alice', seedRows: [SEALED] },
+      { id: 'carol', seedRows: [FOREIGN] },
+    ]
     assert.equal(plantedRowSlotOf(mixed, MARKER).kind, 'legacy_pk_only')
     assert.equal(bind(markerOf(mixed)).kind, 'unbound')
   })
@@ -267,7 +274,11 @@ describe('sealed owner-FK walk (owner_fk_foreign never masquerades as same-tenan
       /lack host-attested custody metadata \(ownerFkWalk\) at 0/,
     )
     assert.throws(
-      () => parsePersonaPlantedRows([LEGACY, { ...UNATTESTED, plaintext: OTHER_MARKER }], [MARKER, OTHER_MARKER]),
+      () =>
+        parsePersonaPlantedRows(
+          [LEGACY, { ...UNATTESTED, plaintext: OTHER_MARKER }],
+          [MARKER, OTHER_MARKER],
+        ),
       /lack host-attested custody metadata \(ownerFkWalk\) at 1/,
     )
     assert.throws(() => parsePersonaPlantedRows([FOREIGN], [MARKER]), /not owner-attested/)

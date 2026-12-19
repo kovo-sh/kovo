@@ -65,7 +65,10 @@ describe('planted-row slot codec', () => {
         { plantedRow: ROW, plantedRowSlot: 'custody', plantedRowOwnerFk: 'owner_fk_foreign' },
         'custody_unattested',
       ],
-      [{ plantedRow: ROW, plantedRowSlot: 'custody', plantedRowOwnerFk: true }, 'custody_unattested'],
+      [
+        { plantedRow: ROW, plantedRowSlot: 'custody', plantedRowOwnerFk: true },
+        'custody_unattested',
+      ],
       [{ plantedRow: ROW, plantedRowOwnerFk: 'owned' }, 'owner_fk_without_custody'],
       [{ plantedRowOwnerFk: 'owned' }, 'owner_fk_without_custody'],
     ]
@@ -81,7 +84,11 @@ describe('planted-row slot codec', () => {
     })
     assert.deepEqual(encodeKisPlantedRow({ kind: 'legacy_pk_only', row: ROW }), { plantedRow: ROW })
     assert.deepEqual(
-      decodeKisPlantedRow({ plantedRow: ROW, plantedRowSlot: 'custody', plantedRowOwnerFk: 'owned' }),
+      decodeKisPlantedRow({
+        plantedRow: ROW,
+        plantedRowSlot: 'custody',
+        plantedRowOwnerFk: 'owned',
+      }),
       { ok: true, slot: { kind: 'custody', row: ROW } },
     )
   })

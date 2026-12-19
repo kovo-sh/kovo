@@ -52,7 +52,15 @@ export function plantedRowSeamFixture(seed: string): PlantedRowSeamFixture {
       kind: 'db_planted',
       markers: [marker],
       rows: [
-        { plaintext: marker, table, pkCol: 'id', markerCol: 'title', pk, fkParents: [], ownerFkWalk: 'owned' },
+        {
+          plaintext: marker,
+          table,
+          pkCol: 'id',
+          markerCol: 'title',
+          pk,
+          fkParents: [],
+          ownerFkWalk: 'owned',
+        },
       ],
     },
   }

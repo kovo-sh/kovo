@@ -61,7 +61,9 @@ export function parsePersonaPlantedRows(
     isCustodyPlantedRow(r) && r.ownerFkWalk !== 'owned' ? [i] : [],
   )
   if (foreign.length > 0)
-    throw new Error(`plantedRows custody rows are not owner-attested (ownerFkWalk) at ${foreign.join(', ')}.`)
+    throw new Error(
+      `plantedRows custody rows are not owner-attested (ownerFkWalk) at ${foreign.join(', ')}.`,
+    )
   const rowMarkers = parsed.data.map(r => r.plaintext)
   const markers = new Set(canaryMarkers)
   if (new Set(rowMarkers).size !== rowMarkers.length || rowMarkers.some(m => !markers.has(m)))

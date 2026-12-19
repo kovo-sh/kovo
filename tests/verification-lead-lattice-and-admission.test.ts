@@ -182,7 +182,10 @@ function liveShimMovedOracleLiterals(): Map<string, Set<string>> {
 test('lattice is total over every kernel oracle reject literal; unknown codes fail safe to inconclusive', () => {
   const perFile = kernelOracleRejectLiterals()
   const supportFiles = tsFilesOf(SUPPORT_DIR).map(f => `kernel/support/${f}`)
-  assert.ok(supportFiles.length > 0 && supportFiles.every(f => perFile.has(f)), 'kernel/support is scanned')
+  assert.ok(
+    supportFiles.length > 0 && supportFiles.every(f => perFile.has(f)),
+    'kernel/support is scanned',
+  )
   const codes = new Set([...perFile.values()].flatMap(m => [...m.keys()]))
   assert.ok(codes.size > 300, `extractor found only ${codes.size} literals`)
   const moved = liveShimMovedOracleLiterals()
