@@ -7,6 +7,8 @@
  *     bypasses the cache (recomputes, writes nothing); a new commit re-keys it.
  *  3. A repo-guard scan with a FAILED derivation is never stored; a cold-cache scan (fresh, successful) is.
  *  4. The machinery slot keys on the selector's `scripts/` subtree: identical machinery hits across different trees.
+ *  4b. The guards slot keys on the guard analyser's code and revalidates the scan's recorded tree inputs: an edit to a
+ *     file the scan never read keeps the hit; an edit to one it read misses, naming the changed input.
  *  5. End to end: the real `test-impact.ts` CLI selects identically cold vs warm over a git fixture repo.
  *  6. The real gate plan (`worker-gate.sh --print-plan`, the merge-train coordinator's plan call) keeps its stdout one
  *     JSON plan and carries every graph_cache lookup line on stderr (forwarded by remote-sharded-gate.mts).
@@ -21,7 +23,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { buildImportGraph, type ImportGraph } from '../scripts/lib/test-impact-graph.ts'
 import { treeGraphCache } from '../scripts/lib/test-impact-graph-cache.mts'
-import type { RepoGuardScan } from '../scripts/lib/test-impact-repo-guards.mts'
+import { repoGuardTests, type RepoGuardScan } from '../scripts/lib/test-impact-repo-guards.mts'
 import { gateLaneFixture } from './helpers/gate-lane-fixture.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -230,6 +232,7 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
       tests: ['tests/other.test.ts'],
       edges: new Map([['tests/a.test.ts', [['src/a.ts', 'path']] as const]]),
       unresolvedWalks: [],
+      inputs: { universe: ROOTS, deps: {}, dirEdges: [], unversioned: [] },
       cache: { path: join(store, 'guards.json'), hits: 3 - misses, misses, failed },
     })
     let scans = 0
@@ -252,6 +255,53 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     assert.equal(scans, 3, 'the cold-cache scan is read back')
     assert.match(read.stderr, /slot=guards outcome=hit/)
     assert.deepEqual(read.value, scan(2, 0))
+  })
+
+  test('guards key on the analyser code: an unread src/ edit hits, an edit to a read input misses and names it', t => {
+    const root = gitFixture(t)
+    const store = cacheDir(t)
+    const env = { ...GIT_ENV, KOVO_CACHE_DIR: store, KOVO_FAST_TEST_JOBS: '1' }
+    let scans = 0
+    const guards = () =>
+      captureStderr(() =>
+        treeGraphCache(env, root).guards(root, () => {
+          scans++
+          return repoGuardTests(root, env)
+        }),
+      )
+    const commit = (rel: string, content: string): void => {
+      write(root, rel, content)
+      git(root, 'commit', '-qam', rel)
+    }
+    const cold = guards()
+    assert.match(cold.stderr, /slot=guards outcome=miss key=\w+ ms=\d+ inputs=analyzer:\w{12},args:\w{12}\n/)
+    assert.ok(Object.keys(cold.value.inputs.deps).includes('src:tests/b.test.ts'), cold.stderr)
+    assert.equal(cold.value.inputs.deps['src:src/b.ts'], undefined, 'the scan never reads src/b.ts bytes')
+    const key = /key=(\w+)/.exec(cold.stderr)![1]
+
+    commit('src/b.ts', "import { a } from './a.ts'\nexport const b = a + 1\n")
+    const unrelated = guards()
+    assert.match(unrelated.stderr, new RegExp(`slot=guards outcome=hit key=${key} `), 'a new HEAD, same guards')
+    assert.equal(scans, 1)
+    assert.deepEqual(unrelated.value.tests, cold.value.tests)
+
+    commit('tests/b.test.ts', T("import { b } from '../src/b.ts'\nvoid b\nvoid 2"))
+    const edited = guards()
+    assert.match(
+      edited.stderr,
+      new RegExp(
+        `slot=guards outcome=miss key=${key} ms=\\d+ inputs=analyzer:\\w{12},args:\\w{12} ` +
+          `changed="prior entry inputs \\(1\\): src:tests/b\\.test\\.ts"`,
+      ),
+    )
+    assert.equal(scans, 2, 'an edit to a file the scan read recomputes')
+    assert.match(guards().stderr, /slot=guards outcome=hit/, 'the recomputed scan is stored')
+
+    write(root, 'tests/new.test.ts', T(''))
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'new suite')
+    assert.match(guards().stderr, /outcome=miss .* changed="prior entry inputs \(\d+\): universe/)
+    assert.equal(scans, 3, 'a new fast test re-scans')
   })
 
   test('machinery keys on the scripts/ subtree: identical machinery hits across different trees', t => {
@@ -323,8 +373,8 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     assert.deepEqual(sel.closureTests, ['tests/a.test.ts', 'tests/b.test.ts'])
     // The fixture tree is always keyable; the selector checkout (this live repo) is too unless it is mid-edit. Each
     // process reads that checkout's identity ONCE (memoized across its slots), but concurrent gate lanes may dirty or
-    // clean it between the two processes. So the guards slot (same trees, constant args) reports which identity each
-    // process saw: an equal guards key means an equal identity, and then the warm graph lookup must hit cold's entry.
+    // clean it between the two processes. The graph key carries both identities: an equal graph key means an equal
+    // identity, and then the warm graph lookup must hit cold's entry.
     const lines = (run: typeof cold) => {
       const slot = (name: string) => {
         const m = new RegExp(
@@ -339,7 +389,10 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
       return { guards: slot('guards'), graph: slot('graph') }
     }
     const [c, w] = [lines(cold), lines(warm)]
-    if (c.guards.key !== undefined && c.guards.key === w.guards.key) {
+    assert.equal(c.guards.outcome, 'miss', cold.stderr)
+    if (c.guards.key !== undefined && c.guards.key === w.guards.key)
+      assert.equal(w.guards.outcome, 'hit', warm.stderr)
+    if (c.graph.key !== undefined && c.graph.key === w.graph.key) {
       assert.equal(w.graph.outcome, 'hit', warm.stderr)
       assert.equal(w.graph.key, c.graph.key, warm.stderr)
     } else {
