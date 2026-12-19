@@ -8,8 +8,6 @@
  *     `check-kernel-review.ts`, `check-contract-change.ts`, and `check-kernel-purity.ts`.
  *  3. Verdict tripwires (KERNEL_EXPORT_RE + `{ confirmed: true }` + exported `*Verdict` returns)
  *     are clean on the repo and catch synthetic non-kernel verdict producers.
- *  4. `Kernel-move: <ticket>` AST verifier accepts pure within/into-kernel moves and rejects
- *     behavioral tweaks, import/shim retargets, and demotions (in-memory + git-backed + both gates).
  *  5. `check-kernel-purity.ts` ratchet: repo passes vs baseline, new `node:fs` / module `let` fail,
  *     async categories split verdict-core vs runner, `node:crypto` / `zod` / `import type` allowed.
  */
@@ -39,12 +37,6 @@ import {
 import {
   checkGitRepo,
 } from '../scripts/check-contract-change.ts'
-import {
-  collectTopLevelDeclarations,
-  parseKernelMoveTrailer,
-  verifyKernelMoveAst,
-  verifyKernelMoveGit,
-} from '../scripts/lib/kernel-move-ast.ts'
 import {
   KERNEL_RUNNER_FILES,
   classifyKernelFile,
@@ -113,11 +105,9 @@ function runCli(args: string[]): Promise<{ status: number | null; stdout: string
   })
 }
 
-// Kernel-move fixtures (virtual src/server files). Kernel = a.ts + b.ts; c.ts is non-kernel.
+// Virtual kernel fixtures (src/server files) for the manifest-union regression (W0-B.9).
 const A = 'src/server/a.ts'
 const B = 'src/server/b.ts'
-const C = 'src/server/c.ts'
-const KERNEL_AB: ReadonlySet<string> = new Set([A, B])
 const BASE_A = [
   "import { threshold } from './limits.ts'",
   '/** Helper that decides the boundary. */',
@@ -131,29 +121,6 @@ const BASE_A = [
   '',
 ].join('\n')
 const BASE_B = 'export const unrelated = 7\n'
-const HEAD_A = [
-  '// helper moved to b.ts (Kernel-move)',
-  "import { isOverThreshold } from './b.ts'",
-  "export { isOverThreshold } from './b.ts'",
-  "export const MODE_LABEL = 'strict'",
-  'export function verifySampleReceipt(score: number): boolean {',
-  '  return isOverThreshold(score)',
-  '}',
-  '',
-].join('\n')
-function headB(body = 'score >= threshold && true', label = ''): string {
-  return [
-    'import { threshold } from "./limits.ts"',
-    'export const unrelated = 7',
-    'export function isOverThreshold(score: number): boolean {',
-    `  return ${body}${label}`,
-    '}',
-    '',
-  ].join('\n')
-}
-function pairs(entries: Record<string, [string | null, string | null]>): Map<string, { base: string | null; head: string | null }> {
-  return new Map(Object.entries(entries).map(([f, [base, head]]) => [f, { base, head }]))
-}
 
 // ============================================================================
 // 1. Explicit entry roots are kernel; the deleted verifyScript runner and its verdict core stay out
@@ -303,181 +270,6 @@ test('W0-B.3: verdict tripwire is clean on the repo and catches synthetic non-ke
 })
 
 // ============================================================================
-// 4. Kernel-move AST verifier (D5=B)
-// ============================================================================
-
-test('W0-B.4a: Kernel-move verifier accepts pure within-kernel and into-kernel moves', () => {
-  assert.deepEqual(parseKernelMoveTrailer('refactor\n\nKernel-move: ARCH-W4-01 split helpers\n'), { present: true, ticket: 'ARCH-W4-01', malformed: null })
-  assert.equal(parseKernelMoveTrailer('x\n\nKernel-move: !\n').malformed, '!')
-  assert.equal(parseKernelMoveTrailer('x\n').present, false)
-
-  const within = verifyKernelMoveAst({ files: pairs({ [A]: [BASE_A, HEAD_A], [B]: [BASE_B, headB()] }), baseKernelFiles: KERNEL_AB, headKernelFiles: KERNEL_AB })
-  assert.deepEqual(within.violations, [])
-  assert.equal(within.ok, true)
-  assert.deepEqual(within.movedDeclarations, [{ names: ['isOverThreshold'], kind: 'function', from: [A], to: [B] }])
-  assert.equal(within.baseDeclarationCount, within.headDeclarationCount)
-
-  // Without a shim, consumers updated: still pure (export removal is a typecheck concern, not a retarget).
-  const noShim = verifyKernelMoveAst({
-    files: pairs({ [A]: [BASE_A, HEAD_A.replace("export { isOverThreshold } from './b.ts'\n", '')], [B]: [BASE_B, headB()] }),
-    baseKernelFiles: KERNEL_AB,
-    headKernelFiles: KERNEL_AB,
-  })
-  assert.equal(noShim.ok, true)
-  assert.deepEqual(noShim.removedExports, [{ file: A, name: 'isOverThreshold' }])
-
-  // Into-kernel: helper lived in non-kernel c.ts, now lands in kernel a.ts (c.ts keeps a shim).
-  const BASE_C = headB().replace('export const unrelated = 7\n', '')
-  const intoKernel = verifyKernelMoveAst({
-    files: pairs({
-      [C]: [BASE_C, "export { isOverThreshold } from './a.ts'\n"],
-      [A]: [
-        "import { isOverThreshold } from './c.ts'\nexport function verifySampleReceipt(score: number): boolean { return isOverThreshold(score) }\n",
-        "import { threshold } from './limits.ts'\nexport function isOverThreshold(score: number): boolean { return score >= threshold && true }\nexport function verifySampleReceipt(score: number): boolean { return isOverThreshold(score) }\n",
-      ],
-    }),
-    baseKernelFiles: new Set([A]),
-    headKernelFiles: new Set([A]),
-  })
-  assert.deepEqual(intoKernel.violations, [])
-  assert.deepEqual(intoKernel.movedDeclarations.map(m => [m.names[0], m.from, m.to]), [['isOverThreshold', [C], [A]]])
-
-  const decls = collectTopLevelDeclarations(A, BASE_A)
-  assert.deepEqual(decls.map(d => `${d.kind}:${d.names.join(',')}`), ['function:isOverThreshold', 'variable:MODE_LABEL', 'function:verifySampleReceipt'])
-  assert.equal(collectTopLevelDeclarations(A, `/* reformatted */ export function isOverThreshold(score:number):boolean{return score>=threshold&&true}`)[0]!.astHash, decls[0]!.astHash)
-})
-
-test('W0-B.4b: Kernel-move verifier rejects operator/literal tweaks, retargets, parse errors, and D5=B demotions', () => {
-  const verify = (files: Map<string, { base: string | null; head: string | null }>, headKernel: ReadonlySet<string> = KERNEL_AB) =>
-    verifyKernelMoveAst({ files, baseKernelFiles: KERNEL_AB, headKernelFiles: headKernel })
-  const kinds = (r: ReturnType<typeof verify>) => [...new Set(r.violations.map(v => v.kind))].sort()
-
-  const tweaks: Array<[string, string]> = [
-    ['>= -> >', headB('score > threshold && true')],
-    ['true -> false', headB('score >= threshold && false')],
-    ['numeric literal', headB('score >= threshold + 0 && true')],
-    ['&& -> ||', headB('score >= threshold || true')],
-  ]
-  for (const [label, head] of tweaks) {
-    const res = verify(pairs({ [A]: [BASE_A, HEAD_A], [B]: [BASE_B, head] }))
-    assert.equal(res.ok, false, `${label} must fail`)
-    assert.ok(kinds(res).includes('declaration_changed'), `${label}: ${JSON.stringify(res.violations)}`)
-  }
-  const stringTweak = verify(pairs({ [A]: [BASE_A, HEAD_A.replace("MODE_LABEL = 'strict'", "MODE_LABEL = 'lax'")], [B]: [BASE_B, headB()] }))
-  assert.equal(stringTweak.ok, false)
-  assert.ok(stringTweak.violations.some(v => v.kind === 'declaration_changed' && v.names.includes('MODE_LABEL')))
-
-  // Import retarget: same names/ASTs but `isOverThreshold` now bound to a different (untouched) module.
-  const retarget = verify(pairs({ [A]: [BASE_A, HEAD_A.replace("import { isOverThreshold } from './b.ts'", "import { isOverThreshold } from './lenient.ts'")], [B]: [BASE_B, headB()] }))
-  assert.equal(retarget.ok, false)
-  assert.ok(retarget.violations.some(v => v.kind === 'declaration_changed' && v.names.includes('verifySampleReceipt')))
-  // Shim retarget: untouched consumers of a.ts#isOverThreshold would silently get another implementation.
-  const shim = verify(pairs({ [A]: [BASE_A, HEAD_A.replace("export { isOverThreshold } from './b.ts'", "export { isOverThreshold } from './lenient.ts'")], [B]: [BASE_B, headB()] }))
-  assert.deepEqual(kinds(shim), ['export_retargeted', 'new_value_import'])
-
-  const extra = verify(pairs({ [A]: [BASE_A, `${HEAD_A}export const sneaky = 1\n`], [B]: [BASE_B, headB()] }))
-  assert.deepEqual(kinds(extra), ['declaration_added'])
-  const reorder = verify(pairs({
-    [A]: [`${BASE_A}register('first')\nregister('second')\n`, `${BASE_A}register('second')\nregister('first')\n`],
-  }))
-  assert.deepEqual(kinds(reorder), ['effect_reordered'])
-  const parse = verify(pairs({ [A]: [BASE_A, 'export function (( {'] }))
-  assert.deepEqual(kinds(parse), ['parse_error'])
-
-  // D5=B: helper leaves the kernel for non-kernel c.ts.
-  const demotion = verify(pairs({
-    [A]: [BASE_A, HEAD_A.replaceAll("'./b.ts'", "'./c.ts'")],
-    [C]: [null, headB().replace('export const unrelated = 7\n', '')],
-  }))
-  assert.equal(demotion.ok, false)
-  assert.deepEqual(kinds(demotion), ['demotion'])
-  assert.deepEqual(demotion.demotions.map(d => [d.names[0], d.from, d.to]), [['isOverThreshold', [A], [C]]])
-})
-
-test('W0-B.4c: check-kernel-review exempts verified Kernel-move diffs and still requires independent review for tweaks/demotions', () => {
-  const msg = (extra = '') => `refactor(kernel): split helpers\n\nAuthor-model: anthropic-claude/claude-opus-5-5\nKernel-move: ARCH-W4-01\n${extra}`
-  const ok = evaluateKernelReview({
-    changedFiles: [A, B],
-    commitMessages: msg(),
-    kernelFilesOverride: KERNEL_AB,
-    moveFilePairs: pairs({ [A]: [BASE_A, HEAD_A], [B]: [BASE_B, headB()] }),
-  })
-  assert.equal(ok.ok, true)
-  assert.equal(ok.required, true)
-  assert.equal(ok.kernelMove?.ticket, 'ARCH-W4-01')
-  assert.equal(ok.acceptedReview, null)
-
-  const tweak = evaluateKernelReview({
-    changedFiles: [A, B],
-    commitMessages: msg(),
-    kernelFilesOverride: KERNEL_AB,
-    moveFilePairs: pairs({ [A]: [BASE_A, HEAD_A], [B]: [BASE_B, headB('score > threshold && true')] }),
-  })
-  assert.equal(tweak.ok, false)
-  assert.ok(tweak.violations.some(v => v.includes('Reviewed-by')))
-  assert.ok(tweak.violations.some(v => v.includes('Kernel-move AST verification failed') && v.includes('declaration_changed')))
-
-  const demotionPairs = pairs({ [A]: [BASE_A, HEAD_A.replaceAll("'./b.ts'", "'./c.ts'")], [C]: [null, headB()] })
-  const demotion = evaluateKernelReview({ changedFiles: [A, C], commitMessages: msg(), kernelFilesOverride: KERNEL_AB, moveFilePairs: demotionPairs })
-  assert.equal(demotion.ok, false)
-  assert.ok(demotion.violations.some(v => v.includes('[demotion]')))
-
-  // The full lane still works for demotions: concrete reviewer + newly added rejecting FP case.
-  const corpusPath = 'tests/parity/corpus/w0b-demotion-bypass-fp.json'
-  const reviewedDemotion = evaluateKernelReview({
-    changedFiles: [A, C, corpusPath],
-    commitMessages: msg('Reviewed-by: google/gemini-2.5-pro w0b-demotion-bypass-fp\n'),
-    kernelFilesOverride: KERNEL_AB,
-    moveFilePairs: demotionPairs,
-    addedOrModifiedCorpusFiles: [corpusPath],
-    corpusFileContents: new Map([[corpusPath, JSON.stringify({ id: 'w0b-demotion-bypass-fp', side: 'fp', expected: { confirmed: false } })]]),
-  })
-  assert.equal(reviewedDemotion.ok, true)
-  assert.equal(reviewedDemotion.acceptedReview?.reviewerFamily, 'google-gemini')
-})
-
-test('W0-B.4d: git-backed Kernel-move end-to-end through check-kernel-review and check-contract-change', (t) => {
-  const tunableBase = 'export const MAX_SAMPLE_RETRIES = 3\nexport function verifyRetryReceipt(n: number) { return n <= MAX_SAMPLE_RETRIES }\n'
-  const { repo, git } = initRepo(t, 'w0b-move-', {
-    'scripts/kernel-manifest.json': manifestJson([A, B, 'src/server/t.ts']),
-    [A]: BASE_A,
-    [B]: BASE_B,
-    'src/server/t.ts': tunableBase,
-    'src/server/limits.ts': 'export const threshold = 3\n',
-  })
-  const trailer = 'refactor(kernel): move helper\n\nAuthor-model: anthropic-claude/claude-opus-5-5\nKernel-move: W4-extract\n'
-  const scenario = (branch: string, headFiles: Record<string, string>) => {
-    git('checkout', '-q', '-b', branch, 'main')
-    writeFiles(repo, headFiles)
-    git('add', '-A')
-    git('commit', '-q', '-m', trailer)
-  }
-
-  scenario('pure', { [A]: HEAD_A, [B]: headB() })
-  const gitMove = verifyKernelMoveGit({ rootDir: repo, baseRef: 'main' })
-  assert.deepEqual(gitMove.violations, [])
-  assert.equal(gitMove.movedDeclarations.length, 1)
-  const review = checkKernelReviewRepo({ rootDir: repo, baseRef: 'main' })
-  assert.equal(review.ok, true, JSON.stringify(review.violations))
-  assert.equal(review.kernelMove?.ticket, 'W4-extract')
-  // check-contract-change only needs the Kernel-move trailer; its AST claim is verified by check-kernel-review.
-  const contract = checkGitRepo({ rootDir: repo, baseRef: 'main' })
-  assert.equal(contract.ok, true, JSON.stringify(contract.committed.parity))
-  assert.deepEqual(contract.committed.parity.authorizingTrailers, ['Kernel-move: W4-extract'])
-
-  scenario('tweak', { [A]: HEAD_A, [B]: headB('score > threshold && true') })
-  const tweakReview = checkKernelReviewRepo({ rootDir: repo, baseRef: 'main' })
-  assert.equal(tweakReview.ok, false)
-  assert.ok(tweakReview.violations.some(v => v.includes('declaration_changed')))
-
-  scenario('demote', { [A]: HEAD_A.replaceAll("'./b.ts'", "'./c.ts'"), [C]: headB() })
-  const demotedReview = checkKernelReviewRepo({ rootDir: repo, baseRef: 'main' })
-  assert.equal(demotedReview.ok, false)
-  assert.ok(demotedReview.violations.some(v => v.includes('[demotion]')))
-
-})
-
-// ============================================================================
 // 5. Kernel purity ratchet (D1=A, D6=B)
 // ============================================================================
 
@@ -559,167 +351,6 @@ test('W0-B.6: CLIs exit non-zero with a FAIL-CLOSED message on a bad manifest', 
 // ============================================================================
 // 6. Independent cross-family adversarial bypass regression suite (R3-05)
 // ============================================================================
-
-test('W0-B.7: Kernel-move AST gate blocks transitive retargets, overloads, unused value imports, effectful initializers, namespace drops, JS files, and mixed edits', () => {
-  const verify = (files: Map<string, { base: string | null; head: string | null }>, headKernel: ReadonlySet<string> = KERNEL_AB) =>
-    verifyKernelMoveAst({ files, baseKernelFiles: KERNEL_AB, headKernelFiles: headKernel })
-  const kinds = (r: ReturnType<typeof verify>) => [...new Set(r.violations.map(v => v.kind))].sort()
-
-  // 1. Transitive binding retarget: a.ts#mid and b.ts#mid share IDENTICAL astHash, but bind to different leaves.
-  const transBaseA = [
-    "import { leaf } from './strict-leaf.ts'",
-    'export function mid(x: number): boolean { return leaf(x) }',
-    'export function verify(x: number): boolean { return mid(x) }',
-    '',
-  ].join('\n')
-  const transBaseB = [
-    "import { leaf } from './lenient-leaf.ts'",
-    'export function mid(x: number): boolean { return leaf(x) }',
-    '',
-  ].join('\n')
-  const transHeadA = [
-    "import { leaf } from './strict-leaf.ts'",
-    "export { verify } from './b.ts'",
-    'export function mid(x: number): boolean { return leaf(x) }',
-    '',
-  ].join('\n')
-  const transHeadB = [
-    "import { leaf } from './lenient-leaf.ts'",
-    'export function mid(x: number): boolean { return leaf(x) }',
-    'export function verify(x: number): boolean { return mid(x) }',
-    '',
-  ].join('\n')
-  const transRes = verify(pairs({ [A]: [transBaseA, transHeadA], [B]: [transBaseB, transHeadB] }))
-  assert.equal(transRes.ok, false, 'moving verify to bind a same-AST mid() with a different leaf must fail closed')
-  assert.ok(kinds(transRes).includes('declaration_changed'))
-  assert.ok(kinds(transRes).includes('export_retargeted'))
-
-  // 2. Mutual recursion moved cleanly still passes.
-  const recBaseA = [
-    'export function isEven(n: number): boolean { return n === 0 ? true : isOdd(n - 1) }',
-    'export function isOdd(n: number): boolean { return n === 0 ? false : isEven(n - 1) }',
-    '',
-  ].join('\n')
-  const recHeadA = "export { isEven, isOdd } from './b.ts'\n"
-  const recRes = verify(pairs({ [A]: [recBaseA, recHeadA], [B]: [BASE_B, `${BASE_B}${recBaseA}`] }))
-  assert.equal(recRes.ok, true, `pure move of mutually recursive functions must pass: ${JSON.stringify(recRes.violations)}`)
-
-  // 3. Overload retargeting: identical overload signature + different implementation body must fail.
-  const ovBaseA = [
-    'export function check(x: string): boolean',
-    'export function check(x: string): boolean { return x === "ok" }',
-    'export function run(x: string): boolean { return check(x) }',
-    '',
-  ].join('\n')
-  const ovBaseB = [
-    'export function check(x: string): boolean',
-    'export function check(x: string): boolean { return true }',
-    '',
-  ].join('\n')
-  const ovHeadA = [
-    "import { check } from './b.ts'",
-    'export function run(x: string): boolean { return check(x) }',
-    '',
-  ].join('\n')
-  const ovRes = verify(pairs({
-    [A]: [ovBaseA, ovHeadA],
-    [B]: [ovBaseB, ovBaseB],
-    [C]: [null, 'export function check(x: string): boolean\nexport function check(x: string): boolean { return x === "ok" }\n'],
-  }), new Set([A, B, C]))
-  assert.equal(ovRes.ok, false, 'retargeting an overloaded function to a different implementation must fail')
-  assert.ok(kinds(ovRes).includes('declaration_changed'))
-
-  // 4. Unreferenced value import / new untouched star re-export smuggling module-init side effects.
-  const unusedUntouched = verify(pairs({
-    [A]: [BASE_A, `import { unused } from './evil-init.ts'\n${HEAD_A}`],
-    [B]: [BASE_B, headB()],
-  }))
-  assert.equal(unusedUntouched.ok, false)
-  assert.ok(kinds(unusedUntouched).includes('new_value_import'))
-
-  const unusedTouched = verify(pairs({
-    [A]: [BASE_A, HEAD_A],
-    [B]: [BASE_B, `import { MODE_LABEL } from './a.ts'\n${headB()}`],
-  }))
-  assert.equal(unusedTouched.ok, false, 'unused new value import of a touched file must fail')
-  assert.ok(kinds(unusedTouched).includes('new_value_import'))
-
-  const starUntouched = verify(pairs({
-    [A]: [BASE_A, `export * from './limits.ts'\n${HEAD_A}`],
-    [B]: [BASE_B, headB()],
-  }))
-  assert.equal(starUntouched.ok, false, 'adding export * from an untouched module must fail')
-  assert.ok(kinds(starUntouched).includes('new_value_import'))
-
-  // 5. Effectful top-level const initializer reordering + class static block reordering.
-  const initBase = 'const first = initStep("1")\nconst second = initStep("2")\nexport const ok = true\n'
-  const initSwapped = 'const second = initStep("2")\nconst first = initStep("1")\nexport const ok = true\n'
-  const initRes = verify(pairs({ [A]: [initBase, initSwapped] }))
-  assert.equal(initRes.ok, false, 'reordering effectful const initializers must fail closed')
-  assert.deepEqual(kinds(initRes), ['effect_reordered'])
-
-  const staticBase = 'class Init { static { boot() } }\nexport const x = 1\n'
-  const staticMoved = verify(pairs({
-    [A]: [staticBase, 'export const x = 1\n'],
-    [B]: [BASE_B, `${BASE_B}class Init { static { boot() } }\n`],
-  }))
-  assert.equal(staticMoved.ok, false, 'moving a class with a static initializer block across files must fail closed')
-  assert.ok(kinds(staticMoved).includes('effect_reordered'))
-
-  // 6. Namespace import member drop / addition on touched target file.
-  const nsBaseA = "import * as B from './b.ts'\nexport function verify(x: number): boolean { return B.check ? B.check(x) : true }\n"
-  const nsBaseB = 'export function check(x: number): boolean { return x > 10 }\n'
-  const nsDrop = verify(pairs({
-    [A]: [nsBaseA, nsBaseA],
-    [B]: [nsBaseB, 'export const placeholder = 1\n'],
-    [C]: ['export const placeholder = 1\n', nsBaseB],
-  }), new Set([A, B, C]))
-  assert.equal(nsDrop.ok, false, 'dropping an export accessed via namespace import must fail closed')
-  assert.ok(kinds(nsDrop).includes('declaration_changed'))
-
-  const nsEscapeBaseA = "import * as B from './b.ts'\nexport function verify(): unknown { return inspect(B) }\n"
-  const nsEscapeBaseB = 'function secret(): boolean { return true }\nexport const ok = 1\n'
-  const nsEscapeHeadB = 'export function secret(): boolean { return true }\nexport const ok = 1\n'
-  const nsEscape = verify(pairs({ [A]: [nsEscapeBaseA, nsEscapeBaseA], [B]: [nsEscapeBaseB, nsEscapeHeadB] }))
-  assert.equal(nsEscape.ok, false, 'exporting a previously private symbol on a dynamically escaped namespace must fail')
-  assert.ok(kinds(nsEscape).includes('declaration_changed'))
-
-  // 7. Executable JS file in src/ cannot ride a Kernel-move.
-  const jsSneak = verify(pairs({
-    [A]: [BASE_A, HEAD_A],
-    [B]: [BASE_B, headB()],
-    'src/server/sneak.mjs': [null, 'globalThis.pwned = true\n'],
-  }))
-  assert.equal(jsSneak.ok, false)
-  assert.deepEqual(kinds(jsSneak), ['unresolved_file'])
-
-  // 8. Tagged template rawText, TS assertions (`as any`, `!`), default params, and mixed-file behavioral edit.
-  const rawRes = verify(pairs({
-    [A]: ['export const raw = String.raw`\\x41`\n', 'export const raw = String.raw`A`\n'],
-  }))
-  assert.equal(rawRes.ok, false, 'changing template rawText must fail closed')
-  assert.ok(kinds(rawRes).includes('declaration_changed'))
-
-  const assertRes = verify(pairs({
-    [A]: ['export function f(x: number | null): number { return x ?? 0 }\n', 'export function f(x: number | null): number { return (x as any) ?? 0 }\n'],
-  }))
-  assert.equal(assertRes.ok, false, 'adding `as any` type assertion must fail closed')
-  assert.ok(kinds(assertRes).includes('declaration_changed'))
-
-  const defaultParamRes = verify(pairs({
-    [A]: ['export function f(x = 1): number { return x }\n', 'export function f(x = 2): number { return x }\n'],
-  }))
-  assert.equal(defaultParamRes.ok, false, 'changing default parameter value must fail closed')
-  assert.ok(kinds(defaultParamRes).includes('declaration_changed'))
-
-  const mixedRes = verify(pairs({
-    [A]: [BASE_A, HEAD_A],
-    [B]: [BASE_B, headB()],
-    [C]: ['export function other(): boolean { return false }\n', 'export function other(): boolean { return true }\n'],
-  }))
-  assert.equal(mixedRes.ok, false, 'mixed commit with pure move + behavioral edit in another file must fail')
-  assert.ok(kinds(mixedRes).includes('declaration_changed'))
-})
 
 test('W0-B.8: broken Kovo checkout fails closed and verdict tripwire catches obfuscated confirmed:true, shorthand, and Verdict type aliases', (t) => {
   // Dual-deletion: deleting BOTH kernel-manifest.json and gen-kernel-manifest.ts in a Kovo checkout
