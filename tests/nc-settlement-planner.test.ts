@@ -200,7 +200,18 @@ describe('armNegControls', () => {
 
 describe('secondary-FK small-int premise (non-kernel int-control module)', () => {
   test('isSmallIntFkId is the kernel predicate, unchanged', () => {
-    for (const id of ['0', '1', '42', '999999999', '0042', '-1', '1.5', 'abc', '', '12345678901234567890'])
+    for (const id of [
+      '0',
+      '1',
+      '42',
+      '999999999',
+      '0042',
+      '-1',
+      '1.5',
+      'abc',
+      '',
+      '12345678901234567890',
+    ])
       assert.equal(isSmallIntFkId(id), isSmallIntKey(id), id)
   })
 

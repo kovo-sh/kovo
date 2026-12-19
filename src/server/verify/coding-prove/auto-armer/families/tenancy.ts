@@ -204,7 +204,8 @@ export function planTenancyNegControls(req: TenancyNegControlRequest): readonly 
   switch (req.family) {
     case 'tenancy_canary': {
       const { mode, probe } = req
-      const anonRead = mode === 'read' && isAnonExchange(probe) && probe.credentialFingerprint === null
+      const anonRead =
+        mode === 'read' && isAnonExchange(probe) && probe.credentialFingerprint === null
       if (req.victimMinted && anonRead) return []
       const placement = mode === 'delete' ? 'before_probe' : 'after_probe'
       return [anonReplayArm(probe, { placement, keepSecrets: req.keepSecrets })]

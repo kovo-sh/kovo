@@ -44,7 +44,5 @@ export function armAnonReplayControl(
 }
 
 /** The planner's anonymous replay arm of `probe` under `plan` (frozen: a planned arm is never edited in flight). */
-export const anonReplayArm = (
-  probe: RecordedProveExchange,
-  plan: AnonControlPlan,
-): NegControlArm => Object.freeze({ kind: 'anon_replay', probe, plan })
+export const anonReplayArm = (probe: RecordedProveExchange, plan: AnonControlPlan): NegControlArm =>
+  Object.freeze({ kind: 'anon_replay', probe, plan })

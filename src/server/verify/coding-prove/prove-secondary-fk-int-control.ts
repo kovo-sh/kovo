@@ -51,7 +51,9 @@ export function smallIntFkControlPremiseOf(
   victimFkId: string,
   fkLeafPath: readonly string[],
 ): SmallIntFkControlPremise {
-  return isSmallIntFkId(victimFkId) ? { kind: 'small_int', victimFkId, fkLeafPath } : { kind: 'none' }
+  return isSmallIntFkId(victimFkId)
+    ? { kind: 'small_int', victimFkId, fkLeafPath }
+    : { kind: 'none' }
 }
 
 /** A JSON scalar an `fkLeafPath` leaf may carry (a finite number or a string). */
