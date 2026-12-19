@@ -22,7 +22,7 @@ import { describe, test } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
-import { uniqueProbeValueLeaf } from '../src/server/kernel/causal/transition-value.ts'
+import { uniqueProbeValueLeaf } from '../src/server/kernel/causal/small-domain-diff.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import { mapTargetArms } from '../src/server/kernel/causal/linked-existence.ts'
 import {

@@ -45,8 +45,6 @@ import {
 } from './small-domain-diff.ts'
 import type { RehomeMove } from './rehome-move.ts'
 
-export { uniqueProbeValueLeaf, type ProbeValueLeaf } from './small-domain-diff.ts'
-
 /** The declared typed domain of a small-domain field (host custody of the write's schema, never a model claim). */
 export type SmallFieldDomain =
   | { readonly kind: 'boolean' }
