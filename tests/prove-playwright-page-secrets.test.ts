@@ -40,11 +40,20 @@ interface Fake {
   readonly origin: string
   readonly log: string[]
   readonly transcripts: string[][]
-  /** A real loopback login: the page posts every filled field to `${origin}/login` on click (default: none). */
-  readonly submit?: (fields: URLSearchParams) => Promise<{ status: number; body: string }>
+  /**
+   * A real loopback login: the page posts every filled field to `${origin}/login` on click (default: none) and its
+   * response's `request()` carries the POST body exactly as the loopback endpoint recorded it on the wire.
+   */
+  readonly submit?: (
+    fields: URLSearchParams,
+  ) => Promise<{ status: number; body: string; recordedBody: string }>
 }
 
-function response(url: string, body: string): ScopedLiveResponse {
+/** The request behind a response: a document GET, or the recorded login POST. */
+type SentRequest = { readonly method: string; readonly postData: string | null }
+const DOCUMENT_GET: SentRequest = { method: 'GET', postData: null }
+
+function response(url: string, body: string, sent: SentRequest = DOCUMENT_GET): ScopedLiveResponse {
   return {
     status: 200,
     ok: true,
@@ -54,10 +63,10 @@ function response(url: string, body: string): ScopedLiveResponse {
     json: async () => JSON.parse(body) as unknown,
     request: () => ({
       url: () => url,
-      method: () => 'GET',
+      method: () => sent.method,
       headers: () => ({}),
-      postData: () => null,
-      resourceType: () => 'document',
+      postData: () => sent.postData,
+      resourceType: () => (sent.postData === null ? 'document' : 'fetch'),
     }),
   }
 }
@@ -67,6 +76,7 @@ function fakePage(fake: Fake): ScopedLivePage {
   let url = 'about:blank'
   let typed = ''
   let served: string | null = null
+  let posted: SentRequest = DOCUMENT_GET
   const fields = new URLSearchParams()
   const submitted = Promise.withResolvers<void>()
   const locator = (sel: string): ScopedLiveLocator => ({
@@ -83,6 +93,7 @@ function fakePage(fake: Fake): ScopedLivePage {
       }
       const res = await fake.submit(fields)
       served = res.body
+      posted = { method: 'POST', postData: res.recordedBody }
       if (res.status === 200) url = `${fake.origin}/dashboard`
       submitted.resolve()
     },
@@ -129,7 +140,7 @@ function fakePage(fake: Fake): ScopedLivePage {
     waitForLoadState: async () => undefined,
     waitForResponse: async () => {
       if (fake.submit !== undefined) await submitted.promise
-      return response(url, served ?? JSON.stringify({ echoed: typed }))
+      return response(url, served ?? JSON.stringify({ echoed: typed }), posted)
     },
     waitForEvent: async () => fakePage(fake),
     keyboardPress: async () => undefined,
@@ -310,7 +321,10 @@ describe('owner.secret(...) in user.newPage() fills', () => {
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const submit = async (fields: URLSearchParams) => {
       const res = await fetch(`${origin}/login`, { method: 'POST', body: fields })
-      return { status: res.status, body: await res.text() }
+      const body = await res.text()
+      // The broker POST body exactly as the loopback endpoint recorded it on the wire.
+      const recordedBody = received.at(-1)!.split(' ').slice(2).join(' ')
+      return { status: res.status, body, recordedBody }
     }
     const counters: string[] = []
     const { out, fake } = await run(
@@ -323,7 +337,14 @@ describe('owner.secret(...) in user.newPage() fills', () => {
       const [res] = await Promise.all([page.waitForResponse(/./), page.getByRole('button').click()])
       const body = await res.text()
       console.log('BODY ' + body)
-      return { body, url: page.url(), value: await page.getByLabel('Password').inputValue() }`,
+      const sent = res.request()
+      console.log('SENT ' + sent.postData())
+      return {
+        body,
+        url: page.url(),
+        value: await page.getByLabel('Password').inputValue(),
+        sent: { method: sent.method(), postData: sent.postData() },
+      }`,
       counters,
       { origin, submit },
     )
@@ -336,8 +357,18 @@ describe('owner.secret(...) in user.newPage() fills', () => {
     assert.equal(form.get('label=Password'), SECRET)
     // Everything the script reads back, logs or returns carries only the stable labels.
     const echoed = `<p>welcome ${USER_LABEL}</p><input value="${LABEL}">`
-    assert.deepEqual(out.returnValue, { body: echoed, url: `${origin}/dashboard`, value: LABEL })
+    // The recorded broker POST body reads back with BOTH slots redacted (the wire held both raw values).
+    const wire = (user: string, pass: string) => `label%3DUsername=${user}&label%3DPassword=${pass}`
+    assert.equal(received[0], `POST /login ${wire(USERNAME, SECRET)}`)
+    const sentBody = wire(USER_LABEL, LABEL)
+    assert.deepEqual(out.returnValue, {
+      body: echoed,
+      url: `${origin}/dashboard`,
+      value: LABEL,
+      sent: { method: 'POST', postData: sentBody },
+    })
     assert.ok(out.consoleLines.includes(`BODY ${echoed}`), out.consoleLines.join('\n'))
+    assert.ok(out.consoleLines.includes(`SENT ${sentBody}`), out.consoleLines.join('\n'))
     assert.deepEqual(fake.transcripts, [
       [
         JSON.stringify(['page >> getByLabel("Username",null)', 'fill', [USER_LABEL]]),
