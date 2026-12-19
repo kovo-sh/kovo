@@ -15,7 +15,9 @@
  *     dispatches its repair now instead of after the re-queue budget. Only a resolution that ran and named a verdict
  *     (a `violation`, merge-infra-verdict fault table) is that conflict; one that named none (unplaced offload, spawn error, timeout, kill, worktree setup:
  *     `infra_fault`) settles through the queue's infra-fault path instead (the row becomes an `outcome: 'infra_fault'`
- *     row for merge-infra-verdict `settleRow`: re-queued with the attempt refunded, bounded by RETRY_BUDGET).
+ *     row for merge-infra-verdict `settleRow`: re-queued with the attempt refunded, bounded by RETRY_BUDGET). Every
+ *     git step runs through merge-infra-git.mts: an exit git does not document as that command's verdict (or a
+ *     kill / spawn failure) is that same `infra_fault`, never a conflict or a kept queue verdict.
  *   - The rebase is decided BEFORE the consumer's own settlement publishes anything, while the ticket is still the
  *     consumer's unsettled `in_flight` claim (never a reader-visible verdict). A rebased head is published under the
  *     queue lock — the ticket must still be (branch, sha) and `in_flight`, then `git update-ref refs/heads/<branch>
@@ -30,9 +32,9 @@
  * Log lines (stderr):
  * `TRAIN_SIBLING_REBASE branch=<b> outcome=<rebased|failed|infra_fault|kept> from=<sha> [to=<sha>] reason=..`.
  */
-import { spawnSync } from 'node:child_process'
 import { partitionKernelMembers } from './merge-batch-kernel-isolation.mts'
 import { identityEnv } from './merge-batch-landing.mts'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { type FaultOutcome, faultOutcome } from './merge-infra-verdict.mts'
 import { carryFirstEnqueue } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
@@ -76,31 +78,28 @@ type Rebase =
 
 const short = (sha: string) => sha.slice(0, 12)
 
-function git(repo: string, args: readonly string[], env: Env) {
-  const r = spawnSync('git', ['-C', repo, ...args], {
-    encoding: 'utf8',
-    env: { ...process.env, ...env },
-    maxBuffer: 64 << 20,
-  })
-  return {
-    status: r.status,
-    ok: r.status === 0,
-    out: (r.stdout || '').trim(),
-    err: (r.error?.message ?? r.stderr ?? '').trim(),
-  }
-}
+/** One git run -> its exit when it is one of `codes` (git's documented verdicts for it), else its infra fault. */
+const git = (repo: string, args: readonly string[], env: Env, codes: readonly number[]) =>
+  gitVerdict(trainGit(repo, args, env), `git ${args[0] ?? ''}`, codes)
+
+/** A git step that named no verdict: retried through the queue's infra-fault path, never the conflict verdict. */
+const noVerdict = (outcome: InfraOutcome): Rebase => ({
+  kind: 'infra_fault',
+  outcome,
+  reason: `git named no verdict: ${outcome.detail}`,
+})
 
 /** True unless the branch provably touches no kernel-lane path (unreadable manifest / diff = kernel). */
 const isKernelBranch = (repo: string, mainSha: string, sha: string) =>
   partitionKernelMembers({ repo, baseSha: mainSha, tip: mainSha, members: [{ sha }] }).kernel
     .length > 0
 
-/** Worktree path that has `branch` checked out, else ''. */
-function checkedOutAt(repo: string, branch: string, env: Env): string {
-  const r = git(repo, ['worktree', 'list', '--porcelain'], env)
-  if (!r.ok) return `(git worktree list failed: ${r.err})`
+/** Worktree path that has `branch` checked out, else ''; the infra fault when the listing named no verdict. */
+function checkedOutAt(repo: string, branch: string, env: Env): string | InfraOutcome {
+  const r = git(repo, ['worktree', 'list', '--porcelain'], env, [0])
+  if (r.kind !== 'verdict') return r
   let path = ''
-  for (const line of r.out.split('\n')) {
+  for (const line of r.stdout.trim().split('\n')) {
     if (line.startsWith('worktree ')) path = line.slice('worktree '.length)
     else if (line === `branch refs/heads/${branch}`) return path
   }
@@ -110,20 +109,24 @@ function checkedOutAt(repo: string, branch: string, env: Env): string {
 /** Compose the sibling onto `mainSha`: a clean or registry-resolved merge commit, else the conflict verdict. */
 function composeOnMain(repo: string, claim: QueueClaim, mainSha: string, env: Env): Rebase {
   const message = `Merge ${claim.branch} onto main ${short(mainSha)} (merge-train sibling rebase)`
+  // merge-tree --write-tree: 0 clean, 1 conflicts; any other end is an infra fault, never the conflict verdict.
   const mt = git(
     repo,
     ['merge-tree', '--write-tree', '--name-only', '--no-messages', mainSha, claim.sha],
     env,
+    [0, 1],
   )
-  const [tree = '', ...rest] = mt.out.split('\n')
-  if (mt.status === 0) {
-    const c = git(repo, ['commit-tree', tree, '-p', mainSha, '-p', claim.sha, '-m', message], env)
-    return c.ok
-      ? { kind: 'rebased', to: c.out, how: 'clean' }
-      : { kind: 'kept', reason: `commit-tree failed: ${c.err}` }
+  if (mt.kind !== 'verdict') return noVerdict(mt)
+  const [tree = '', ...rest] = mt.stdout.trim().split('\n')
+  if (mt.code === 0) {
+    const commit = ['commit-tree', tree, '-p', mainSha, '-p', claim.sha, '-m', message]
+    const c = git(repo, commit, env, [0])
+    return c.kind === 'verdict'
+      ? { kind: 'rebased', to: c.stdout.trim(), how: 'clean' }
+      : noVerdict(c)
   }
-  if (mt.status !== 1 || !/^[0-9a-f]{40,64}$/.test(tree))
-    return { kind: 'kept', reason: `merge-tree failed: ${mt.err || `exit ${mt.status}`}` }
+  if (!/^[0-9a-f]{40,64}$/.test(tree))
+    return { kind: 'kept', reason: `merge-tree printed no tree: ${mt.stderr.trim() || 'exit 1'}` }
   const files = [...new Set(rest.filter(Boolean))]
   const conflict = `conflicts with main ${short(mainSha)}: ${files.join(' ')}`
   if (!isGeneratedJsonOnlyConflict(files)) return { kind: 'failed', reason: conflict }
@@ -186,8 +189,10 @@ function publishRebase(
         claim.sha,
       ],
       env,
+      [0],
     )
-    if (!cas.ok) return `ref CAS failed (moved by a third party?): ${cas.err}`
+    // update-ref documents exit 0 only: any other end aborts with nothing published (the ref may have moved).
+    if (cas.kind !== 'verdict') return `ref CAS failed (moved by a third party?): ${cas.detail}`
     const at = new Date().toISOString()
     const prior = e.trainRebase?.to === e.sha ? e.trainRebase.from : []
     // First-enqueue-to-land: this re-queue is the batch's CONFLICT_DEFERRED verdict on the claimed head, never a
@@ -232,16 +237,23 @@ function rebaseOne(
   opts: { queue: SiblingRebaseQueue; repo: string; file: string; mainSha: string; env: Env },
 ): Rebase {
   const { repo, mainSha, env } = opts
-  const tip = git(
+  // rev-parse --verify --quiet: 0 the tip, 1 no such branch; any other end is an infra fault.
+  const tipRun = git(
     repo,
     ['rev-parse', '--verify', '--quiet', `refs/heads/${claim.branch}^{commit}`],
     env,
+    [0, 1],
   )
-  if (tip.out !== claim.sha)
-    return { kind: 'kept', reason: `branch ref moved to ${tip.out ? short(tip.out) : 'none'}` }
+  if (tipRun.kind !== 'verdict') return noVerdict(tipRun)
+  const tip = tipRun.code === 0 ? tipRun.stdout.trim() : ''
+  if (tip !== claim.sha)
+    return { kind: 'kept', reason: `branch ref moved to ${tip ? short(tip) : 'none'}` }
   const holder = checkedOutAt(repo, claim.branch, env)
+  if (typeof holder !== 'string') return noVerdict(holder)
   if (holder) return { kind: 'kept', reason: `branch checked out at ${holder}` }
-  if (git(repo, ['merge-base', '--is-ancestor', mainSha, claim.sha], env).ok)
+  const contained = git(repo, ['merge-base', '--is-ancestor', mainSha, claim.sha], env, [0, 1])
+  if (contained.kind !== 'verdict') return noVerdict(contained)
+  if (contained.code === 0)
     return { kind: 'kept', reason: `already contains main ${short(mainSha)}` }
   const composed = composeOnMain(repo, claim, mainSha, env)
   if (composed.kind !== 'rebased') return composed
