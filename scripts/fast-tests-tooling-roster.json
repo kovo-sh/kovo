@@ -12,6 +12,9 @@
     "tests/check-host-order-window-monolith-scope.test.ts": [
       "slow"
     ],
+    "tests/check-lossless-binding-firewall-identity-dataflow.test.ts": [
+      "spawns"
+    ],
     "tests/check-lossless-binding-firewall-identity-keys.test.ts": [
       "spawns"
     ],
@@ -53,6 +56,9 @@
       "spawns"
     ],
     "tests/merge-train-priority-spare-slots.test.ts": [],
+    "tests/merge-train-queued-recheck-generated.test.ts": [
+      "spawns"
+    ],
     "tests/node-compile-cache-unified.test.ts": [
       "spawns"
     ],
