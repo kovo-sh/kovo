@@ -209,7 +209,8 @@ export function resolveJarKey(
   const assignmentId = req.assignmentId ?? 'default'
   const groupRole = req.sessionGroupRole ?? 'default'
   // A round fork never shares a key with a verification-group jar of the same role and session label.
-  const role = req.forkFromRound === undefined ? groupRole : `${groupRole}@fork:${req.forkFromRound}`
+  const role =
+    req.forkFromRound === undefined ? groupRole : `${groupRole}@fork:${req.forkFromRound}`
   const persona = req.persona ?? req.personaHandle
   const session = req.session
   const runScoped =
@@ -386,8 +387,15 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     const forkParentKey =
       req.forkFromRound === undefined
         ? null
-        : resolveJarKey({ ...req, sessionGroupRole: undefined, forkFromRound: undefined, session: req.forkFromRound }, grant)
-            .jarKey
+        : resolveJarKey(
+            {
+              ...req,
+              sessionGroupRole: undefined,
+              forkFromRound: undefined,
+              session: req.forkFromRound,
+            },
+            grant,
+          ).jarKey
     const seedKeys =
       forkParentKey !== null
         ? [forkParentKey, baseKey]

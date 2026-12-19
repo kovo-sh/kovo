@@ -178,21 +178,13 @@ export function noteDiffArmUnrecordedPageHop(): void {
  */
 const DIFF_RETURNED_RESPONSES = new WeakMap<object, string | null>()
 
-/** Register a script-facing page response and its request's round exchange id (`null`: no ledger row). */
+/**
+ * Register a script-facing response and its request's round exchange id (`null`: no ledger row): a live page response
+ * (`prove-playwright-page.ts`), or the host response view a `user.fetch()` / `kovo.http` resolves with (the round
+ * sandbox's `frame`).
+ */
 export function bindDiffPageResponse(response: object, roundExchangeId: string | null): void {
   DIFF_RETURNED_RESPONSES.set(response, roundExchangeId)
-}
-
-/**
- * Register the host response view a `user.fetch()` resolved with (`frameProveHttpResponse`: the host-built record of
- * one recorded round exchange, never a script object) under its own exchange id; returned unchanged.
- */
-export function bindDiffFetchResponse(response: unknown): unknown {
-  if (response !== null && typeof response === 'object') {
-    const id: unknown = Reflect.get(response, 'exchangeId')
-    if (typeof id === 'string') DIFF_RETURNED_RESPONSES.set(response, id)
-  }
-  return response
 }
 
 export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'> {

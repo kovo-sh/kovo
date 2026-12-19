@@ -49,7 +49,7 @@ import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
-import { bindDiffFetchResponse, enrolDiffArmPage } from './prove-diff.ts'
+import { enrolDiffArmPage } from './prove-diff.ts'
 import type { DisposableAccount } from './prove-disposable-pool.ts'
 
 const KOVO_SYNC_USAGE =
@@ -186,12 +186,8 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
       authenticated: view.authenticated,
       rank: view.rank,
       label: view.label,
-      // A returned `user.fetch()` response names its own exchange to `kovo.diff` (Tier 1, as a page response does).
       fetch: (url: unknown, init?: unknown) =>
-        (init === undefined
-          ? deps.http(view.id, url)
-          : deps.http(view.id, url, userFetchInit(init))
-        ).then(bindDiffFetchResponse),
+        init === undefined ? deps.http(view.id, url) : deps.http(view.id, url, userFetchInit(init)),
       secret: (slot: unknown) => deps.secret(view.id, slot),
       newPage: async (options?: unknown) =>
         enrolDiffArmPage(await deps.pages.newPage(view.id, options)),

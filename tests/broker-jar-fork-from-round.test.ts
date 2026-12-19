@@ -100,7 +100,13 @@ function diffRunner(pageScope: () => WireTapBrokerScope) {
   let seq = 0
   const phase = (name: string) => () => {
     scopes[name] ??= pageScope()
-    const recorded = { exchangeId: `x-${name}-${++seq}`, seq, method: 'GET', actorPersona: 'owner', usedHandles: [] }
+    const recorded = {
+      exchangeId: `x-${name}-${++seq}`,
+      seq,
+      method: 'GET',
+      actorPersona: 'owner',
+      usedHandles: [],
+    }
     recordScopedExchange(recorded as unknown as RecordedProveExchange)
   }
   const diff = kovoDiffApi({
@@ -182,9 +188,7 @@ describe('kovo.diff control / probe page jars fork the round jar', () => {
 
       // The browser mirror resolves the same fork jar the hops ride.
       const mirrored = (scope: WireTapBrokerScope) =>
-        h.broker
-          .sessionCookiesForBrowser(scope, ORIGIN)
-          .find(c => c.name === 'sid')?.value
+        h.broker.sessionCookiesForBrowser(scope, ORIGIN).find(c => c.name === 'sid')?.value
       assert.equal(mirrored(control), 'CONTROL_SID')
       assert.equal(mirrored(probe), 'PROBE_SID')
       assert.equal(mirrored(round), 'ROUND_SID')
@@ -199,7 +203,12 @@ describe('kovo.diff control / probe page jars fork the round jar', () => {
   test('a fork is jar-only: a control fork never mints an isolated upstream login', () => {
     const personaHandle = 'owner'
     const session = 'jar-0123456789abcdef0123456789ab'
-    const fork = { session, sessionGroupRole: 'control', forkFromRound: session, assignmentId: ASSIGNMENT }
+    const fork = {
+      session,
+      sessionGroupRole: 'control',
+      forkFromRound: session,
+      assignmentId: ASSIGNMENT,
+    }
     assert.equal(resolveIsolatedSessionKey(fork, { personaHandle }), null)
     // A host verification-group control (no fork) keeps its isolated control session.
     const { forkFromRound: _drop, ...hostControl } = fork

@@ -496,9 +496,9 @@ describe('probe hop claim: one claim shared by script and page hops', () => {
 })
 
 /**
- * The production `user.fetch` (`kovoUsersApi`) over a structural round `kovo.http`: it commits the exchange into the
- * round ledger, records it on the calling phase's scope and resolves with the host response view
- * (`frameProveHttpResponse`), as the round sandbox's `kovo.http` does.
+ * The production `user.fetch` (`kovoUsersApi`) over a structural round `kovo.http` that frames like the round sandbox's
+ * `frame`: it commits the exchange into the round ledger, records it on the calling phase's scope, and resolves with the
+ * host response view (`frameProveHttpResponse`) registered for Tier-1 attribution under its own exchange id.
  */
 function usersOf(core: ProveHostCore, state: RoundState, tap: LiveRoundTap) {
   const persona = (id: string, authenticated: boolean) => ({
@@ -535,7 +535,9 @@ function usersOf(core: ProveHostCore, state: RoundState, tap: LiveRoundTap) {
         }) as unknown as RecordedProveExchange,
     })
     recordScopedExchange(recorded)
-    return frameProveHttpResponse(recorded, recorded.responseBody, t => t)
+    const framed = frameProveHttpResponse(recorded, recorded.responseBody, t => t)
+    bindDiffPageResponse(framed, recorded.exchangeId)
+    return framed
   }
   const users = kovoUsersApi({
     personas: [persona('owner', true), persona('outsider', true), persona('anonymous', false)],
@@ -560,7 +562,7 @@ function realmCopyOf(host: unknown): object {
 }
 
 describe('kovo.diff Tier-1 explicit user.fetch response return', () => {
-  test('a mixed page-and-fetch read phase resolves on the returned user.fetch response, never Tier-2', async () => {
+  test('a mixed page-and-fetch read phase resolves on its returned user.fetch response, never Tier-2', async () => {
     const { core, state, tap } = roundOf()
     const { owner, outsider } = usersOf(core, state, tap)
     const control = async () => owner.fetch('/api/notes/9')

@@ -86,7 +86,7 @@ import {
   stampScriptCall,
 } from './unsat-callsite-table.ts'
 import { roundMintApi } from './prove-host-mints.ts'
-import { kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
+import { bindDiffPageResponse, kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
 import { kovoCrossSiteApi } from './prove-cross-site.ts'
 import { recordCrossSiteRound } from './prove-cross-site-settlement.ts'
 import {
@@ -354,7 +354,10 @@ export function openRoundSandbox(
     frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub)
   const frame = (recorded: RecordedRoundExchange) => {
     recordScopedExchange(recorded)
-    return view(recorded)
+    const framed = view(recorded)
+    // Tier-1 `kovo.diff` attribution: a phase returning this `user.fetch()` response names its own exchange.
+    bindDiffPageResponse(framed, recorded.exchangeId)
+    return framed
   }
   // An `afterEach` cleanup's requests ride ONE post-verdict sub-round (opened at its first cleanup request, after
   // settlement): host order and seq stay shared, but the settled transcript (`state.exchanges`) is never appended to.

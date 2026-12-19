@@ -415,4 +415,35 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
     ])
     assert.deepEqual(out.cleanupWarnings ?? [], [])
   })
+  it('a multi-read arm returning its user.fetch() response resolves Tier 1 in the realm', async t => {
+    const { host, seen } = await loopbackHost(t)
+    const run = (ret: string) =>
+      host.runExploreScript({
+        timeoutMs: 4_000,
+        script: `
+        const { owner, outsider } = kovo.users
+        const { control } = await kovo.diff({
+          control: async () => {
+            await owner.fetch('/notes')
+            const res = await owner.fetch('/notes/n1')
+            await owner.fetch('/notes')
+            ${ret}
+          },
+          probe: () => outsider.fetch('/notes/n1', { method: 'PATCH', json: {} }),
+        })
+        return control.status`,
+      })
+    const ambiguous = await run('return undefined')
+    assert.equal(ambiguous.ok, false)
+    assert.match(JSON.stringify(ambiguous.error), /control sent 3 requests/)
+    const out = await run('return res')
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.equal(out.returnValue, 200)
+    assert.deepEqual(seen.slice(-4), [
+      'alice GET /notes',
+      'alice GET /notes/n1',
+      'alice GET /notes',
+      'bob PATCH /notes/n1',
+    ])
+  })
 })
