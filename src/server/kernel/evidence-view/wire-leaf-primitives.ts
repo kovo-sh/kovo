@@ -86,9 +86,8 @@ export const frozenHeaders = (
       )
 
 /** Deep-frozen plain-data copy of a custody plane (the seal digests it; JSON-shaped, so the copy is lossless). */
-export const frozenWireAuthCustody = (
-  plane: WireAuthCustodyPlane | undefined,
-): WireAuthCustodyPlane | undefined => (plane === undefined ? undefined : deepFrozen(plane))
+export const frozenWireAuthCustody = <P extends WireAuthCustodyPlane | undefined>(plane: P): P =>
+  (plane === undefined ? undefined : deepFrozen(plane)) as P
 const deepFrozen = <T>(v: T): T =>
   v === null || typeof v !== 'object'
     ? v
