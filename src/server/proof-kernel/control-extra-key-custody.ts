@@ -11,7 +11,7 @@
  * any response serves is coincidence, not custody. Pure and synchronous.
  */
 import type { WireCredentialProvenance } from '../core/ports/kernel-host-ports.ts'
-import { isValidBaselineObjectId } from '../kernel/support/entity-id-floors.ts'
+import { isValidBaselineObjectId } from '../kernel/support/value-provenance.ts'
 import { isVolatileTransportHeader } from '../kernel/support/request-credentials.ts'
 import {
   decodedEchoText,

@@ -73,7 +73,7 @@ import {
   hasPeriodicBody,
   isHighEntropyTenancyCanary,
   isValidBaselineObjectId,
-} from '../support/entity-id-floors.ts'
+} from '../support/value-provenance.ts'
 
 /** C69-W1-K1-FLOORS-AND-VSI: the entity-id floors live in the k2 leaf; re-exported for zero caller churn. */
 export { hasPeriodicBody, isHighEntropyTenancyCanary, isValidBaselineObjectId }

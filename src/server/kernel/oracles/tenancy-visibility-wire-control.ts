@@ -37,7 +37,7 @@ import {
   walkJsonBounded,
 } from '../support/bounded-json-walk.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { isValidBaselineObjectId } from '../support/entity-id-floors.ts'
+import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import {
   credentialHeaderEntries,
   exchangeAuthHeaderPredicate,

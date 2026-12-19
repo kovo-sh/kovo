@@ -3,7 +3,7 @@
  * C69-W1-K1-FLOORS-AND-VSI: k2 entity-id floors, value provenance (G3 / M4) and the structural session boundary
  * (G4 / G6 / G7, M3) wired into the 2-persona victim-setup IDOR invariant.
  *
- *  - `entity-id-floors.ts` is the one floor implementation (`tenancy-secondary-fk.ts` re-exports it, same identity) and
+ *  - `value-provenance.ts` hosts the one floor implementation (`tenancy-secondary-fk.ts` re-exports it, same identity) and
  *    keeps the folded `PUBLIC_TENANTS` member `unauthenticated` ineligible.
  *  - `setupAuthoredValues` / `freshLeaves`: an unauthored low-entropy server word never proves victim data; authored
  *    values and fresh server-minted ids do; prose stands in for minted ids only when no decoded setup body exists.
@@ -25,7 +25,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/proof-receipt.ts'
-import * as floors from '../src/server/kernel/support/entity-id-floors.ts'
+import * as floors from '../src/server/kernel/support/value-provenance.ts'
 import * as secondaryFk from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
 import {
   freshLeaves,

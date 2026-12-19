@@ -246,7 +246,6 @@
     "src/server/kernel/support/decoded-request-plane.ts",
     "src/server/kernel/support/econ-binding.ts",
     "src/server/kernel/support/entity-handle.ts",
-    "src/server/kernel/support/entity-id-floors.ts",
     "src/server/kernel/support/evidence-binding-types.ts",
     "src/server/kernel/support/evidence-binding.ts",
     "src/server/kernel/support/fetch-cors-safelist.ts",
@@ -3955,22 +3954,6 @@
       ]
     },
     {
-      "file": "src/server/kernel/support/entity-id-floors.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
-        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
-        "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
-      ]
-    },
-    {
       "file": "src/server/kernel/support/evidence-binding-types.ts",
       "reasons": [
         "call_graph_reachable"
@@ -5494,6 +5477,11 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
