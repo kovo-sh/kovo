@@ -20,7 +20,10 @@ test('kovo scan finds the lab record lab boot wrote for the repo containing the 
     mkdirSync(join(repo, 'src'), { recursive: true })
     mkdirSync(join(home, 'labs'), { recursive: true })
     const projectId = '0f8fad5b-d9cb-469f-a165-70867728950e'
-    writeFileSync(join(home, 'labs', `${labProjectName(repo)}.json`), JSON.stringify({ projectId, origin: 'http://web:3000', hostPorts: [] }))
+    writeFileSync(
+      join(home, 'labs', `${labProjectName(repo)}.json`),
+      JSON.stringify({ projectId, origin: 'http://web:3000', hostPorts: [] }),
+    )
     assert.equal(labForCwd(home, repo)?.projectId, projectId)
     assert.equal(labForCwd(home, join(repo, 'src'))?.projectId, projectId)
     assert.equal(labForCwd(home, root), null)
@@ -38,6 +41,12 @@ test('the waiting sign-in reason ends the URL before the next sentence', () => {
 
 test('kovo --version names the Node it runs on', () => {
   const homedir = join(tmpdir(), 'h')
-  assert.match(nodeRuntimeLabel({ homedir, nodeExecPath: join(homedir, '.kovo', 'runtime', 'node', 'bin', 'node') }), /private Node/)
+  assert.match(
+    nodeRuntimeLabel({
+      homedir,
+      nodeExecPath: join(homedir, '.kovo', 'runtime', 'node', 'bin', 'node'),
+    }),
+    /private Node/,
+  )
   assert.match(nodeRuntimeLabel({ homedir, nodeExecPath: '/usr/bin/node' }), /system Node/)
 })
