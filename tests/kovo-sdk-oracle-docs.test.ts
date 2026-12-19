@@ -356,7 +356,9 @@ describe('pure SDK v2 live renders', () => {
 
   it('KovoResponse teaches helpers to type (res: KovoResponse), never DOM Response, and adds no body stubs', () => {
     const dts = renderKovoSdkDts()
-    const block = /^\/\*\*\n((?: \*.*\n)+?) \*\/\ninterface KovoResponse \{\n([\s\S]*?)^\}/m.exec(dts)
+    const block = /^\/\*\*\n((?: \*.*\n)+?) \*\/\ninterface KovoResponse \{\n([\s\S]*?)^\}/m.exec(
+      dts,
+    )
     assert.ok(block !== null, 'kovo.d.ts declares a documented interface KovoResponse')
     const [, doc, body] = block
     assert.match(doc!, /\(res: KovoResponse\)/)
