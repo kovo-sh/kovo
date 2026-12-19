@@ -73,7 +73,9 @@ function writeCanaryToSwap(
   plan: AnonControlPlan,
   probe: RecordedRoundExchange,
   read: boolean,
-): { readonly kind: 'swap'; readonly canary: string } | { readonly kind: 'none' | 'body_addressed' } {
+):
+  | { readonly kind: 'swap'; readonly canary: string }
+  | { readonly kind: 'none' | 'body_addressed' } {
   if (read) return { kind: 'none' }
   const kept = new Set(plan.keepSecrets)
   const mint = state.canaries.find(c => c.kind === 'mutationCanary' && kept.has(c.plaintext))
@@ -136,7 +138,8 @@ export async function runIsolatedAnonControl(
   // canary, which same-object controls need byte-identical).
   const blank = (t: string): string => blankSecretsExcept(t, state, plan.keepSecrets) ?? t
   const toSwap = writeCanaryToSwap(state, plan, probe, read)
-  if (toSwap.kind === 'body_addressed') count('coding_prove.anon_control.write_canary_swap_skipped.body_addressed')
+  if (toSwap.kind === 'body_addressed')
+    count('coding_prove.anon_control.write_canary_swap_skipped.body_addressed')
   const writeCanary = toSwap.kind === 'swap' ? toSwap.canary : null
   // The parity body is the replay's own text body: the probe's, blanked and stripped of its foreign anti-forgery
   // carriers exactly as the host control sends it (a script anon call presenting the prober's token is no control).

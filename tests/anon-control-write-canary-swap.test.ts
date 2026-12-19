@@ -103,14 +103,21 @@ describe('isolated anonymous write control: V !== M single-leaf swap', () => {
     assert.equal(sent.note.length, M.length)
     assert.ok(!String(r.wire[0]!.req.body).includes(M), 'M is never echoed')
     assert.ok(!JSON.stringify(r.wire[0]!.req.headers).includes('sid=attacker'))
-    assert.equal(r.wire[0]!.req.url, `${ORIGIN}${ITEM}`, 'the path-addressed object stays byte-identical')
+    assert.equal(
+      r.wire[0]!.req.url,
+      `${ORIGIN}${ITEM}`,
+      'the path-addressed object stays byte-identical',
+    )
     const v = [...r.state.mints.values()].find(m => m.plaintext === sent.note)
     assert.equal(v?.kind, 'mutationCanary', 'V is a registered round mint')
     assert.ok(r.counters.includes('coding_prove.anon_control.write_canary_swapped'))
   })
 
   test('a form-urlencoded single M field is swapped the same way', async () => {
-    const probe = writeProbe(new URLSearchParams({ note: M }).toString(), 'application/x-www-form-urlencoded')
+    const probe = writeProbe(
+      new URLSearchParams({ note: M }).toString(),
+      'application/x-www-form-urlencoded',
+    )
     const r = round(probe)
     await runIsolatedAnonControl(r.core, r.state, probe, PLAN, r.send)
     assert.equal(r.wire.length, 1)
