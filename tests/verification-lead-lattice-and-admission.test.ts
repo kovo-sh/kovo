@@ -21,10 +21,10 @@ import type { Finding } from '../src/domain.ts'
 import { mintVerificationLead, type LeadRejectClass, type VerificationLead } from '../src/lead.ts'
 import {
   createKernel,
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/index.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import type { ObjectBindingRejectCode } from '../src/server/kernel/support/object-binding-types.ts'
 import {
   captureIntraTenantRbacSnapshot,
@@ -300,16 +300,23 @@ function rbacSnapshot(
 ): KernelInputSnapshotV1 {
   const rotate = '/api/orgs/org-a/api-keys/rotate',
     list = '/api/orgs/org-a/api-keys'
-  const priv = kx('owner_rotate', 1, 'POST', rotate, 'owner_a', 'owner', 200)
-  const before = kx('before', 2, 'GET', list, 'owner_a', 'owner', 200, {
+  // WRU-K4c: the owner > member order the substituted premise relies on, as a pre-probe wire separating pair.
+  const sepHi = kx('sep_hi', 1, 'GET', '/api/orgs/org-a/settings', 'owner_a', 'owner', 200, {
+    retentionDays: 30,
+  })
+  const sepLo = kx('sep_lo', 2, 'GET', '/api/orgs/org-a/settings', 'member_a', 'member', 403, {
+    error: 'forbidden',
+  })
+  const priv = kx('owner_rotate', 3, 'POST', rotate, 'owner_a', 'owner', 200)
+  const before = kx('before', 4, 'GET', list, 'owner_a', 'owner', 200, {
     keys: [{ id: 'k1', label: 'old' }],
   })
   const probe = {
-    ...kx('prb', 3, 'POST', rotate, 'member_a', 'member', 200),
+    ...kx('prb', 5, 'POST', rotate, 'member_a', 'member', 200),
     requestBody: { label: MARKER },
   }
-  const denied = kx('denied', 4, 'POST', rotate, null, null, 401)
-  const after = kx('after', 5, 'GET', list, 'owner_a', 'owner', 200, {
+  const denied = kx('denied', 6, 'POST', rotate, null, null, 401)
+  const after = kx('after', 7, 'GET', list, 'owner_a', 'owner', 200, {
     keys: [{ id: 'k1', label: MARKER }],
   })
   const input: IntraTenantRbacInput = {
@@ -322,7 +329,7 @@ function rbacSnapshot(
     readbackMarker: MARKER,
     readbackField: 'label',
     anonExchanges: [denied],
-    transcript: [priv, before, denied, after],
+    transcript: [sepHi, sepLo, priv, before, denied, after],
   }
   const personas = [
     { handle: 'owner_a', tenantRef: 'tenant-a', role: 'owner' },

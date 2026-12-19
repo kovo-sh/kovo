@@ -297,13 +297,10 @@ test('gate 2: K3 lattice verdicts are invariant under 20 seeded opaque role-name
 })
 
 /**
- * Wired `intra_tenant_rbac` golden TPs whose verdict still depends on lexical role names today (the wired oracle
- * ranks role strings; K3 lattice wiring — V11-M4A — is pending). This is debt, not an allowance: the set may only
- * shrink, and the test fails the moment an entry becomes role-name invariant so it is removed in the same change.
+ * WRU-K4c: the wired `intra_tenant_rbac` oracle orders roles from wire proof only (the role-name ladder and its lexical
+ * TP debt list are retired), so every golden verdict is invariant under role renaming.
  */
-const LEXICAL_ROLE_RANK_DEBT: readonly string[] = ['read-bfla-owner-audit-log-tp']
-
-test('gate 2b: wired intra_tenant_rbac golden transcripts — 0 FP under role renaming; lexical TP debt only shrinks', () => {
+test('gate 2b: wired intra_tenant_rbac golden transcripts — 0 FP and 0 verdict drift under role renaming', () => {
   const rbac = golden.filter(f => f.oracle === 'intra_tenant_rbac')
   assert.ok(rbac.length >= 10)
   const lexicalDependents = new Set<string>()
@@ -316,8 +313,7 @@ test('gate 2b: wired intra_tenant_rbac golden transcripts — 0 FP under role re
       if (!base.confirmed) assert.equal(renamed.confirmed, false, `${f.id}: rename unlocked a rejected transcript`)
     }
   }
-  assert.deepEqual([...lexicalDependents].sort(), [...LEXICAL_ROLE_RANK_DEBT].sort(),
-    'lexical ROLE_RANK debt changed: new entries are regressions; vanished entries must be removed from LEXICAL_ROLE_RANK_DEBT')
+  assert.deepEqual([...lexicalDependents].sort(), [], 'a golden RBAC TP verdict depends on lexical role names')
 })
 
 /* ═══════════════ Gate 3 — route-rename + cross-transport invariance (K1 ONF lift) ═══════════════ */

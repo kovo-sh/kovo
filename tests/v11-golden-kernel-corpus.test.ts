@@ -172,8 +172,9 @@ test('domain-claim cross-org join: nested-envelope TP fails closed until a host-
 
 /** V11-M4 K3 promotions: [TP id, clean-twin FP id, FP rejection, TP rejection once the lattice witness is stripped]. */
 const PHASE2_K3_PROMOTED = [
-  ['owner-demotion-capability-readback-tp', 'owner-demotion-capability-readback-fp', 'capability_unlock_before_not_denied', 'actor_not_strictly_inferior'],
-  ['owner-demotion-by-member-tp', 'owner-demotion-by-member-fp', 'probe_not_ok', 'enum_role_not_escalated'],
+  // WRU-K4c: with the witness stripped no ladder orders member below owner, so the role order fails closed first.
+  ['owner-demotion-capability-readback-tp', 'owner-demotion-capability-readback-fp', 'capability_unlock_before_not_denied', 'uncalibrated_opaque_capability'],
+  ['owner-demotion-by-member-tp', 'owner-demotion-by-member-fp', 'probe_not_ok', 'uncalibrated_opaque_capability'],
 ] as const
 
 test('phase 2 K3 promotions: owner demotion confirms only through the observed capability lattice witness', () => {

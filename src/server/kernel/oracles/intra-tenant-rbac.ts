@@ -18,7 +18,8 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { latticeRoleOrder } from '../support/lattice-role-order.ts'
+import { latticeRoleOrder, roleOrderLattice } from '../support/lattice-role-order.ts'
+import { enumPriorRoleContradicted } from '../support/rbac-enum-subject-state.ts'
 import { rankRole } from '../../core/auth/declared-role-rank.ts'
 import { sealWireRoleOrderDominance } from '../causal/adapters/rbac-role-order-sealer.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
@@ -62,6 +63,7 @@ import {
   buildCapabilityLattice,
   evaluateSuperiorTargetMutation,
   unobservedCapabilityLattice,
+  type CapabilityLattice,
 } from '../support/capability-lattice.ts'
 import { credIdentity, principalCredParity } from '../support/request-credentials.ts'
 import {
@@ -898,7 +900,8 @@ function actorRoleOrder(graph: EvidenceFactGraph, pf: FactExchange, tenant: stri
   // K3: pre-probe lattice; any `>= requiredRole` holder below actor vetoes (matches `verifyPrivilegedControl`).
   // Integrity holds: `graph.exchanges` is strictly seq-sorted, so its prefix is the exact pre-probe set (the
   // lattice both credits and vetoes, so it is never narrowed to host order).
-  const lat = buildCapabilityLattice(graph.exchanges.slice(0, graph.exchanges.indexOf(pf))),
+  const prior = graph.exchanges.slice(0, graph.exchanges.indexOf(pf))
+  const lat = buildCapabilityLattice(prior),
     gap = unobservedCapabilityLattice(lat, tenant),
     actor = pf.canonicalActor ?? ''
   const holders = (r: string) =>
@@ -906,7 +909,18 @@ function actorRoleOrder(graph: EvidenceFactGraph, pf: FactExchange, tenant: stri
       f.tenant === tenant && f.role === r && f.canonicalActor ? [f.canonicalActor] : [],
     )
   const dom = (lo: string, hi: string) => assessCapabilityDominance(lat, tenant, lo, hi)
-  const over = (r: string) => holders(r).some(h => h !== actor && dom(actor, h))
+  // WRU-K4c r2: a `below` credit needs the edge on the role-order lattice too (object-ACL cells never rank roles);
+  // built once, only when the full lattice already shows the edge.
+  let roleLat: CapabilityLattice | null = null
+  const rank = (lo: string, hi: string) =>
+    dom(lo, hi) &&
+    assessCapabilityDominance(
+      (roleLat ??= roleOrderLattice(prior, pf.pathAndQuery)),
+      tenant,
+      lo,
+      hi,
+    )
+  const over = (r: string) => holders(r).some(h => h !== actor && rank(actor, h))
   const order = (r: string): RoleOrder => {
     if (r === role) return 'not_below'
     if (gap !== null) return 'lattice_unobserved'
@@ -915,7 +929,7 @@ function actorRoleOrder(graph: EvidenceFactGraph, pf: FactExchange, tenant: stri
     const w = latticeRoleOrder(lat, tenant, actor, holders(r))
     if (w.kind === 'unobserved') return 'lattice_unobserved'
     if (w.kind === 'refuted') return 'not_below'
-    if (w.kind === 'dominated') return 'below'
+    if (w.kind === 'dominated' && over(r)) return 'below'
     // WRU-K2b: over a silent lattice the sealed wire witnesses speak: an equal-tier peer or a reverse dominance
     // refutes; a holder's global / scoped dominance over the actor orders the pair.
     const wire = sealWireRoleOrderDominance(graph.exchanges, pf, holders(r))
@@ -934,7 +948,7 @@ function actorRoleOrder(graph: EvidenceFactGraph, pf: FactExchange, tenant: stri
     if (x === reqRole) return true
     if (!x || gap !== null) return false
     const above = holders(x)
-    return holders(reqRole).some(g => above.some(h => h !== g && dom(g, h)))
+    return holders(reqRole).some(g => above.some(h => h !== g && rank(g, h)))
   }
   return { actor, over, order, lat, atLeast }
 }
@@ -1752,7 +1766,14 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
           const bR = normStr(bHit.role),
             aR = normStr(aHit.role)
           // K3: superior-subject demotion to actor role (authoritative `order` enforces reverse-edge & overflow vetoes).
-          const demoted = bR !== actorRole && aR === actorRole && over(bR) && order(bR) === 'below'
+          // WRU-K4c r2: only from the subject's last observed pre-read role (a lattice edge ranking some role's holders
+          // over the actor never turns an unattested `before.role` into a demotion).
+          const demoted =
+            bR !== actorRole &&
+            aR === actorRole &&
+            over(bR) &&
+            order(bR) === 'below' &&
+            !enumPriorRoleContradicted(graph, bFact, probeFact, roleField, hint, bR)
           // WRU-K4c: an escalation reads the proven order only: the subject moved from the actor's own role (wire-proved
           // below `requiredRole` by `validatePremise`) to exactly `requiredRole`; a pair no witness orders never escalates.
           const escalated = bR === actorRole && aR === prem.requiredRole && aR !== bR

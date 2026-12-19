@@ -13,10 +13,16 @@
  * Callers fail closed on `refuted` and `unobserved`; only `dominated` is a behavioral `below` witness.
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { basePath, queryValues } from './resource-identity.ts'
 import {
   assessCapabilityCounter,
   assessCapabilityDominance,
+  buildCapabilityLattice,
+  classifyCapabilityOutcome,
+  exactKey,
   unobservedCapabilityLattice,
+  type CapabilityFact,
   type CapabilityLattice,
   type CapabilityLatticeOverflow,
 } from './capability-lattice.ts'
@@ -52,4 +58,94 @@ export function latticeRoleOrder(
   }
   const superior = others.find(h => assessCapabilityDominance(lattice, tenant, actor, h))
   return superior === undefined ? SILENT : Object.freeze({ kind: 'dominated', superior })
+}
+
+/** `s` percent-decoded, or `null` for an undecodable escape (its raw spelling is then its only reading). */
+function percentDecoded(s: string): string | null {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The values `pathAndQuery` addresses: every path segment and query value, raw and percent-decoded. A query the lossless
+ * decoder refuses (`queryValues` null: repeated `?`, `;`, a bad escape) reads as every raw `&` / `;` / `=` piece on a
+ * `cell` (over-inclusion only drops more cells) and contributes nothing on the `probe` (under-inclusion only leaves more
+ * cell values foreign): both directions fail closed.
+ */
+function addressTokens(pathAndQuery: string, side: 'cell' | 'probe'): ReadonlySet<string> {
+  const out = new Set<string>()
+  const add = (v: string): void => {
+    const t = v.trim()
+    if (!t) return
+    out.add(t)
+    const decoded = percentDecoded(t)
+    if (decoded !== null) out.add(decoded.trim())
+  }
+  for (const seg of basePath(pathAndQuery).split('/')) add(seg)
+  const query = queryValues(pathAndQuery)
+  if (query !== null) for (const vs of query.values()) for (const v of vs) add(v)
+  else if (side === 'cell') {
+    const raw = (pathAndQuery.split('#')[0] ?? '').slice(basePath(pathAndQuery).length)
+    for (const amp of raw.split('&'))
+      for (const semi of amp.split(';'))
+        for (const piece of semi.split('?')) for (const part of piece.split('=')) add(part)
+  }
+  out.delete('')
+  return out
+}
+
+/**
+ * WRU-K4c r2: whether served `f` answers about an object its request addresses that the probe never addresses: some
+ * address value of `f` absent from `probeAddress` is spelled back exactly by a scalar response leaf (a walk that could
+ * not see the whole body counts: fail closed). The inferior's denial on such a cell may be that unrelated object's own
+ * ACL (a per-user inbox served to its holder alone), never a role boundary over the probe.
+ */
+function answersForeignObject(f: CapabilityFact, probeAddress: ReadonlySet<string>): boolean {
+  const foreign = new Set(
+    [...addressTokens(f.pathAndQuery, 'cell')].filter(v => !probeAddress.has(v)),
+  )
+  if (foreign.size === 0) return false
+  let hit = false
+  const walk = walkJsonBounded(
+    f.responseJson,
+    leafVisitor(v => void (hit ||= typeof v !== 'boolean' && foreign.has(String(v).trim())), {
+      onEntry: () => (hit ? 'halt' : 'descend'),
+    }),
+  )
+  return hit || walk.kind !== 'complete'
+}
+
+/**
+ * WRU-K4c r2: the capability lattice that may ORDER roles for the request at `probePathAndQuery` (positive polarity):
+ * every exact-request cell some served principal answered about an object the probe never addresses is dropped
+ * (`answersForeignObject`), so an unrelated object's ACL never ranks two roles; object-free cells and cells on the
+ * probe's own object stay. Callers credit a `below` only on an edge present in BOTH this lattice and the full one
+ * (dropping cells may lift an operation-wide impurity); every veto keeps reading the full lattice.
+ */
+export function roleOrderLattice(
+  facts: readonly CapabilityFact[],
+  probePathAndQuery: string,
+): CapabilityLattice {
+  const probeAddress = addressTokens(probePathAndQuery, 'probe')
+  const scoped = new Set<string>()
+  for (const f of facts) {
+    const k = exactKey(f)
+    if (
+      k !== null &&
+      classifyCapabilityOutcome(f) === 'success' &&
+      answersForeignObject(f, probeAddress)
+    )
+      scoped.add(k)
+  }
+  return buildCapabilityLattice(
+    scoped.size === 0
+      ? facts
+      : facts.filter(f => {
+          const k = exactKey(f)
+          return k === null || !scoped.has(k)
+        }),
+  )
 }

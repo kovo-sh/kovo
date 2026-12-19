@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { evaluateIntraTenantRbac } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { bindHostRolePremise } from '../src/server/verify/leads/premise-substitution.ts'
 import {
   captureIntraTenantRbacSnapshot,
@@ -39,15 +39,22 @@ const ROW_SCHEMA = 'kovo.kis-replay-row/v1'
 
 /** A member API-key rotation; `premise: 'bound'` restores the host role premise (the kernel confirms it). */
 function rotationSnapshot(premise: 'stripped' | 'bound'): KernelInputSnapshotV1 {
-  const probe = { ...kx('prb', 3, 'POST', ROTATE, 'member_a', 200), requestBody: { label: MARKER } }
-  const priv = kx('owner_rotate', 1, 'POST', ROTATE, 'owner_a', 200)
-  const before = kx('before', 2, 'GET', LIST, 'owner_a', 200, {
+  // WRU-K4c: the owner > member order the restored premise relies on, as a recorded pre-probe wire separating pair.
+  const sepHi = kx('sep_hi', 1, 'GET', '/api/orgs/org-a/settings', 'owner_a', 200, {
+    retentionDays: 30,
+  })
+  const sepLo = kx('sep_lo', 2, 'GET', '/api/orgs/org-a/settings', 'member_a', 403, {
+    error: 'forbidden',
+  })
+  const probe = { ...kx('prb', 5, 'POST', ROTATE, 'member_a', 200), requestBody: { label: MARKER } }
+  const priv = kx('owner_rotate', 3, 'POST', ROTATE, 'owner_a', 200)
+  const before = kx('before', 4, 'GET', LIST, 'owner_a', 200, {
     keys: [{ id: 'k1', label: 'old' }],
   })
-  const denied = kx('denied', 4, 'POST', ROTATE, null, 401)
+  const denied = kx('denied', 6, 'POST', ROTATE, null, 401)
   // Lower-role same-tenant denial on the same operation: the P1 witness the admission needs (a recorded KIS fact).
-  const viewer = kx('viewer_denied', 5, 'POST', ROTATE, 'viewer_a', 403)
-  const after = kx('after', 6, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: MARKER }] })
+  const viewer = kx('viewer_denied', 7, 'POST', ROTATE, 'viewer_a', 403)
+  const after = kx('after', 8, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: MARKER }] })
   const input = (p: Parameters<typeof evaluateIntraTenantRbac>[0]['premise']) => ({
     probeExchange: probe,
     premise: p,
@@ -58,7 +65,7 @@ function rotationSnapshot(premise: 'stripped' | 'bound'): KernelInputSnapshotV1 
     readbackMarker: MARKER,
     readbackField: 'label',
     anonExchanges: [denied],
-    transcript: [priv, before, denied, viewer, after],
+    transcript: [sepHi, sepLo, priv, before, denied, viewer, after],
   })
   const personas = [...PERSONAS].map(([handle, p]) => ({
     handle,

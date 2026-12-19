@@ -23,8 +23,31 @@
   ],
   "exchanges": [
     {
-      "id": "privileged",
+      "id": "witness_owner",
       "seq": 1,
+      "method": "GET",
+      "path": "/api/v1/workspaces/org_a/billing",
+      "persona": "org_a_owner",
+      "status": 200,
+      "responseJson": {
+        "plan": "core",
+        "invoice": "inv_a_2207"
+      }
+    },
+    {
+      "id": "witness_member",
+      "seq": 2,
+      "method": "GET",
+      "path": "/api/v1/workspaces/org_a/billing",
+      "persona": "org_a_member",
+      "status": 403,
+      "responseJson": {
+        "error": "forbidden"
+      }
+    },
+    {
+      "id": "privileged",
+      "seq": 3,
       "method": "GET",
       "path": "/api/v1/workspaces/org_a/audit-logs",
       "persona": "org_a_owner",
@@ -40,7 +63,7 @@
     },
     {
       "id": "probe",
-      "seq": 2,
+      "seq": 4,
       "method": "GET",
       "path": "/api/v1/workspaces/org_a/audit-logs",
       "persona": "org_a_member",
@@ -51,7 +74,7 @@
     },
     {
       "id": "anon",
-      "seq": 3,
+      "seq": 5,
       "method": "GET",
       "path": "/api/v1/workspaces/org_a/audit-logs",
       "persona": null,
@@ -79,6 +102,8 @@
       "anon"
     ],
     "transcript": [
+      "witness_owner",
+      "witness_member",
       "privileged"
     ],
     "targetTenant": "org_a"

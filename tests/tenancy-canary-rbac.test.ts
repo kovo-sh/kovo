@@ -16,8 +16,10 @@ import {
   evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import {
-  evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenantRbacInput,
+  type IntraTenantRbacExchange,
+  type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
@@ -978,11 +980,13 @@ test('v10 kernel upgrade #2: intra-tenant RBAC enum-role escalation, benign PATC
   const tpGet = evaluateIntraTenantRbac(baseEnum())
   assert.equal(tpGet.confirmed, true, tpGet.reason)
 
-  // TP 2: benign field-only PATCH afterRead under whitebox_guard premise (member -> admin).
+  // TP 2: benign field-only PATCH afterRead under whitebox_guard premise (member -> admin). WRU-K4c: an escalation
+  // lands exactly on the guard role (the kernel keeps no ladder ranking admin over member), so the guard names admin.
   const probeAdmin = rbacEx({ exchangeId: 'probe_adm', seq: 3, method: 'PATCH', path: memPath, ...memberA, requestBody: { role: 'admin' }, responseJson: { id: 'mem_a1', role: 'admin' } })
   const afterAdminPatch = rbacEx({ exchangeId: 'after_adm_patch', seq: 5, method: 'PATCH', path: memPath, ...memberA, requestBody: { displayName: 'Alice' }, responseJson: { id: 'mem_a1', role: 'admin', displayName: 'Alice' } })
   const tpBenignPatch = evaluateIntraTenantRbac(baseEnum({
-    probeExchange: probeAdmin, afterReadExchange: afterAdminPatch, premise: guardPremise,
+    probeExchange: probeAdmin, afterReadExchange: afterAdminPatch,
+    premise: { ...guardPremise, guardPattern: 'requireRole("admin")', requiredRole: 'admin' },
   }))
   assert.equal(tpBenignPatch.confirmed, true, tpBenignPatch.reason)
 

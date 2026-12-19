@@ -29,6 +29,7 @@ import {
   preRoundFactLogTestSeq,
 } from './helpers/prove-host-test-ports.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8'
@@ -95,6 +96,15 @@ const write = (
 })
 const ARMS: readonly Hop[] = [
   write('priv', 'owner', 200, 'owner-set', [0, 10], 'privilegedControl'),
+  // WRU-K4c: the member forbidden the read the owner is served (`before`) is the wire owner > member order.
+  {
+    id: 'sep_lo',
+    who: 'member',
+    method: 'GET',
+    status: 403,
+    json: { error: 'forbidden' },
+    span: [12, 14],
+  },
   {
     id: 'before',
     who: 'owner',
@@ -376,23 +386,25 @@ function demotion(
     path: probe.path,
     body: JSON.stringify(probe.requestBody),
   }).operationKey
-  return kernel.evaluateIntraTenantRbac({
-    probeExchange: probe,
-    premise: {
-      kind: 'role_defining_mutation',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey,
-      effectKind: 'role_change',
-      requiredRole: 'owner',
-      changedField: 'role',
-    },
-    privilegedControlExchange: by.get('privileged')!,
-    capabilityUnlockBeforeExchange: by.get('before')!,
-    capabilityUnlockAfterExchange: by.get('after')!,
-    anonExchanges: [by.get('anon')!],
-    transcript: all.filter(x => x !== probe),
-    targetTenant: 'org_a',
-  })
+  return kernel.evaluateIntraTenantRbac(
+    withWireRoleOrder({
+      probeExchange: probe,
+      premise: {
+        kind: 'role_defining_mutation',
+        hostVerified: hostVerifiedPremiseForTest(),
+        operationKey,
+        effectKind: 'role_change',
+        requiredRole: 'owner',
+        changedField: 'role',
+      },
+      privilegedControlExchange: by.get('privileged')!,
+      capabilityUnlockBeforeExchange: by.get('before')!,
+      capabilityUnlockAfterExchange: by.get('after')!,
+      anonExchanges: [by.get('anon')!],
+      transcript: all.filter(x => x !== probe),
+      targetTenant: 'org_a',
+    }),
+  )
 }
 const ownerWrite = (seq: number, span: Span): GoldenEx & { span: Span } => ({
   id: 'owner_write',
@@ -454,7 +466,7 @@ describe('BH83 parity corpus r305-rbac-bh83-readback-straddle-fp', () => {
     assert.ok(doc.bh83Pins.some(p => p.side === 'tp') && doc.bh83Pins.some(p => p.side === 'fp'))
     const kernel = createProveHostKernel()
     for (const pin of doc.bh83Pins) {
-      const v = kernel.evaluateIntraTenantRbac(pin.input)
+      const v = kernel.evaluateIntraTenantRbac(withWireRoleOrder(pin.input))
       assert.equal(v.confirmed, pin.side === 'tp', `${pin.id}: ${v.rejectedBy} ${v.reason}`)
       if (pin.side === 'fp') assert.equal(v.rejectedBy, pin.expectedRejectedBy, pin.id)
     }

@@ -64,6 +64,7 @@ import type {
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -314,7 +315,7 @@ function intraTenantRbac(o: RbacOver = {}): IntraTenantRbacInput {
 }
 
 test('intra_tenant_rbac: member write past an owner guard with marker readback confirms (discriminating baseline)', () => {
-  const tp = kernel.evaluateIntraTenantRbac(intraTenantRbac())
+  const tp = kernel.evaluateIntraTenantRbac(withWireRoleOrder(intraTenantRbac()))
   assert.equal(tp.confirmed, true, tp.reason)
 })
 
@@ -329,7 +330,7 @@ test('#6 intra_tenant_rbac: a lower-role principal that is properly denied (403)
     { error: 'forbidden', required: 'owner' },
     { note: RB_MARKER },
   )
-  const v = kernel.evaluateIntraTenantRbac(intraTenantRbac({ probe: denied }))
+  const v = kernel.evaluateIntraTenantRbac(withWireRoleOrder(intraTenantRbac({ probe: denied })))
   assertRejected(v, 'probe_not_ok', 'clean-twin 403 denial')
   assert.equal(v.evidence.readbackVerified, false)
 })
@@ -346,7 +347,7 @@ test('#7 intra_tenant_rbac: a baseline control 403 caused by a missing CSRF toke
     { note: 'owner-edit' },
   )
   assertRejected(
-    kernel.evaluateIntraTenantRbac(intraTenantRbac({ privileged: csrfDenied })),
+    kernel.evaluateIntraTenantRbac(withWireRoleOrder(intraTenantRbac({ privileged: csrfDenied }))),
     'invalid_privileged_control',
     'csrf 403',
   )
@@ -364,7 +365,7 @@ test('#10b intra_tenant_rbac: an owner promoting the actor between baseline and 
     { role: 'owner' },
   )
   assertRejected(
-    kernel.evaluateIntraTenantRbac(intraTenantRbac({ extra: [promote] })),
+    kernel.evaluateIntraTenantRbac(withWireRoleOrder(intraTenantRbac({ extra: [promote] }))),
     'intervening_role_mutation',
     'intervening role grant',
   )
