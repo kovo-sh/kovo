@@ -115,7 +115,10 @@ test('a merge-stream prepare_build bundle (built in another checkout) is stamped
   // The real producer wires both: merge-stream.sh sources this lib and stamps every prepare_build bundle.
   const ms = readFileSync(resolve('scripts/merge-stream.sh'), 'utf8')
   assert.match(ms, /source "\$\{SCRIPT_DIR\}\/lib\/gate-build-reuse\.sh"/)
-  assert.match(ms, /BUILD_STAMP_NAME\}" 2>\/dev\/null \|\| true\n\s+build_reuse_stamp_in "\$WORKTREE_DIR"/)
+  assert.match(
+    ms,
+    /BUILD_STAMP_NAME\}" 2>\/dev\/null \|\| true\n\s+build_reuse_stamp_in "\$WORKTREE_DIR"/,
+  )
   rmSync(join(repo, 'build'), { recursive: true, force: true })
 })
 
