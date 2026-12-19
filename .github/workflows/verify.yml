@@ -122,7 +122,7 @@ jobs:
     # tests/ui/ and run in the e2e-ui job (guarded by tests/t2-ui-tier-split.test.ts).
     # ALWAYS-FULL POST-MERGE BACKSTOP: every `main` push runs the WHOLE fast inventory (5 shards, no job `if:`,
     # no graph-selector flags). Merge gates run only the test-impact graph selection (6-suite spine + closure +
-    # kernel-dependency closure); this job is the safety net behind it (pinned by tests/test-impact-graph-kernel-closure.test.ts).
+    # kernel-dependency closure); this job is the safety net behind it.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
