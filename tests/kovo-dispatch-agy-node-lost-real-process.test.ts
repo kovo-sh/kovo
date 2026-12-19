@@ -72,9 +72,12 @@ function agyHost(t: TestContext) {
     spawnAsync(
       t,
       process.execPath,
-      [DISPATCH, '--stream', STREAM, '--prompt-file', join(root, 'brief.md')].concat(
-        ['--model', 'neon', '--mode', 'review'],
-      ),
+      [DISPATCH, '--stream', STREAM, '--prompt-file', join(root, 'brief.md')].concat([
+        '--model',
+        'neon',
+        '--mode',
+        'review',
+      ]),
       { cwd: repo, env, signal: t.signal },
     )
   const registry = () =>
@@ -94,45 +97,73 @@ function agyHost(t: TestContext) {
 
 const count = (text: string, re: RegExp) => text.split('\n').filter(l => re.test(l)).length
 
-describe('kovo-dispatch.mjs real process: agy job start with every placed node offline', {
-  concurrency: true,
-}, () => {
-  test('unpinned: exit 75 at job start, registry refreshed, one move-session re-placement, refused', async t => {
-    const h = agyHost(t)
-    const r = await h.dispatch()
-    const out = `${r.stdout}\n${r.stderr}`
-    assert.equal(r.status, 75, out)
-    assert.match(r.stderr, /AGY_REMOTE job=feat-agy-lost model=neon requested_pool=auto nodes=w0\(acct-w0\)/)
-    assert.match(r.stderr, /AGY_NODE_OFFLINE job=feat-agy-lost nodes=w0 pinned=false refresh=immediate/)
-    assert.match(r.stderr, /AGY_REGISTRY_AUTO_REFRESH status=refreshed trigger=offline .*offline_nodes=w0/)
-    assert.match(r.stderr, /AGY_SESSION_START_FAILED AGY_NODES_OFFLINE: feat-agy-lost: every placed agy node/)
-    assert.equal(
-      count(r.stderr, /AGY_NODE_LOST_RETRY job=feat-agy-lost from_node=- exit=75 \(1\/1\)/),
-      1,
-      out,
-    )
-    // The re-plan reads the refreshed registry (w0 now offline) and the pool parks local: refused, never spawned.
-    assert.match(r.stderr, /AGY_NODE_LOST_RETRY_SKIPPED job=feat-agy-lost reason="AGY_LOCAL_DISABLED/)
-    assert.doesNotMatch(r.stderr, /AGY_NODE_LOST_RETRY_DONE|AGY_SESSION_PIN|AGY_REMOTE_FALLBACK_LOCAL job=/)
-    assert.match(r.stdout, /feat-agy-lost \| review \| neon \| - \| 75 \| agy-session-start/)
-    assert.deepEqual(
-      h.registry().map(n => [n.node, n.online]),
-      [['w0', false]],
-      'the offline trigger rewrote the cached registry from the live (failed) probe',
-    )
-  })
+describe(
+  'kovo-dispatch.mjs real process: agy job start with every placed node offline',
+  {
+    concurrency: true,
+  },
+  () => {
+    test('unpinned: exit 75 at job start, registry refreshed, one move-session re-placement, refused', async t => {
+      const h = agyHost(t)
+      const r = await h.dispatch()
+      const out = `${r.stdout}\n${r.stderr}`
+      assert.equal(r.status, 75, out)
+      assert.match(
+        r.stderr,
+        /AGY_REMOTE job=feat-agy-lost model=neon requested_pool=auto nodes=w0\(acct-w0\)/,
+      )
+      assert.match(
+        r.stderr,
+        /AGY_NODE_OFFLINE job=feat-agy-lost nodes=w0 pinned=false refresh=immediate/,
+      )
+      assert.match(
+        r.stderr,
+        /AGY_REGISTRY_AUTO_REFRESH status=refreshed trigger=offline .*offline_nodes=w0/,
+      )
+      assert.match(
+        r.stderr,
+        /AGY_SESSION_START_FAILED AGY_NODES_OFFLINE: feat-agy-lost: every placed agy node/,
+      )
+      assert.equal(
+        count(r.stderr, /AGY_NODE_LOST_RETRY job=feat-agy-lost from_node=- exit=75 \(1\/1\)/),
+        1,
+        out,
+      )
+      // The re-plan reads the refreshed registry (w0 now offline) and the pool parks local: refused, never spawned.
+      assert.match(
+        r.stderr,
+        /AGY_NODE_LOST_RETRY_SKIPPED job=feat-agy-lost reason="AGY_LOCAL_DISABLED/,
+      )
+      assert.doesNotMatch(
+        r.stderr,
+        /AGY_NODE_LOST_RETRY_DONE|AGY_SESSION_PIN|AGY_REMOTE_FALLBACK_LOCAL job=/,
+      )
+      assert.match(r.stdout, /feat-agy-lost \| review \| neon \| - \| 75 \| agy-session-start/)
+      assert.deepEqual(
+        h.registry().map(n => [n.node, n.online]),
+        [['w0', false]],
+        'the offline trigger rewrote the cached registry from the live (failed) probe',
+      )
+    })
 
-  test('pinned to the offline node: AGY_PINNED_NODE_UNAVAILABLE, exit 1, never re-placed', async t => {
-    const h = agyHost(t)
-    h.pin('w0')
-    const r = await h.dispatch()
-    const out = `${r.stdout}\n${r.stderr}`
-    assert.equal(r.status, 1, out)
-    assert.match(r.stderr, /AGY_PINNED_REMOTE job=feat-agy-lost/)
-    assert.match(r.stderr, /AGY_NODE_OFFLINE job=feat-agy-lost nodes=w0 pinned=true refresh=immediate/)
-    assert.match(r.stderr, /AGY_SESSION_START_FAILED AGY_PINNED_NODE_UNAVAILABLE: feat-agy-lost: agy session pinned/)
-    assert.doesNotMatch(r.stderr, /AGY_NODE_LOST_RETRY/, 'a pinned failure is not an infra exit')
-    assert.match(r.stdout, /feat-agy-lost \| review \| neon \| - \| 1 \| agy-session-start/)
-    assert.deepEqual(h.pins(), [`${STREAM}.json`], 'the pin never moves')
-  })
-})
+    test('pinned to the offline node: AGY_PINNED_NODE_UNAVAILABLE, exit 1, never re-placed', async t => {
+      const h = agyHost(t)
+      h.pin('w0')
+      const r = await h.dispatch()
+      const out = `${r.stdout}\n${r.stderr}`
+      assert.equal(r.status, 1, out)
+      assert.match(r.stderr, /AGY_PINNED_REMOTE job=feat-agy-lost/)
+      assert.match(
+        r.stderr,
+        /AGY_NODE_OFFLINE job=feat-agy-lost nodes=w0 pinned=true refresh=immediate/,
+      )
+      assert.match(
+        r.stderr,
+        /AGY_SESSION_START_FAILED AGY_PINNED_NODE_UNAVAILABLE: feat-agy-lost: agy session pinned/,
+      )
+      assert.doesNotMatch(r.stderr, /AGY_NODE_LOST_RETRY/, 'a pinned failure is not an infra exit')
+      assert.match(r.stdout, /feat-agy-lost \| review \| neon \| - \| 1 \| agy-session-start/)
+      assert.deepEqual(h.pins(), [`${STREAM}.json`], 'the pin never moves')
+    })
+  },
+)
