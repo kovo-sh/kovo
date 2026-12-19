@@ -46,7 +46,8 @@
  *                                `boundedCanonicalJson` over a parsed field) folds a repeated key / number lexeme
  *                                (QA lossy-duplicate-key): `scripts/lib/lossless-binding-json-first-body.ts`. Own
  *                                shrink-only section `jsonFirstBody` of {@link JSON_PARSE_PENDING_FILE}.
- *  13-15. lossy identity keys — in kernel / protocol trees, a number-narrowed value stringified without a safe-integer
+ *  13-15. lossy identity keys — in kernel / protocol trees and the kernel-exchange builders (`src/server/verify/**`,
+ *                                `src/server/boundary/**`, walked for these rules only), a number-narrowed value stringified without a safe-integer
  *                                check, decoded query pairs re-joined without `encodeURIComponent`, or a regex /
  *                                `JSON.parse` part joined bare beside a delimiter (QA lossy-identity-keys):
  *                                `scripts/lib/lossless-binding-identity-keys.ts`, own shrink-only baseline
@@ -78,6 +79,7 @@ import {
 } from './lib/lossless-binding-json-first-body.ts'
 import { scanSingleValueMapReads } from './lib/lossless-binding-keyed-reads.ts'
 import {
+  IDENTITY_KEY_ADAPTER_DIRS,
   type IdentityKeyRule,
   LOSSY_IDENTITY_KEYS_DESCRIPTION,
   LOSSY_IDENTITY_KEYS_PENDING_FILE,
@@ -1111,7 +1113,16 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
   const jsonFirstBodyCounts: Record<string, number> = {}
   for (const f of jsonFirstBody)
     jsonFirstBodyCounts[f.file] = (jsonFirstBodyCounts[f.file] ?? 0) + 1
-  const lossyIdentityKeys = [...sources].flatMap(([rel, sf]) => scanLossyIdentityKeys(rel, sf))
+  // Rules 13-15 also walk the kernel-exchange builders (verify/**, boundary/**) outside the rule 1-12 scope.
+  const identitySources = new Map(sources)
+  const adapterFiles: string[] = []
+  for (const dir of IDENTITY_KEY_ADAPTER_DIRS) walkTs(rootDir, dir, adapterFiles)
+  for (const rel of adapterFiles)
+    if (!identitySources.has(rel))
+      identitySources.set(rel, parseTs(rel, readFileSync(join(rootDir, rel), 'utf8')))
+  const lossyIdentityKeys = [...identitySources].flatMap(([rel, sf]) =>
+    scanLossyIdentityKeys(rel, sf),
+  )
   const identityKeyCounts: Record<string, number> = {}
   for (const f of lossyIdentityKeys)
     identityKeyCounts[f.file] = (identityKeyCounts[f.file] ?? 0) + 1
@@ -1191,7 +1202,7 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
       grew: 'json-first body identities',
       fix: 'key the body through wireBodyIdentity',
     }),
-    ...ratchetErrors(ratchet, {
+    ...ratchetErrors({ ...ratchet, scanned: new Set(identitySources.keys()) }, {
       ...identityKeySource,
       file: loadPending(rootDir, identityKeySource, 'empty'),
       counts: identityKeyCounts,

@@ -25,11 +25,18 @@ import {
   scanIdentityDataflow,
 } from './lossless-binding-identity-dataflow.ts'
 
-/** Rules 13-15 scope: the confirmation kernel trees and the protocol codecs. */
+/**
+ * Kernel-exchange builders (QA lossy-identity-keys §4): every host adapter that shapes a kernel exchange or identity
+ * (`src/server/verify/**`, `src/server/boundary/**`) is walked for rules 13-15 even outside the firewall's rule 1-12
+ * scope, so a parsed fold handed to the kernel is ratcheted like one built inside it.
+ */
+export const IDENTITY_KEY_ADAPTER_DIRS: readonly string[] = ['src/server/verify', 'src/server/boundary']
+/** Rules 13-15 scope: the confirmation kernel trees, the protocol codecs and the kernel-exchange builders. */
 const IDENTITY_KEY_TREES: readonly string[] = [
   'src/server/kernel/',
   'src/server/proof-kernel/',
   'src/server/protocol/',
+  ...IDENTITY_KEY_ADAPTER_DIRS.map(d => `${d}/`),
 ]
 /** Own shrink-only baseline (a missing file reads as empty: every finding fails). */
 export const LOSSY_IDENTITY_KEYS_PENDING_FILE =
@@ -317,7 +324,7 @@ function isUnescapedDecodedJoin(t: ts.TemplateExpression, decoded: ReadonlySet<s
   )
 }
 
-/** Rules 13-15 hits of one parsed file (`[]` outside the kernel / protocol trees). */
+/** Rules 13-15 hits of one parsed file (`[]` outside the kernel / protocol / adapter trees). */
 export function scanLossyIdentityKeys(rel: string, sf: ts.SourceFile): IdentityKeyHit[] {
   if (!IDENTITY_KEY_TREES.some(t => rel.startsWith(t))) return []
   const out: IdentityKeyHit[] = []

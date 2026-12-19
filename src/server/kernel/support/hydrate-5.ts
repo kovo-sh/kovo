@@ -364,6 +364,8 @@ function hydrateEconomicOperands(
     if (derived?.length)
       out.refundedAmounts = rawRefs && sumNums(rawRefs) < sumNums(derived) ? rawRefs : derived
   } else if (eq === 'balance_minting') {
+    // c60-7b2d4de90b: a repeated-key baseline / final read is parser-ambiguous (a last-wins fold picks one balance)
+    if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))) return
     const hostBefore = extractBalanceMap(c.baseRec),
       hostAfter = extractBalanceMap(c.finRec)
     if (!hostBefore || !hostAfter) return
@@ -384,6 +386,8 @@ function hydrateEconomicOperands(
       out.authorizedWithdrawals = 0
     } else out.conservationBreakRejectedReason = res.reason
   } else if (eq === 'underpaid_fulfillment') {
+    // c60-7b2d4de90b: a repeated-key final order read has two charged / settled readings, so it binds no operand
+    if (repeatsJsonKey(c.finRec?.body)) return
     out.baselineSettlement = baselineSettlement(baseJson, K, c.baseRec?.body) // QA-6BADE8AAD
     const rec = chargedAndSettled(finJson) // BH46: operands and state come from the one final order record
     if (rec) out.paidAmount = harder('paidAmount', rec.paid, false)

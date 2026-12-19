@@ -172,8 +172,10 @@ function formBodyEnvelope(req: ProtocolRequestView): Record<string, unknown> | n
 /**
  * Servers disagree on URL `?query=` vs body precedence, so a URL GraphQL carrier beside a body envelope is ambiguous
  * unless it repeats the sole body document byte-for-byte (`merged`: URL params already folded into an `application/graphql` raw).
+ * c60-0b80f552b8: a repeated URL key (`?query=a&query=b`) is folded last-wins in `req.query`, so it always conflicts.
  */
 function urlCarrierConflicts(req: ProtocolRequestView, raws: unknown[], merged: boolean): boolean {
+  if (req.hasDuplicateQueryKey === true) return true
   const q = req.query.query
   const only = raws.length === 1 && isRecord(raws[0]) ? raws[0] : null
   if (typeof q === 'string' && only?.query !== q) return true

@@ -10,8 +10,8 @@
  *     operation selected by a header such as `Next-Action` is bound, not just the query / body shape);
  *   - the canonical query (pairs stably sorted by key, duplicate keys and their relative order preserved);
  *   - the request media type (parameters dropped);
- *   - the host-recorded request body, decoded once: JSON, else a url-encoded form, else the raw text (tagged, so no
- *     encoding collides with another).
+ *   - the host-recorded request body, decoded once off the wire text: lossless JSON (spelled leaves; a repeated key
+ *     fails closed), else a url-encoded form, else the raw text (tagged, so no encoding collides with another).
  *
  * Fresh-twin custody runs each twin on its own fresh state, so a twin may carry its own host-attested fresh-state
  * token (`kovo.mint('mutationCanary')` plaintext / `kovo.adopt` value). Every occurrence of the twin's own token in a
@@ -20,8 +20,8 @@
  * neighbour), so two twins match only where they differ exactly by their own tokens; `redeemA` vs `redeemB` stays
  * distinct. Header values and raw text bodies are never rewritten.
  *
- * Fail closed: a missing record, or a stored request body whose digest differs from the recorded `bodySha256`
- * (unreadable / truncated), yields `null`, and the adapter then forwards no valid arm.
+ * Fail closed: a missing record, a stored request body whose digest differs from the recorded `bodySha256`
+ * (unreadable / truncated), or a JSON body that repeats a key (two readings), yields `null`, and the adapter then forwards no valid arm.
  *
  * Conserved-state readbacks use the same identity plus origin, method and path (a path segment equal to the twin's
  * own token is abstracted too), so every bracketing readback of both twins must name one resource: the twin's own
@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { decodeProtocolRequest, type ProtocolTransport } from '../../protocol/operation-ir.ts'
+import { parseWireJsonText, readSpelledLeaf, spelledJsonReading } from '../../core/json/wire-json.ts'
 import type { TranscriptStore } from '../../verify-claims.ts'
 
 const FORM_MEDIA_TYPE = 'application/x-www-form-urlencoded'
@@ -99,13 +100,35 @@ function freshTokenAbstraction(freshToken: string | null): (v: string) => string
   return v => spellings.reduce(abstractOccurrences, v)
 }
 
-function decodeBody(raw: string, mediaType: string, abstract: (v: string) => string): RaceArmBody {
-  if (raw === '') return { text: '' }
-  try {
-    return { json: JSON.parse(raw, (_k, v: unknown) => (typeof v === 'string' ? abstract(v) : v)) }
-  } catch {
-    if (mediaType !== FORM_MEDIA_TYPE) return { text: raw }
+/** A spelled wire-JSON leaf (`readSpelledLeaf`) with the fresh-state token abstracted in string leaves only. */
+function abstractSpelled(v: unknown, abstract: (v: string) => string): unknown {
+  if (typeof v === 'string') {
+    const leaf = readSpelledLeaf(v)
+    return leaf?.valueType === 'json_string' ? v.slice(0, 1) + abstract(leaf.spelling) : v
   }
+  if (Array.isArray(v)) return v.map(x => abstractSpelled(x, abstract))
+  if (v === null || typeof v !== 'object') return v
+  const out: Record<string, unknown> = {}
+  for (const [k, x] of Object.entries(v))
+    Object.defineProperty(out, k, { value: abstractSpelled(x, abstract), enumerable: true, writable: true })
+  return out
+}
+
+/**
+ * The body decoded off the wire text (lossless): a JSON body reads as its spelled leaves (`1` and `1.0`, or two
+ * numerals one double cannot carry, stay distinct), and a JSON body that repeats a key has no single reading, so the
+ * arm has no request identity (`null`: a last-wins fold would twin `{"n":9,"n":1}` with `{"n":1}`).
+ */
+function decodeBody(
+  raw: string,
+  mediaType: string,
+  abstract: (v: string) => string,
+): RaceArmBody | null {
+  if (raw === '') return { text: '' }
+  const wj = parseWireJsonText(raw)
+  if (wj.kind === 'duplicate_key') return null
+  if (wj.kind === 'unique') return { json: abstractSpelled(spelledJsonReading(wj), abstract) }
+  if (mediaType !== FORM_MEDIA_TYPE) return { text: raw }
   const form = decodeFormBody(raw)
   for (const [k, v] of Object.entries(form))
     form[k] = Array.isArray(v) ? v.map(abstract) : abstract(v)
@@ -129,6 +152,8 @@ export function raceArmRequestIdentity(
   const { path, rawQuery } = splitPathAndQuery(req.pathAndQuery, freshToken)
   const pairs = [...new URLSearchParams(rawQuery)].map(([k, v]) => [k, abstract(v)] as const)
   const mediaType = requestMediaTypeOf(req.headers)
+  const body = decodeBody(raw, mediaType, abstract)
+  if (body === null) return null
   // The operation decodes from the token-abstracted target, so a twin's own token never splits its opId.
   const { transport, opId } = decodeProtocolRequest({
     origin: req.origin,
@@ -141,7 +166,7 @@ export function raceArmRequestIdentity(
     operation: { transport, opId },
     query: pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
     mediaType,
-    body: decodeBody(raw, mediaType, abstract),
+    body,
   }
 }
 
