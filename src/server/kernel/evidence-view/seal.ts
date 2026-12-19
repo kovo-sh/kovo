@@ -805,10 +805,15 @@ const LOSSY_BODY = Object.freeze({ kind: 'pre_parsed_lossy' } as const)
 /** Unreachable after `witnessedExchangeError` admitted the exchange; reads as lossy (fail closed) if it ever is. */
 const LOSSY_CUSTODY: WireBodyCustody = Object.freeze({ kind: 'withheld', text: null })
 
-/** The one response custody framing (both adapters): a lossy decode or malformed custody never frames as wire text. */
+/**
+ * The one response custody framing (both adapters): a lossy decode or malformed custody never frames as wire text.
+ * R3-05: it frames as a cut, text-less body (unobservable), never `pre_parsed_lossy`: veto readers scan a lossy body's
+ * `responseJson` record beside an empty text, and binary custody has no record, so held bytes carrying a canary would
+ * read as an observed body without it.
+ */
 function custodyResponseBody(custody: WireBodyCustody | null, frame: ResponseFrame) {
   const read = custodyTextRead(custody ?? LOSSY_CUSTODY)
-  if (read.kind === 'lossy') return LOSSY_BODY
+  if (read.kind === 'lossy') return frameResponseWireBody('', null, frame, true)
   const text = read.kind === 'text' ? read.text : null
   return frameResponseWireBody(text, null, frame, read.kind === 'text' && read.cut)
 }

@@ -1,4 +1,4 @@
 {
   "id": "r305-wc-w0b-archive-codec-nr2-1049c83b064c-fp",
-  "signature": "tenancy_canary/canary_absent_from_probe_data"
+  "signature": "tenancy_canary/canary_only_in_error_envelope"
 }
