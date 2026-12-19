@@ -29,10 +29,14 @@ const root = mkdtempSync(join(resolveKovoTmpDir(), 'warm-gate-pool-test-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 
 const sh = (cwd: string, ...args: string[]) =>
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', '-c', 'commit.gpgsign=false', ...args], {
-    cwd,
-    encoding: 'utf8',
-  }).trim()
+  execFileSync(
+    'git',
+    ['-c', 'user.name=t', '-c', 'user.email=t@e', '-c', 'commit.gpgsign=false', ...args],
+    {
+      cwd,
+      encoding: 'utf8',
+    },
+  ).trim()
 
 const repo = join(root, 'repo')
 mkdirSync(join(repo, 'node_modules'), { recursive: true })
@@ -123,7 +127,10 @@ test('every slot busy falls back to an ephemeral worktree that release() removes
 
 test('the pool refuses RAM-backed tmpfs and non-SHA targets', () => {
   const f = fixture('refuse')
-  assert.throws(() => acquireWarmGateWorktree({ ...f.cfg(), poolDir: '/tmp/kovo-pool' }, f.sha1), /tmpfs/)
+  assert.throws(
+    () => acquireWarmGateWorktree({ ...f.cfg(), poolDir: '/tmp/kovo-pool' }, f.sha1),
+    /tmpfs/,
+  )
   assert.throws(() => acquireWarmGateWorktree(f.cfg(), 'HEAD'), /full commit SHA/)
 })
 
