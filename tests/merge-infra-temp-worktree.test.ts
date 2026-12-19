@@ -28,9 +28,14 @@ function deadPid(): number {
 
 /** Rewrite the worktree's git lock reason (`$GIT_DIR/worktrees/<id>/locked`) as a killed process would leave it. */
 function setLock(wt: string, reason: string): void {
-  const gitdir = readFileSync(join(wt, '.git'), 'utf8').replace(/^gitdir: /, '').trim()
+  const gitdir = readFileSync(join(wt, '.git'), 'utf8')
+    .replace(/^gitdir: /, '')
+    .trim()
   const admin = isAbsolute(gitdir) ? gitdir : resolve(wt, gitdir)
-  assert.ok(readFileSync(join(admin, 'locked'), 'utf8').startsWith(OWNER_TAG), 'helper locks with its owner pid')
+  assert.ok(
+    readFileSync(join(admin, 'locked'), 'utf8').startsWith(OWNER_TAG),
+    'helper locks with its owner pid',
+  )
   writeFileSync(join(admin, 'locked'), reason)
 }
 
