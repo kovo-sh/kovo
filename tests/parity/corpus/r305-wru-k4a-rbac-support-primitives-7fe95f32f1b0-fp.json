@@ -1,0 +1,127 @@
+{
+  "id": "r305-wru-k4a-rbac-support-primitives-7fe95f32f1b0-fp",
+  "side": "fp",
+  "archetype": "r305-wru-k4a-rbac-binary-readback-anon-bundle-before-control",
+  "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla, read-BFLA exact-byte binary readback; WRU-K4A move of the read-BFLA wire parity into kernel/support/rbac-wire-readback.ts). Strongest bypass variant tried: owner and member receive byte-identical application/pdf bytes on the object-addressed file route and the route itself is anonymous-denied (401), but an anonymous caller was served the same bytes embedded inside a larger public bundle under a different media type on an unrelated public route, earlier than the privileged control (window placement + media-type swap + containment). The bytes are public, so byte equality is no role-boundary exposure and the readback must fail closed (anon-served containment veto in assessExactByteReadback). Direct-oracle probes at base and head agree on this variant and on the alias-credential, query-variant public copy, range-request and preceding-window variants.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-wire-principal.ts",
+      "src/server/kernel/support/rbac-wire-readback.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "WRU-K4A intra_tenant_rbac_bfla candidate rejected (binary readback bytes served to anon in an earlier public bundle)",
+    "impact": "Non-vulnerable: bytes an anonymous caller was already served (embedded in a public bundle) are public; byte-identical member readback is not a role-boundary exposure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "WRU-K4A intra_tenant_rbac_bfla candidate rejected (binary readback bytes served to anon in an earlier public bundle)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=wruk4a-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=wruk4a-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: .steps.prb.status, expected: 401 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Owner/member byte-identical binary readback whose bytes an anonymous caller was served inside a public bundle before the control never binds read-BFLA parity.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/documents/doc_7c41e9/file"
+  },
+  "exchanges": [
+    {
+      "id": "anon_bundle",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/public/press-kit.bin",
+      "status": 200,
+      "mediaType": "application/octet-stream",
+      "responseHeaders": {
+        "content-type": "application/octet-stream"
+      },
+      "body": "BNDL\u0001%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a statement st_4411 balance band C rev 2\ntrailer << /Root 1 0 R >>\n%%EOF\nBNDL\u0002"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a statement st_4411 balance band C rev 2\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% org-a statement st_4411 balance band C rev 2\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_7c41e9/file",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "source": "independent_review"
+}
