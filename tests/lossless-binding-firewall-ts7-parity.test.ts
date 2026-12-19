@@ -5,7 +5,11 @@
  * The v6 algorithm survives here only as the test oracle: the script's `main`, run in process end to end, must report
  * exactly the oracle's findings, in order, over a type matrix fixture (index signatures, unions, intersections, literal /
  * template values, pair lists, tuples, `any`, unresolved imports, generics, classes, optional chains, writes,
- * cross-file types, non-ASCII text before the spans) and over the real scanned tree.
+ * cross-file types, non-ASCII text before the spans). Over the real scanned tree the script's own rule-8 scan
+ * (`scanSingleValueMapReads`, the exact call `main` makes over the same parse) must equal the oracle; the full real-tree
+ * `main` run (every rule, `ok`) is the registered worker-gate static check, so it is not repeated here. One parse of the
+ * tree feeds both sides (the oracle prefilter's parse is byte-identical to the script's `parseTs`), and the oracle
+ * programs share their lib `.d.ts` parses.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,12 +19,32 @@ import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import { main, scannedFiles } from '../scripts/check-lossless-binding-firewall.ts'
+import { scanSingleValueMapReads } from '../scripts/lib/lossless-binding-keyed-reads.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
+/** The prefilter parse of both the script (`parseTs`) and the oracle: one parse per scanned file. */
+function parseScanned(rootDir: string): ReadonlyMap<string, ts.SourceFile> {
+  return new Map(
+    scannedFiles(rootDir).map(rel => [
+      rel,
+      ts.createSourceFile(
+        rel,
+        readFileSync(join(rootDir, rel), 'utf8'),
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TS,
+      ),
+    ]),
+  )
+}
+
+/** Lib `.d.ts` parses (same file, same target) shared by every oracle program in this file. */
+const libSourceFiles = new Map<string, ts.SourceFile>()
+
 /** The pre-migration v6 TypeChecker algorithm, verbatim: prefilter, one program over the flagged files, classify. */
-function v6Oracle(rootDir: string, rels: readonly string[]): string[] {
+function v6Oracle(rootDir: string, sources: ReadonlyMap<string, ts.SourceFile>): string[] {
   const fields = new Set(['query', 'headers', 'requestHeaders', 'reqHeaders'])
   const isWrite = (node: ts.Node): boolean => {
     const p = node.parent
@@ -54,32 +78,36 @@ function v6Oracle(rootDir: string, rels: readonly string[]): string[] {
     visit(sf)
     return out
   }
-  const flagged = rels.filter(
-    rel =>
-      candidates(
-        ts.createSourceFile(
-          rel,
-          readFileSync(join(rootDir, rel), 'utf8'),
-          ts.ScriptTarget.Latest,
-          true,
-          ts.ScriptKind.TS,
-        ),
-      ).length > 0,
-  )
+  const flagged = [...sources].filter(([, sf]) => candidates(sf).length > 0).map(([rel]) => rel)
   if (flagged.length === 0) return []
+  const options: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ES2024,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    allowImportingTsExtensions: true,
+    lib: ['lib.es2024.d.ts', 'lib.esnext.disposable.d.ts'],
+    types: [],
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+  }
+  const host = ts.createCompilerHost(options)
+  const libDir = dirname(host.getDefaultLibFileName(options))
+  const readSource = host.getSourceFile.bind(host)
+  host.getSourceFile = (fileName, languageVersion, onError, shouldCreate) => {
+    if (dirname(fileName) !== libDir)
+      return readSource(fileName, languageVersion, onError, shouldCreate)
+    let sf = libSourceFiles.get(fileName)
+    if (sf === undefined) {
+      sf = readSource(fileName, languageVersion, onError, shouldCreate)
+      if (sf !== undefined) libSourceFiles.set(fileName, sf)
+    }
+    return sf
+  }
   const program = ts.createProgram(
     flagged.map(rel => join(rootDir, rel)),
-    {
-      target: ts.ScriptTarget.ES2024,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      allowImportingTsExtensions: true,
-      lib: ['lib.es2024.d.ts', 'lib.esnext.disposable.d.ts'],
-      types: [],
-      strict: true,
-      noEmit: true,
-      skipLibCheck: true,
-    },
+    options,
+    host,
   )
   const checker = program.getTypeChecker()
   const singleValue = (type: ts.Type): boolean => {
@@ -198,7 +226,7 @@ describe('lossless-binding firewall single-value-map-read: native TS 7 checker =
     )
     const report = await runScript('--root', root)
     assert.equal(report.ok, false)
-    const oracle = v6Oracle(root, scannedFiles(root))
+    const oracle = v6Oracle(root, parseScanned(root))
     // Pinned so the parity can never hold vacuously (both sides empty or both missing a whole class).
     const expected = [
       `${READS_REL}:11`, // ex.query['grant']
@@ -223,11 +251,10 @@ describe('lossless-binding firewall single-value-map-read: native TS 7 checker =
     assert.deepEqual(mapReads(report), oracle)
   })
 
-  it('real tree: the script main reports exactly the v6 oracle findings over every scanned file', async () => {
-    const report = await runScript()
-    assert.equal(report.ok, true)
-    const native = mapReads(report)
+  it('real tree: the script rule-8 scan reports exactly the v6 oracle findings over every scanned file', () => {
+    const sources = parseScanned(REPO_ROOT)
+    const native = scanSingleValueMapReads(REPO_ROOT, sources).map(f => `${f.file}:${f.line}`)
     assert.ok(native.length > 0)
-    assert.deepEqual(native, v6Oracle(REPO_ROOT, scannedFiles(REPO_ROOT)))
+    assert.deepEqual(native, v6Oracle(REPO_ROOT, sources))
   })
 })
