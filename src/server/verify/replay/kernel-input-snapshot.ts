@@ -22,6 +22,7 @@ import type {
 import { credKey } from '../../kernel/support/request-credentials.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import { sanitizeKernelInputSnapshotWith } from './kis-sanitize.ts'
 import {
   decodeKisPlantedRow, encodeKisPlantedRow, KIS_PLANTED_ROW_CUSTODY_TAG, kernelPlantedRowOf, liveMintPlantedRowSlot,
@@ -81,6 +82,8 @@ export interface KisFact extends KisWindowStamps {
    * when the recorded credential headers are scrubbed, so replay must keep it (persisted as a stable `kis-fp:` digest).
    */
   readonly credentialFingerprint?: string | null
+  /** Broker wire-auth custody plane (run-scoped HMACs + names only): the RBAC principal key replay must keep. */
+  readonly wireAuthCustody?: WireAuthCustodyPlane | null
   readonly isShareOrGrantMutation?: boolean
   readonly shareGrant?: { readonly target: string | null }
   /** BH83: prove-host event-order stamps; replay keeps the kernel's window / chronology vetoes. */
@@ -269,6 +272,7 @@ function oracleExchangeToFact(ex: OracleExchange): KisFact {
     ...('actorRole' in ex && ex.actorRole !== undefined ? { actorRole: ex.actorRole } : {}),
     ...('credentialFingerprint' in ex && ex.credentialFingerprint !== undefined
       ? { credentialFingerprint: ex.credentialFingerprint } : {}),
+    ...('wireAuthCustody' in ex && ex.wireAuthCustody !== undefined ? { wireAuthCustody: ex.wireAuthCustody } : {}),
     ...('isShareOrGrantMutation' in ex && ex.isShareOrGrantMutation !== undefined ? { isShareOrGrantMutation: ex.isShareOrGrantMutation } : {}),
     ...(typeof ex.sentOrder === 'number' ? { sentOrder: ex.sentOrder } : {}),
     ...(typeof ex.doneOrder === 'number' ? { doneOrder: ex.doneOrder } : {}), ...windowStamps(ex),
@@ -555,6 +559,7 @@ function toOracleExchange(f: KisFact): TenancyCanaryExchange & IntraTenantRbacEx
     ...(f.responseBinary ? { responseBinary: f.responseBinary } : {}),
     actorPersona: f.actorPersona, actorTenant: f.actorTenant, actorRole: f.actorRole ?? null,
     ...(f.credentialFingerprint !== undefined ? { credentialFingerprint: f.credentialFingerprint } : {}),
+    ...(f.wireAuthCustody !== undefined ? { wireAuthCustody: f.wireAuthCustody } : {}),
     ...(f.isShareOrGrantMutation !== undefined ? { isShareOrGrantMutation: f.isShareOrGrantMutation } : {}),
     ...(typeof f.sentOrder === 'number' ? { sentOrder: f.sentOrder } : {}),
     ...(typeof f.doneOrder === 'number' ? { doneOrder: f.doneOrder } : {}), ...windowStamps(f),
