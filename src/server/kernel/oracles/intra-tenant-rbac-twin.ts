@@ -14,18 +14,25 @@
  * a mint that straddles, or is unordered against, any later mention of its id (the consuming DELETE included) is unattested.
  * H3-P11: a fixture whose mint (request or response) names a wire-attested prober identity value (self-leave: the admin
  * mints `{userId: <prober>}` and the prober removes its own record) is never a disposable twin, whoever minted it.
+ * NC-R2: a REST form `POST` probe (PRG) admits the same literal twin control (identical method and decoded operation),
+ * but its method attests no disposal: both fixtures must be fresh mints of one shared create, and the custody session's
+ * before-read of the target, mirrored onto the twin (only the id slot swapped), must answer a wire not-found surely
+ * between the control and the probe across a mutation-quiet window (`disposal: 'readback'`).
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
-import { isHttp2xx } from '../fact-graph/predicates.ts'
+import { isHttp2xx, isNotFoundOutcome } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { jsonPathLeaves } from '../support/response-leaves.ts'
 import { sealFactCustodyView, type FactCustodyView } from '../support/scoped-capability-lattice.ts'
 import {
   foldSealedOutcome,
+  foldStatus,
   outcomeAdmits,
+  outcomeIsRedirect,
   projectFactEvidence,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
+import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import { collectSubjectIds } from '../support/rbac-premise-helpers.ts'
 import { containsToken } from '../support/rbac-role-rank.ts'
 import { extractTargetHint } from './intra-tenant-rbac-helpers.ts'
@@ -36,8 +43,14 @@ import { principalCredParity } from '../support/request-credentials.ts'
 import { normStr, type TenantActor } from '../support/tenant-identity.ts'
 import { sealedRequestOf } from '../support/tenancy-visibility-helpers.ts'
 
+/** `disposal`: the control's own commit is attested by its method (REST `DELETE` / RPC) or a twin not-found readback. */
 export type DisposableTwinResult =
-  | { readonly ok: true; readonly targetId: string; readonly privId: string }
+  | {
+      readonly ok: true
+      readonly targetId: string
+      readonly privId: string
+      readonly disposal: 'method' | 'readback'
+    }
   | { readonly ok: false; readonly code: string }
 
 const no = (code: string): DisposableTwinResult => ({ ok: false, code })
@@ -111,12 +124,16 @@ function primaryId(json: unknown, id: string, wraps: number): boolean {
 /**
  * C84-W1 (E3, veto polarity): a mutation may have committed unless its wire status is `>= 400` and its sealed outcome
  * rules a served `ok` out (a wire denial, not-found or refusal). A `5xx`, an envelope reading or an unsealed arm may
- * have committed.
+ * have committed. NC-R2: a sealed `3xx` commits nothing only when the canonical refusal reading (`isRefusedExchange`,
+ * the C47 commit reading: a code-basis denied redirect such as a login bounce) proves it did not land.
  */
 const mayHaveCommitted = (sp: FactEvidenceProjection, f: FactExchange): boolean => {
-  if (!(typeof f.status === 'number' && f.status >= 400)) return true
+  const redirect = outcomeIsRedirect(foldStatus(f.status))
+  if (!redirect && !(typeof f.status === 'number' && f.status >= 400)) return true
   const a = sp.arm(f)
-  return a === null || outcomeAdmits(foldSealedOutcome(sp.view, a.ref), 'ok', 'veto')
+  if (a === null) return true
+  if (redirect) return !isRefusedExchange(f)
+  return outcomeAdmits(foldSealedOutcome(sp.view, a.ref), 'ok', 'veto')
 }
 
 /** The fixtures' own ids are never prober identity (the prober may have read either record). */
@@ -237,10 +254,23 @@ export function principalRelationOf(
 
 const RPC_TRANSPORTS: ReadonlySet<string> = new Set(['trpc', 'graphql', 'next-action'])
 /** Probes eligible for a disposable-twin control: a REST `DELETE`, or a multiplexed RPC `POST` mutation. */
-export const disposableTwinProbe = (pf: FactExchange): boolean =>
+const disposableTwinProbe = (pf: FactExchange): boolean =>
   pf.transport === 'rest'
     ? pf.method === 'DELETE'
     : RPC_TRANSPORTS.has(pf.transport) && pf.method === 'POST' && !pf.isReadOperation
+/** NC-R2: a REST form `POST` mutation probe whose control is the same decoded operation (the PRG twin shape). */
+const formTwinPair = (privF: FactExchange, pf: FactExchange): boolean =>
+  pf.transport === 'rest' &&
+  privF.transport === 'rest' &&
+  pf.method === 'POST' &&
+  privF.method === 'POST' &&
+  !pf.isReadOperation &&
+  !privF.isReadOperation &&
+  privF.origin === pf.origin &&
+  privF.operationKey === pf.operationKey
+/** Control / probe pairs eligible for a disposable-twin evaluation. */
+export const disposableTwinPair = (privF: FactExchange, pf: FactExchange): boolean =>
+  disposableTwinProbe(pf) || formTwinPair(privF, pf)
 
 type Leaf = string | number
 /** Structural diff: `[]` when equal, the differing scalar leaf pairs otherwise, `null` on any shape / type drift. */
@@ -322,7 +352,65 @@ function evaluateRpcTwin(
     mp.opId === mt.opId &&
     mp.pathTemplate === mt.pathTemplate &&
     mt.operationKey !== pf.operationKey
-  return attested ? { ok: true, targetId: tt, privId: tp } : no('disposable_twin_unattested')
+  return attested
+    ? { ok: true, targetId: tt, privId: tp, disposal: 'method' }
+    : no('disposable_twin_unattested')
+}
+
+/** The before-read's anchor path slot: the target fills exactly one literal segment, the twin is never named. */
+function anchorSlot(bFact: FactExchange, t: { targetId: string; privId: string }): number | null {
+  const bs = segs(bFact.pathAndQuery)
+  if (!bs || bs.filter(s => s === t.targetId).length !== 1) return null
+  if (reqMentions(bFact, t.privId) !== false || !primaryId(bFact.responseJson, t.targetId, 1))
+    return null
+  return bs.indexOf(t.targetId)
+}
+
+/**
+ * NC-R2: the PRG twin control disposed its twin. The before-read (a 2xx custody read by a named principal provably
+ * distinct from the prober, anchored on the target) mirrored onto the twin — same session, method, origin, query and
+ * literal path with only the anchor slot swapped — answers a wire not-found surely after the control and surely before
+ * the probe, and no mutation that may have committed may lie between the control and that read.
+ */
+function twinDisposed(
+  graph: EvidenceFactGraph,
+  v: FactCustodyView,
+  sp: FactEvidenceProjection,
+  privF: FactExchange,
+  pf: FactExchange,
+  b: FactExchange | null,
+  t: { targetId: string; privId: string },
+  principals: PrincipalRelation,
+): boolean {
+  const slot = b === null ? null : anchorSlot(b, t),
+    bs = b && segs(b.pathAndQuery)
+  if (b === null || bs === null || slot === null) return false
+  const mirror = (g: FactExchange): boolean => {
+    const gs = segs(g.pathAndQuery)
+    return (
+      g !== b &&
+      g.isReadOperation &&
+      g.method === b.method &&
+      // One named custody session for the anchor and its mirror, provably distinct from the prober.
+      custodySession(b, g, pf, principals) &&
+      gs !== null &&
+      gs.length === bs.length &&
+      gs.every((s, i) => s === (i === slot ? t.privId : bs[i])) &&
+      queryOf(g.pathAndQuery) === queryOf(b.pathAndQuery) &&
+      reqMentions(g, t.targetId) === false &&
+      isNotFoundOutcome(g)
+    )
+  }
+  const quiet = (g: FactExchange): boolean =>
+    !graph.exchanges.some(
+      f =>
+        f !== privF &&
+        f !== g &&
+        !f.isReadOperation &&
+        mayHaveCommitted(sp, f) &&
+        v.mayLieIn(f, privF, g, []),
+    )
+  return graph.exchanges.some(g => mirror(g) && v.before(privF, g) && v.before(g, pf) && quiet(g))
 }
 
 /**
@@ -339,6 +427,8 @@ export function evaluateDisposableTwin(
   /** H3-P11: `proberIdentityValues` of the probe (`null`: unproven, fail closed). */
   ident: ReadonlySet<string> | null,
   principals: PrincipalRelation,
+  /** NC-R2: the sealed before-read a PRG form-`POST` twin's disposal readback mirrors (`null`: none). */
+  beforeRead: FactExchange | null,
 ): DisposableTwinResult {
   // C60: host order of every graph exchange through one seal (a refused seal attests nothing); C84-W1: sealed outcomes.
   const v = sealFactCustodyView(graph.exchanges),
@@ -360,8 +450,8 @@ export function evaluateDisposableTwin(
   const slot = qs.indexOf(tt)
   const [pb, tb] = [sealedRequestValue(privF), sealedRequestValue(pf)]
   const sameTemplate =
-    privF.method === 'DELETE' &&
-    pf.method === 'DELETE' &&
+    privF.method === pf.method &&
+    (pf.method === 'DELETE' || formTwinPair(privF, pf)) &&
     privF.transport === 'rest' &&
     pf.transport === 'rest' &&
     privF.origin === pf.origin &&
@@ -376,14 +466,29 @@ export function evaluateDisposableTwin(
     tb !== undefined &&
     safeSerialize(pb) === safeSerialize(tb)
   if (!sameTemplate) return no('disposable_twin_operation_mismatch')
-  const col = qs.slice(0, slot).join('/')
-  // R3-05 review: both fixtures are fresh mints on the delete's own collection.
-  const inCol = (m: FactExchange | null) => m !== null && segs(m.pathAndQuery)?.join('/') === col
-  const self = withoutIds(ident, tp, tt)
+  const self = withoutIds(ident, tp, tt),
+    mp = twinMint(graph, v, sp, tp, tenant, pf, privF, 1, self, principals),
+    mt = twinMint(graph, v, sp, tt, tenant, pf, pf, 1, self, principals)
+  if (pf.method === 'DELETE') {
+    const col = qs.slice(0, slot).join('/')
+    // R3-05 review: both fixtures are fresh mints on the delete's own collection.
+    const inCol = (m: FactExchange | null) => m !== null && segs(m.pathAndQuery)?.join('/') === col
+    return inCol(mp) && inCol(mt)
+      ? { ok: true, targetId: tt, privId: tp, disposal: 'method' }
+      : no('disposable_twin_unattested')
+  }
+  // NC-R2 PRG form POST: fresh mints of ONE shared literal create (never the probed operation), twin disposal read back.
+  const t = { targetId: tt, privId: tp }
   const attested =
-    inCol(twinMint(graph, v, sp, tp, tenant, pf, privF, 1, self, principals)) &&
-    inCol(twinMint(graph, v, sp, tt, tenant, pf, pf, 1, self, principals))
-  return attested ? { ok: true, targetId: tt, privId: tp } : no('disposable_twin_unattested')
+    mp !== null &&
+    mt !== null &&
+    mp.operationKey === mt.operationKey &&
+    mp.opId === mt.opId &&
+    mp.pathTemplate === mt.pathTemplate &&
+    segs(mp.pathAndQuery)?.join('/') === segs(mt.pathAndQuery)?.join('/') &&
+    mt.operationKey !== pf.operationKey &&
+    twinDisposed(graph, v, sp, privF, pf, beforeRead, t, principals)
+  return attested ? { ok: true, ...t, disposal: 'readback' } : no('disposable_twin_unattested')
 }
 
 /**
@@ -433,6 +538,8 @@ export const twinReadbackBound = (
       collectSubjectIds(bFact.responseJson).has(t.targetId)
     )
   }
+  // NC-R2: a PRG form-POST probe's before-read is the twin-disposal anchor (target slot, never the twin).
+  if (pf.method !== 'DELETE') return anchorSlot(bFact, t) !== null
   const b = segs(bFact.pathAndQuery),
     p = segs(pf.pathAndQuery)
   return b !== null && p !== null && b.join('/') === p.join('/')

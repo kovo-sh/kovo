@@ -18,6 +18,7 @@ export type CounterSink = (name: string, delta?: number) => void
  * - `delete_anon_control`: a destructive tenancy probe's same-object anonymous control, sent BEFORE the probe;
  * - `attacker_baseline`: the probe persona's REST parent-collection read between the owner anchor and the probe;
  * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created object (Residual Heuristic, below);
+ * - `twin_disposal_read`: a disposable-twin RBAC form-`POST` round's `beforeRead` replayed on the twin before the probe;
  * - CONTROL_FIRST tenancy write arms (`prove-control-first-arms.ts`), sent before an unsafe write probe in this order:
  *   the peer's `forgery_plane_render` (a read), `control_first_anon`, `control_first_peer`, then `post_control_reread`;
  * - post-probe tenancy arms (`prove-causal-arm-broker.ts`): `owner_probe_readback` (the owner's view of the probe's
@@ -28,6 +29,7 @@ export type ArmDemandCode =
   | 'delete_anon_control'
   | 'attacker_baseline'
   | 'owner_second_read'
+  | 'twin_disposal_read'
   | 'control_first_anon'
   | 'forgery_plane_render'
   | 'control_first_peer'
@@ -46,7 +48,8 @@ export type TenancyHopMode = 'read' | 'write' | 'delete'
 /**
  * What a round's settlement will judge, from the declared proof call only (`none`: no arm is ever brokered).
  * `intra_tenant_rbac`: a same-tenant RBAC round. Its declared modes never name a destructive probe, so the hop's own
- * protocol semantics do: an HTTP `DELETE` probe (RFC 9110 §9.3.5) gets the same-object anonymous control strictly
+ * protocol semantics do: an HTTP `DELETE` probe (RFC 9110 §9.3.5), or a form `POST` probe whose round holds a
+ * same-operation distinct-target (disposable-twin) privileged control, gets the same-object anonymous control strictly
  * BEFORE it (afterwards the object is gone and no control can witness its boundary).
  */
 export type RoundSettlementIntent =
