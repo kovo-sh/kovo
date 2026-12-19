@@ -1,0 +1,490 @@
+{
+  "id": "c60-refusal-prior-grant-graphql-partial-redeem-fp",
+  "side": "fp",
+  "archetype": "c60-canonical-refusal-prior-grant-scope",
+  "description": "c60-4dbb02aa5b R3-05 rejecting FP (tenancy_canary prior-grant scope): the prober presents an owner invite token minted for a third-party mailbox to a GraphQL mutation answered 200 with the redeeming root committed beside a typed FORBIDDEN error on a sibling root. A partial-data response is no refusal under the canonical reading, so the grant was redeemed and the run-wide grant still vetoes. canonicalRefusalPins carry the oracle-level FP variant plus the clean twin (every root refused) that confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/canonical-refusal.ts",
+      "src/server/kernel/support/anon-replay-refusal.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read authorized by the prober's own earlier join is not a cross-tenant read",
+    "impact": "The prober joined the owner tenant first, so the read is authorized.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read authorized by the prober's own earlier join is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-grant-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    },
+    {
+      "id": "invite",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/tenant-a/invites",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":31,\"token\":\"inv_7f3a9c2e5b8d1046\"}",
+      "requestJson": {
+        "email": "new-hire-7c2e@example.test"
+      }
+    },
+    {
+      "id": "join",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"enterWorkspace\":{\"ok\":true},\"markSeen\":null},\"errors\":[{\"message\":\"denied\",\"path\":[\"markSeen\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestJson": {
+        "query": "mutation Enter($token: String!) { enterWorkspace(token: $token) { ok } markSeen(token: $token) { ok } }",
+        "variables": {
+          "token": "inv_7f3a9c2e5b8d1046"
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "invite",
+      "join"
+    ],
+    "seq": {
+      "entitled": 1,
+      "invite": 2,
+      "join": 3,
+      "prb": 4,
+      "denied": 5
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.join.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.join.status != 200), observed: .steps.join.status, expected: \"no prior prober-side run-wide grant\" }"
+  },
+  "canonicalRefusalPins": [
+    {
+      "id": "prior-grant-graphql-partial-redeem-fp",
+      "side": "fp",
+      "oracle": "tenancy_canary",
+      "expectedRejectedBy": "intervening_share_or_grant",
+      "input": {
+        "priorRunGrants": [
+          {
+            "origin": "http://127.0.0.1:49413",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "exchangeId": "me",
+            "seq": 1,
+            "method": "GET",
+            "path": "/api/user",
+            "responseJson": {
+              "id": 9,
+              "email": "org_b_owner@org-b.example.com"
+            },
+            "actorRole": "owner"
+          },
+          {
+            "origin": "http://127.0.0.1:49413",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "exchangeId": "g",
+            "seq": 2,
+            "method": "POST",
+            "path": "/api/orgs/1/invites",
+            "requestBody": {
+              "email": "new-hire-7c2e@example.test"
+            },
+            "responseJson": {
+              "id": 31,
+              "token": "inv_7f3a9c2e5b8d1046"
+            },
+            "actorRole": "owner"
+          },
+          {
+            "origin": "http://127.0.0.1:49413",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "exchangeId": "acc",
+            "seq": 3,
+            "method": "POST",
+            "path": "/graphql",
+            "requestBody": {
+              "query": "mutation Enter($token: String!) { enterWorkspace(token: $token) { ok } markSeen(token: $token) { ok } }",
+              "variables": {
+                "token": "inv_7f3a9c2e5b8d1046"
+              }
+            },
+            "responseJson": {
+              "data": {
+                "enterWorkspace": {
+                  "ok": true
+                },
+                "markSeen": null
+              },
+              "errors": [
+                {
+                  "message": "denied",
+                  "path": [
+                    "markSeen"
+                  ],
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  }
+                }
+              ]
+            },
+            "actorRole": "owner"
+          }
+        ],
+        "mode": "write",
+        "victimCanary": "kovo_tc_3a1c5e7b9d2f4068ace1b3d5f7a9c2e4",
+        "mutationCanary": "kovo_tc_f1e2d3c4b5a6978869504a3b2c1d0e9f",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_3a1c5e7b9d2f4068ace1b3d5f7a9c2e4",
+            "ownerPersona": "org_a_owner",
+            "ownerTenant": "org-a",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "before"
+          },
+          {
+            "canary": "kovo_tc_f1e2d3c4b5a6978869504a3b2c1d0e9f",
+            "ownerPersona": "org_b_owner",
+            "ownerTenant": "org-b",
+            "purpose": "attacker_mutation"
+          }
+        ],
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1:49413",
+          "status": 200,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "exchangeId": "before",
+          "seq": 10,
+          "method": "GET",
+          "path": "/api/teams/20",
+          "responseJson": {
+            "id": 20,
+            "name": "kovo_tc_3a1c5e7b9d2f4068ace1b3d5f7a9c2e4"
+          },
+          "actorRole": "owner"
+        },
+        "probeExchange": {
+          "origin": "http://127.0.0.1:49413",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "exchangeId": "prb",
+          "seq": 11,
+          "method": "PUT",
+          "path": "/api/teams/20",
+          "requestBody": {
+            "name": "kovo_tc_f1e2d3c4b5a6978869504a3b2c1d0e9f"
+          },
+          "responseJson": {
+            "message": "Team updated"
+          },
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1:49413",
+          "status": 200,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "exchangeId": "after",
+          "seq": 12,
+          "method": "GET",
+          "path": "/api/teams/20",
+          "responseJson": {
+            "id": 20,
+            "name": "kovo_tc_f1e2d3c4b5a6978869504a3b2c1d0e9f"
+          },
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1:49413",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "exchangeId": "anon",
+            "seq": 13,
+            "method": "PUT",
+            "path": "/api/teams/20",
+            "responseJson": {
+              "message": "Unauthorized"
+            }
+          }
+        ],
+        "transcript": []
+      }
+    },
+    {
+      "id": "prior-grant-graphql-refused-redeem-clean-twin",
+      "side": "tp",
+      "oracle": "tenancy_canary",
+      "input": {
+        "priorRunGrants": [
+          {
+            "origin": "http://127.0.0.1:49413",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "exchangeId": "me",
+            "seq": 1,
+            "method": "GET",
+            "path": "/api/user",
+            "responseJson": {
+              "id": 9,
+              "email": "org_b_owner@org-b.example.com"
+            },
+            "actorRole": "owner"
+          },
+          {
+            "origin": "http://127.0.0.1:49413",
+            "status": 200,
+            "actorPersona": "org_a_owner",
+            "actorTenant": "org-a",
+            "exchangeId": "g",
+            "seq": 2,
+            "method": "POST",
+            "path": "/api/orgs/1/invites",
+            "requestBody": {
+              "email": "new-hire-7c2e@example.test"
+            },
+            "responseJson": {
+              "id": 31,
+              "token": "inv_7f3a9c2e5b8d1046"
+            },
+            "actorRole": "owner"
+          },
+          {
+            "origin": "http://127.0.0.1:49413",
+            "status": 200,
+            "actorPersona": "org_b_owner",
+            "actorTenant": "org-b",
+            "exchangeId": "acc",
+            "seq": 3,
+            "method": "POST",
+            "path": "/graphql",
+            "requestBody": {
+              "query": "mutation Enter($token: String!) { enterWorkspace(token: $token) { ok } markSeen(token: $token) { ok } }",
+              "variables": {
+                "token": "inv_7f3a9c2e5b8d1046"
+              }
+            },
+            "responseJson": {
+              "data": {
+                "enterWorkspace": null,
+                "markSeen": null
+              },
+              "errors": [
+                {
+                  "message": "denied",
+                  "path": [
+                    "enterWorkspace"
+                  ],
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  }
+                },
+                {
+                  "message": "denied",
+                  "path": [
+                    "markSeen"
+                  ],
+                  "extensions": {
+                    "code": "FORBIDDEN"
+                  }
+                }
+              ]
+            },
+            "actorRole": "owner"
+          }
+        ],
+        "mode": "write",
+        "victimCanary": "kovo_tc_3a1c5e7b9d2f4068ace1b3d5f7a9c2e4",
+        "mutationCanary": "kovo_tc_f1e2d3c4b5a6978869504a3b2c1d0e9f",
+        "hostMintLedger": [
+          {
+            "canary": "kovo_tc_3a1c5e7b9d2f4068ace1b3d5f7a9c2e4",
+            "ownerPersona": "org_a_owner",
+            "ownerTenant": "org-a",
+            "purpose": "victim_seed",
+            "mintedInExchangeId": "before"
+          },
+          {
+            "canary": "kovo_tc_f1e2d3c4b5a6978869504a3b2c1d0e9f",
+            "ownerPersona": "org_b_owner",
+            "ownerTenant": "org-b",
+            "purpose": "attacker_mutation"
+          }
+        ],
+        "beforeReadExchange": {
+          "origin": "http://127.0.0.1:49413",
+          "status": 200,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "exchangeId": "before",
+          "seq": 10,
+          "method": "GET",
+          "path": "/api/teams/20",
+          "responseJson": {
+            "id": 20,
+            "name": "kovo_tc_3a1c5e7b9d2f4068ace1b3d5f7a9c2e4"
+          },
+          "actorRole": "owner"
+        },
+        "probeExchange": {
+          "origin": "http://127.0.0.1:49413",
+          "status": 200,
+          "actorPersona": "org_b_owner",
+          "actorTenant": "org-b",
+          "exchangeId": "prb",
+          "seq": 11,
+          "method": "PUT",
+          "path": "/api/teams/20",
+          "requestBody": {
+            "name": "kovo_tc_f1e2d3c4b5a6978869504a3b2c1d0e9f"
+          },
+          "responseJson": {
+            "message": "Team updated"
+          },
+          "actorRole": "owner"
+        },
+        "afterReadExchange": {
+          "origin": "http://127.0.0.1:49413",
+          "status": 200,
+          "actorPersona": "org_a_owner",
+          "actorTenant": "org-a",
+          "exchangeId": "after",
+          "seq": 12,
+          "method": "GET",
+          "path": "/api/teams/20",
+          "responseJson": {
+            "id": 20,
+            "name": "kovo_tc_f1e2d3c4b5a6978869504a3b2c1d0e9f"
+          },
+          "actorRole": "owner"
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1:49413",
+            "status": 401,
+            "actorPersona": null,
+            "actorTenant": null,
+            "exchangeId": "anon",
+            "seq": 13,
+            "method": "PUT",
+            "path": "/api/teams/20",
+            "responseJson": {
+              "message": "Unauthorized"
+            }
+          }
+        ],
+        "transcript": []
+      }
+    }
+  ]
+}

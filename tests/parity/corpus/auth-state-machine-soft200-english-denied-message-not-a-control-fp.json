@@ -2,7 +2,7 @@
   "id": "auth-state-machine-soft200-english-denied-message-not-a-control-fp",
   "side": "fp",
   "archetype": "c27-w1-k3-auth-state-machine-fp",
-  "description": "C70-W1A: the negative control (and, in a sibling case, the baseline) is answered 200 with a bare message envelope whose only denial signal is English prose. Text basis never credits a denied control or baseline; the TP twin answers the same arms 200 with a structured denial code and still confirms.",
+  "description": "C70-W1A: the negative control (and, in a sibling case, the baseline) is answered 200 with a bare message envelope whose only denial signal is English prose. Text basis never credits a denied control or baseline; the TP twin answers the read baseline 200 with a structured denial code and still confirms. c60-4dbb02aa5b: a 200 structured denial answering the state-changing control is no refusal either (a soft denial on a write may still have run the handler), so the structured-code control twin now rejects; the TP twin keeps the 200 structured-code read baseline and refuses the control on the wire.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/auth-state-machine.ts",
@@ -312,7 +312,100 @@
         }
       },
       {
-        "id": "soft200-structured-code-denied-tp-twin",
+        "id": "soft200-structured-code-denied-write-control-fp",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "control_not_denied"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\"}",
+            "requestJson": {
+              "code": "inv-code-1"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\",\"role\":\"admin\"}",
+            "requestJson": {
+              "code": "inv-code-1",
+              "role": "admin"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "responseHeaders": {
+              "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "role"
+        }
+      },
+      {
+        "id": "soft200-structured-code-denied-baseline-tp-twin",
         "expected": {
           "confirmed": true
         },
@@ -340,7 +433,7 @@
             "method": "POST",
             "pathAndQuery": "/invitations/accept",
             "actorPersona": "mallory",
-            "status": 200,
+            "status": 403,
             "requestHeaders": {
               "authorization": "Bearer att-session-4c7d1e9a2b6f"
             },

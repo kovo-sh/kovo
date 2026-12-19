@@ -64,10 +64,8 @@ import {
   type TenantContextSwapInput,
   tenantRefSegmentsMatch,
 } from '../support/tenancy-context-helpers.ts'
-import {
-  isDeniedOrNotFoundFact,
-  requestContainsLiteral,
-} from '../support/tenancy-visibility-helpers.ts'
+import { requestContainsLiteral } from '../support/tenancy-visibility-helpers.ts'
+import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
 import {
   deleteProbeZeroAffected,
   isStaleGenerationEvidence,
@@ -93,6 +91,8 @@ export {
   tenantRefPathMatch,
   tenantRefSegmentsMatch,
 } from '../support/tenancy-context-helpers.ts'
+
+const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
 
 /** The sealed ref of fact `f` in view `v` (`null` = no view, or an exchange the view never admitted). */
 function factRef(v: EvidenceView | null, f: FactExchange) {
@@ -996,7 +996,9 @@ export function tenantContextSwap(w: TenantContextSwapInput): string | null {
     if (!xf || !isAnonExchange(x) || xf.operationKey !== pf.operationKey || !sameContext(w, pf, xf))
       continue
     if (isHttp2xx(xf.status) && lists(x, xf)) return 'public_route_or_anon_canary_leak'
-    if (isDeniedOrNotFoundFact(xf) && !isStaleGenerationEvidence(x)) denied = true
+    // c60-4dbb02aa5b: the canonical anon refusal (credential-free, never a text-basis or write 2xx soft denial).
+    const refused = isAnonReplayRefused(anonArmOf(x, xf), DENIED_OR_NOT_FOUND, lists(x, xf))
+    if (refused && !isStaleGenerationEvidence(x)) denied = true
   }
   return denied ? 'ok' : 'tenant_context_anon_not_denied'
 }

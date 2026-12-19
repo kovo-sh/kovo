@@ -1,0 +1,107 @@
+/**
+ * c60-4dbb02aa5b (R3-05): the ONE exchange-level refusal reading. Every oracle that credits "this control was refused"
+ * or "this act did not land" asks {@link exchangeRefusal} (anonymous arms go through `anonReplayRefusal`, which adds
+ * the credential-free identity, method-override bar and leak veto on top of this reading).
+ *
+ *   - Wire-attested status first: `401` / `403` / non-gone `404` is a refusal on any method.
+ *   - A `2xx` "semantic denial" (body code, envelope or typed error) is credited on a side-effect-free read only when
+ *     nothing was served: a code-basis bare denial envelope (no data beside the error), or a GraphQL result its own
+ *     response grammar marks as producing no data. Message text never refuses.
+ *   - A state-changing request is refused only when the C47 commit reading ({@link mutationMayHaveCommitted}) proves
+ *     nothing committed: a REST `2xx` soft denial never does, and a GraphQL `2xx` mutation does only when every root is
+ *     cleanly refused (a partial-data response whose sibling root committed is no refusal: fail closed).
+ *   - A non-`2xx`, non-wire-denial status refuses only on a code-basis (never text) denied / not-found reading.
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
+ */
+import { ENVELOPE_SLOT_FOLD } from '../../protocol/operation-ir.ts'
+import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
+import { gqlCleanlyRefused } from '../fact-graph/bounded-json-walk.ts'
+import {
+  isAuthDenied,
+  isHttp2xx,
+  isNotFoundOutcome,
+  isSubstantiveMetaKey,
+  jsonSubstantiveness,
+} from '../fact-graph/predicates.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { isMethodOverridden } from './tenancy-visibility-helpers.ts'
+import { foldStatus, outcomeIsAuthDenial, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
+
+/** The refusal reading of one exchange: an authorization denial, a not-found answer, or no refusal at all. */
+export type ExchangeRefusal = 'auth_denied' | 'not_found' | 'none'
+
+/**
+ * A scalar member the REST envelope grammar reads as an envelope slot ({@link ENVELOPE_SLOT_FOLD}, case- and `_` / `-`
+ * -insensitive: `msg`, `correlation_id`, `trace-id`), never under the payload member `data` (`data_` stays payload).
+ */
+const envelopeSlotScalar = (k: string, v: unknown): boolean => {
+  const fold = k.toLowerCase().replaceAll('_', '').replaceAll('-', '')
+  return (
+    (typeof v === 'string' || typeof v === 'number') &&
+    fold !== 'data' &&
+    ENVELOPE_SLOT_FOLD.has(fold)
+  )
+}
+
+/**
+ * A bare denial envelope: a JSON object whose every member is `null`, a scalar under a registered envelope-meta key or
+ * an envelope slot ({@link envelopeSlotScalar}: a gateway's `{ code: 401, msg, correlation_id }`), or a nested value the
+ * bounded walk proves `empty` (a `truncated` walk fails closed). Unlike the record-level substance reading, data riding
+ * beside the error (`data`, `item`, a non-slot sibling scalar) is never hidden by the error carrier.
+ */
+function bareDenialEnvelope(json: unknown): boolean {
+  if (json === null || typeof json !== 'object' || Array.isArray(json)) return false
+  return Object.entries(json).every(([k, v]) =>
+    v === null
+      ? true
+      : typeof v === 'object'
+        ? jsonSubstantiveness(v) === 'empty'
+        : isSubstantiveMetaKey(k) || envelopeSlotScalar(k, v),
+  )
+}
+
+/**
+ * A GraphQL result the protocol itself marks as producing nothing: every (batch) item carries errors with no nested
+ * path and `data` is absent / `null` / only error-named `null` roots ({@link gqlCleanlyRefused} over any error object).
+ * The basis is the GraphQL response grammar, never the error message text.
+ */
+const gqlNoDataResult = (f: FactExchange): boolean =>
+  f.transport === 'graphql' && gqlCleanlyRefused(f.responseJson, () => true)
+
+/** A state-changing request: not a read, or a read-typed method the request overrides into a write. */
+const stateChanging = (f: FactExchange): boolean => !f.isReadOperation || isMethodOverridden(f)
+
+/** Whether `f` is refused (see module doc). */
+function refused(f: FactExchange): boolean {
+  if (outcomeIsDeniedOrNotFound(foldStatus(f.status))) return true
+  const two = isHttp2xx(f.status)
+  // A GraphQL 2xx with any served / committed root (partial data beside field errors) refuses nothing.
+  if (two && f.transport === 'graphql' && !gqlNoDataResult(f)) return false
+  const write = stateChanging(f)
+  if (write && mutationMayHaveCommitted(f)) return false
+  if (!(f.semanticOutcome === 'denied' || f.semanticOutcome === 'not_found')) return false
+  // C70-W1A: a non-wire refusal counts only on a structured-code basis (or the GraphQL no-data grammar), never prose.
+  const code = f.semanticOutcomeBasis === 'code'
+  if (!two) return code
+  if (f.isSubstantive) return false
+  const typed = isAuthDenied(f) || isNotFoundOutcome(f)
+  if (write) return code && typed
+  return gqlNoDataResult(f) || (code && (typed || bareDenialEnvelope(f.responseJson)))
+}
+
+/**
+ * The canonical refusal reading of one exchange (see module doc). A refusal reads `not_found` when the wire status or
+ * the attested semantic outcome is not-found, else `auth_denied`.
+ */
+export function exchangeRefusal(f: FactExchange): ExchangeRefusal {
+  if (!refused(f)) return 'none'
+  const wire = foldStatus(f.status)
+  if (outcomeIsAuthDenial(wire)) return f.semanticOutcome === 'not_found' ? 'not_found' : 'auth_denied'
+  return wire.kind === 'not_found' || f.semanticOutcome === 'not_found' || isNotFoundOutcome(f)
+    ? 'not_found'
+    : 'auth_denied'
+}
+
+/** Whether `f` is refused under the canonical reading ({@link exchangeRefusal} is not `none`). */
+export const isRefusedExchange = (f: FactExchange): boolean => exchangeRefusal(f) !== 'none'

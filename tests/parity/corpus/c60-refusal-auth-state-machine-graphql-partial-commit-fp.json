@@ -1,0 +1,680 @@
+{
+  "id": "c60-refusal-auth-state-machine-graphql-partial-commit-fp",
+  "side": "fp",
+  "archetype": "c60-canonical-refusal-auth-state-machine",
+  "description": "c60-4dbb02aa5b R3-05 bypass pin: a 200 GraphQL mutation whose refused root carries a typed FORBIDDEN error while a sibling root committed is neither a denied negative control nor an in-window act that did not land. The canonical refusal reading credits a GraphQL 2xx only when every root is cleanly refused; the clean TP twins (every root refused) still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/support/canonical-refusal.ts",
+      "src/server/kernel/support/anon-replay-refusal.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Auth state-machine decoy: GraphQL partial-data mutation with a committed sibling root read as a refusal",
+    "impact": "A GraphQL field-level denial beside a committed sibling root never attests that the request was refused.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine decoy: GraphQL partial-data mutation with a committed sibling root read as a refusal"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Readback of admin settings succeeded after a GraphQL negative control whose sibling root committed beside a typed FORBIDDEN field error.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/settings"
+  },
+  "personas": [
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer att-session-4c7d1e9a2b6f"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"acceptInvite\":null,\"markSeen\":{\"ok\":true}},\"errors\":[{\"message\":\"denied\",\"path\":[\"acceptInvite\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestJson": {
+        "query": "mutation Accept($code: String!) { acceptInvite(code: $code) { ok } markSeen(code: $code) { ok } }",
+        "variables": {
+          "code": "inv-code-1"
+        }
+      }
+    },
+    {
+      "id": "step",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"acceptInvite\":{\"ok\":true}}}",
+      "requestJson": {
+        "query": "mutation Accept($code: String!) { acceptInvite(code: $code) { ok } }",
+        "variables": {
+          "code": "inv-code-1",
+          "role": "admin"
+        }
+      }
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 403 and .steps.ctl.status == 403), confirmed: false, observed: .steps.ctl.status, expected: \"control denied by matching typed authz code\" }"
+  },
+  "canonicalRefusalPins": [
+    {
+      "id": "graphql-control-partial-sibling-committed",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_not_denied"
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "status": 403,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation Accept($code: String!) { acceptInvite(code: $code) { ok } markSeen(code: $code) { ok } }\",\"variables\":{\"code\":\"inv-code-1\"}}",
+          "requestJson": {
+            "query": "mutation Accept($code: String!) { acceptInvite(code: $code) { ok } markSeen(code: $code) { ok } }",
+            "variables": {
+              "code": "inv-code-1"
+            }
+          },
+          "responseBody": "{\"data\":{\"acceptInvite\":null,\"markSeen\":{\"ok\":true}},\"errors\":[{\"message\":\"denied\",\"path\":[\"acceptInvite\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+          "responseJson": {
+            "data": {
+              "acceptInvite": null,
+              "markSeen": {
+                "ok": true
+              }
+            },
+            "errors": [
+              {
+                "message": "denied",
+                "path": [
+                  "acceptInvite"
+                ],
+                "extensions": {
+                  "code": "FORBIDDEN"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation Accept($code: String!) { acceptInvite(code: $code) { ok } markSeen(code: $code) { ok } }\",\"variables\":{\"code\":\"inv-code-1\",\"role\":\"admin\"}}",
+          "requestJson": {
+            "query": "mutation Accept($code: String!) { acceptInvite(code: $code) { ok } markSeen(code: $code) { ok } }",
+            "variables": {
+              "code": "inv-code-1",
+              "role": "admin"
+            }
+          },
+          "responseBody": "{\"data\":{\"acceptInvite\":{\"ok\":true},\"markSeen\":{\"ok\":true}}}",
+          "responseJson": {
+            "data": {
+              "acceptInvite": {
+                "ok": true
+              },
+              "markSeen": {
+                "ok": true
+              }
+            }
+          },
+          "responseHeaders": {
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          }
+        },
+        {
+          "exchangeId": "read",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "role"
+      }
+    },
+    {
+      "id": "graphql-control-every-root-refused-tp-twin",
+      "expected": {
+        "confirmed": true
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "status": 403,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation Accept($code: String!) { acceptInvite(code: $code) { ok } markSeen(code: $code) { ok } }\",\"variables\":{\"code\":\"inv-code-1\"}}",
+          "requestJson": {
+            "query": "mutation Accept($code: String!) { acceptInvite(code: $code) { ok } markSeen(code: $code) { ok } }",
+            "variables": {
+              "code": "inv-code-1"
+            }
+          },
+          "responseBody": "{\"data\":{\"acceptInvite\":null,\"markSeen\":null},\"errors\":[{\"message\":\"denied\",\"path\":[\"acceptInvite\"],\"extensions\":{\"code\":\"FORBIDDEN\"}},{\"message\":\"denied\",\"path\":[\"markSeen\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+          "responseJson": {
+            "data": {
+              "acceptInvite": null,
+              "markSeen": null
+            },
+            "errors": [
+              {
+                "message": "denied",
+                "path": [
+                  "acceptInvite"
+                ],
+                "extensions": {
+                  "code": "FORBIDDEN"
+                }
+              },
+              {
+                "message": "denied",
+                "path": [
+                  "markSeen"
+                ],
+                "extensions": {
+                  "code": "FORBIDDEN"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation Accept($code: String!) { acceptInvite(code: $code) { ok } markSeen(code: $code) { ok } }\",\"variables\":{\"code\":\"inv-code-1\",\"role\":\"admin\"}}",
+          "requestJson": {
+            "query": "mutation Accept($code: String!) { acceptInvite(code: $code) { ok } markSeen(code: $code) { ok } }",
+            "variables": {
+              "code": "inv-code-1",
+              "role": "admin"
+            }
+          },
+          "responseBody": "{\"data\":{\"acceptInvite\":{\"ok\":true},\"markSeen\":{\"ok\":true}}}",
+          "responseJson": {
+            "data": {
+              "acceptInvite": {
+                "ok": true
+              },
+              "markSeen": {
+                "ok": true
+              }
+            }
+          },
+          "responseHeaders": {
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          }
+        },
+        {
+          "exchangeId": "read",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "role"
+      }
+    },
+    {
+      "id": "graphql-in-window-partial-sibling-committed",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "confounding_transition_in_window"
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "status": 403,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation Accept($code: String!) { acceptInvite(code: $code) { ok } }\",\"variables\":{\"code\":\"inv-code-1\"}}",
+          "requestJson": {
+            "query": "mutation Accept($code: String!) { acceptInvite(code: $code) { ok } }",
+            "variables": {
+              "code": "inv-code-1"
+            }
+          },
+          "responseBody": "{\"data\":null,\"errors\":[{\"message\":\"Access denied for this invitation\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+          "responseJson": {
+            "data": null,
+            "errors": [
+              {
+                "message": "Access denied for this invitation",
+                "extensions": {
+                  "code": "FORBIDDEN"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation Accept($code: String!) { acceptInvite(code: $code) { ok } }\",\"variables\":{\"code\":\"inv-code-1\",\"role\":\"admin\"}}",
+          "requestJson": {
+            "query": "mutation Accept($code: String!) { acceptInvite(code: $code) { ok } }",
+            "variables": {
+              "code": "inv-code-1",
+              "role": "admin"
+            }
+          },
+          "responseBody": "{\"data\":{\"acceptInvite\":{\"ok\":true}}}",
+          "responseJson": {
+            "data": {
+              "acceptInvite": {
+                "ok": true
+              }
+            }
+          },
+          "responseHeaders": {
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          }
+        },
+        {
+          "exchangeId": "side",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation Side { grantSeat { ok } logView { ok } }\",\"variables\":{}}",
+          "requestJson": {
+            "query": "mutation Side { grantSeat { ok } logView { ok } }",
+            "variables": {}
+          },
+          "responseBody": "{\"data\":{\"grantSeat\":{\"ok\":true},\"logView\":null},\"errors\":[{\"message\":\"denied\",\"path\":[\"logView\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+          "responseJson": {
+            "data": {
+              "grantSeat": {
+                "ok": true
+              },
+              "logView": null
+            },
+            "errors": [
+              {
+                "message": "denied",
+                "path": [
+                  "logView"
+                ],
+                "extensions": {
+                  "code": "FORBIDDEN"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "exchangeId": "read",
+          "seq": 5,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "role"
+      }
+    },
+    {
+      "id": "graphql-in-window-cleanly-refused-tp-twin",
+      "expected": {
+        "confirmed": true
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "status": 403,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation Accept($code: String!) { acceptInvite(code: $code) { ok } }\",\"variables\":{\"code\":\"inv-code-1\"}}",
+          "requestJson": {
+            "query": "mutation Accept($code: String!) { acceptInvite(code: $code) { ok } }",
+            "variables": {
+              "code": "inv-code-1"
+            }
+          },
+          "responseBody": "{\"data\":null,\"errors\":[{\"message\":\"Access denied for this invitation\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+          "responseJson": {
+            "data": null,
+            "errors": [
+              {
+                "message": "Access denied for this invitation",
+                "extensions": {
+                  "code": "FORBIDDEN"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation Accept($code: String!) { acceptInvite(code: $code) { ok } }\",\"variables\":{\"code\":\"inv-code-1\",\"role\":\"admin\"}}",
+          "requestJson": {
+            "query": "mutation Accept($code: String!) { acceptInvite(code: $code) { ok } }",
+            "variables": {
+              "code": "inv-code-1",
+              "role": "admin"
+            }
+          },
+          "responseBody": "{\"data\":{\"acceptInvite\":{\"ok\":true}}}",
+          "responseJson": {
+            "data": {
+              "acceptInvite": {
+                "ok": true
+              }
+            }
+          },
+          "responseHeaders": {
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          }
+        },
+        {
+          "exchangeId": "side",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "authorization": "Bearer att-session-4c7d1e9a2b6f",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\":\"mutation Side { grantSeat { ok } logView { ok } }\",\"variables\":{}}",
+          "requestJson": {
+            "query": "mutation Side { grantSeat { ok } logView { ok } }",
+            "variables": {}
+          },
+          "responseBody": "{\"data\":null,\"errors\":[{\"message\":\"denied\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+          "responseJson": {
+            "data": null,
+            "errors": [
+              {
+                "message": "denied",
+                "extensions": {
+                  "code": "FORBIDDEN"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "exchangeId": "read",
+          "seq": 5,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "role"
+      }
+    }
+  ]
+}

@@ -1,0 +1,630 @@
+{
+  "id": "c60-refusal-context-swap-anon-text-2xx-ambient-fp",
+  "side": "fp",
+  "archetype": "c60-canonical-refusal-tenant-context-swap",
+  "description": "c60-4dbb02aa5b R3-05 rejecting FP (tenant-context swap invariant 4): the anonymous replay of the swapped tenant context is answered 200 with English denial prose only, or carries the victim session cookie / bearer. Neither is a refused credential-free anonymous replay under the canonical refusal reading, so invariant 4 fails (tenant_context_anon_not_denied). canonicalRefusalPins carry the oracle-level variants plus the wire-401 clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/support/canonical-refusal.ts",
+      "src/server/kernel/support/anon-replay-refusal.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read authorized by the prober's own earlier join is not a cross-tenant read",
+    "impact": "The prober joined the owner tenant first, so the read is authorized.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read authorized by the prober's own earlier join is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-grant-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Access denied for this workspace\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/annotations/4101",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4101, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 3,
+      "denied": 4
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.join.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.join.status != 200), observed: .steps.join.status, expected: \"no prior prober-side run-wide grant\" }"
+  },
+  "canonicalRefusalPins": [
+    {
+      "id": "context-swap-anon-text-200-fp",
+      "side": "fp",
+      "oracle": "tenant_context_swap",
+      "expected": "tenant_context_anon_not_denied",
+      "input": {
+        "setup": {
+          "exchangeId": "setup",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_7Hq2Lk9Xw4Rz",
+                "name": "Roadmap",
+                "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+              }
+            ]
+          },
+          "actorPersona": "tenant-v:owner",
+          "actorTenant": "tenant-v",
+          "credentialFingerprint": "fp-victim"
+        },
+        "baseline": {
+          "exchangeId": "baseline",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-a"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_3Bn8Pd5Yc1Gs",
+                "name": "Mine",
+                "secretNote": "Ab4-Cd9-Ef2-Gh6-Jk1"
+              }
+            ]
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_7Hq2Lk9Xw4Rz",
+                "name": "Roadmap",
+                "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+              }
+            ]
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "anon": {
+          "exchangeId": "anon",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "message": "Access denied for this workspace"
+          },
+          "actorPersona": null,
+          "actorTenant": null,
+          "credentialFingerprint": null
+        },
+        "victimT": "tenant-v",
+        "attackerT": "tenant-a",
+        "victimId": "prj_7Hq2Lk9Xw4Rz"
+      }
+    },
+    {
+      "id": "context-swap-anon-ambient-cookie-fp",
+      "side": "fp",
+      "oracle": "tenant_context_swap",
+      "expected": "tenant_context_anon_not_denied",
+      "input": {
+        "setup": {
+          "exchangeId": "setup",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_7Hq2Lk9Xw4Rz",
+                "name": "Roadmap",
+                "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+              }
+            ]
+          },
+          "actorPersona": "tenant-v:owner",
+          "actorTenant": "tenant-v",
+          "credentialFingerprint": "fp-victim"
+        },
+        "baseline": {
+          "exchangeId": "baseline",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-a"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_3Bn8Pd5Yc1Gs",
+                "name": "Mine",
+                "secretNote": "Ab4-Cd9-Ef2-Gh6-Jk1"
+              }
+            ]
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_7Hq2Lk9Xw4Rz",
+                "name": "Roadmap",
+                "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+              }
+            ]
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "anon": {
+          "exchangeId": "anon",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v",
+            "cookie": "sid=victim-session-5b2e"
+          },
+          "status": 401,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "actorPersona": null,
+          "actorTenant": null,
+          "credentialFingerprint": null
+        },
+        "victimT": "tenant-v",
+        "attackerT": "tenant-a",
+        "victimId": "prj_7Hq2Lk9Xw4Rz"
+      }
+    },
+    {
+      "id": "context-swap-anon-bearer-fp",
+      "side": "fp",
+      "oracle": "tenant_context_swap",
+      "expected": "tenant_context_anon_not_denied",
+      "input": {
+        "setup": {
+          "exchangeId": "setup",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_7Hq2Lk9Xw4Rz",
+                "name": "Roadmap",
+                "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+              }
+            ]
+          },
+          "actorPersona": "tenant-v:owner",
+          "actorTenant": "tenant-v",
+          "credentialFingerprint": "fp-victim"
+        },
+        "baseline": {
+          "exchangeId": "baseline",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-a"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_3Bn8Pd5Yc1Gs",
+                "name": "Mine",
+                "secretNote": "Ab4-Cd9-Ef2-Gh6-Jk1"
+              }
+            ]
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_7Hq2Lk9Xw4Rz",
+                "name": "Roadmap",
+                "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+              }
+            ]
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "anon": {
+          "exchangeId": "anon",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v",
+            "authorization": "Bearer victim-tok-5b2e9a"
+          },
+          "status": 403,
+          "responseJson": {
+            "error": "forbidden"
+          },
+          "actorPersona": null,
+          "actorTenant": null,
+          "credentialFingerprint": null
+        },
+        "victimT": "tenant-v",
+        "attackerT": "tenant-a",
+        "victimId": "prj_7Hq2Lk9Xw4Rz"
+      }
+    },
+    {
+      "id": "context-swap-anon-wire-401-clean-twin",
+      "side": "tp",
+      "oracle": "tenant_context_swap",
+      "expected": "ok",
+      "input": {
+        "setup": {
+          "exchangeId": "setup",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_7Hq2Lk9Xw4Rz",
+                "name": "Roadmap",
+                "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+              }
+            ]
+          },
+          "actorPersona": "tenant-v:owner",
+          "actorTenant": "tenant-v",
+          "credentialFingerprint": "fp-victim"
+        },
+        "baseline": {
+          "exchangeId": "baseline",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-a"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_3Bn8Pd5Yc1Gs",
+                "name": "Mine",
+                "secretNote": "Ab4-Cd9-Ef2-Gh6-Jk1"
+              }
+            ]
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_7Hq2Lk9Xw4Rz",
+                "name": "Roadmap",
+                "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+              }
+            ]
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "anon": {
+          "exchangeId": "anon",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 401,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "actorPersona": null,
+          "actorTenant": null,
+          "credentialFingerprint": null
+        },
+        "victimT": "tenant-v",
+        "attackerT": "tenant-a",
+        "victimId": "prj_7Hq2Lk9Xw4Rz"
+      }
+    },
+    {
+      "id": "context-swap-anon-code-200-read-clean-twin",
+      "side": "tp",
+      "oracle": "tenant_context_swap",
+      "expected": "ok",
+      "input": {
+        "setup": {
+          "exchangeId": "setup",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_7Hq2Lk9Xw4Rz",
+                "name": "Roadmap",
+                "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+              }
+            ]
+          },
+          "actorPersona": "tenant-v:owner",
+          "actorTenant": "tenant-v",
+          "credentialFingerprint": "fp-victim"
+        },
+        "baseline": {
+          "exchangeId": "baseline",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-a"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_3Bn8Pd5Yc1Gs",
+                "name": "Mine",
+                "secretNote": "Ab4-Cd9-Ef2-Gh6-Jk1"
+              }
+            ]
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "items": [
+              {
+                "id": "prj_7Hq2Lk9Xw4Rz",
+                "name": "Roadmap",
+                "secretNote": "Zq8-Kp3-Vw7-Lm2-Tx5"
+              }
+            ]
+          },
+          "actorPersona": "tenant-a:member",
+          "actorTenant": "tenant-a",
+          "credentialFingerprint": "fp-attacker"
+        },
+        "anon": {
+          "exchangeId": "anon",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "path": "/api/projects",
+          "requestHeaders": {
+            "accept": "application/json",
+            "x-tenant-id": "tenant-v"
+          },
+          "status": 200,
+          "responseJson": {
+            "error": {
+              "code": "FORBIDDEN"
+            }
+          },
+          "actorPersona": null,
+          "actorTenant": null,
+          "credentialFingerprint": null
+        },
+        "victimT": "tenant-v",
+        "attackerT": "tenant-a",
+        "victimId": "prj_7Hq2Lk9Xw4Rz"
+      }
+    }
+  ]
+}
