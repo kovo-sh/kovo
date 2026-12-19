@@ -52,7 +52,14 @@ import {
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 export interface ProvePriorRunGrantPersonas {
-  readonly personaInfoOf: (persona: string) => {
+  /**
+   * The tenant / role of `persona` on the run fact `fact` rode (`null`: no matching fact): a host sign-in resolves its
+   * incarnation (round-end tombstones included), never the configured directory's `tenant: null` for an ended id.
+   */
+  readonly personaInfoOf: (
+    persona: string,
+    fact: { readonly seq: number; readonly fingerprint: string | null } | null,
+  ) => {
     readonly tenant: string | null
     readonly role: string | null
   }
@@ -193,7 +200,9 @@ function toPriorRunGrant(
   const fact = factLog.getExchange(ex.exchangeId)
   const url = new URL(ex.pathAndQuery, ex.origin)
   const persona = ex.persona ?? null
-  const info = persona ? dir.personaInfoOf(persona) : { tenant: null, role: null }
+  const fingerprint = persona ? factCredentialFingerprintOf(custody) : null
+  const at = fact ? { seq: fact.seq, fingerprint } : null
+  const info = persona ? dir.personaInfoOf(persona, at) : { tenant: null, role: null }
   // DISTILLED-V7-GRANT-LISTING-QUERY-FILTER: the sealed raw wire body first (the round view's `wireRequestBodyOf` order). A
   // pre-parsed decode alone seals `pre_parsed_lossy`, so every earlier-round hop read as a blind redeemer of any handle.
   const requestBody = ex.requestBody ?? ex.requestJson
@@ -214,7 +223,7 @@ function toPriorRunGrant(
     actorTenant: info.tenant,
     actorRole: info.role,
     // EP-PROBE-ISO P0-2: the credential this exchange rode, as attested when it landed (never the persona's latest).
-    credentialFingerprint: persona ? factCredentialFingerprintOf(custody) : null,
+    credentialFingerprint: fingerprint,
     // C10V16-P0-3: the proof pool's run-wide axis (`seq` included); a candidate with no fact keeps its index, unstamped.
     ...(fact ? runAxisStampsOf(factLog, fact) : {}),
   }

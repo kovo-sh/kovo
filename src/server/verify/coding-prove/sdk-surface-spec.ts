@@ -298,6 +298,7 @@ export const AUTH_HANDSHAKE_FAILURE_REASONS = [
   'redirect_loop',
   'secret_in_url',
   'secret_foreign_origin',
+  'secret_retired',
   'capture_missing',
   'id_token_unattested',
   'principal_alias_rejected',
@@ -338,6 +339,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'declared rank alone; `anon` is always present, any other slot the topology cannot fill is `undefined`',
     '(`kovo.users.admin ?? owner`). Pass users into helpers as parameters (`(user: KovoUser) => ...`) or loop',
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
+    "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",
+    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })`.',
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
@@ -537,6 +540,13 @@ interface KovoUsers {
   readonly admin: KovoUser | undefined
   /** Always present: the unauthenticated \`anonymous\` entry every run carries. */
   readonly anon: KovoUser; readonly all: readonly KovoUser[]
+  /**
+   * This round's disposable account: host-minted \`ephemeralEmail\` / \`ephemeralPassword\` placeholders, substituted
+   * only in header / body carriers of \`loginAs\` flow steps and \`newPage\` fills (never a url), masked on every
+   * response. Round-owned: round 2 gets a new account, round end retires it; a \`429\` on a step carrying it retires it
+   * (\`secret_retired\`) and the next call returns a fresh one.
+   */
+  disposable(): { readonly email: string; readonly password: string }
 }
 
 /** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`; it is ALWAYS the 1st argument, before the url. */
