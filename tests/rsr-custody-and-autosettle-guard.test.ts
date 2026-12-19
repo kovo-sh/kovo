@@ -1,5 +1,5 @@
 /**
- * RSR-W0 (`DECISION: RSR-EXEC: a + b`, Rung-1, < 5s, in-process fakes only): custody bugs + the auto-settle guard.
+ * RSR-W0 (`DECISION: RSR-EXEC: a + b`, Rung-1, < 5s, loopback only): custody bugs + the auto-settle guard.
  *
  *   1. Session shield: an `authMutation` probe is never a shield opt-in. A mutated credential the target accepts still
  *      ends / rotates / tears down the shared persona, so logout, session deletion and account teardown stay denied on
@@ -11,11 +11,14 @@
  *      closed: the epoch stays open).
  *   3. Auto-settle guard: a lone registry fit whose explore round wrote state no `victimSetup` created, or whose
  *      `afterEach` restore failed, reads `held_destructive` (explore + 2 proof rounds would run the write 3x) and the
- *      worker never proves it. Clean twin: a setup-created object still reads `promote`.
+ *      worker never proves it. Real-wire twin (loopback HTTP store, real kernel): a setup-created object still reads
+ *      `promote` and its replay confirms with the outer `kernel_confirmed` reasonCode; an owner-scoped store bails and a
+ *      forced replay never confirms (0 FP).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { describe, it } from 'node:test'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { describe, it, type TestContext } from 'node:test'
 import type { AuthMutation } from '../src/replay-spec.ts'
 import { SHARED_IMMUTABLE_ACCOUNT } from '../src/server/boundary/transport/broker-session-generations.ts'
 import {
@@ -48,6 +51,7 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 // ---- 1. session shield ----
@@ -193,41 +197,67 @@ const persona = (id: string, tenant: string): CodingProvePersonaInfo => ({
   routingHeaders: {},
 })
 
-/** A leaky item store: any authenticated persona reads any tenant's item. */
-function leakyStore() {
+/**
+ * An item store (anonymous `401`): `leaky` serves any tenant's item to any authenticated persona; the clean twin answers
+ * another tenant `404`.
+ */
+function itemStore(leaky: boolean) {
   const items = new Map<string, { owner: string; name: unknown }>()
   let next = 41
-  const app = (who: string, method: string, path: string, body: string | undefined) => {
-    const parsed = (JSON.parse(body ?? '{}') as { name?: unknown }).name
+  return (who: string, method: string, path: string, body: string) => {
+    if (who === 'anonymous') return { status: 401, body: '{}' }
+    const parsed = (JSON.parse(body || '{}') as { name?: unknown }).name
     if (method === 'POST' && path === '/items') {
       const id = String(++next)
       items.set(id, { owner: who, name: parsed })
       return { status: 201, body: JSON.stringify({ id }) }
     }
     const item = items.get(path.split('/')[2] ?? '')
-    if (item === undefined) return { status: 404, body: '{}' }
+    if (item === undefined || (!leaky && item.owner !== who)) return { status: 404, body: '{}' }
     if (method === 'PATCH') item.name = parsed
     return { status: 200, body: JSON.stringify(item) }
   }
-  return app
 }
 
-async function exploreOn(script: string): Promise<ExploreAutoSettle> {
-  const app = leakyStore()
+/**
+ * Real-wire twin: a loopback HTTP item store (`x-persona` names the caller) behind a real prove host and the real
+ * kernel (`proveHostTestPorts`); every brokered request crosses the loopback socket.
+ */
+async function loopbackStoreHost(t: Pick<TestContext, 'after'>, leaky: boolean) {
+  const app = itemStore(leaky)
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      const who = String(req.headers['x-persona'] ?? 'anonymous')
+      const path = new URL(req.url ?? '/', 'http://loopback').pathname
+      const r = app(who, req.method ?? 'GET', path, raw)
+      res.writeHead(r.status, { 'content-type': 'application/json' })
+      res.end(r.body)
+    })
+  })
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
     runId: `rsr-autosettle-${randomUUID()}`,
-    targetOrigin: 'http://127.0.0.1:9',
+    targetOrigin: listener.origin,
     personas: attestedPersonas([persona('alice', 't-a'), persona('bob', 't-b')]),
     send: async (who: string, req: RuntimeHttpRequest) => {
-      const body = typeof req.body === 'string' ? req.body : undefined
-      const r = app(who, req.method ?? 'GET', new URL(req.url).pathname, body)
-      return { status: r.status, headers: { 'content-type': 'application/json' }, body: r.body }
+      const url = new URL(req.url)
+      const res = await fetch(`${listener.origin}${url.pathname}${url.search}`, {
+        method: req.method ?? 'GET',
+        headers: { 'content-type': 'application/json', 'x-persona': who },
+        body: typeof req.body === 'string' ? req.body : undefined,
+        redirect: 'manual',
+      })
+      return { status: res.status, headers: { 'content-type': 'application/json' }, body: await res.text() }
     },
   })
-  const out = await host.runExploreScript({ timeoutMs: 4_000, script })
-  assert.equal(out.ok, true, JSON.stringify(out.error))
-  return out.autoSettle
+  const explore = async (script: string): Promise<ExploreAutoSettle> => {
+    const out = await host.runExploreScript({ timeoutMs: 4_000, script })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    return out.autoSettle
+  }
+  return { host, explore }
 }
 
 /**
@@ -283,15 +313,41 @@ await kovo.diff({
   control: id => owner.fetch('/items/' + id),
   probe: id => outsider.fetch('/items/' + id),
 })`
+/** The outer `reasonCode` of a two-round proof the untouched kernel confirmed. */
+const PROMOTED_REASON = 'kernel_confirmed'
 const FAILED_RESTORE = `afterEach(() => { throw new Error('restore failed') })\n${READ_DIFF}`
 
 describe('auto-settle: a lone fit is held when its explore round left state a replay would mutate again', () => {
-  it('clean twin: a setup-created object still promotes', async () => {
-    assert.equal((await exploreOn(READ_DIFF)).kind, 'promote')
+  it('clean twin: a setup-created object still promotes and only the real kernel confirms its replay', async t => {
+    const { host, explore } = await loopbackStoreHost(t, true)
+    const settle = await explore(READ_DIFF)
+    assert.equal(settle.kind, 'promote', JSON.stringify(settle))
+    const proof = await host.runProofScript({
+      oracle: settle.oracle,
+      mode: settle.mode,
+      opId: settle.op,
+      script: READ_DIFF,
+      timeoutMs: 4_000,
+    })
+    assert.equal(proof.confirmed, true, JSON.stringify(proof))
+    assert.equal(proof.reasonCode, PROMOTED_REASON, JSON.stringify(proof))
   })
 
-  it('holds a round with a failed afterEach restore', async () => {
-    const settle = await exploreOn(FAILED_RESTORE)
+  it('clean twin: an owner-scoped store never promotes and a forced replay never confirms (0 FP)', async t => {
+    const { host, explore } = await loopbackStoreHost(t, false)
+    assert.equal((await explore(READ_DIFF)).kind, 'bail_denied')
+    const forced = await host.runProofScript({
+      oracle: 'cross_tenant_read',
+      mode: 'read',
+      script: READ_DIFF,
+      timeoutMs: 4_000,
+    })
+    assert.equal(forced.confirmed, false, JSON.stringify(forced))
+    assert.notEqual(forced.reasonCode, PROMOTED_REASON)
+  })
+
+  it('holds a round with a failed afterEach restore (real wire)', async t => {
+    const settle = await (await loopbackStoreHost(t, true)).explore(FAILED_RESTORE)
     assert.equal(settle.kind, 'held_destructive')
     assert.equal(settle.cause, 'cleanup_warnings')
     assert.equal(settle.oracle, 'cross_tenant_read')
