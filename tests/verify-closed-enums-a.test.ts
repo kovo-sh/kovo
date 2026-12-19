@@ -194,7 +194,7 @@ describe('BL scanner: no literal wordlist Set left in the converted closed enums
     // OOB_CONFIRMING_PROTOCOLS: wire protocol names of collector hits (external vocabulary, exported Set API).
     assert.equal(counts.get('support/oob-custody-assembly.ts') ?? 0, 1)
     // ASYNC_KOVO_MEMBERS: `kovo.*` SDK member names (external vocabulary). Shrink-only: the
-    // single-pass static preflight (c86 W1-C1) may lose them, never gain a wordlist Set.
-    assert.ok((counts.get('prove-script-preflight.ts') ?? 0) <= 2)
+    // single-pass static preflight scan (c86 W1-C1) may lose them, never gain a wordlist Set.
+    assert.ok((counts.get('prove-script-scan.ts') ?? 0) <= 2)
   })
 })
