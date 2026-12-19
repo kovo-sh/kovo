@@ -32,7 +32,7 @@ import {
   type PathMoveLedger,
 } from './lib/path-aliases.ts'
 import {
-  extractResolvedImports,
+  extractResolvedSourceFileImports,
   loadResolverConfig,
   type ResolvedImportEdge,
   type ResolverConfig,
@@ -138,6 +138,16 @@ export function createRepoContext(rootDir: string): RepoInvariantContext {
     return out
   }
 
+  const sourceFile = (rel: string): ts.SourceFile => {
+    let sf = parsed.get(rel)
+    if (sf === undefined) {
+      const kind = rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+      sf = ts.createSourceFile(join(root, rel), read(rel), ts.ScriptTarget.Latest, true, kind)
+      parsed.set(rel, sf)
+    }
+    return sf
+  }
+
   return {
     root,
     read,
@@ -149,20 +159,12 @@ export function createRepoContext(rootDir: string): RepoInvariantContext {
       const all = walk(top)
       return top === dirRel ? all : all.filter(rel => rel.startsWith(`${dirRel}/`))
     },
-    sourceFile: rel => {
-      let sf = parsed.get(rel)
-      if (sf === undefined) {
-        const kind = rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-        sf = ts.createSourceFile(join(root, rel), read(rel), ts.ScriptTarget.Latest, true, kind)
-        parsed.set(rel, sf)
-      }
-      return sf
-    },
+    sourceFile,
     canonical: rel => resolveCanonicalPath(rel, ledger()),
     imports: rel => {
       let out = edges.get(rel)
       if (out === undefined)
-        edges.set(rel, (out = extractResolvedImports(rel, resolver(), read(rel))))
+        edges.set(rel, (out = extractResolvedSourceFileImports(sourceFile(rel), rel, resolver())))
       return out
     },
     layers,

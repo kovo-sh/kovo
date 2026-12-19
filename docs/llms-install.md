@@ -242,7 +242,7 @@ clone:
 - `lab.json`: the real external services the app still needs (committed; see below).
 - `.env.example`: the variable names from `.env` with empty values, so the next person knows what to fill in
   (committed).
-- `.env`: secrets and test-mode keys, and nothing else. **Never committed.**
+- `.env`: secrets and test-mode keys for real services, and nothing else. **Never committed.**
 
 Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env` on the services that need
 them (relative to `.kovo/`), or `${NAME}`. Never paste a secret value into any other file. Use test-mode keys only
@@ -261,7 +261,8 @@ On every `kovo lab boot`, Kovo:
   everything it reports;
 - refuses to boot (`data.stage` `validate`, `data.fixBy` `compose_file`) when a file under `.kovo/` that git would
   commit contains a value from `.kovo/.env`. `message` names the variable and the file: remove the value from
-  that file and reference the variable instead. If the value is not a secret, move it out of `.kovo/.env`;
+  that file and reference the variable instead. If the value is not a secret (such as a fake Emulate key), delete
+  it from `.kovo/.env` and keep it in that file;
 - refuses to boot when git tracks `.kovo/.env` itself. Ask the user to run `git rm --cached .kovo/.env`.
 
 ### External services
@@ -272,6 +273,11 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    `http://mock-idp:8080`) and mail catcher (SMTP `mock-smtp:2525`), and its proofs rely on their records. Point
    the app's OIDC sign-in (for example a Google, Microsoft or Okta login through an OIDC library) and its outgoing
    email at those names. Never add Emulate, Mailpit or any other fake for sign-in or email: one fake per service.
+   These two names answer only while a Kovo scan runs: Kovo starts them for each scan and stops them after it. During
+   `kovo lab boot` they do not exist (`mock-idp` does not resolve, and `mock-smtp:2525` gives no banner), so the app
+   must start without contacting them. Use the app's own settings to fetch OIDC discovery on first sign-in instead
+   of at startup, and to skip any SMTP check at startup. If the app cannot start without reaching them, leave OIDC
+   sign-in or email unset in the lab, boot without it, and tell the user which feature the scan cannot cover.
 2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
    inside the lab. Use it for services Kovo does not fake, such as Stripe, GitHub (REST API and OAuth apps), Slack,
    Twilio, AWS, Linear, Shopify, Clerk, Vercel, MongoDB Atlas and AI APIs. Use it only when the app's SDK can be
@@ -500,7 +506,7 @@ computer (for example `ssh -L 8000:127.0.0.1:8000 <server>`) before opening the 
 
 Next, the user can start a scan from the dashboard. Before the first scan, tell the user its spend cap in plain words:
 "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it." Use their
-answer: pick the matching `Quick`, `Standard` or `Deep` budget chip in the dashboard, or pass
+answer: pick the matching `$10`, `$25` or `$50` budget chip in the dashboard, or pass
 `--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never with `--budget`). The
 `kovo scan --json` envelope reports the choice in `data.budget` (`preset` and `usd`). To fix findings with you, add Kovo's MCP server (`kovo mcp`) to
 this coding agent; it lists findings and re-checks each fix.

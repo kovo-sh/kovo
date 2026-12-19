@@ -7,8 +7,10 @@
  *   2. emit-equivalence (`kernel-emit-equivalence.ts`: emitted JS token-identical, or a proven dead-export deletion).
  * Comment / JSDoc / type-only edits emit identical JS and pass; any edit to an emitted string, number, operator,
  * regex or control flow changes the emit and fails closed (it needs the independent review lane instead).
+ *
+ * This module only parses the trailer; `scripts/check-kernel-review.ts` is the one authoritative verifier: it drops
+ * format-/emit-equivalent files first, so a claim over any remaining kernel file fails closed there.
  */
-import { partitionEmitEquivalentKernelFiles } from './kernel-emit-equivalence.ts'
 
 const KERNEL_COSMETIC_TRAILER_RE = /^\s*Kernel-cosmetic:\s*(.*)$/im
 const MIN_REASON_CHARS = 6
@@ -28,29 +30,3 @@ export function parseKernelCosmeticTrailer(text: string): KernelCosmeticTrailer 
 }
 
 export const MALFORMED_COSMETIC_HINT = 'expected "Kernel-cosmetic: <reason (min 6 chars)>"'
-
-export type KernelCosmeticClaimResult =
-  | { ok: true; checkedFiles: string[] }
-  | { ok: false; failedFiles: Array<{ file: string; reason: string }> }
-
-/**
- * Verify a claim over `kernelFiles` — the files `partitionFormatEquivalentKernelFiles` already left behavioral, so
- * only the emit-equivalence proof remains. Every file must be proven; any doubt fails the whole claim closed.
- */
-export function verifyKernelCosmeticClaim(opts: {
-  rootDir: string
-  baseRef: string | null
-  headRef: string
-  kernelFiles: readonly string[]
-}): KernelCosmeticClaimResult {
-  const split = partitionEmitEquivalentKernelFiles(opts)
-  if (split.behavioral.length === 0)
-    return { ok: true, checkedFiles: [...new Set(opts.kernelFiles)].sort() }
-  return {
-    ok: false,
-    failedFiles: split.failures.map(f => ({
-      file: f.file,
-      reason: `not format-equivalent (pinned oxfmt + strict AST) and not emit-equivalent: ${f.reason}`,
-    })),
-  }
-}
