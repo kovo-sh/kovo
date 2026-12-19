@@ -9,8 +9,8 @@
  *  - removal: bob files two cards on his list; alice (whose read of the list is a 403) unlists one (`DELETE` of the card
  *    under the listing's collection path; the card itself stays):
  *    the W1c `collection_removal` move (`prove-causal-rehome-producer.ts`) settles on `judgeRehomeMove`; the clean twin
- *    (alice refused) never confirms (0 FP). CC-R4: a `mode: 'delete'` round settles the same claim (its receipt names
- *    `delete`).
+ *    (alice refused) never confirms (0 FP). CC-R4: a `mode: 'delete'` round reaches the same causal write settlement and
+ *    fails closed (`control_first_anon_missing`: no CONTROL_FIRST control is brokered for a canary-less delete).
  *  - attach: alice PATCHes bob's item onto a board she created: the host arms `rehome_attach`, and the kernel's CE-03
  *    grant provenance refuses it today (the owner's readback carries the container handle the server volunteered to the
  *    prober: `unattested_cross_tenant_link`), fail closed, never a host miss.
@@ -314,13 +314,13 @@ describe('Canary-less R3: pre-seeded read + rehome loopback twin', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
   })
 
-  it('removal, delete mode: the canary-less delete round settles the same collection_removal', async t => {
+  it('removal, delete mode: the canary-less delete round reaches the causal write settlement, fail closed', async t => {
+    // A canary-less delete round brokers no CONTROL_FIRST anonymous control (C93 W0-D pins that), so the unsafe probe's
+    // claim is a named host miss on the causal path, never the legacy missing-canary exit and never a confirmation.
     const out = await prove(t, 'vulnerable', 'removal', 'delete')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    const receipt = (out as { receipt?: Record<string, { mode: string; causalFamily: string }> })
-      .receipt
-    assert.equal(receipt?.['round1']?.mode, 'delete', JSON.stringify(out))
-    assert.equal(receipt?.['round1']?.causalFamily, 'small_domain_transition', JSON.stringify(out))
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'causal_write_unarmed', JSON.stringify(out))
+    assert.match(out.hint ?? '', /control_first_anon_missing/, JSON.stringify(out))
   })
 
   it('removal, delete mode, clean twin: a refused delete never confirms (0 FP)', async t => {
