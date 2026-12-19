@@ -27,8 +27,11 @@ export type PoolNode = {
   softAffinityLeases?: number
   [field: string]: unknown
 }
-/** In-flight fold of one node (pool-headroom leaseInflight). */
-export type Inflight = { cores: number; ramGb: number; jobs: number }
+/**
+ * In-flight fold of one node (pool-headroom leaseInflight). `gates` counts its live GATE_JOB_KINDS leases; folds
+ * built without the lease ledger (pool-scheduler `inflightLoad`) carry none.
+ */
+export type Inflight = { cores: number; ramGb: number; jobs: number; readonly gates?: number }
 type Headroom = { usableCores: number; usableRamGb: number; effectiveFreeRatio: number }
 type Decision = {
   action: 'place' | 'wait'
@@ -72,6 +75,12 @@ export const LEASE_SPREAD_PENALTY = 0.1
 /** Per-lease rank penalty for a fleet of `nodeCount` candidates: one fleet share, never below LEASE_SPREAD_PENALTY. */
 export function leaseSpreadPenalty(nodeCount: number): number {
   return Math.max(LEASE_SPREAD_PENALTY, 1 / Math.max(2, Number(nodeCount) || 0))
+}
+
+/** Live gate-class leases (pool-headroom GATE_JOB_KINDS) in one node's in-flight fold (0 when unfolded). */
+export function liveGateLeases(inflight: Inflight | undefined): number {
+  const gates = Number(inflight?.gates)
+  return Number.isInteger(gates) && gates > 0 ? gates : 0
 }
 
 const finiteNum = (v: unknown): number | null =>
@@ -151,9 +160,11 @@ export function parseBenchmarkField(value: number): number | null {
 }
 
 /**
- * Rank penalty (headroom ratio) of `node` for `jobKind` given its live in-flight fold `{ jobs }` among `nodeCount`
- * candidates: lease spread (live leases plus the node's soft-affinity `softAffinityLeases`) + container occupancy
- * (every kind) + benchmark aversion (BENCHMARK_AVERSE_KINDS).
+ * Rank penalty (headroom ratio) of `node` for `jobKind` given its live in-flight fold `{ jobs, gates }` among
+ * `nodeCount` candidates: lease spread (live leases plus the node's soft-affinity `softAffinityLeases`, each live gate
+ * lease counted a second time) + container occupancy (every kind) + benchmark aversion (BENCHMARK_AVERSE_KINDS).
+ * A gate lease's billed CPU decays to 0 after LAUNCH_CPU_DECAY_MS while its shards keep the node busy for the gate's
+ * whole life, so its extra fleet share keeps a gate-holding node ranked behind idle siblings after the decay.
  */
 export function placementRankPenalty(
   node: PoolNode,
@@ -161,7 +172,10 @@ export function placementRankPenalty(
   inflight: Inflight | undefined,
   nodeCount: number,
 ): number {
-  const leases = (Number(inflight?.jobs) || 0) + (finiteNum(node?.softAffinityLeases) ?? 0)
+  const leases =
+    (Number(inflight?.jobs) || 0) +
+    liveGateLeases(inflight) +
+    (finiteNum(node?.softAffinityLeases) ?? 0)
   const bench = BENCHMARK_AVERSE_KINDS.some(k => k === jobKind)
     ? Number(node?.benchmarkProcs) || 0
     : 0
