@@ -565,21 +565,22 @@ export function prgNodeBinding(
     responseHeaderValues: (x: BindingExchange) => x.responseHeaderValues,
     prg: prgClaimOf(input, run.row),
   }
-  const refusals: string[] = []
-  const hits = prgStartIds(sealed).flatMap((id): PrgNodeBinding[] => {
+  type Refused = Extract<PrgNodeBinding, { kind: 'refused' }>
+  const legs = prgStartIds(sealed).map((id): PrgNodeBinding => {
     const node = objectBindingKey(victimPrivateObjectHandle(id))
     const leg = node === null ? null : prgObjectLeg({ ...sealed, node })
-    if (leg === null) refusals.push('unkeyable_start_id')
-    if (leg?.kind === 'bound') return [{ kind: 'bound', id, arm: leg.arm }]
-    if (leg?.kind !== 'refused') return []
-    if (leg.refusal === 'write_unlanded') return [{ kind: 'write_unlanded', id }]
-    refusals.push(leg.refusal)
-    return []
+    if (leg === null) return { kind: 'refused', detail: 'unkeyable_start_id' }
+    if (leg.kind === 'bound') return { kind: 'bound', id, arm: leg.arm }
+    if (leg.kind === 'not_prg') return { kind: 'not_prg' }
+    if (leg.refusal === 'write_unlanded') return { kind: 'write_unlanded', id }
+    return { kind: 'refused', detail: `${leg.refusal}` }
   })
+  const hits = legs.filter(l => l.kind === 'bound' || l.kind === 'write_unlanded')
   if (hits.length === 1) return hits[0]!
   if (hits.length > 1) return { kind: 'refused', detail: `${hits.length} PRG nodes bind` }
+  const refusals = legs.filter((l): l is Refused => l.kind === 'refused')
   return refusals.length > 0
-    ? { kind: 'refused', detail: refusals.join(', ') }
+    ? { kind: 'refused', detail: refusals.map(r => r.detail).join(', ') }
     : { kind: 'not_prg' }
 }
 
