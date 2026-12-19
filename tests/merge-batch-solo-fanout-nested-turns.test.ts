@@ -52,19 +52,25 @@ test('an in-landing bisect lands both green halves one after another, the second
     [['a', 'b'], ['c', 'd'], ['z']],
     'nested halves land in order inside the outer turn; the next outer turn waits for them',
   )
-  assert.equal(landings[1]!.sawBase, landings[0]!.landedBase, 'the second half lands on the first half’s new base')
+  assert.equal(
+    landings[1]!.sawBase,
+    landings[0]!.landedBase,
+    'the second half lands on the first half’s new base',
+  )
   assert.equal(landings[2]!.sawBase, landings[1]!.landedBase)
 })
 
 test('nested turns of a nested turn queue on their own level (no deadlock), rejections stay with their caller', async () => {
   const turn = landingTurns()
   const log: string[] = []
-  const job = (name: string, ...children: string[]) => async () => {
-    log.push(`${name}:start`)
-    await tick(2)
-    await Promise.all(children.map(c => turn(job(c, ...(c === 'a1' ? ['a1x', 'a1y'] : [])))))
-    log.push(`${name}:end`)
-  }
+  const job =
+    (name: string, ...children: string[]) =>
+    async () => {
+      log.push(`${name}:start`)
+      await tick(2)
+      await Promise.all(children.map(c => turn(job(c, ...(c === 'a1' ? ['a1x', 'a1y'] : [])))))
+      log.push(`${name}:end`)
+    }
   await turn(job('a', 'a1', 'a2'))
   assert.deepEqual(log, [
     'a:start',
@@ -83,6 +89,10 @@ test('nested turns of a nested turn queue on their own level (no deadlock), reje
       turn(async () => assert.fail('boom')),
       /boom/,
     )
-    assert.equal(await turn(async () => 7), 7, 'a rejected nested turn never blocks its next sibling')
+    assert.equal(
+      await turn(async () => 7),
+      7,
+      'a rejected nested turn never blocks its next sibling',
+    )
   })
 })
