@@ -11,11 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { admit, type AdmitRequest } from '../scripts/lib/merge-train-pressure.mts'
-import {
-  e2lMedianMin,
-  latestEnqueueMs,
-  measureNormalE2l,
-} from '../scripts/lib/merge-train-e2l.mts'
+import { e2lMedianMin, latestEnqueueMs, measureNormalE2l } from '../scripts/lib/merge-train-e2l.mts'
 
 const MIN = 60_000
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -61,7 +57,10 @@ describe('merge-train-e2l landed enqueue-to-land telemetry', { concurrency: true
     const outOfWindow = landed(20, 1, 61) // landed 61 min ago: outside the hour
     const slow = [35, 20, 33].map((m, i) => landed(i, m))
     const e2l = measureNormalE2l([...slow, ...fastCritical, outOfWindow], now)
-    assert.deepEqual([...e2l.samplesMin].sort((a, b) => a - b), [20, 33, 35])
+    assert.deepEqual(
+      [...e2l.samplesMin].sort((a, b) => a - b),
+      [20, 33, 35],
+    )
     assert.equal(e2l.excluded, 0)
     assert.equal(e2lMedianMin(e2l), 33)
     assert.equal(e2lMedianMin({ samplesMin: [], excluded: 0 }), null)
@@ -79,7 +78,10 @@ describe('merge-train-e2l landed enqueue-to-land telemetry', { concurrency: true
   })
 
   test('(c) an over-target landed window (p90 75 min) with nothing queued never parks', async t => {
-    const env = sandbox(t, [40, 60, 75].map((m, i) => landed(i, m, 2)))
+    const env = sandbox(
+      t,
+      [40, 60, 75].map((m, i) => landed(i, m, 2)),
+    )
     const d = await admit(REQ, env, process.pid)
     assert.deepEqual(d.kind === 'admit' && d.why, {
       kind: 'under_target',
