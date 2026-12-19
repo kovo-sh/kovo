@@ -43,6 +43,7 @@ import {
   isOk,
   originErr,
   routeMismatch,
+  actorUnbound,
   diffBoth,
   isReadVerb,
   allPos,
@@ -98,7 +99,6 @@ export const sameRequest = (a: HRec, b: HRec): boolean =>
   normKey(a.method) === normKey(b.method) &&
   concreteTarget(a) === concreteTarget(b) &&
   !opMismatch(a, b)
-
 export function checkConservationWindow(
   input: Pick<
     StateDeltaConservationInput,
@@ -123,7 +123,7 @@ export function checkConservationWindow(
   if (!isGH(b)) return 'baseline_readback_not_read'
   if (!isGH(f)) return 'final_readback_not_read'
   if (routeMismatch(b, f) || !sameRequest(b, f)) return 'baseline_and_final_route_mismatch'
-  if (diffBoth(normKey(b.actorId), normKey(f.actorId))) return 'baseline_and_final_actor_mismatch'
+  if (actorUnbound(b, f)) return 'baseline_and_final_actor_mismatch'
   // QA-799F24772 n5 + residual: window order is host order (`host-order.ts`), never a raw stamp comparison. Spanned
   // records order only by `x.done < y.sent`, so an action sent before the baseline completed (or a final read sent
   // before an action completed) straddles and orders nothing; a malformed or mixed spanned/untimed pair fails closed.
