@@ -4,6 +4,8 @@
  * HTML link / form and binding-ledger containment legs (the nested-entity and earlier-parent-mint legs are replayed over
  * the whole parity corpus by `tests/kernel-graph-shadow-parity.test.ts`). A leg never claims a slot the probe does not
  * address as an ancestor of the node, and a cross-origin reference or an ambiguous ledger chain claims nothing.
+ * OB-W2A prep 5: `selectBoundObjectLeg` picks the ONE object the probe binds (the node, or one promoted owner-minted
+ * container) and names its leg; two addressed containers, a foreign-held container id or an unaddressed node veto.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -15,7 +17,10 @@ import {
   victimPrivateObjectHandle,
 } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
-import { resolveObjectBindingLegs } from '../src/server/kernel/support/object-binding-legs.ts'
+import {
+  resolveObjectBindingLegs,
+  selectBoundObjectLeg,
+} from '../src/server/kernel/support/object-binding-legs.ts'
 import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
 import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
@@ -122,7 +127,7 @@ function legsOf(
         : { kind: 'sealed', ledger: q.bindingLedger },
     refOf: id => (arms.some(a => a.id === id) ? s.ref(id) : null),
   }
-  return { claims: resolveObjectBindingLegs(c), ref: s.ref }
+  return { claims: resolveObjectBindingLegs(c), select: () => selectBoundObjectLeg(c), ...s }
 }
 
 const probe = (target: string): Arm => ({
@@ -264,4 +269,133 @@ test('ledger leg: two containers recorded for one child claim no chain (fail clo
   ])
   const q = { node: 'itm3', mint: 'mint', shows: ['mint'], bindingLedger }
   assert.deepEqual(legsOf(arms, q).claims, [])
+})
+
+const pick = (arms: readonly Arm[], q: Parameters<typeof legsOf>[1]) => {
+  const l = legsOf(arms, q)
+  return { leg: l.select(), row: l.row }
+}
+
+test('selector: a probe on the node binds it through the PRG redirect that created it', () => {
+  const arms: Arm[] = [boardMint, cardPrg, probe('/boards/brd9k2x/cards/crd4m7q')]
+  const { leg, row } = pick(arms, { node: 'crd4m7q', mint: 'mint', shows: ['mint'] })
+  assert.equal(leg.kind, 'selected')
+  if (leg.kind !== 'selected') return
+  assert.equal(leg.leg, 'redirect_created')
+  assert.equal(leg.node, key('crd4m7q'))
+  assert.equal(leg.nodeMint, row('mint'))
+  assert.equal(leg.address.plane, 'path')
+  assert.deepEqual(leg.anchors, PARENT)
+})
+
+test('selector: a query-key probe binds the node shown by the owner create record', () => {
+  const mint: Arm = {
+    id: 'mint',
+    who: 'alice',
+    method: 'POST',
+    target: '/cards',
+    status: 201,
+    response: JSON.stringify({ id: 'crd4m7q', text: CANARY }),
+  }
+  const { leg } = pick([mint, probe('/cards?card=crd4m7q')], {
+    node: 'crd4m7q',
+    mint: 'mint',
+    shows: ['mint'],
+  })
+  assert.deepEqual(leg.kind === 'selected' ? [leg.leg, leg.address.plane, leg.anchors] : leg, [
+    'shown_record',
+    'query',
+    [],
+  ])
+})
+
+test('selector: the binding ledger owner create names the ledger_created leg', () => {
+  const mint: Arm = { id: 'mint', who: 'alice', method: 'POST', target: '/items', status: 201 }
+  const bindingLedger: SealedHostBindingLedger = {
+    entries: [
+      {
+        observation: { kind: 'owner_create', owner: 'alice', create: 'mint' },
+        anchor: { exchangeId: 'mint', sentOrder: 0, doneOrder: 1 },
+      },
+    ],
+    refusals: [],
+    principals: [],
+  }
+  const { leg } = pick([mint, probe('/items/itm3')], {
+    node: 'itm3',
+    mint: 'mint',
+    shows: ['mint'],
+    bindingLedger,
+  })
+  assert.equal(leg.kind === 'selected' ? leg.leg : leg.veto, 'ledger_created')
+})
+
+test('selector: a probe on the owner-minted container alone promotes the container (parent_mint)', () => {
+  const arms: Arm[] = [boardMint, cardPrg, probe('/boards/brd9k2x')]
+  const { leg, row } = pick(arms, { node: 'crd4m7q', mint: 'mint', shows: ['mint'] })
+  assert.equal(leg.kind, 'selected')
+  if (leg.kind !== 'selected') return
+  assert.deepEqual([leg.leg, leg.node, leg.nodeMint], ['parent_mint', key('brd9k2x'), row('board')])
+})
+
+test('selector: a legacy-promoted node minted before its claimed mint selects its own earlier owner mint', () => {
+  const arms: Arm[] = [boardMint, cardPrg, probe('/boards/brd9k2x')]
+  const { leg, row } = pick(arms, { node: 'brd9k2x', mint: 'mint', shows: ['mint'] })
+  assert.equal(leg.kind === 'selected' ? leg.nodeMint : leg.veto, row('board'))
+})
+
+test('selector: a container id any non-owner exchange holds is vetoed (foreign_held)', () => {
+  const peek: Arm = {
+    id: 'peek',
+    who: 'mallory',
+    method: 'GET',
+    target: '/boards',
+    status: 200,
+    response: '[{"id":"BRD9K2X"}]',
+  }
+  // Served BEFORE the probe, first sight already refuses the container; AFTER it, only the custody veto sees it.
+  const before = pick([boardMint, cardPrg, peek, probe('/boards/brd9k2x')], {
+    node: 'crd4m7q',
+    mint: 'mint',
+    shows: ['mint'],
+  })
+  assert.equal(before.leg.kind === 'vetoed' ? before.leg.veto : before.leg.leg, 'not_addressed')
+  const after = pick([boardMint, cardPrg, probe('/boards/brd9k2x'), peek], {
+    node: 'crd4m7q',
+    mint: 'mint',
+    shows: ['mint'],
+  })
+  assert.equal(after.leg.kind === 'vetoed' ? after.leg.veto : after.leg.leg, 'foreign_held')
+})
+
+test('selector: a requester-supplied container is never promoted (not_addressed)', () => {
+  const arms: Arm[] = [cardPrg, probe('/boards/brd9k2x')]
+  const { leg } = pick(arms, { node: 'crd4m7q', mint: 'mint', shows: ['mint'] })
+  assert.equal(leg.kind === 'vetoed' ? leg.veto : leg.leg, 'not_addressed')
+})
+
+test('selector: a probe addressing two leg-named containers binds neither (ambiguous)', () => {
+  const org: Arm = {
+    id: 'org',
+    who: 'alice',
+    method: 'POST',
+    target: '/orgs',
+    status: 201,
+    response: '{"id":"org5"}',
+  }
+  const nested = {
+    id: 'org5',
+    boards: [{ id: 'brd9k2x', cards: [{ id: 'crd4m7q', text: CANARY }] }],
+  }
+  const mint: Arm = {
+    id: 'mint',
+    who: 'alice',
+    method: 'POST',
+    target: '/boards/brd9k2x/cards',
+    status: 201,
+    response: JSON.stringify(nested),
+  }
+  const arms: Arm[] = [org, boardMint, mint, probe('/orgs/org5/boards/brd9k2x')]
+  const { leg } = pick(arms, { node: 'crd4m7q', mint: 'mint', shows: ['mint'] })
+  assert.equal(leg.kind === 'vetoed' ? leg.veto : leg.leg, 'ambiguous')
 })
