@@ -1,11 +1,11 @@
 /**
  * The land-time R3-05 review worktree (`reviewLandingTip`) never outlives its merge-batch: a SIGKILLed or SIGTERMed
- * process whose `finally` never ran leaves an owner-pid-locked worktree that the next land review sweeps; a review
+ * process (it signals itself mid-review) whose `finally` never ran leaves an owner-pid-locked worktree that the next land review sweeps; a review
  * that finishes removes its own worktree and passes its verdict through unchanged. Real processes, real git.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -17,28 +17,19 @@ const MODULE = pathToFileURL(
   join(import.meta.dirname, '../scripts/lib/merge-train-kernel-review.mts'),
 ).href
 
-/** Start a land review in a child that prints its worktree and hangs in review; resolves once the path is printed. */
-function hungReview(repo: string, env: NodeJS.ProcessEnv) {
+/** A land review in a child that prints its worktree, then dies by `sig` mid-review (its `finally` never runs). */
+function killedReview(repo: string, env: NodeJS.ProcessEnv, sig: NodeJS.Signals) {
   const src = [
     `import { reviewLandingTip } from ${JSON.stringify(MODULE)}`,
     `await reviewLandingTip({ repo: ${JSON.stringify(repo)}, base: 'HEAD', tip: 'HEAD', review: wt => {`,
-    "  process.stdout.write(wt + '\\n'); setInterval(() => {}, 1 << 30); return new Promise(() => {})",
+    `  process.stdout.write(wt + '\\n'); process.kill(process.pid, ${JSON.stringify(sig)}); return new Promise(() => {})`,
     '} })',
   ].join('\n')
-  const child = spawn(process.execPath, ['--input-type=module', '-e', src], {
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', src], {
     env,
-    stdio: ['ignore', 'pipe', 'inherit'],
+    encoding: 'utf8',
   })
-  const exited = new Promise<NodeJS.Signals | null>(r => child.once('exit', (_c, sig) => r(sig)))
-  const wt = new Promise<string>((res, rej) => {
-    let out = ''
-    child.stdout.on('data', (d: Buffer) => {
-      out += d.toString()
-      if (out.includes('\n')) res(out.split('\n')[0]!)
-    })
-    child.once('exit', code => rej(new Error(`child exited ${code} before review started`)))
-  })
-  return { child, wt, exited }
+  return { wt: r.stdout.split('\n')[0] ?? '', signal: r.signal, stderr: r.stderr }
 }
 
 test('a killed land review leaks no worktree: the next land review sweeps it', async () => {
@@ -51,12 +42,10 @@ test('a killed land review leaks no worktree: the next land review sweeps it', a
 
     const killed: string[] = []
     for (const sig of ['SIGKILL', 'SIGTERM'] as const) {
-      const h = hungReview(repo, env)
-      const wt = await h.wt
-      assert.ok(existsSync(wt), 'review runs in its worktree')
-      h.child.kill(sig)
-      assert.equal(await h.exited, sig)
-      assert.ok(existsSync(wt), `${sig}: finally never ran, worktree left behind`)
+      const r = killedReview(repo, env, sig)
+      assert.equal(r.signal, sig, r.stderr)
+      const wt = r.wt
+      assert.ok(wt && existsSync(wt), `${sig}: finally never ran, worktree left behind`)
       killed.push(wt)
     }
 
