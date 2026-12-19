@@ -8,7 +8,11 @@
  * read the whole run shows cannot have handed the prober anything (`unreaching_safe_read`): an exploratory
  * `GET /roles/<id>/permissions` by an unrelated tenant reads, it grants nothing.
  */
-import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../core/json/wire-json.ts'
 import {
   assessEnvelopeCompleteness,
   decodeRawWireJson,
@@ -132,14 +136,34 @@ function identityRuns(texts: readonly string[]): Set<string> {
 interface JsonStrings {
   vals: string[]
   keys: string[]
+  /** Decoded number leaves whose `String(n)` may not be their wire spelling (not a safe integer). */
+  inexact: number[]
+  /** Values of the wire numerals the spelled wire reading holds (each one already counted by its wire spelling). */
+  wireNumbers: Set<number>
+  /** A spelled leaf that reads back as no wire leaf (fail closed). */
+  unread: boolean
 }
-/** JSON leaf values (string / number) and object keys of one reading; depth already bounded by `addLeaves`. */
-function jsonStrings(n: unknown, out: JsonStrings): void {
-  if (typeof n === 'string' || typeof n === 'number') out.vals.push(String(n))
-  else if (n !== null && typeof n === 'object')
+/**
+ * JSON leaf values (string / number) and object keys of one reading; depth already bounded by `addLeaves`. A `wire`
+ * reading ({@link spelledJsonReading}) yields every leaf as it crossed the wire (`12345678901234567890123`, never the
+ * double's `1.2345678901234568e+22`); a `decoded` reading's number past the safe-integer range is recorded `inexact`.
+ */
+function jsonStrings(n: unknown, out: JsonStrings, reading: 'wire' | 'decoded'): void {
+  if (typeof n === 'string' && reading === 'wire') {
+    const leaf = readSpelledLeaf(n)
+    if (leaf === null) out.unread = true
+    else {
+      out.vals.push(leaf.spelling)
+      if (leaf.valueType === 'json_number') out.wireNumbers.add(Number(leaf.spelling))
+    }
+  } else if (typeof n === 'string') out.vals.push(n)
+  else if (typeof n === 'number') {
+    out.vals.push(String(n))
+    if (!Number.isSafeInteger(n)) out.inexact.push(n)
+  } else if (n !== null && typeof n === 'object')
     for (const [k, v] of Object.entries(n)) {
       if (!Array.isArray(n)) out.keys.push(k)
-      jsonStrings(v, out)
+      jsonStrings(v, out, reading)
     }
 }
 
@@ -384,8 +408,9 @@ export function inertGrantObjectRead(
 /**
  * FIX-INERT-READ-CAPABILITY-HANDOVER (R3-05 P0): read `g` displayed a value the probe, the proof or any prober-side hop
  * then carried on ANY request plane (path, query, body, every header: credential headers and `Bearer` included). Every
- * identity run of `g`'s parsed JSON leaf values (pre-parsed readings included; never raw JSON punctuation such as the
- * `:1` of `"id":1`), object keys, non-transport headers, or a non-JSON body counts except a canonical short decimal id
+ * identity run of `g`'s JSON leaf values (pre-parsed readings included; numbers by their exact wire spelling, never the
+ * folded double; never raw JSON punctuation such as the `:1` of `"id":1`), object keys, non-transport headers, or a
+ * non-JSON body counts except a canonical short decimal id
  * (the enumerable id the inert-read exemption rests on), so an opaque access token or long code a read hands over keeps
  * the veto whoever issued it. A cut response, a malformed header plane or a lossy / unobserved request fails closed.
  */
@@ -401,8 +426,18 @@ function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): 
   const leaves: Leaves = { vals: new Set(), truncated: false }
   for (const j of readings) addLeaves(j, leaves)
   if (leaves.truncated) return true
-  const json: JsonStrings = { vals: [], keys: [] }
-  for (const j of readings) jsonStrings(j, json)
+  const json: JsonStrings = {
+    vals: [],
+    keys: [],
+    inexact: [],
+    wireNumbers: new Set(),
+    unread: false,
+  }
+  for (const j of readings) jsonStrings(j, json, 'decoded')
+  if (wj.kind === 'unique') jsonStrings(spelledJsonReading(wj), json, 'wire')
+  // QA lossy-identity-keys: a decoded number the double may have folded (`12345678901234567890123`) counts only by its
+  // wire spelling; with no wire numeral of that value (a lossy / duplicate-key body) it fails closed.
+  if (json.unread || json.inexact.some(n => !json.wireNumbers.has(n))) return true
   const handed = [...identityRuns(json.keys)].filter(v => !shortItemId(v))
   // R3-05 review: a digit-free run under 16 chars is still a capability whatever its case (`QwErTyUiOpAsDfG`, a lower-case
   // invite code `xkqvbnmwzr`): EVERY value / header run at the shared issued-capability floor counts. A word and a code

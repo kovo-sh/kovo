@@ -131,6 +131,37 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 const SUFFIX = '.json'
 
+/** A host-marker token character (the `kovo_tc_` / `kovo_rb_` `[A-Za-z0-9_-]` grammar). */
+const isTokenChar = (c: string | undefined): boolean =>
+  c !== undefined &&
+  ((c >= 'a' && c <= 'z') ||
+    (c >= 'A' && c <= 'Z') ||
+    (c >= '0' && c <= '9') ||
+    c === '_' ||
+    c === '-')
+
+/**
+ * Swap every whole-token `real` in `text` for `next`. An occurrence inside a longer token run is not an id the app
+ * rendered: an `int-seq` id `1000` is a substring of ~0.04% of random 32-hex canaries (`kovo_tc_…1000…`), and a bare
+ * `replaceAll` corrupted that canary on the probe read (`canary_absent_from_probe_data`, a nondeterministic recall miss).
+ */
+function replaceIdToken(text: string, real: string, next: string): string {
+  if (real.length === 0) return text
+  let out = ''
+  let from = 0
+  let at = text.indexOf(real)
+  while (at !== -1) {
+    if (isTokenChar(text[at - 1]) || isTokenChar(text[at + real.length])) {
+      at = text.indexOf(real, at + 1)
+      continue
+    }
+    out += `${text.slice(from, at)}${next}`
+    from = at + real.length
+    at = text.indexOf(real, from)
+  }
+  return `${out}${text.slice(from)}`
+}
+
 /** The cell principal whose bearer token the request carries (null = anonymous / unknown). */
 function principalOf(ctx: MutationServeContext, req: QuirkRequest): NeutralPrincipal | null {
   const token = /^Bearer (.+)$/.exec(req.headers['authorization'] ?? '')?.[1]
@@ -416,7 +447,7 @@ const shortIntAndQueryPk: RecallKillerMutator<RecallMutatorId> = {
       if (json !== undefined) body = Buffer.from(JSON.stringify(swapJson(json)))
       else if (body.length > 0)
         for (const [real, short] of shortOf)
-          body = Buffer.from(body.toString('utf8').replaceAll(real, String(short)))
+          body = Buffer.from(replaceIdToken(body.toString('utf8'), real, String(short)))
       const headers = { ...res.headers }
       if (typeof location === 'string')
         headers['location'] = pathOf(location).split('/').map(swapSegment).join('/')

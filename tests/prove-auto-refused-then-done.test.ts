@@ -331,6 +331,7 @@ const render = (out: ExploreScriptOutcome) =>
     { hostDir: '/nonexistent-auto-refused-then-done', mountedAt: '/kovo-shared' },
     false,
     { hits: [], unbound: 0 },
+    { kind: 'none' },
   )
 const lines = (text: string, prefix: string) => text.split('\n').filter(l => l.startsWith(prefix))
 

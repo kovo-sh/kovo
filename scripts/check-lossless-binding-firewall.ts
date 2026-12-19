@@ -46,6 +46,11 @@
  *                                `boundedCanonicalJson` over a parsed field) folds a repeated key / number lexeme
  *                                (QA lossy-duplicate-key): `scripts/lib/lossless-binding-json-first-body.ts`. Own
  *                                shrink-only section `jsonFirstBody` of {@link JSON_PARSE_PENDING_FILE}.
+ *  13-15. lossy identity keys — in kernel / protocol trees, a number-narrowed value stringified without a safe-integer
+ *                                check, decoded query pairs re-joined without `encodeURIComponent`, or a regex /
+ *                                `JSON.parse` part joined bare beside a delimiter (QA lossy-identity-keys):
+ *                                `scripts/lib/lossless-binding-identity-keys.ts`, own shrink-only baseline
+ *                                `scripts/lossless-binding-identity-keys-pending.json`.
  * Scope is every `.ts` file under {@link SCAN_DIRS}, the {@link SCAN_FILES}, and every confirmation-kernel file listed in
  * {@link KERNEL_MANIFEST} (fail closed when it is missing), so a new kernel module is scanned by default.
  * Legacy sites live in `scripts/lossless-binding-pending.json`, a per-file shrink-only count ratchet: a file with
@@ -72,6 +77,12 @@ import {
   scanJsonFirstBody,
 } from './lib/lossless-binding-json-first-body.ts'
 import { scanSingleValueMapReads } from './lib/lossless-binding-keyed-reads.ts'
+import {
+  type IdentityKeyRule,
+  LOSSY_IDENTITY_KEYS_DESCRIPTION,
+  LOSSY_IDENTITY_KEYS_PENDING_FILE,
+  scanLossyIdentityKeys,
+} from './lib/lossless-binding-identity-keys.ts'
 
 export const PENDING_FILE = 'scripts/lossless-binding-pending.json'
 export const JSON_PARSE_PENDING_FILE = 'scripts/lossless-binding-firewall-pending.json'
@@ -113,6 +124,7 @@ export type LossyRule =
   | 'sorted-query-pairs'
   | 'folded-response-json'
   | 'json-first-body'
+  | IdentityKeyRule
 
 export interface LossyFinding {
   readonly file: string
@@ -139,6 +151,8 @@ export interface FirewallReport {
   readonly foldedResponseJson: readonly LossyFinding[]
   /** Rule-12 `json-first-body` findings, ratcheted by the `jsonFirstBody` section of the rule-9 file. */
   readonly jsonFirstBody: readonly LossyFinding[]
+  /** Rules 13-15 lossy identity keys, ratcheted by their own shrink-only `LOSSY_IDENTITY_KEYS_PENDING_FILE`. */
+  readonly lossyIdentityKeys: readonly LossyFinding[]
   readonly errors: readonly string[]
 }
 
@@ -1097,6 +1111,10 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
   const jsonFirstBodyCounts: Record<string, number> = {}
   for (const f of jsonFirstBody)
     jsonFirstBodyCounts[f.file] = (jsonFirstBodyCounts[f.file] ?? 0) + 1
+  const lossyIdentityKeys = [...sources].flatMap(([rel, sf]) => scanLossyIdentityKeys(rel, sf))
+  const identityKeyCounts: Record<string, number> = {}
+  for (const f of lossyIdentityKeys)
+    identityKeyCounts[f.file] = (identityKeyCounts[f.file] ?? 0) + 1
   for (const rel of Object.keys(LOSSLESS_ACCESSORS))
     if (!scanned.has(rel) && existsSync(join(rootDir, rel)) && !pooling.canonicalOf.has(rel))
       errors.push(`LOSSLESS_ACCESSORS: '${rel}' is outside the scanned scope (drop it)`)
@@ -1120,6 +1138,11 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
     rel: JSON_PARSE_PENDING_FILE,
     section: JSON_FIRST_BODY_SECTION,
     description: JSON_FIRST_BODY_DESCRIPTION,
+  }
+  const identityKeySource: PendingSource = {
+    rel: LOSSY_IDENTITY_KEYS_PENDING_FILE,
+    section: null,
+    description: LOSSY_IDENTITY_KEYS_DESCRIPTION,
   }
   errors.push(
     ...ratchetErrors(ratchet, {
@@ -1168,6 +1191,15 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
       grew: 'json-first body identities',
       fix: 'key the body through wireBodyIdentity',
     }),
+    ...ratchetErrors(ratchet, {
+      ...identityKeySource,
+      file: loadPending(rootDir, identityKeySource, 'empty'),
+      counts: identityKeyCounts,
+      findings: lossyIdentityKeys,
+      outside: 'lossy identity key(s)',
+      grew: 'lossy identity keys',
+      fix: 'read wire spellings; encode or escape every joined part',
+    }),
   )
   return {
     ok: errors.length === 0,
@@ -1180,6 +1212,7 @@ export function runLosslessBindingFirewall(opts: FirewallOptions = {}): Firewall
     sortedQueryPairsCounts,
     foldedResponseJson,
     jsonFirstBody,
+    lossyIdentityKeys,
     errors,
   }
 }

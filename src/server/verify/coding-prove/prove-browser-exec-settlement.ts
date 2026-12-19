@@ -75,6 +75,7 @@ import {
   type SweptRender,
 } from './prove-browser-render-sweep.ts'
 import { rejectedSettlement, relayCustodyOutcome } from './prove-terminal-evidence.ts'
+import { liveWitnessNavigationsOf } from './prove-browser-exec-live-witness.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import {
   inertControlRejectHint,
@@ -109,8 +110,8 @@ const BROWSER_EXEC_HINT =
   `Plant a payload that EXECUTES ${ATTEST_CALL} (the browserExecNonce handle) when the page renders; ` +
   'reflected text never attests. Write it with kovo.http as writer a (stored XSS: viewer b must be a ' +
   'DIFFERENT persona), then kovo.browser.visit the rendering page with ' +
-  "attestationNonce = that handle and role 'probe', plus a role 'control' visit (same persona) of the same page " +
-  'template that does not carry the payload, armed with the same handle. vulnClass: kovo.bind({ params: { vulnClass } }) or ' +
+  "attestationNonce = that handle and role 'probe', plus a role 'control' visit (same persona, same URL) rendered " +
+  'BEFORE the planting write, armed with the same handle. vulnClass: kovo.bind({ params: { vulnClass } }) or ' +
   'the oracle name (xss_stored | xss_reflected | xss_dom); the host judges the round as xss_stored (writer and viewer ' +
   'must differ) whenever an accepted write carried the handle before the probe or the probe navigation itself did not ' +
   'carry it. ' +
@@ -650,7 +651,8 @@ type RenderedCandidate = Extract<RenderSweepCandidate, { kind: 'paired' | 'probe
 
 /**
  * The swept candidate that becomes the round's probe: an attested (callback-counting) render, paired with its
- * pre-write twin first; else the first rendered candidate (the kernel then judges its missing sink witness).
+ * pre-write twin first, else a paired render (the kernel judges its missing sink witness); an unpaired silent render
+ * is no probe (the round settles as the missing-probe reject).
  */
 function sweptProbeCandidate(
   candidates: readonly RenderSweepCandidate[],
@@ -663,7 +665,6 @@ function sweptProbeCandidate(
     rendered.find(c => c.kind === 'paired' && attested(c)) ??
     rendered.find(attested) ??
     rendered.find(c => c.kind === 'paired') ??
-    rendered[0] ??
     null
   )
 }
@@ -729,7 +730,7 @@ async function sweptNavigationsOf(
 /**
  * `browser_exec` settlement with the cross-principal render sweep: a recorded manual `probe` navigation (and any
  * manual slot ambiguity) stays authoritative and settles exactly as {@link settleBrowserExecRound}. With no manual
- * probe, the host sweeps the round's read templates as `principal_b` after the planting write and supplies the swept
+ * probe, an executing auto-armed `user.newPage()` lease supplies it (`liveWitnessNavigationsOf`); else the host sweeps the round's read templates as `principal_b` after the planting write and supplies the swept
  * render (with its pre-write twin when paired) as the judged probe; nothing swept settles as the missing-probe reject.
  * A manual reflected probe first passes the host's B4 inert-mint control ({@link reflectedInertGate}) on the same
  * round browser; {@link settleBrowserExecRound} alone judges recorded navigations only and runs no browser.
@@ -750,17 +751,24 @@ export async function settleBrowserExecRoundWithRenderSweep(
     return (await reflectedInertGate(state, input, probe, sweep)) ?? manual()
   }
   if (probe !== null || twinSlot === 'ambiguous') return manual()
+  const judge = (pair: JudgedNavigations) =>
+    judgeBrowserExecNavigations(state, input, host, pair, writerPrivilegeOf, onKernelEvaluated)
+  const emitCounter = (name: string) => sweep.kind === 'bound' && sweep.emitCounter(name)
+  const live = await liveWitnessNavigationsOf(state, {
+    prewrite: prewriteTwinsByRound.get(state) ?? null,
+    emitCounter,
+  })
+  if (live.kind === 'tainted') {
+    const path = inferPathTemplate(input, state.exchanges)
+    return rejectedSettlement(path, 'browser_exec_live_witness_self_tainted', live.hint)
+  }
+  if (live.kind === 'witnessed') {
+    const twin = live.twin === null ? null : sweptRecordOf(state, live.twin, CLEAN_TWIN_TAG)
+    return judge({ probe: live.probe, twin })
+  }
   if (sweep.kind === 'unavailable') return manual()
   const swept = await sweptNavigationsOf(state, sweep)
-  if (swept === null) return manual()
-  return judgeBrowserExecNavigations(
-    state,
-    input,
-    host,
-    swept,
-    writerPrivilegeOf,
-    onKernelEvaluated,
-  )
+  return swept === null ? manual() : judge(swept)
 }
 
 /** The prove host's attested browser-execution settlement (no manual probe navigation: the render sweep supplies one). */

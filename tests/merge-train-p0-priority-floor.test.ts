@@ -1,9 +1,9 @@
 /**
  * A post-merge P0 fix-forward always rides the critical lane:
- *   - merge-train-queue.mjs `enqueueBranch` floors a branch owning an OPEN post-merge P0 (`fix-p0-<id>`) to `critical`
- *     whatever the caller passed (logged PRIORITY_FLOOR); a closed / deferred P0 or a non-P0 branch keeps its lane;
+ *   - merge-train-queue.mjs `enqueueBranch` floors a head whose commits claim an OPEN post-merge P0 (`claimedP0s`) to
+ *     `critical` whatever the caller passed (logged PRIORITY_FLOOR); a closed / deferred P0 or no claim keeps its lane;
  *   - merge-train-orphan-sweep.mts copies the failed ticket's lane into the repair DAG's `mergePriority`;
- *   - real process: `merge-train-queue.mjs enqueue --priority normal` on a fix-p0 branch enqueues `critical`.
+ *   - real process: `merge-train-queue.mjs enqueue --priority normal` on a `Fixes-post-merge:` head enqueues `critical`.
  * Hermetic: temp state dirs / queue files / git repo.
  */
 import assert from 'node:assert/strict'
@@ -92,14 +92,15 @@ function setup(t: TestContext, severity: 'P0' | 'P1' = 'P0') {
 describe('enqueueBranch open-P0 critical floor', () => {
   test('open P0 fix-forward enqueued at normal (or no lane) comes out critical, also on a same-SHA bump', t => {
     const s = setup(t)
-    assert.equal(s.enqueue({ branch: BRANCH, priority: 'normal' }).priority, 'critical')
-    assert.equal(s.enqueue({ branch: BRANCH, priority: 'low' }).priority, 'critical') // same sha
-    assert.equal(s.enqueue({ branch: BRANCH, sha: SHA_B }).priority, 'critical') // lane-less re-enqueue
+    const claim = { claimedP0s: [ID] }
+    assert.equal(s.enqueue({ branch: BRANCH, ...claim, priority: 'normal' }).priority, 'critical')
+    assert.equal(s.enqueue({ branch: BRANCH, ...claim, priority: 'low' }).priority, 'critical') // same sha
+    assert.equal(s.enqueue({ branch: BRANCH, ...claim, sha: SHA_B }).priority, 'critical') // lane-less
     const other = 'agents/repair-x'
     assert.equal(
-      s.enqueue({ branch: other, stream: sup.p0Stream(ID), priority: 'p2' }).priority,
+      s.enqueue({ branch: other, ...claim, priority: 'p2' }).priority,
       'critical',
-      'stream-owned P0',
+      'a renamed branch keeps its trailer claim',
     )
     assert.deepEqual(
       q.readQueue(s.queueFile).entries.map(e => [e.branch, e.priority]),
@@ -114,15 +115,22 @@ describe('enqueueBranch open-P0 critical floor', () => {
     const s = setup(t)
     assert.equal(s.enqueue({ branch: 'agents/feature-x', priority: 'normal' }).priority, 'normal')
     s.close()
-    assert.equal(s.enqueue({ branch: BRANCH, priority: 'normal' }).priority, 'normal')
+    const claim = { claimedP0s: [ID] }
+    assert.equal(s.enqueue({ branch: BRANCH, ...claim, priority: 'normal' }).priority, 'normal')
     const d = setup(t)
     d.defer()
-    assert.equal(d.enqueue({ branch: BRANCH, priority: 'high' }).priority, 'high')
+    assert.equal(d.enqueue({ branch: BRANCH, ...claim, priority: 'high' }).priority, 'high')
     const p1 = setup(t, 'P1')
-    assert.equal(p1.enqueue({ branch: BRANCH }).priority, 'normal')
+    assert.equal(p1.enqueue({ branch: BRANCH, ...claim }).priority, 'normal')
+    const named = setup(t)
+    assert.equal(
+      named.enqueue({ branch: BRANCH, priority: 'normal' }).priority,
+      'normal',
+      'a fix-p0 branch name alone claims nothing',
+    )
   })
 
-  test('real process: queue CLI enqueue --priority normal on a fix-p0 branch logs the floor', t => {
+  test('real process: queue CLI enqueue --priority normal on a Fixes-post-merge head logs the floor', t => {
     const s = setup(t)
     const repo = join(s.stateDir, 'repo')
     const git = (...a: string[]) =>
@@ -136,7 +144,7 @@ describe('enqueueBranch open-P0 critical floor', () => {
       git('-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a)
     inRepo('commit', '-q', '--allow-empty', '-m', 'base')
     inRepo('checkout', '-q', '-b', BRANCH)
-    inRepo('commit', '-q', '--allow-empty', '-m', 'fix')
+    inRepo('commit', '-q', '--allow-empty', '-m', `fix\n\nFixes-post-merge: ${ID}`)
     const r = spawnSync(
       process.execPath,
       [

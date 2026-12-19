@@ -309,4 +309,27 @@ describe('GEN10-W1 PRG Location victim anchor (host)', () => {
       assert.equal(r.reasonCode, 'missing_victim_setup_exchange')
     }
   })
+
+  it('re-anchors an empty-body 201 create on the owner readback of its Location', () => {
+    const r = plan([{ ...prg, status: 201, responseBody: '' }, flash, readback, probe])
+    assert.ok('kernelInput' in r, JSON.stringify(r))
+    const input = r.kernelInput([], { kind: 'single_worker_transcript', reason: 'unit' })
+    assert.equal(input.victimSetupExchange?.exchangeId, 'readback')
+    assert.ok(r.window.some(e => e.exchangeId === 'create'))
+  })
+
+  it('FP: a body-bearing 201, a 204 + Location, or an empty 201 with no echoing readback keeps its own anchor', () => {
+    const bodied = { ...prg, status: 201, responseBody: JSON.stringify({ id: ID }) }
+    const silent = { ...readback, responseBody: JSON.stringify({ id: 'proj_other_00' }) }
+    for (const xs of [
+      [bodied, flash, readback, probe],
+      [{ ...prg, status: 204, responseBody: '' }, flash, readback, probe],
+      [{ ...prg, status: 201, responseBody: '' }, flash, silent, probe],
+    ]) {
+      const r = plan(xs)
+      assert.ok('kernelInput' in r, JSON.stringify(r))
+      const input = r.kernelInput([], { kind: 'single_worker_transcript', reason: 'unit' })
+      assert.equal(input.victimSetupExchange?.exchangeId, 'create')
+    }
+  })
 })

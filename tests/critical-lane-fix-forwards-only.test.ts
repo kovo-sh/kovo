@@ -1,7 +1,7 @@
 /**
  * TRAIN-SPEED-2: the merge train's critical lane admits only fix-forwards. merge-train-priority.mts
  * `admitTicketLane` is the one admission point (merge-train-queue.mjs `enqueueBranch`, every enqueue path):
- *   - a branch owning an OPEN, non-deferred post-merge P0 rides critical (requested or raised);
+ *   - a head whose commits claim an OPEN, non-deferred post-merge P0 (`claimedP0s`) rides critical (requested or raised);
  *   - a requested `critical` is admitted while `main-red.lock` is present (a main-red fix-forward);
  *   - the queue CLI's `--priority critical --critical-reason merge-infra|main-red|p0` is the operator lane;
  *   - any other requested `critical` (a wave branch, a closed / deferred P0's branch) is capped to `high`, logged
@@ -16,7 +16,6 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
-import * as sup from '../scripts/lib/post-merge-p0-superseded.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -33,7 +32,7 @@ const q = (await import(pathToFileURL(QUEUE_CLI).href)) as {
 }
 
 const ID = 'pmr-5a1e0c2f9b7d'
-const P0_BRANCH = `agents/${sup.p0Stream(ID)}`
+const P0_BRANCH = 'agents/relaunched-fix-nr1' // the claim rides the commit trailers, not the name
 const WAVE = 'agents/c99-w1-b3-wave'
 const sha = (c: string) => c.repeat(40)
 const HERMETIC = Object.fromEntries(
@@ -130,14 +129,14 @@ describe('critical lane admits only fix-forwards', () => {
     assert.equal(s.enqueue({ branch: 'agents/feature', priority: 'p2' }).priority, 'normal')
   })
 
-  test('an open-P0 fix branch is critical, requested critical or not', t => {
+  test('a head claiming an open P0 is critical, requested critical or not', t => {
     const s = setup(t)
     s.openP0()
-    const e = s.enqueue({ branch: P0_BRANCH, priority: 'critical' })
+    const e = s.enqueue({ branch: P0_BRANCH, claimedP0s: [ID], priority: 'critical' })
     assert.equal(e.priority, 'critical')
     assert.deepEqual(e.laneAdmission.via, { kind: 'open_p0', id: ID })
     assert.equal(
-      s.enqueue({ branch: P0_BRANCH, sha: sha('b'), priority: 'low' }).priority,
+      s.enqueue({ branch: P0_BRANCH, sha: sha('b'), claimedP0s: [ID], priority: 'low' }).priority,
       'critical',
     )
   })
@@ -198,15 +197,18 @@ describe('critical lane admits only fix-forwards', () => {
     )
   })
 
-  test('a closed or deferred P0 branch asking critical is capped', t => {
+  test('a head claiming a closed or deferred P0 asking critical is capped', t => {
     const closed = setup(t)
     closed.openP0()
     closed.close()
-    assert.equal(closed.enqueue({ branch: P0_BRANCH, priority: 'critical' }).priority, 'high')
+    assert.equal(
+      closed.enqueue({ branch: P0_BRANCH, claimedP0s: [ID], priority: 'critical' }).priority,
+      'high',
+    )
     const deferred = setup(t)
     deferred.openP0()
     deferred.defer()
-    const e = deferred.enqueue({ branch: P0_BRANCH, priority: 'critical' })
+    const e = deferred.enqueue({ branch: P0_BRANCH, claimedP0s: [ID], priority: 'critical' })
     assert.equal(e.priority, 'high')
     assert.equal(e.laneAdmission.kind, 'capped')
   })

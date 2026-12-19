@@ -58,6 +58,7 @@ const queueLib = (await import(sibling('./merge-train-queue.mjs'))) as {
       stream: string
       nonKernel: boolean
       trainTooling: boolean
+      claimedP0s: readonly string[]
       repairBinding?: RepairBinding
       movedHeadBinding?: MovedHeadBinding
     },
@@ -68,7 +69,11 @@ const queueLib = (await import(sibling('./merge-train-queue.mjs'))) as {
     repo: string,
     base: string,
     head: string,
-  ): { readonly nonKernel: boolean; readonly trainTooling: boolean }
+  ): {
+    readonly nonKernel: boolean
+    readonly trainTooling: boolean
+    readonly claimedP0s: readonly string[]
+  }
   queuePath(env: Env): string
   queueStateDir(env: Env): string
   readQueue(file: string): Queue

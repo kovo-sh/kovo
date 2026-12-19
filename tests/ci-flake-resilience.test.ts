@@ -22,7 +22,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -51,6 +51,8 @@ interface LedgerOutcome {
   written: number
   error: string | null
 }
+/** A failing first run's host block (lib/flake-ledger-sink.mts FlakeRowHost). */
+const HOST = { name: 'h1', cores: 8, load1: 7.5, slotWaitMs: 0, slotsHeld: 6, slotsTotal: 6 }
 /** Typed view of the untyped ESM helpers in scripts/run-fast-tests.mjs. */
 const {
   appendFlakeLedger,
@@ -66,9 +68,9 @@ const {
     opts: { sink: { kind: 'file'; path: string } },
   ) => LedgerOutcome
   flakeLedgerEntries: (
-    flaky: Array<{ file: string; reason: string }>,
+    flaky: Array<{ file: string; reason: string; first: { host: typeof HOST } }>,
     opts: { sha: string; now?: () => Date },
-  ) => Array<Record<string, string>>
+  ) => Array<Record<string, unknown>>
   flakeLedgerPath: (env: Record<string, string | undefined>) => string
   flakeRetryDisabled: (opts: { argv?: string[]; env: Record<string, string> }) => boolean
   formatFlakeRetrySummary: (outcome: RetryOutcome, ledger?: LedgerOutcome | null) => string[]
@@ -183,7 +185,7 @@ describe('run-fast-tests.mjs: contention-flake isolated retry', () => {
     assert.equal(path, join(dir, 'flake-ledger.jsonl'))
     assert.equal(flakeLedgerPath({ HOME: '/home/u' }), '/home/u/.config/kovo/flake-ledger.jsonl')
     const rows = flakeLedgerEntries(
-      [{ file: './tests/flaky.test.ts', reason: 'case\n timed out' }],
+      [{ file: './tests/flaky.test.ts', reason: 'case\n timed out', first: { host: HOST } }],
       {
         sha: 'abc1234',
         now: () => new Date('2026-12-07T00:00:00Z'),
@@ -195,6 +197,7 @@ describe('run-fast-tests.mjs: contention-flake isolated retry', () => {
         sha: 'abc1234',
         file: 'tests/flaky.test.ts',
         reason: 'contention_fail_isolated_pass: case timed out',
+        host: HOST,
       },
     ])
     const sink = { kind: 'file' as const, path }
@@ -349,7 +352,17 @@ describe('run-fast-tests.sh: isolated retry end to end', () => {
     )
     assert.match(r.stderr, /FLAKY_PASS: tests\/subject\.test\.ts/)
     assert.equal(r.ledger.length, 1)
-    assert.deepEqual(Object.keys(r.ledger[0]!).sort(), ['file', 'reason', 'sha', 'ts'])
+    assert.deepEqual(Object.keys(r.ledger[0]!).sort(), ['file', 'host', 'reason', 'sha', 'ts'])
+    const host = r.ledger[0]!.host as unknown as Record<string, unknown>
+    assert.deepEqual(Object.keys(host).sort(), [
+      'cores',
+      'load1',
+      'name',
+      'slotWaitMs',
+      'slotsHeld',
+      'slotsTotal',
+    ])
+    assert.equal(host.name, hostname(), 'the runner records its own host')
     assert.equal(r.ledger[0]!.file, 'tests/subject.test.ts')
     assert.match(r.ledger[0]!.reason!, /^contention_fail_isolated_pass: /)
   })

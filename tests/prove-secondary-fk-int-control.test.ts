@@ -215,6 +215,14 @@ describe('secondary_fk_write small-int FK: host-brokered unissued-id control', (
     assert.equal(hostControls(posts).length, 0, JSON.stringify(posts))
   })
 
+  it('a scripted ACCEPTED same-op send never suppresses the host control (kernel refusal class, not a 4xx range)', async () => {
+    const own = `await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: 'ctl', team_id: 9137 } });`
+    const { out, counters } = await prove('any_int', script(own))
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.ok(counters.includes(SENT), counters.join('\n'))
+    assert.match(out.hint ?? '', /lacks refused unissued-id control/)
+  })
+
   /** A refused same-op send with no other small int at the FK leaf (string team id -> 422) is no leg-c control. */
   const noIntRetry = `await kovo.http('org_b', '/api/tasks', { method: 'POST', json: { title: 'ctl', team_id: 'ops' } });`
   it('a refused same-op send without another small int never suppresses the host control', async () => {

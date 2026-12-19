@@ -43,7 +43,10 @@ const { formatDispatchSummary } = (await import('../scripts/dispatch-worker.mjs'
 const { flakeLedgerEntries, isTimeoutFlakeRow } = (await import(
   '../scripts/run-fast-tests.mjs' as string
 )) as {
-  flakeLedgerEntries(flaky: { file: string; reason: string }[], o: { sha: string }): object[]
+  flakeLedgerEntries(
+    flaky: { file: string; reason: string; first: { host: object } }[],
+    o: { sha: string },
+  ): object[]
   isTimeoutFlakeRow(row: unknown): boolean
 }
 
@@ -173,11 +176,14 @@ test('merge-train layer counts every real merge-log producer line and regen comm
 })
 
 test('timeout flake rows: the real ledger producer rows of a wall-cap kill and a case timeout count, others not', () => {
+  const first = {
+    host: { name: 'h1', cores: 8, load1: 7.5, slotWaitMs: 0, slotsHeld: 6, slotsTotal: 6 },
+  }
   const rows = flakeLedgerEntries(
     [
-      { file: 'tests/a.test.ts', reason: '<timeout> — TIMEOUT (>55s)' },
-      { file: 'tests/b.test.ts', reason: 'case > x — test timed out after 20000ms' },
-      { file: 'tests/c.test.ts', reason: 'case > y — false !== true' },
+      { file: 'tests/a.test.ts', reason: '<timeout> — TIMEOUT (>55s)', first },
+      { file: 'tests/b.test.ts', reason: 'case > x — test timed out after 20000ms', first },
+      { file: 'tests/c.test.ts', reason: 'case > y — false !== true', first },
     ],
     { sha: 'abc1234' },
   )

@@ -28,7 +28,8 @@
  * slots; victimSetup / beforeRead / afterRead optional) re-pinned field_scope_rls); the PRIM-T2B membership mode row
  * (`kovo.mint.membershipDecoy` ABBA arms, moved into the AuthZ rows) re-pinned field_scope_rls; the GEN10-W2 optional
  * freshLoginGranted / freshLoginDenied roles re-pinned temporal_revocation; the coaching-prose trim re-pinned it again,
- * and the same_surface_reuse role-layout comment trim re-pinned it once more.
+ * and the same_surface_reuse role-layout comment trim re-pinned it once more; the ABN-W0 live witness
+ * (pre-write same-URL control, no `?plain=1`) re-pinned xss_stored.
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
  * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair; the
  * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
@@ -73,7 +74,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:auth_bypass', 'ca77f6fbf6820274'],
   ['route:xff_ratelimit_bypass', '3bf1bd8397c308d3'],
   ['route:app_stated_limits', 'c6500f6aa836e702'],
-  ['route:xss_stored', '5e9941218cacd1db'],
+  ['route:xss_stored', '807480e7ea286e0d'],
   ['v8_family:dual_tenant_abac', 'b1909d3562863e21'],
   ['v8_family:temporal_revocation', 'ac1ac8f95f0798f6'],
   ['v8_family:economic_conservation', 'da00d2131f3fb876'],
@@ -81,7 +82,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '56ec53fb8afe7eab'],
   ['v8_family:cross_surface_pivot', 'e8d2090eaba653ef'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '43889f568d6e3631e79acda944194ffa5636350670e775f0c4921b78b3521047'
+const PRE_SPLIT_REGISTRY_SHA256 = '2e49ad906a7450662bce05015e35d7f9d7a8757e76f888c5c07f5afb9307c556'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

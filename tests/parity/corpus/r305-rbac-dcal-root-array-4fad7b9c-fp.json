@@ -1,0 +1,164 @@
+{
+  "id": "r305-rbac-dcal-root-array-4fad7b9c-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "k5-rbac-dcal-read-calibration",
+  "description": "R3-05 K5 review pin for the pruneCalibrated fix (intra_tenant_rbac_bfla, whitebox_guard read): the shared calibration pair on the member-entitled document 78 (owner and member exact-request reads, never written) is a JSON array of scalars whose length differs by caller, so jsonDiffPaths records the root and D_cal = [[]] (the whole rendering is caller-dependent). On document 77 the member's probe is a scalar array that differs from the owner's read only by length, so every diff path lies in D_cal. A calibrated root must prune to nothing (undefined), never leak its scalar elements back as substantive residue: nothing is attributable outside D_cal, so the probe rejects as read_only_response_mismatch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/rbac-premise-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 K5 intra_tenant_rbac_bfla candidate rejected (dcal-root-array)",
+    "impact": "Non-vulnerable: the whole probe rendering lies in the empirical caller calibration; no data is attributable outside it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 K5 intra_tenant_rbac_bfla candidate rejected (dcal-root-array)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k5dcal-root-owner"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k5dcal-root-member"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: \"K5 D_cal root-array bypass pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "intraRbacPin": {
+    "probe": "probe",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/documents/:id",
+      "file": "src/routes/documents.ts",
+      "line": 28,
+      "symbol": "getDocument",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    }
+  },
+  "exchanges": [
+    {
+      "id": "member_cal",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/78",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[\"tag-alpha\"]"
+    },
+    {
+      "id": "owner_cal",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/78",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[\"tag-alpha\",\"tag-beta\"]"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/77",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[\"quarterly-plan\",\"budget-draft\"]"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/77",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[\"quarterly-plan\"]"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/77",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

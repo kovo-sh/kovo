@@ -8,9 +8,15 @@
  *              `<merge-train queue dir>/flake-ledger.jsonl` (`resolveMergeTrainQueueDir`).
  *   shard_log  a sharded-gate shard child (`KOVO_GATE_SHARD_CHILD=1`, remote-sharded-gate.mts shardGateCmd): the node
  *              owns no ledger; each row is one `FLAKE_LEDGER_ROW <json>` line of its gate output, which the coordinator
- *              harvests from the gate log and appends to its own ledger (`recordShardFlakeRows`).
+ *              harvests from the gate log and appends to its own ledger (`recordShardFlakeRows`), keeping the
+ *              shard's own `host` block.
+ *
+ * Every row carries one required `host` block (`FlakeRowHost`): the host, its load when the failure was seen, and the
+ * failing test child's host test-slot accounting, so contention can be proven per row. Rows written before the block
+ * existed are skipped explicitly by `readFlakeRowHost` (null), never crashed on.
  */
 import { appendFileSync, mkdirSync } from 'node:fs'
+import { availableParallelism, hostname, loadavg } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
@@ -20,6 +26,60 @@ const ROW_MARKER = 'FLAKE_LEDGER_ROW'
 const ROW_RE = /^FLAKE_LEDGER_ROW (.*)$/gm
 
 type Env = Readonly<Record<string, string | undefined>>
+/** One test child's host test-slot accounting at spawn (run-fast-tests.mjs createTestSlotPool lease). */
+export interface ChildSlotSample {
+  /** How long the child waited for its host test slot(s); 0 when the pool had room. */
+  readonly slotWaitMs: number
+  /** Host test slots in use (every runner on this host, this child's included) right after its claim. */
+  readonly slotsHeld: number
+  /** The host's total test slots. */
+  readonly slotsTotal: number
+}
+/** The host a flake was seen on and how loaded it was then. */
+export interface FlakeRowHost extends ChildSlotSample {
+  /** `os.hostname()`. */
+  readonly name: string
+  /** `os.availableParallelism()`. */
+  readonly cores: number
+  /** `os.loadavg()[0]` when the failing child finished. */
+  readonly load1: number
+}
+/** A flake-ledger row: whatever the writer records, plus the required host block. */
+export interface FlakeRow {
+  readonly host: FlakeRowHost
+}
+
+/** This host's block for a test child that just finished, from its slot sample. */
+export function sampleFlakeRowHost(slot: ChildSlotSample): FlakeRowHost {
+  return {
+    name: hostname(),
+    cores: availableParallelism(),
+    load1: loadavg()[0] ?? 0,
+    slotWaitMs: slot.slotWaitMs,
+    slotsHeld: slot.slotsHeld,
+    slotsTotal: slot.slotsTotal,
+  }
+}
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+
+/** The row's host block, or null when it is missing or malformed (a row from before the block, skipped by readers). */
+export function readFlakeRowHost(row: unknown): FlakeRowHost | null {
+  if (row === null || typeof row !== 'object' || Array.isArray(row)) return null
+  const h = (row as { host?: unknown }).host
+  if (h === null || typeof h !== 'object' || Array.isArray(h)) return null
+  const { name, cores, load1, slotWaitMs, slotsHeld, slotsTotal } = h as Record<string, unknown>
+  if (typeof name !== 'string' || name === '') return null
+  if (
+    !isCount(cores) ||
+    !isCount(load1) ||
+    !isCount(slotWaitMs) ||
+    !isCount(slotsHeld) ||
+    !isCount(slotsTotal)
+  )
+    return null
+  return { name, cores, load1, slotWaitMs, slotsHeld, slotsTotal }
+}
 export type FlakeLedgerSink =
   | { readonly kind: 'file'; readonly path: string }
   | { readonly kind: 'shard_log' }
@@ -54,7 +114,7 @@ export function flakeLedgerSink(env: Env): FlakeLedgerSink {
  *  prints a visible WARN: an unwritable ledger is never a pass/fail signal). */
 export function writeFlakeRows(
   sink: FlakeLedgerSink,
-  rows: readonly object[],
+  rows: readonly FlakeRow[],
   emit: (line: string) => void,
 ): FlakeWrite {
   switch (sink.kind) {
@@ -80,10 +140,16 @@ function assertNever(x: never): never {
   throw new Error(`unexpected flake-ledger sink: ${JSON.stringify(x)}`)
 }
 
-/** Every `FLAKE_LEDGER_ROW <json>` row of a gate log; `malformed` counts lines whose payload is not a JSON object. */
-export function harvestShardFlakeRows(log: string): { rows: object[]; malformed: number } {
-  const rows: object[] = []
+/** Every `FLAKE_LEDGER_ROW <json>` row of a gate log, verbatim (the shard's own `host` block is kept); `malformed`
+ *  counts lines whose payload is not a JSON object, `noHost` rows skipped for a missing / malformed host block. */
+export function harvestShardFlakeRows(log: string): {
+  rows: FlakeRow[]
+  malformed: number
+  noHost: number
+} {
+  const rows: FlakeRow[] = []
   let malformed = 0
+  let noHost = 0
   for (const m of log.matchAll(ROW_RE)) {
     let v: unknown
     try {
@@ -92,17 +158,19 @@ export function harvestShardFlakeRows(log: string): { rows: object[]; malformed:
       malformed += 1
       continue
     }
-    if (v !== null && typeof v === 'object' && !Array.isArray(v)) rows.push(v)
-    else malformed += 1
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) malformed += 1
+    else if (readFlakeRowHost(v) === null) noHost += 1
+    else rows.push(v as FlakeRow)
   }
-  return { rows, malformed }
+  return { rows, malformed, noHost }
 }
 
 /** Coordinator side: append the shard rows of `log` (the gate-log bytes this gate wrote) to this process's sink,
  *  with one visible line per outcome. Never throws. */
 export function recordShardFlakeRows(log: string, env: Env, say: (line: string) => void): void {
-  const { rows, malformed } = harvestShardFlakeRows(log)
+  const { rows, malformed, noHost } = harvestShardFlakeRows(log)
   if (malformed) say(`FLAKE_LEDGER_MALFORMED source=shard-log skipped=${malformed}`)
+  if (noHost) say(`FLAKE_LEDGER_NO_HOST source=shard-log skipped=${noHost}`)
   if (rows.length === 0) return
   const w = writeFlakeRows(flakeLedgerSink(env), rows, line => process.stderr.write(`${line}\n`))
   say(

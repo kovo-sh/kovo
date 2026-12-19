@@ -96,6 +96,24 @@ test('(b) deleting a file a recent landing added is STALE_REVERT', t => {
   )
 })
 
+test("(b2) orphan root: deleting a root-commit file is clean; a later landing's file still flags until Revert-of", t => {
+  const env = setup(t)
+  assert.equal(env.git('log', '-1', '--format=%P', 'main'), '', 'base is a 0-parent orphan root')
+  const [landing] = env.land('add-test', { 'tests/new-guard.test.ts': 'pin\n' })
+  const rootOnly = env.branch('del-root', { 'README.md': null, 'tests/budget.test.ts': null })
+  assert.deepEqual(env.check(rootOnly), [])
+  const stale = env.branch('del-both', { 'README.md': null, 'tests/new-guard.test.ts': null })
+  assert.deepEqual(
+    env.check(stale).map(r => [r.path, r.supersededBy]),
+    [['tests/new-guard.test.ts', landing]],
+  )
+  env.git('switch', '-q', 'del-both')
+  env.git('commit', '-q', '--allow-empty', '-m', `undo\n\nRevert-of: ${landing}`)
+  const tip = env.git('rev-parse', 'HEAD')
+  env.git('switch', '-q', 'main')
+  assert.deepEqual(env.check(tip), [])
+})
+
 test('(c) an explicit revert is allowed: git revert of the landed commit, or a Revert-of trailer', t => {
   const env = setup(t)
   const [landing, topic] = env.land('lane-v2', { 'lib/lane.mts': 'v2\n' })
