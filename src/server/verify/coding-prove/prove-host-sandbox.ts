@@ -510,10 +510,10 @@ export function openRoundSandbox(
     loginAs: target =>
       callGate(async signal => sandboxPersonaViewOf(await handshake.loginAs(target, signal))),
     disposable: handshake.disposable,
-    disposableUser:
-      handshake.disposableUser === undefined
-        ? undefined
-        : sandboxPersonaViewOf(handshake.disposableUser),
+    disposableUser: () => {
+      const info = handshake.disposableUser()
+      return info === undefined ? undefined : sandboxPersonaViewOf(info)
+    },
   })
   // `kovo.bind` (direct or via `kovo.diff`); a bound `credential_redemption` redeem arm registers its minted bearer.
   const bindRound = (raw: unknown): void => {

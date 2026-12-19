@@ -113,7 +113,7 @@ export interface RoundAuthHandshakeApi {
   /** `kovo.users.disposable()`: the round's live disposable lease placeholders (`prove-disposable-pool.ts`). */
   readonly disposable: () => DisposableAccount
   /** `kovo.users.disposableUser`: the vault pool persona this round holds (`undefined`: pool empty / none). */
-  readonly disposableUser: CodingProvePersonaInfo | undefined
+  readonly disposableUser: () => CodingProvePersonaInfo | undefined
 }
 
 /** Every key a script-built `loginAs` external flow may carry (anything else is a misuse, never silently dropped). */
@@ -477,8 +477,10 @@ export function openRoundAuthHandshake(
     loginAs,
     secretCustody: session,
     disposable: disposable.account,
-    disposableUser:
-      disposable.vaultUser === undefined ? undefined : personaInfoOf(core, disposable.vaultUser),
+    disposableUser: () => {
+      const id = disposable.vaultUser()
+      return id === undefined ? undefined : personaInfoOf(core, id)
+    },
     secret: (persona: unknown, slot: unknown) => {
       vaultOf(core)
       return kovoSecretPlaceholder(

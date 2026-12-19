@@ -114,8 +114,8 @@ export interface KovoUsersDeps {
   readonly loginAs: (target: UserLoginTarget) => Promise<SandboxPersonaView>
   /** The round's live disposable lease (`kovo.users.disposable()`). */
   readonly disposable: () => DisposableAccount
-  /** The view of the vault pool persona the round holds (`kovo.users.disposableUser`); `undefined`: none held. */
-  readonly disposableUser: SandboxPersonaView | undefined
+  /** The vault pool persona view (`kovo.users.disposableUser`), allocated on first call; `undefined`: none held. */
+  readonly disposableUser: () => SandboxPersonaView | undefined
 }
 
 const LOGIN_AS_USAGE =
@@ -303,13 +303,20 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   const users = deps.personas.map(userOf)
   const slots = userSlotsOf(users)
   // Never a roster entry (`all`, slots, `kovo.user(id)`): only this handle reaches the round's pool user.
-  const disposableUser = deps.disposableUser === undefined ? undefined : userOf(deps.disposableUser)
+  // A lazy getter: only a script that reads it claims a pool slot (`prove-disposable-pool.ts`).
+  let disposableUser: { readonly user: SandboxUser | undefined } | null = null
   // The realm copy fails fast on a non-member read (`kovo.users.find`, `kovo.users.<personaId>`).
   const map: KovoUsers = Object.freeze({
     ...slots,
     all: Object.freeze(users),
     disposable: () => deps.disposable(),
-    disposableUser,
+    get disposableUser(): SandboxUser | undefined {
+      if (disposableUser === null) {
+        const view = deps.disposableUser()
+        disposableUser = { user: view === undefined ? undefined : userOf(view) }
+      }
+      return disposableUser.user
+    },
   })
   return registerUsersSlotMap(
     map,

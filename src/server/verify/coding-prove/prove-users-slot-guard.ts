@@ -24,7 +24,11 @@ export function usersSlotMapMiss(v: object): UsersSlotMiss | undefined {
   const ids = SLOT_MAP_PERSONA_IDS.get(v)
   if (ids === undefined) return undefined
   const members = Object.keys(v)
-    .map(k => ((v as Record<string, unknown>)[k] === undefined ? `${k} (unfilled)` : k))
+    // An accessor (the lazy `disposableUser`) is never invoked here: a miss message must not claim a pool slot.
+    .map(k => {
+      const d = Object.getOwnPropertyDescriptor(v, k)
+      return d !== undefined && 'value' in d && d.value === undefined ? `${k} (unfilled)` : k
+    })
     .join(', ')
   const slotMap = `kovo.users is a fixed slot map {${members}}`
   return key => {
