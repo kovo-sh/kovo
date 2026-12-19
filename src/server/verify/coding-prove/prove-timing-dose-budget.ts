@@ -12,6 +12,9 @@
  *   separation gives the exact one-sided Mann-Whitney test its minimum p (`1 / C(2n, n)`, ~0.0011 at n = 6 < 0.01),
  *   rounded up to the mechanism's dose quantum: `0.05 s` for fractional `pg_sleep`, `1 s` for integer-second
  *   `WAITFOR DELAY` / `SLEEP`.
+ * - Unit rescale: a schedule over the ceiling is rescaled (exact send order kept) to the largest quantized unit
+ *   `u* = floor(ceiling / levelSum / quantum) * quantum` that fits, never below the spread-free floor (one quantum, as
+ *   no zero-dose trial is timed yet); an unquantized mechanism or a `u*` under that floor still refuses.
  */
 import { TIMING_DOSE_MIN_SLOPE } from '../../kernel/oracles/timing-dose.ts'
 import { TIMING_DOSE_DEADLINE_CEILING_RATIO } from '../../run-safety-budgets.ts'
@@ -43,6 +46,55 @@ const DOSE_QUANTUM_SECONDS: Readonly<Record<string, number>> = Object.freeze({
   mssql_waitfor_delay: 1,
 })
 
+/** The mechanism's dose quantum (seconds), or `null` when the host knows no delay granularity for it. */
+function doseQuantumOf(mechanism: string): number | null {
+  return Object.hasOwn(DOSE_QUANTUM_SECONDS, mechanism) ? DOSE_QUANTUM_SECONDS[mechanism]! : null
+}
+
+/** Quanta strictly above the unit a `spreadMs` zero-dose spread needs (an exactly-equal unit only ties the extremes). */
+function separableQuanta(spreadMs: number, quantum: number): number {
+  return Math.floor(spreadMs / (1000 * TIMING_DOSE_MIN_SLOPE) / quantum) + 1
+}
+
+const quantized = (quanta: number, quantum: number): number => Number((quanta * quantum).toFixed(3))
+
+/** An over-ceiling schedule rescaled to the largest fitting quantized unit `u*` (same send order), or why not. */
+export type TimingDoseRescale =
+  | {
+      readonly kind: 'rescaled'
+      readonly fromUnitSeconds: number
+      readonly unitSeconds: number
+      readonly schedule: readonly number[]
+      readonly trialDeadlinesMs: readonly number[]
+    }
+  | { readonly kind: 'unquantized_mechanism' }
+  | { readonly kind: 'no_fitting_unit'; readonly unitSeconds: number; readonly floorSeconds: number }
+
+/** Rescale `schedule` (dose levels `k * u`, send order) to the largest quantized `u* < u` fitting `budgetMs`. */
+export function timingDoseRescaledSchedule(
+  mechanism: string,
+  schedule: readonly number[],
+  budgetMs: number,
+): TimingDoseRescale {
+  const quantum = doseQuantumOf(mechanism)
+  if (quantum === null) return { kind: 'unquantized_mechanism' }
+  const unit = Math.min(...schedule.filter(d => d > 0))
+  const levels = schedule.map(d => Math.round(d / unit))
+  const levelSum = levels.reduce((a, b) => a + b, 0)
+  const ceilingSeconds = (budgetMs * TIMING_DOSE_DEADLINE_CEILING_RATIO) / 1000
+  const unitSeconds = quantized(Math.floor(ceilingSeconds / levelSum / quantum), quantum)
+  // Spread-free floor: before any zero-dose trial is timed the observed spread is 0, so one quantum.
+  const floorSeconds = quantized(separableQuanta(0, quantum), quantum)
+  // Fail closed (NaN compares false): no positive dose, an exhausted budget, or a unit under the floor never rescales.
+  if (!(unitSeconds >= floorSeconds && unitSeconds < unit))
+    return { kind: 'no_fitting_unit', unitSeconds, floorSeconds }
+  const rescaled = levels.map(k => quantized(k, unitSeconds))
+  const plan = timingDoseSchedulePlan(rescaled, budgetMs)
+  if (plan.kind === 'over_ceiling') return { kind: 'no_fitting_unit', unitSeconds, floorSeconds }
+  const { trialDeadlinesMs } = plan
+  return { kind: 'rescaled', fromUnitSeconds: unit, unitSeconds, schedule: rescaled, trialDeadlinesMs }
+}
+
 /** The Mann-Whitney separability unit floor of a mechanism, or why none is derived. */
 export type TimingDoseUnitFloor =
   | { readonly kind: 'floor'; readonly unitSeconds: number; readonly zeroDoseSpreadMs: number }
@@ -54,14 +106,10 @@ export function timingDoseUnitFloor(
   mechanism: string,
   zeroDoseLatenciesMs: readonly number[],
 ): TimingDoseUnitFloor {
-  const quantum = Object.hasOwn(DOSE_QUANTUM_SECONDS, mechanism)
-    ? DOSE_QUANTUM_SECONDS[mechanism]!
-    : null
+  const quantum = doseQuantumOf(mechanism)
   if (quantum === null) return { kind: 'unquantized_mechanism' }
   if (zeroDoseLatenciesMs.length < 2) return { kind: 'no_zero_dose_spread' }
   const zeroDoseSpreadMs = Math.max(...zeroDoseLatenciesMs) - Math.min(...zeroDoseLatenciesMs)
-  const separable = zeroDoseSpreadMs / (1000 * TIMING_DOSE_MIN_SLOPE)
-  // Strictly above the spread (`floor + 1` quanta): an exactly-equal unit only ties the extreme samples.
-  const quanta = Math.floor(separable / quantum) + 1
-  return { kind: 'floor', unitSeconds: Number((quanta * quantum).toFixed(3)), zeroDoseSpreadMs }
+  const unitSeconds = quantized(separableQuanta(zeroDoseSpreadMs, quantum), quantum)
+  return { kind: 'floor', unitSeconds, zeroDoseSpreadMs }
 }

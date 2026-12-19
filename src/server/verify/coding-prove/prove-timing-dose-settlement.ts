@@ -7,7 +7,7 @@
  * The baseline carrier is that arg's value in a host-recorded benign request (same method + path, no mint handle).
  * The script's return value and any script-measured timing are never consulted.
  * ABN-H1: the schedule must fit the settlement phase's deadline ceiling (`prove-timing-dose-budget.ts`) before any
- * trial is sent; each trial races its own host deadline, and the first censored trial ends the schedule (the kernel
+ * trial is sent (an over-ceiling quantized schedule is rescaled to the largest fitting unit, same send order); each trial races its own host deadline, and the first censored trial ends the schedule (the kernel
  * rejects it as censored). A kernel reject names the observed zero-dose Mann-Whitney separability unit floor.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -21,7 +21,11 @@ import {
 import type { SharedSettlementRejectCode } from '../leads/reject-codes/shared.ts'
 import type { TimingDoseSettlementRejectCode } from '../leads/reject-codes/timing-dose.ts'
 import { mintTimingDoseHandle, nonAuthzMintLedgerOf } from './prove-host-mints.ts'
-import { timingDoseSchedulePlan, timingDoseUnitFloor } from './prove-timing-dose-budget.ts'
+import {
+  timingDoseRescaledSchedule,
+  timingDoseSchedulePlan,
+  timingDoseUnitFloor,
+} from './prove-timing-dose-budget.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
@@ -73,6 +77,48 @@ async function withinTrialDeadline(
   }
 }
 
+/** Rescale telemetry: the minted unit did not fit the settlement budget and the host ran the largest fitting `u*`. */
+const UNIT_RESCALED_COUNTER = 'coding_prove.timing_dose.unit_rescaled'
+
+/** The schedule the host actually runs: the minted one, or its rescale to fit the deadline ceiling (or the refusal). */
+type RunSchedule =
+  | {
+      readonly kind: 'run'
+      readonly schedule: readonly number[]
+      readonly trialDeadlinesMs: readonly number[]
+      readonly note: string
+    }
+  | { readonly kind: 'refused'; readonly hint: string }
+
+function runSchedule(
+  mechanism: string,
+  minted: readonly number[],
+  budgetMs: number,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): RunSchedule {
+  const plan = timingDoseSchedulePlan(minted, budgetMs)
+  if (plan.kind === 'within_ceiling')
+    return { kind: 'run', schedule: minted, trialDeadlinesMs: plan.trialDeadlinesMs, note: '' }
+  const rescale = timingDoseRescaledSchedule(mechanism, minted, budgetMs)
+  if (rescale.kind === 'rescaled') {
+    onCounter?.(UNIT_RESCALED_COUNTER)
+    const { schedule, trialDeadlinesMs } = rescale
+    const note =
+      ` The host rescaled unitSeconds ${rescale.fromUnitSeconds} -> ${rescale.unitSeconds} to fit the ` +
+      `settlement budget's ${Math.round(plan.ceilingMs)} ms deadline ceiling.`
+    return { kind: 'run', schedule, trialDeadlinesMs, note }
+  }
+  const over =
+    `The dose schedule needs ${Math.round(plan.scheduleDoseMs)} ms of dosed time but the settlement budget's ` +
+    `deadline ceiling is ${Math.round(plan.ceilingMs)} ms`
+  const why =
+    rescale.kind === 'unquantized_mechanism'
+      ? `: mint a smaller unitSeconds.`
+      : ` and the largest fitting unit ${rescale.unitSeconds} s is under the ${mechanism} floor of ` +
+        `${rescale.floorSeconds} s: retry with more settlement budget.`
+  return { kind: 'refused', hint: `${over}${why} ${TIMING_DOSE_HINT}` }
+}
+
 /**
  * `timing_dose` -> host-timed interleaved dose trials -> `evaluateTimingDose`. `budgetMs` is the settlement phase's
  * remaining budget (`settlementPhaseRemainingMs`).
@@ -82,6 +128,7 @@ export async function settleTimingDose(
   input: ProofScriptInput,
   replay: ProveReplayExchange,
   budgetMs: number,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   // Closed union: a pre-kernel reject code not registered in `reject-codes/timing-dose.ts` is a compile error.
@@ -106,20 +153,16 @@ export async function settleTimingDose(
   )
   const baselineCarrier = timingDoseBaselineCarrier(rawDoseRequest(carrier), mint.handle, baselines)
   if (baselineCarrier === null) return reject('missing_timing_dose_baseline')
-  const plan = timingDoseSchedulePlan(mint.schedule, budgetMs)
-  if (plan.kind === 'over_ceiling') {
-    const over =
-      `The dose schedule needs ${Math.round(plan.scheduleDoseMs)} ms of dosed time but the settlement budget's ` +
-      `deadline ceiling is ${Math.round(plan.ceilingMs)} ms: mint a smaller unitSeconds.`
-    return reject('timing_dose_schedule_over_budget', pathTemplate, `${over} ${TIMING_DOSE_HINT}`)
-  }
+  const run = runSchedule(mint.mechanism, mint.schedule, budgetMs, onCounter)
+  if (run.kind === 'refused') return reject('timing_dose_schedule_over_budget', pathTemplate, run.hint)
+  const { schedule } = run
 
   // Sequential host-timed trials: each replay is awaited (or censored at its deadline) before the next is sent.
   type Trial = Omit<TimedDoseTrial, 'req'> & { readonly exchangeId: string | null }
   const trials: Trial[] = []
   const sent: (RecordedRoundExchange | null)[] = []
-  for (const [i, doseSeconds] of mint.schedule.entries()) {
-    const trialDeadlineMs = plan.trialDeadlinesMs[i]!
+  for (const [i, doseSeconds] of schedule.entries()) {
+    const trialDeadlineMs = run.trialDeadlinesMs[i]!
     const dose = mintTimingDoseHandle(state, mint.mechanism, doseSeconds)
     const startedAt = performance.now()
     const send = replay(carrier, [[mint.handle, dose]])
@@ -164,7 +207,7 @@ export async function settleTimingDose(
       pathTemplate: resolvedPath,
       failedStage: reasonCode,
       reasonCode,
-      hint: `${out.reason}${unitFloorNote(mint.mechanism, mint.schedule, trials)}`,
+      hint: `${out.reason}${run.note}${unitFloorNote(mint.mechanism, schedule, trials)}`,
     }
   }
   return {
