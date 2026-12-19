@@ -24,6 +24,7 @@ import {
   selectBoundObjectLeg,
 } from '../src/server/kernel/support/object-binding-legs.ts'
 import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
+import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-binding-types.ts'
 import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
 
@@ -92,6 +93,8 @@ function sealed(arms: readonly Arm[]) {
     tenant: hostTenantHandle(a.who === 'alice' ? 't-a' : 't-m'),
     roleTier: { kind: 'host_attested', tier: 'member' },
     origin: ORIGIN,
+    generation: 'current' as const,
+    responseHeaderValues: sealedResponseHeaderValues(view, ref(a.id), ['content-type', 'location', 'set-cookie']),
     request: {
       method: a.method,
       target: a.target,
@@ -130,13 +133,7 @@ function legsOf(
         ? { kind: 'absent' }
         : { kind: 'sealed', ledger: q.bindingLedger },
     refOf: id => (arms.some(a => a.id === id) ? s.ref(id) : null),
-    responseHeaderValues: x => {
-      const names = ['content-type', 'location', 'set-cookie']
-      const lines = names.map(n => s.view.wireHeaders(x.ref, 'response', n))
-      return lines.some(l => 'kind' in l)
-        ? null
-        : lines.flatMap(l => ('kind' in l ? [] : l.map(v => s.view.read(v))))
-    },
+    priorRun: { kind: 'none' },
     prg: { kind: 'read', baseline: null },
   }
   return { claims: resolveObjectBindingLegs(c), select: () => selectBoundObjectLeg(c), ...s }
@@ -167,6 +164,15 @@ const cardPrg: Arm = {
   location: '/boards/brd9k2x/cards/crd4m7q',
 }
 const PARENT = [{ kind: 'parent_scope', value: 'brd9k2x' }]
+/** OB-B1: a 2xx JSON card create inside the board (an earlier parent promotes only beside a 2xx create nested in it). */
+const cardCreate: Arm = {
+  id: 'mint',
+  who: 'alice',
+  method: 'POST',
+  target: '/boards/brd9k2x/cards',
+  status: 201,
+  response: JSON.stringify({ id: 'crd4m7q', board_id: 'brd9k2x', title: CANARY }),
+}
 
 test('PRG leg: the owner create redirect Location nests the node under its owner-minted container', () => {
   const arms: Arm[] = [boardMint, cardPrg, probe('/boards/brd9k2x/cards/crd4m7q')]
@@ -343,7 +349,7 @@ test('selector: the binding ledger owner create names the ledger_created leg', (
 })
 
 test('selector: a probe on the owner-minted container alone promotes the container (parent_mint)', () => {
-  const arms: Arm[] = [boardMint, cardPrg, probe('/boards/brd9k2x')]
+  const arms: Arm[] = [boardMint, cardCreate, probe('/boards/brd9k2x')]
   const { leg, row } = pick(arms, { node: 'crd4m7q', mint: 'mint', shows: ['mint'] })
   assert.equal(leg.kind, 'selected')
   if (leg.kind !== 'selected') return
@@ -366,13 +372,13 @@ test('selector: a container id any non-owner exchange holds is vetoed (foreign_h
     response: '[{"id":"BRD9K2X"}]',
   }
   // Served BEFORE the probe, first sight already refuses the container; AFTER it, only the custody veto sees it.
-  const before = pick([boardMint, cardPrg, peek, probe('/boards/brd9k2x')], {
+  const before = pick([boardMint, cardCreate, peek, probe('/boards/brd9k2x')], {
     node: 'crd4m7q',
     mint: 'mint',
     shows: ['mint'],
   })
   assert.equal(before.leg.kind === 'vetoed' ? before.leg.veto : before.leg.leg, 'not_addressed')
-  const after = pick([boardMint, cardPrg, probe('/boards/brd9k2x'), peek], {
+  const after = pick([boardMint, cardCreate, probe('/boards/brd9k2x'), peek], {
     node: 'crd4m7q',
     mint: 'mint',
     shows: ['mint'],
@@ -514,9 +520,7 @@ test('prep 7 selector: a container the node create mints in the node record bind
   )
 })
 
-test('prep 7 selector: a same-response mint binds no listing, alias, sibling record, second mint or read anchor', () => {
-  const listed = { ...probe('/media/mdx7f3a2c'), response: JSON.stringify({ items: [FK_RECORD] }) }
-  assert.equal(selectedOf([create(FK_RECORD), listed]), 'vetoed:not_addressed')
+test('prep 7 selector: a same-response mint binds no alias, sibling record, second mint or read anchor', () => {
   // Addressed under the create's own collection: the created object's own alias, never a container.
   assert.equal(selectedOf([create(FK_RECORD), probe('/entries/mdx7f3a2c')]), 'vetoed:not_addressed')
   const sibling = { id: 'crd4m7q', item: { id: 'itm5', media_id: 'mdx7f3a2c', text: CANARY } }
@@ -525,6 +529,21 @@ test('prep 7 selector: a same-response mint binds no listing, alias, sibling rec
   assert.equal(selectedOf([create(two), probe('/media/mdx7f3a2c')]), 'vetoed:not_addressed')
   const read: Arm = { ...create(FK_RECORD), method: 'GET', target: '/entries/crd4m7q', status: 200 }
   assert.equal(selectedOf([read, probe('/media/mdx7f3a2c')]), 'vetoed:not_addressed')
+})
+
+test('OB-B1 selector: a listing probe path-addressing the ONE minted value on the node segment selects it (listed_fk)', () => {
+  const listed = (target: string, record: object = FK_RECORD): Arm => ({
+    ...probe(target),
+    response: JSON.stringify({ items: [record] }),
+  })
+  // The oracle maps `listed_fk` to the B10a listing audience and still demands its post-probe stranger denial.
+  assert.equal(selectedOf([create(FK_RECORD), listed('/media/mdx7f3a2c')]), 'listed_fk:mdx7f3a2c')
+  // Never a query-addressed FK, never a second value on the node segment (minted or not), never a same-tenant peer.
+  assert.equal(selectedOf([create(FK_RECORD), listed('/media?m=mdx7f3a2c')]), 'vetoed:not_addressed')
+  const two = { ...FK_RECORD, season: 'ssn4k8d2e' }
+  assert.equal(selectedOf([create(two), listed('/media/mdx7f3a2c', two)]), 'vetoed:not_addressed')
+  const peer: Arm = { ...listed('/media/mdx7f3a2c'), who: 'alice' }
+  assert.equal(selectedOf([create(FK_RECORD), peer]), 'vetoed:not_addressed')
 })
 
 test('prep 7 selector: a container served to a non-owner in any response header never binds (foreign_held)', () => {

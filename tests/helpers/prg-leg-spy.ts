@@ -23,6 +23,7 @@ import {
   prgLocationSegments,
   prgObjectLeg,
 } from '../../src/server/kernel/support/object-binding-prg-legs.ts'
+import { buildOracleFactGraph } from '../../src/server/kernel/oracles/tenancy-visibility.ts'
 import { victimLegsInputs } from '../../src/server/kernel/support/tenancy-graph-binding.ts'
 import type {
   TenancyCanaryExchange,
@@ -89,7 +90,8 @@ function k2Prg(
     ...(w.anonExchanges ?? []),
     ...(w.transcript ?? []),
   ]
-  const at = victimLegsInputs(graph, w, anchor, mintKey, pending, 'prg', locationId)
+  const prior = buildOracleFactGraph(w.priorRunGrants ?? [])
+  const at = victimLegsInputs(graph, w, anchor, mintKey, pending, 'prg', locationId, prior)
   if (at === null) return { outcome: 'not_prg', start: null, node: null }
   const starts =
     legacyId !== null
@@ -98,7 +100,11 @@ function k2Prg(
   const runs = starts.flatMap(start => {
     const node = objectBindingKey(victimPrivateObjectHandle(start))
     if (node === null) return []
-    const leg = prgObjectLeg({ ...at.legs, node })
+    const leg = prgObjectLeg({
+      ...at.legs,
+      node,
+      responseHeaderValues: x => x.responseHeaderValues,
+    })
     const outcome =
       leg.kind === 'bound'
         ? `bound:${leg.arm}`
