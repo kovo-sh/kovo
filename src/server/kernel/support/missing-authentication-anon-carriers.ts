@@ -406,7 +406,7 @@ function setAsideScrub(
   e: Entry,
   setAside: readonly [string, string][],
   mirror: HostMirror | null,
-): Pick<Entry, 'requestPlaneVaultScrubbed' | 'carrierText'> {
+): Entry {
   const hostForm = (h: [string, string]): boolean => {
     const v = String(h[1]).trim()
     if (!isCookie(h))
@@ -416,10 +416,12 @@ function setAsideScrub(
       return !!p && !isRedacted(p[0]) && (!isRedacted(p[1]) || isHostCsrfScrubDigest(p[1]))
     })
   }
-  if (!mirror || !setAside.every(hostForm)) return {}
-  let text = e.carrierText
+  if (!mirror || !setAside.every(hostForm)) return e
+  const { requestPlaneVaultScrubbed: _scrubbed, carrierText, ...rest } = e
+  void _scrubbed
+  let text = carrierText
   for (const [, v] of setAside) text = text?.split(String(v)).join('')
-  return { requestPlaneVaultScrubbed: undefined, carrierText: text }
+  return text === undefined ? rest : { ...rest, carrierText: text }
 }
 /**
  * Rule 8 (ABN R6): the body fields the CSRF binder attached to `a` on the wire (absent from the recorded caller body):
@@ -512,7 +514,6 @@ export function anonymousCarriers(
       !(e.origin ?? e.step.origin ?? '').includes('@') &&
       headers.every(h => setAside(h) || rules.transportHeader(h)) &&
       rules.credentialless({
-        ...e,
         ...setAsideScrub(e, headers.filter(setAside), mirror),
         step: { ...e.step, requestHeaders, actor: { ...actor, auth } },
       })
