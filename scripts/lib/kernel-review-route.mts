@@ -57,13 +57,18 @@ const LADDER: readonly ReviewerTier[] = ['opus', 'cyber']
 const isTier = (x: unknown): x is ReviewerTier => LADDER.some(t => t === x)
 
 /**
- * How one reviewer session ended. `verdict`: the loop reached an approval or a final-round verdict to settle;
+ * How one reviewer session ended. `verdict`: the loop reached an approval or a final-round verdict to settle
+ * (`startedAt`: when that reviewer session's loop started, epoch ms);
  * `quota_outage`: a typed 429/503 API error (or Cyber's missing custody file) made the tier unavailable;
  * `safety_stop`: the reviewer's dispatch-worker exited 42 (safety stop / model handoff), never a verdict;
  * `fault`: anything else (`transport`: a pool placement fault, the review never ran).
  */
 export type ReviewerSessionEnd =
-  | { readonly kind: 'verdict'; readonly status: 'approved' | 'exhausted' }
+  | {
+      readonly kind: 'verdict'
+      readonly status: 'approved' | 'exhausted'
+      readonly startedAt: number
+    }
   | { readonly kind: 'quota_outage'; readonly detail: string }
   | { readonly kind: 'safety_stop'; readonly detail: string }
   | { readonly kind: 'fault'; readonly transport: boolean; readonly detail: string }
@@ -137,6 +142,7 @@ export function classifyReviewerSessionEnd(r: {
   readonly transportFault: string | null
   readonly opusOutage: string | null
   readonly safetyStop: string | null
+  readonly startedAt: number
 }): ReviewerSessionEnd {
   if (r.transportFault !== null) return { kind: 'fault', transport: true, detail: r.transportFault }
   if (r.opusOutage !== null) return { kind: 'quota_outage', detail: r.opusOutage }
@@ -145,8 +151,10 @@ export function classifyReviewerSessionEnd(r: {
       kind: 'safety_stop',
       detail: r.safetyStop ?? `redblue status=${r.status} exit=${r.exit}`,
     }
-  if (r.exit === 0 && r.status === 'approved') return { kind: 'verdict', status: 'approved' }
-  if (r.status === 'exhausted') return { kind: 'verdict', status: 'exhausted' }
+  if (r.exit === 0 && r.status === 'approved')
+    return { kind: 'verdict', status: 'approved', startedAt: r.startedAt }
+  if (r.status === 'exhausted')
+    return { kind: 'verdict', status: 'exhausted', startedAt: r.startedAt }
   return { kind: 'fault', transport: false, detail: `redblue status=${r.status} exit=${r.exit}` }
 }
 
@@ -338,7 +346,8 @@ const nextTier = (stopped: readonly ReviewerTier[]): ReviewerTier | 'wait' =>
 
 /**
  * Record how review `reviewId`'s session on `route` ended (the one writer of outages and safety stops):
- *   - verdict: the route's outage (if any) is over, and the review's safety stops are dropped;
+ *   - verdict: the review's safety stops are dropped, and the route's outage (if any) is over only when the session
+ *     started after the outage's `since` (a session already running when the outage opened proves nothing about it);
  *   - quota_outage: the Opus or Cyber outage opens (first) or is re-stamped;
  *   - safety_stop: the tier is recorded for this review, and a recorded outage of that tier is re-stamped, never
  *     cleared (a safety-stopped hourly probe holds the outage another hour);
@@ -359,15 +368,27 @@ export function recordReviewerSessionEnd(o: {
     case 'fault':
       return `tier=${kernelReviewerTier(o.route)} fault`
     case 'verdict': {
+      const startedAt = o.end.startedAt
+      const outcome = (d: RouteDoc): { readonly clear: boolean; readonly note: string } => {
+        const outage = d[key]
+        if (outage === null) return { clear: false, note: '' }
+        if (Date.parse(outage.since) < startedAt)
+          return { clear: true, note: ` ${tier}_outage_cleared` }
+        const started = new Date(startedAt).toISOString()
+        return {
+          clear: false,
+          note: ` ${tier}_outage_kept (session started ${started}, not after ${outage.since})`,
+        }
+      }
+      const tag = `tier=${kernelReviewerTier(o.route)} verdict`
       const { doc } = readDoc(o.stateDir)
-      if (doc[key] === null && !doc.safetyStops[o.reviewId])
-        return `tier=${kernelReviewerTier(o.route)} verdict`
+      const pre = outcome(doc)
+      if (!pre.clear && !doc.safetyStops[o.reviewId]) return `${tag}${pre.note}`
       return mutate(o.stateDir, ({ doc: d }) => {
         const { [o.reviewId]: _dropped, ...safetyStops } = d.safetyStops
-        const cleared = d[key] !== null
-        const next = { ...d, safetyStops, [key]: null }
-        const note = `tier=${kernelReviewerTier(o.route)} verdict${cleared ? ` ${tier}_outage_cleared` : ''}`
-        return { doc: next, value: note }
+        const out = outcome(d)
+        const next = { ...d, safetyStops, ...(out.clear ? { [key]: null } : {}) }
+        return { doc: next, value: `${tag}${out.note}` }
       })
     }
     case 'quota_outage': {

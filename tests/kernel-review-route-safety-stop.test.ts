@@ -83,7 +83,7 @@ test('a Cyber safety stop on top waits, and a verdict drops the record', t => {
     kernelReviewRouteStatusLines(dir).at(-1)!,
     /k1: safety_stop tiers=opus,cyber escalate=wait/,
   )
-  const verdict = { kind: 'verdict', status: 'approved' } as const
+  const verdict = { kind: 'verdict', status: 'approved', startedAt: T0 + 5 } as const
   end(dir, 'k1', { kind: 'cyber' }, verdict, T0 + 6)
   assert.deepEqual(doc(dir).safetyStops, {})
 })
@@ -150,11 +150,11 @@ process.exitCode = 42
   assert.equal(res.status, 'handoff')
   assert.equal(res.exit, 42)
   assert.match(res.safetyStop ?? '', /^reviewer=opus node=fake-node-1 exit=42/)
-  const e = classifyReviewerSessionEnd(res)
+  const e = classifyReviewerSessionEnd({ ...res, startedAt: T0 })
   assert.equal(e.kind, 'safety_stop')
   // Even a loop that reported a verdict status alongside the stop stays a safety stop.
   assert.equal(
-    classifyReviewerSessionEnd({ ...res, status: 'approved', exit: 0 }).kind,
+    classifyReviewerSessionEnd({ ...res, status: 'approved', exit: 0, startedAt: T0 }).kind,
     'safety_stop',
   )
   const state = stateDir(t)
@@ -173,7 +173,7 @@ process.exitCode = 42
   )
   assert.equal(plan.status, 0, plan.stderr)
   const p = JSON.parse(plan.stdout)
-  assert.deepEqual(p.dispatchRoute, { kind: 'cyber' })
+  assert.deepEqual(p.dispatchRoute, { kind: 'cyber', refusal: null })
   assert.deepEqual(p.reviewer.args.slice(1, 7), [
     '--tier',
     'standard',

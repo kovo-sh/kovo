@@ -52,7 +52,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { INFRA_FAULT_EXIT, childVerdict, gateVerdict } from './lib/merge-infra-verdict.mts'
 import { reapWorktreeOrphans, runProcess } from './lib/redblue-dispatch-process.mts'
 import { gitTrailerLines, isConcreteReviewId, isRejectingFpCase } from './lib/kernel-post-review.ts'
-import { AUTHOR_LAUNCH, resolveDispatchCommand, reviewerLaunch } from './lib/kernel-redblue-reviewer-launch.mts'
+import { AUTHOR_LAUNCH, proxyModelRefusal, resolveDispatchCommand, reviewerLaunch } from './lib/kernel-redblue-reviewer-launch.mts'
 import { POOL_PREFLIGHT_GATE, runPoolPreflight } from './lib/redblue-pool-preflight.mts'
 import { recutCloserPreflightTip } from './lib/redblue-closer-preflight.mts'
 import { redblueReceiptLines } from './lib/r305-review-receipt.mts'
@@ -403,7 +403,7 @@ export function buildPlan(opts, { worktree, env = process.env, logDir }) {
     tool: 'kernel-redblue-loop', worktree, base: opts.base, bypassId: opts.bypassId, maxRounds: opts.maxRounds,
     maxFuzzFixes: opts.maxFuzzFixes, reviewerModel: opts.reviewerModel, reviewId: opts.reviewId ?? null, logDir,
     timeoutsMs: { dispatch: opts.dispatchTimeoutMs, step: opts.stepTimeoutMs, git: GIT_STEP_TIMEOUT_MS },
-    dispatchRoute: { kind: launches.review.route },
+    dispatchRoute: { kind: launches.review.route, refusal: proxyModelRefusal(launches.review, opts.reviewerModel, env) },
     corpusCase: `${CORPUS_DIR}/${opts.bypassId}.json`,
     fuzzGate: opts.fuzzAttested
       ? { attested: opts.fuzzAttested } : { command: process.execPath, args: ['--test', opts.fuzzTest], cwd: worktree },
@@ -526,7 +526,9 @@ export async function runRedBlueLoop(options, deps = {}) {
     const promptFile = join(logDir, `${tag}.prompt.md`)
     writeFileSync(promptFile, prompt)
     const launch = role === 'review' ? reviewerLaunch(opts) : AUTHOR_LAUNCH
-    event('dispatch_route', { role, round, route: launch.route })
+    const refusal = proxyModelRefusal(launch, opts.reviewerModel, env)
+    event('dispatch_route', { role, round, route: launch.route, refusal })
+    if (refusal !== null) throw new RedBlueStepError(`${role} dispatch refused: ${refusal}`, 'error')
     const spec = { ...resolveDispatchCommand(env, launch), flags: launch.flags, tail: launch.tail, program: launch.program,
       route: launch.route, worktree, promptFile, dispatchLog: join(logDir, `${tag}.dispatch.log`),
       stdoutLog: join(logDir, `${tag}.stdout.log`), timeoutMs: opts.dispatchTimeoutMs, doneFile, env,

@@ -75,7 +75,6 @@ import { createLockFile, pidSignalable, readLockFile, removeLockIf } from './fil
 import { runPoolFuzz } from './fuzz-failure-verdict.mts'
 import {
   type LedgerRecord,
-  type ReviewErrorClass,
   appendLedger,
   foldLedger,
   isOpenP0,
@@ -96,7 +95,6 @@ import {
   rejectKernelReview,
 } from './post-merge-review-kernel-settle.mts'
 import {
-  type RedblueFinding,
   type RedblueLib,
   readLoopVerdict,
   readRedblueAttemptLog,
@@ -123,6 +121,12 @@ import {
   recordReviewerSessionEnd,
 } from './kernel-review-route.mts'
 import { KERNEL_REVIEW_MODEL } from './kernel-review-spillover-fallback.mts'
+import {
+  type ErrorClass,
+  type ReviewResult,
+  type ReviewerVerdict,
+  hostFuzzRejection,
+} from './kernel-post-merge-review-result.mts'
 import {
   type ReviewSpawnFailure,
   type ScopeProbe,
@@ -419,25 +423,6 @@ interface ChildOptions {
   /** The dispatcher's R305-OPUS-ONLY reviewer route (kernel-review-route.mts). */
   readonly route: KernelReviewerRoute
 }
-type ErrorClass = Exclude<ReviewErrorClass, 'review_orphaned'>
-type ReviewResult =
-  | { readonly kind: 'approved'; readonly branch: string }
-  | {
-      readonly kind: 'rejected'
-      /** P0 findings the host repro gate did not mark unverified (redblue-log `settleLoopVerdict`). */
-      readonly blocking: readonly RedblueFinding[]
-      readonly advisories: readonly RedblueFinding[]
-    }
-  /** Final-round P1-only verdict: settled once, P1 backlog, no fix-forward (redblue-log `settleLoopVerdict`). */
-  | { readonly kind: 'advisory'; readonly advisories: readonly RedblueFinding[] }
-  | {
-      readonly kind: 'error'
-      readonly reason: string
-      readonly errorClass: ErrorClass
-      /** This attempt's independent approval-gate failures (redblue `approval_gates`), for the next attempt. */
-      readonly gateFailures: readonly string[]
-    }
-
 /** One redblue run (one round) over `M^1..M` in `wt`, logging to `logDir`; its reviewer session is pool-placed. */
 function runRedblue(o: ChildOptions, wt: string, logDir: string) {
   const argv = [
@@ -487,30 +472,8 @@ async function reviewOnce(o: ChildOptions): Promise<ReviewResult> {
       gateFailures: [],
     }
   }
-  if (fuzz.verdict.value.length) {
-    const cases = fuzz.verdict.value.join('; ')
-    const summary = `kernel FP property fuzzer is red at landed commit ${o.head.slice(0, 12)} on ${where}: ${cases}`
-    // A host-run property fuzz case red at M is a host-attested FP regression: blocking, never downgraded.
-    const fuzzFinding: RedblueFinding = {
-      ...{
-        index: 1,
-        file: suite,
-        line: null,
-        invariant: null,
-        probeClass: null,
-        summary,
-        reproTest: suite,
-      },
-      classification: 'blocking_fp_regression',
-      severity: 'P0',
-      provenance: {
-        kind: 'repro_verified',
-        reproPath: suite,
-        detail: `host pool fuzz red on ${where}`,
-      },
-    }
-    return { kind: 'rejected', blocking: [fuzzFinding], advisories: [] }
-  }
+  if (fuzz.verdict.value.length)
+    return hostFuzzRejection({ suite, head: o.head, where, cases: fuzz.verdict.value })
   const branch = `agents/r305-close-${o.id}-${stamp}`
   const wt = join(reviewWorktreeRoot(o.env), `${o.id}-${stamp}`)
   const created = spawnSync(
@@ -533,11 +496,13 @@ async function reviewOnce(o: ChildOptions): Promise<ReviewResult> {
       gateFailures: [],
     }
   const logDir = join(resolveStateDir(o.env), 'merge-logs', `r305-post-merge-${o.id}-${stamp}`)
+  const startedAt = Date.now()
   const run = await runRedblue(o, wt, logDir)
+  const source = { kind: 'reviewer', startedAt } as const
   const { status, exit: rbExit } = run
   // The loop is done with `wt`: drop it and every settled review's worktree (the closer branch stays).
   pruneSettledReviewWorktrees({ repoDir: o.repoDir, own: wt, env: o.env, say: o.say })
-  const end = classifyReviewerSessionEnd(run)
+  const end = classifyReviewerSessionEnd({ ...run, startedAt })
   if (end.kind === 'fault' && end.transport) {
     const reason = `pool reviewer session: ${end.detail} (log ${logDir})`
     return { kind: 'error', reason, errorClass: 'transport_failed', gateFailures: [] }
@@ -570,13 +535,13 @@ async function reviewOnce(o: ChildOptions): Promise<ReviewResult> {
     o.say(
       `[kernel-post-merge-review] R305_POST_MERGE_CLOSER_RECUT id=${o.id} main=${recut.main.slice(0, 12)} tip=${recut.tip.slice(0, 12)} commits=${recut.commits}`,
     )
-    return { kind: 'approved', branch }
+    return { kind: 'approved', branch, source }
   }
   const settlement =
     end.kind === 'verdict' && end.status === 'exhausted'
       ? settleLoopVerdict(readLoopVerdict(rbLib, logDir))
       : { kind: 'none' as const }
-  if (settlement.kind !== 'none') return settlement
+  if (settlement.kind !== 'none') return { ...settlement, source }
   const { authMissing, gateFailures } = readRedblueAttemptLog(logDir)
   return {
     kind: 'error',
@@ -584,6 +549,33 @@ async function reviewOnce(o: ChildOptions): Promise<ReviewResult> {
     errorClass: authMissing ? 'auth_missing' : 'review_failed',
     gateFailures,
   }
+}
+
+/**
+ * A reviewer session's verdict proves the reviewer is authenticated (an auth outage it ends drains the backlog it held
+ * back), may end its tier's outage (an hourly probe that got through), and drops the review's safety stops.
+ */
+async function recordReviewerVerdict(
+  o: Omit<ChildOptions, 'priorGateFailures'>,
+  rid: string,
+  result: ReviewerVerdict,
+): Promise<void> {
+  const stateDir = resolveStateDir(o.env)
+  const healthy = { kind: 'model', reviewId: rid, now: nowIso() } as const
+  if (recordReviewerHealthy(stateDir, healthy, o.say) === 'recovered') await drainAfterRecovery(o)
+  const status = result.kind === 'approved' ? 'approved' : 'exhausted'
+  const end = { kind: 'verdict', status, startedAt: result.source.startedAt } as const
+  const note = recordReviewerSessionEnd({
+    stateDir,
+    reviewId: o.id,
+    route: o.route,
+    end,
+    now: Date.now(),
+  })
+  if (note.includes('_outage_cleared'))
+    o.say(
+      `[kernel-post-merge-review] R305_POST_MERGE_OPUS_RECOVERED id=${o.id} ${note} (the tier outage is over)`,
+    )
 }
 
 /**
@@ -657,23 +649,12 @@ async function runKernelPostMergeReview(
   try {
     const result = await reviewOnce({ ...o, priorGateFailures: started?.priorGateFailures ?? [] })
     if (result.kind === 'error') return error(result.reason, result.errorClass, result.gateFailures)
-    // A verdict proves the reviewer is authenticated: an outage it ends drains the backlog it held back.
-    const healthy = { kind: 'model', reviewId: rid, now: nowIso() } as const
-    if (recordReviewerHealthy(stateDir, healthy, o.say) === 'recovered') await drainAfterRecovery(o)
-    // A verdict ends its tier's outage (an hourly probe that got through) and drops the review's safety stops.
-    const verdict = {
-      kind: 'verdict',
-      status: result.kind === 'approved' ? 'approved' : 'exhausted',
-    } as const
-    const note = recordReviewerSessionEnd({
-      stateDir,
-      reviewId: o.id,
-      route: o.route,
-      end: verdict,
-      now: Date.now(),
-    })
-    if (note.includes('_outage_cleared'))
-      say('R305_POST_MERGE_OPUS_RECOVERED', `${note} (the Opus tier outage is over)`)
+    if (result.source.kind === 'reviewer') await recordReviewerVerdict(o, rid, result)
+    else
+      say(
+        'R305_POST_MERGE_HOST_VERDICT',
+        'no reviewer session ran: auth health and route untouched',
+      )
     const late = `(settled by a concurrent run: ${result.kind} verdict not filed)`
     const c = commitTerminal<KernelSettled>(ledger, attempt, (state, records) => {
       const prior = settledVerdict(state, range)

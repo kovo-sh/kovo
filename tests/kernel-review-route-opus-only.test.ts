@@ -22,6 +22,10 @@ import {
   parseOpusQuotaOutage,
   recordReviewerSessionEnd,
 } from '../scripts/lib/kernel-review-route.mts'
+import {
+  recordReviewerAuthOutage,
+  readReviewerHealth,
+} from '../scripts/lib/post-merge-review-health.mts'
 import { appendLedger, ledgerPath } from '../scripts/lib/post-merge-review-ledger.mts'
 import { schedulerPool } from '../scripts/lib/post-land-pool-verifier.mts'
 
@@ -45,6 +49,8 @@ const end = (
 ) => recordReviewerSessionEnd({ stateDir: dir, reviewId: id, route, end: e, now })
 const decide = (dir: string, reviewId: string, now: number) =>
   nextKernelReviewRoute({ stateDir: dir, reviewId, now })
+const readRoute = (dir: string) =>
+  JSON.parse(readFileSync(join(dir, KERNEL_REVIEW_ROUTE_FILE), 'utf8'))
 
 test('parseOpusQuotaOutage reads the typed 429/503 API error, also inside a stream-json frame', () => {
   const text = 'API Error: 503 {"type":"error","error":{"type":"pinned_account_unavailable"}}'
@@ -95,7 +101,13 @@ test('an Opus outage plus a Cyber outage gives wait (no Gemini input exists), th
   assert.deepEqual(decide(dir, 'k2', at + 1), { route: { kind: 'cyber' }, probe: true })
   assert.equal(decide(dir, 'k3', at + 2).route.kind, 'wait')
   // A Cyber verdict clears only the Cyber outage.
-  end(dir, 'k2', { kind: 'cyber' }, { kind: 'verdict', status: 'approved' }, at + 3)
+  end(
+    dir,
+    'k2',
+    { kind: 'cyber' },
+    { kind: 'verdict', status: 'approved', startedAt: at + 1 },
+    at + 3,
+  )
   assert.deepEqual(decide(dir, 'k4', at + 4).route, { kind: 'cyber' })
 })
 
@@ -247,7 +259,7 @@ test('the real loop CLI: an Opus dispatch-worker reviewer only; Neon flags and a
   const plan = loop('--dry-run')
   assert.equal(plan.status, 0, plan.stderr)
   const p = JSON.parse(plan.stdout)
-  assert.deepEqual(p.dispatchRoute, { kind: 'opus' })
+  assert.deepEqual(p.dispatchRoute, { kind: 'opus', refusal: null })
   assert.match(p.reviewer.args[0], /stand-in\.mjs$/)
   assert.deepEqual(p.reviewer.args.slice(1, 5), ['--tier', 'standard', '--mode', 'implement'])
   for (const bad of [
@@ -277,4 +289,158 @@ process.exitCode = 1
   assert.ok(picks.length > 0)
   assert.equal(picks[0]!.includes('--node-name'), false)
   assert.ok(lines.some(l => l.includes('R305_OPUS_REVIEWER_OUTAGE role=reviewer')))
+})
+
+test('a verdict clears a tier outage only when its session started after the outage opened', t => {
+  const dir = stateDir(t)
+  end(dir, 'k0', { kind: 'opus' }, OUTAGE, T0)
+  const verdict = (startedAt: number) =>
+    ({ kind: 'verdict', status: 'approved', startedAt }) as const
+  // A session already running when the outage opened (or started that very ms) proves nothing about it.
+  for (const startedAt of [T0 - 60_000, T0]) {
+    const note = end(dir, 'k1', { kind: 'opus' }, verdict(startedAt), T0 + 1000)
+    assert.match(note, /^tier=opus verdict opus_outage_kept \(session started /)
+    assert.equal(readRoute(dir).opusOutage.since, new Date(T0).toISOString())
+  }
+  // Its safety stops still drop; the outage stays.
+  end(dir, 'k2', { kind: 'opus' }, STOP, T0 + 2000)
+  end(dir, 'k2', { kind: 'cyber' }, verdict(T0 - 1), T0 + 3000)
+  assert.deepEqual(readRoute(dir).safetyStops, {})
+  assert.notEqual(readRoute(dir).opusOutage, null)
+  // The hourly probe's session started after `since`: its verdict clears the outage.
+  const probe = T0 + R305_GEMINI_SPILLOVER_OPUS_RETRY_MS
+  assert.equal(
+    end(dir, 'k3', { kind: 'opus' }, verdict(probe), probe + 1000),
+    'tier=opus verdict opus_outage_cleared',
+  )
+  assert.equal(readRoute(dir).opusOutage, null)
+})
+
+test('a Cyber launch whose custody file pins another model fails closed (proxy-model-mismatch)', t => {
+  const { env, loop } = loopFixture(t, 'process.exitCode = 0\n')
+  const custody = (model: string) =>
+    writeFileSync(
+      env.KOVO_CYBER_ENV_FILE,
+      `ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_AUTH_TOKEN=t\nKOVO_CYBER_OPUS_MODEL=${model}\n`,
+    )
+  custody('claude-sonnet-5-5')
+  const plan = JSON.parse(loop('--reviewer-route', 'cyber', '--dry-run').stdout)
+  assert.match(
+    plan.dispatchRoute.refusal,
+    /^proxy-model-mismatch: proxy pins claude-sonnet-5-5, reviewer model is claude-opus-5-5$/,
+  )
+  // The real loop refuses before any session starts: no pool pick, no stand-in run.
+  const run = loop('--reviewer-route', 'cyber')
+  assert.equal(run.status, 1, run.stdout)
+  assert.match(run.stdout, /DONE status=error/)
+  assert.match(
+    run.stdout,
+    /review dispatch refused: proxy-model-mismatch: proxy pins claude-sonnet-5-5/,
+  )
+  assert.equal(existsSync(env.KOVO_FAKE_POOL_LOG), false)
+  // A matching pin, or no custody file here (the node refuses cyber-env-missing), is not a refusal.
+  custody('claude-opus-5-5')
+  assert.equal(
+    JSON.parse(loop('--reviewer-route', 'cyber', '--dry-run').stdout).dispatchRoute.refusal,
+    null,
+  )
+  rmSync(env.KOVO_CYBER_ENV_FILE)
+  assert.equal(
+    JSON.parse(loop('--reviewer-route', 'cyber', '--dry-run').stdout).dispatchRoute.refusal,
+    null,
+  )
+})
+
+test('a host fuzz-red rejection (no reviewer session) leaves the route outage and auth health untouched', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-kr-host-red-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'repo')
+  const gate = join(dir, 'gate')
+  mkdirSync(join(repo, 'tests'), { recursive: true })
+  mkdirSync(gate, { recursive: true })
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...{ GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't' },
+    ...{
+      GIT_COMMITTER_EMAIL: 't@example.invalid',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+    },
+    HOME: dir,
+    KOVO_STATE_DIR: join(dir, 'state'),
+    KOVO_GATE_STATE_DIR: gate,
+    KOVO_R305_POOL_SCHEDULER_BIN: FAKE_POOL,
+    KOVO_REDBLUE_DISPATCH_BIN: join(dir, 'never-runs.mjs'),
+  }
+  // The node-side `node --test` must run as a top-level runner, not a child of this test's runner.
+  delete env.NODE_TEST_CONTEXT
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'kernel.txt'), 'v0\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'base')
+  const base = git('rev-parse', 'HEAD')
+  writeFileSync(join(repo, 'kernel.txt'), 'v1\n')
+  writeFileSync(
+    join(repo, 'tests/kernel-property-fn-fp-fuzzer.test.ts'),
+    "import { test } from 'node:test'\ntest('fp case red', () => { throw new Error('confirmed on a clean twin') })\n",
+  )
+  git('add', '-A')
+  git('commit', '-q', '-m', 'kernel change')
+  const head = git('rev-parse', 'HEAD')
+  const opusOutage = {
+    since: new Date(T0).toISOString(),
+    checkedAt: new Date(T0).toISOString(),
+    detail: 'http=503',
+  }
+  const routeDoc = `${JSON.stringify({ schema: 'kovo.kernel-review-route.v1', opusOutage, cyberOutage: null, safetyStops: {}, last: null })}\n`
+  writeFileSync(join(gate, KERNEL_REVIEW_ROUTE_FILE), routeDoc)
+  recordReviewerAuthOutage(
+    gate,
+    {
+      kind: 'model',
+      reviewId: 'kernel-k0',
+      error: 'auth-missing',
+      now: new Date(T0).toISOString(),
+    },
+    () => {},
+  )
+  const health = () => readReviewerHealth(gate, 'model').status
+  const before = health()
+  assert.notEqual(before, 'ok')
+  const r = spawnSync(
+    process.execPath,
+    [
+      join(ROOT, 'scripts/lib/kernel-post-merge-review.mts'),
+      ...[
+        'run',
+        '--review-id',
+        'k-host-red',
+        '--pending-sha',
+        head,
+        '--base',
+        base,
+        '--head',
+        head,
+      ],
+      ...['--repo-dir', repo, '--state-dir', gate, '--reviewer', 'opus'],
+    ],
+    { cwd: repo, encoding: 'utf8', env },
+  )
+  assert.match(
+    r.stderr,
+    /R305_POST_MERGE_HOST_VERDICT id=k-host-red no reviewer session ran/,
+    r.stderr,
+  )
+  assert.equal(
+    readFileSync(join(gate, KERNEL_REVIEW_ROUTE_FILE), 'utf8'),
+    routeDoc,
+    'route doc untouched',
+  )
+  assert.equal(health(), before, 'auth health untouched')
+  assert.equal(existsSync(join(dir, 'never-runs.mjs')), false)
 })
