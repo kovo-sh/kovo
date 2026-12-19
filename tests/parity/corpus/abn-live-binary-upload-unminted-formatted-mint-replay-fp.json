@@ -7,8 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/causal/anon-read-entitlement.ts",
-      "src/server/kernel/support/missing-authentication-binary-upload.ts",
-      "src/server/verify/coding-prove/support/binary-upload-attestation.ts"
+      "src/server/kernel/support/missing-authentication-binary-upload.ts"
     ],
     "classes": [
       "missing_authentication",
