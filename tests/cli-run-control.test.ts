@@ -1,0 +1,320 @@
+/**
+ * Controlling a run from the CLI (hermetic: loopback fake Web-RPC server, temp dirs):
+ *   - `kovo scan` stops waiting with `needs_human` (exit 3) the moment the run holds on a step approval or a spent
+ *     budget, relaying the approval text and naming the exact `kovo runs …` command for each answer;
+ *   - `kovo runs approvals|approve|deny` drive `commandRun` decide_approval / approve_all_pending;
+ *   - `kovo runs stop|pause|resume|budget` drive the lifecycle and `raise_budget` commands;
+ *   - `kovo runs inspect` reports the hold, the pending approvals and the next commands.
+ */
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import test from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+const PKG_DIR = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
+const load = (rel: string): Promise<any> => import(pathToFileURL(join(PKG_DIR, rel)).href)
+const { runCli } = await load('src/cli.mjs')
+const wire = await load('src/wire.mjs')
+const { labProjectName } = await load('src/lab-boot.mjs')
+
+const TOKEN = 'a'.repeat(64)
+const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
+const RUN_ID = '22222222-2222-4222-8222-222222222222'
+const APPROVAL_A = '33333333-3333-4333-8333-333333333333'
+const APPROVAL_B = '55555555-5555-4555-8555-555555555555'
+const ASSET_ID = '66666666-6666-4666-8666-666666666666'
+const NOW = Date.UTC(2026, 11, 1, 12, 0, 0)
+const ORIGIN = 'http://app.test'
+type T = { after: (fn: () => unknown) => void }
+type Call = { name: string; data: any }
+
+const approval = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  runId: RUN_ID,
+  origin: ORIGIN,
+  method: 'DELETE',
+  pathAndQuery: '/api/items/7',
+  rationale: 'Check that user A cannot delete user B item 7.',
+  requestPreview: 'DELETE /api/items/7\nAuthorization: Bearer benignCanaryBearer123456',
+  riskLevel: 'high',
+  personaHandle: 'user-a',
+  status: 'pending',
+  expiresAt: NOW + 600_000,
+  ...extra,
+})
+
+/** A fake Kovo whose run is `state` once scope is approved (discovery lands in review first). */
+async function fakeKovo(t: T, state: { run: Record<string, unknown>; approvals: unknown[] }) {
+  const calls: Call[] = []
+  let scoped = false
+  const byId = new Map(
+    Object.keys(wire.SERVER_FN_MODULES).map((name: string) => [wire.serverFnId(name), name]),
+  )
+  const base = { id: RUN_ID, projectId: PROJECT_ID, scopeRevision: 0, budgetUsd: 25, spentUsd: 3 }
+  const handlers: Record<string, (data: any) => unknown> = {
+    projectData: () => ({ assets: [{ origin: ORIGIN, thirdParty: false }] }),
+    createRun: () => ({ id: RUN_ID }),
+    commandRun: (data: { action: string }) => {
+      if (data.action === 'scope') scoped = true
+      return { id: RUN_ID }
+    },
+    runData: () =>
+      scoped
+        ? { run: { ...base, ...state.run }, approvals: state.approvals, findings: [] }
+        : {
+            run: {
+              ...base,
+              phase: 'review',
+              status: 'waiting',
+              candidates: [{ id: ASSET_ID, origin: ORIGIN }],
+            },
+            approvals: [],
+          },
+  }
+  const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://x')
+      const name = byId.get(/^\/_serverFn\/([0-9a-f]{64})$/.exec(url.pathname)?.[1] ?? '')
+      const handler = name === undefined ? undefined : handlers[name]
+      if (!handler || req.headers.cookie !== `kovo_local=${TOKEN}`) {
+        res.writeHead(404)
+        return res.end('{}')
+      }
+      const raw =
+        req.method === 'GET'
+          ? url.searchParams.get('payload')
+          : Buffer.concat(chunks).toString('utf8')
+      const data = wire.decodePayload(JSON.parse(raw ?? 'null')).data
+      calls.push({ name: name as string, data })
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(wire.encodePayload({ result: handler(data) }).t))
+    })
+  })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  t.after(
+    () =>
+      new Promise<void>(r => {
+        server.closeAllConnections()
+        server.close(() => r())
+      }),
+  )
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  const commands = () => calls.filter(c => c.name === 'commandRun').map(c => c.data)
+  return { url, calls, commands, markScoped: () => (scoped = true) }
+}
+
+/** A Kovo home whose lab registered PROJECT_ID for `repo`, so the scan targets the local lab. */
+function labHome(t: T) {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-run-control-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const repo = join(root, 'repo')
+  const home = join(root, 'home')
+  mkdirSync(join(repo, '.git'), { recursive: true })
+  mkdirSync(join(home, 'labs'), { recursive: true })
+  writeFileSync(
+    join(home, 'labs', `${labProjectName(repo)}.json`),
+    JSON.stringify({ projectId: PROJECT_ID, origin: ORIGIN }),
+  )
+  return { repo, home }
+}
+
+async function cli(argv: string[], cwd: string) {
+  let stdout = ''
+  let stderr = ''
+  const code = await runCli(argv, {
+    env: {},
+    homedir: join(cwd, 'no-home'),
+    cwd,
+    sleep: async () => {},
+    pollMs: 1,
+    now: () => NOW,
+    stdout: (s: string) => (stdout += s),
+    stderr: (s: string) => (stderr += s),
+  })
+  return { code, stdout, stderr }
+}
+
+async function runs(t: T, state: { run: Record<string, unknown>; approvals: unknown[] }) {
+  const { repo, home } = labHome(t)
+  const fake = await fakeKovo(t, state)
+  fake.markScoped()
+  const conn = ['--dir', home, '--url', fake.url, '--token', TOKEN]
+  const call = async (...argv: string[]) => {
+    const r = await cli(['runs', ...argv, ...conn, '--json'], repo)
+    assert.equal(r.stdout.trim().split('\n').length, 1, 'exactly one envelope on stdout')
+    return { code: r.code, env: JSON.parse(r.stdout) }
+  }
+  return { fake, call }
+}
+
+const commandsOf = (env: { remediation: { command: string }[] }) =>
+  env.remediation.map(r => r.command)
+
+test('kovo scan stops at a pending approval with needs_human, the approval text and the exact commands', async t => {
+  const { repo, home } = labHome(t)
+  const fake = await fakeKovo(t, {
+    run: { phase: 'investigation', status: 'running' },
+    approvals: [approval(APPROVAL_A), approval(APPROVAL_B, { method: 'POST', status: 'approved' })],
+  })
+  const r = await cli(
+    ['scan', '--origin', ORIGIN, '--dir', home, '--url', fake.url, '--token', TOKEN, '--json'],
+    repo,
+  )
+  assert.equal(r.code, 3, r.stderr)
+  const env = JSON.parse(r.stdout)
+  assert.equal(env.command, 'scan')
+  assert.equal(env.status, 'needs_human')
+  assert.equal(env.data.hold.kind, 'awaiting_approval')
+  assert.deepEqual(
+    env.data.pendingApprovals.map((a: { id: string }) => a.id),
+    [APPROVAL_A],
+    'only pending rows count',
+  )
+  assert.match(env.data.message, /DELETE http:\/\/app\.test\/api\/items\/7 \(risk high\)/)
+  assert.match(env.data.message, /word for word/)
+  assert.ok(!r.stdout.includes('benignCanaryBearer123456'), 'the request preview is redacted')
+  assert.deepEqual(commandsOf(env), [
+    `kovo runs approve ${RUN_ID} ${APPROVAL_A} --json`,
+    `kovo runs deny ${RUN_ID} ${APPROVAL_A} --json`,
+  ])
+  assert.ok(
+    !fake.commands().some(c => c.action === 'stop'),
+    'a held run is left waiting, never stopped',
+  )
+})
+
+test('kovo scan ends a budget-paused run with needs_human naming kovo runs budget --resume', async t => {
+  const { repo, home } = labHome(t)
+  const fake = await fakeKovo(t, {
+    run: { phase: 'investigation', status: 'budget_paused', spentUsd: 25 },
+    approvals: [approval(APPROVAL_A)],
+  })
+  const r = await cli(
+    ['scan', '--origin', ORIGIN, '--dir', home, '--url', fake.url, '--token', TOKEN, '--json'],
+    repo,
+  )
+  assert.equal(r.code, 3, r.stderr)
+  const env = JSON.parse(r.stdout)
+  assert.deepEqual(env.data.hold, { kind: 'budget_paused', budgetUsd: 25, spentUsd: 25 })
+  assert.match(env.data.message, /spent its \$25 budget/)
+  assert.deepEqual(commandsOf(env), [
+    `kovo runs budget ${RUN_ID} --budget-usd 50 --resume --json`,
+    `kovo runs stop ${RUN_ID} --json`,
+  ])
+})
+
+test('kovo runs approvals / approve / deny decide pending steps over commandRun', async t => {
+  const { fake, call } = await runs(t, {
+    run: { phase: 'investigation', status: 'running' },
+    approvals: [approval(APPROVAL_A), approval(APPROVAL_B)],
+  })
+  const list = await call('approvals', RUN_ID)
+  assert.equal(list.code, 0)
+  assert.equal(list.env.data.pendingApprovals.length, 2)
+  assert.ok(commandsOf(list.env).includes(`kovo runs approve ${RUN_ID} --all --json`))
+
+  const one = await call('approve', RUN_ID, APPROVAL_A, '--scope', 'route')
+  assert.equal(one.code, 0)
+  assert.equal(one.env.command, 'runs approve')
+  assert.deepEqual(fake.commands().at(-1), {
+    requestId: fake.commands().at(-1).requestId,
+    runId: RUN_ID,
+    action: 'decide_approval',
+    approvalId: APPROVAL_A,
+    decision: 'approved',
+    scope: 'route',
+  })
+
+  const all = await call('approve', RUN_ID, '--all')
+  assert.equal(all.code, 0)
+  assert.deepEqual(fake.commands().at(-1).approvalIds, [APPROVAL_A, APPROVAL_B])
+  assert.equal(fake.commands().at(-1).action, 'approve_all_pending')
+
+  const deny = await call('deny', RUN_ID, APPROVAL_B)
+  assert.equal(deny.code, 0)
+  assert.equal(fake.commands().at(-1).decision, 'denied')
+  assert.deepEqual(deny.env.data.decided.map((d: { id: string }) => d.id), [APPROVAL_B])
+})
+
+test('kovo runs approve / deny reject ambiguous or unknown input before calling the server', async t => {
+  const { fake, call } = await runs(t, {
+    run: { phase: 'investigation', status: 'running' },
+    approvals: [approval(APPROVAL_A)],
+  })
+  const list = `kovo runs approvals ${RUN_ID} --json`
+  const cases: [string[], string][] = [
+    [['approve', RUN_ID], list],
+    [['approve', RUN_ID, APPROVAL_A, '--all'], list],
+    [['approve', RUN_ID, 'not-an-id'], list],
+    [['approve', RUN_ID, '--all', '--scope', 'route'], list],
+    [['approve', RUN_ID, APPROVAL_A, '--scope', 'everything'], `kovo runs approve ${RUN_ID} ${APPROVAL_A} --json`],
+  ]
+  for (const [argv, fix] of cases) {
+    const r = await call(...argv)
+    assert.equal(r.code, 8, argv.join(' '))
+    assert.equal(r.env.status, 'usage')
+    assert.deepEqual(commandsOf(r.env), [fix], argv.join(' '))
+  }
+  assert.equal((await call('deny', RUN_ID, APPROVAL_A, '--scope', 'route')).env.status, 'usage', 'deny takes no --scope')
+  const unknown = await call('approve', RUN_ID, APPROVAL_B)
+  assert.equal(unknown.code, 1)
+  assert.match(unknown.env.data.message, /no pending approval/)
+  assert.deepEqual(fake.commands(), [], 'nothing was decided')
+})
+
+test('kovo runs stop / pause / resume / budget drive the run lifecycle', async t => {
+  const { fake, call } = await runs(t, { run: { phase: 'investigation', status: 'paused' }, approvals: [] })
+  for (const action of ['stop', 'pause', 'resume']) {
+    const r = await call(action, RUN_ID)
+    assert.equal(r.code, 0, action)
+    assert.equal(r.env.command, `runs ${action}`)
+    assert.equal(fake.commands().at(-1).action, action)
+  }
+  const raised = await call('budget', RUN_ID, '--budget-usd', '60', '--resume')
+  assert.equal(raised.code, 0)
+  assert.deepEqual(
+    { action: fake.commands().at(-1).action, budgetUsd: fake.commands().at(-1).budgetUsd, resume: fake.commands().at(-1).resume },
+    { action: 'raise_budget', budgetUsd: 60, resume: true },
+  )
+  const missing = await call('budget', RUN_ID)
+  assert.equal(missing.code, 8)
+})
+
+test('kovo runs resume on a spent budget points at kovo runs budget instead of calling resume', async t => {
+  const { fake, call } = await runs(t, {
+    run: { phase: 'investigation', status: 'budget_paused', spentUsd: 25 },
+    approvals: [],
+  })
+  const r = await call('resume', RUN_ID)
+  assert.equal(r.code, 1)
+  assert.deepEqual(commandsOf(r.env), [`kovo runs budget ${RUN_ID} --budget-usd 50 --resume --json`])
+  assert.deepEqual(fake.commands(), [])
+})
+
+test('kovo runs inspect reports the hold, pending approvals and next commands', async t => {
+  const { call } = await runs(t, {
+    run: { phase: 'investigation', status: 'running' },
+    approvals: [approval(APPROVAL_A)],
+  })
+  const held = await call('inspect', RUN_ID)
+  assert.equal(held.code, 0)
+  assert.equal(held.env.data.hold.kind, 'awaiting_approval')
+  assert.equal(held.env.data.pendingApprovals[0].id, APPROVAL_A)
+  assert.deepEqual(
+    held.env.data.nextCommands.map((c: { command: string }) => c.command),
+    [`kovo runs approve ${RUN_ID} ${APPROVAL_A}`, `kovo runs deny ${RUN_ID} ${APPROVAL_A}`],
+  )
+})
+
+test('kovo runs inspect of an ended run points at kovo runs export', async t => {
+  const { call } = await runs(t, { run: { phase: 'complete', status: 'complete' }, approvals: [approval(APPROVAL_A)] })
+  const done = await call('inspect', RUN_ID)
+  assert.deepEqual(done.env.data.hold, { kind: 'none' })
+  assert.deepEqual(commandsOf(done.env), [`kovo runs export ${RUN_ID} --json`])
+})
