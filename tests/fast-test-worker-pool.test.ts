@@ -47,7 +47,9 @@ interface SchedulingModule {
     affected: string[]
   }): Array<UnitClass & { files: string[]; expectedMs: number; affected: boolean }>
 }
-const S = (await import(pathToFileURL(join(REPO_ROOT, 'scripts/lib/fast-test-batches.mjs')).href)) as SchedulingModule
+const S = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/lib/fast-test-batches.mjs')).href
+)) as SchedulingModule
 // Built by concatenation so this file's own source stays free of the static mutation patterns it exercises.
 const PENV = ['process', 'env'].join('.')
 const PCHDIR = ['process', 'chdir'].join('.')
@@ -170,12 +172,22 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     assert.equal(warmVerdict(red.warm).kind, 'attributed', 'case failures are judged from the TAP')
     assert.equal(redWarm.ok, false)
     assert.deepEqual(redWarm.fileErrors, [])
-    assert.deepEqual(redWarm.failures.map(f => f.split(':')[0]), ['red case'])
+    assert.deepEqual(
+      redWarm.failures.map(f => f.split(':')[0]),
+      ['red case'],
+    )
     // Exact parity with an isolated `node --test` run of the same file: counts and per-case TAP statuses.
     const isolated = await spawnIsolatedFastTest(failing, 60_000)
     assert.equal(isolated.kind, 'completed', JSON.stringify(isolated))
     if (isolated.kind === 'completed') assert.deepEqual(redWarm.counts, isolated.counts)
-    assert.deepEqual(redWarm.counts, { tests: 4, pass: 1, fail: 1, cancelled: 0, skipped: 1, todo: 1 })
+    assert.deepEqual(redWarm.counts, {
+      tests: 4,
+      pass: 1,
+      fail: 1,
+      cancelled: 0,
+      skipped: 1,
+      todo: 1,
+    })
     const parsed = parseTapOutput(redWarm.tap)
     assert.deepEqual(
       parsed.cases.map(c => [c.name, c.status]),
