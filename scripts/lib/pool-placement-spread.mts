@@ -8,7 +8,9 @@
  * near-tie band. The rank penalty here lowers a node's RANKING by `leaseSpreadPenalty(fleet size)` per live lease on it
  * (at least one fleet share, so a 3-6 job burst round-robins across the fleet even when one node starts ~15% freer),
  * by its container occupancy (active ephemeral containers / registered ceiling) for EVERY job kind, and by
- * BENCHMARK_HEADROOM_PENALTY per active benchmark process (BENCHMARK_PROGRAMS) for BENCHMARK_AVERSE_KINDS.
+ * BENCHMARK_HEADROOM_PENALTY per active benchmark process (BENCHMARK_PROGRAMS) for BENCHMARK_AVERSE_KINDS, and by its
+ * live CPU pressure (pool-cpu-pressure-rank `cpuPressureRankPenalty`: sustained `some` CPU stall share, run-queue
+ * oversubscription) for every job kind.
  *
  * Admission is never changed: the unpenalized selection decides place vs wait, and the penalty only re-ranks the
  * nodes that fit unpenalized (a headless decision only among headless nodes). If no node fits after the penalty, the unpenalized decision stands. The returned
@@ -18,6 +20,8 @@
  * parity. Both classify by the program operand after launchers (node/npx/tsx/env/shells). Inline payloads (`sh -c`,
  * `node -e`) are opaque, and the census is deduplicated by process group.
  */
+
+import { cpuPressureRankPenalty } from './pool-cpu-pressure-rank.mts'
 
 /** Probed node state (pool-scheduler probeLocal / probeRemote); only the fields read here are typed. */
 export type PoolNode = {
@@ -162,7 +166,8 @@ export function parseBenchmarkField(value: number): number | null {
 /**
  * Rank penalty (headroom ratio) of `node` for `jobKind` given its live in-flight fold `{ jobs, gates }` among
  * `nodeCount` candidates: lease spread (live leases plus the node's soft-affinity `softAffinityLeases`, each live gate
- * lease counted a second time) + container occupancy (every kind) + benchmark aversion (BENCHMARK_AVERSE_KINDS).
+ * lease counted a second time) + container occupancy (every kind) + benchmark aversion (BENCHMARK_AVERSE_KINDS) +
+ * live CPU pressure (every kind, pool-cpu-pressure-rank).
  * A gate lease's billed CPU decays to 0 after LAUNCH_CPU_DECAY_MS while its shards keep the node busy for the gate's
  * whole life, so its extra fleet share keeps a gate-holding node ranked behind idle siblings after the decay.
  */
@@ -182,7 +187,8 @@ export function placementRankPenalty(
   return (
     leases * leaseSpreadPenalty(nodeCount) +
     containerOccupancy(node) +
-    bench * BENCHMARK_HEADROOM_PENALTY
+    bench * BENCHMARK_HEADROOM_PENALTY +
+    cpuPressureRankPenalty(node)
   )
 }
 
