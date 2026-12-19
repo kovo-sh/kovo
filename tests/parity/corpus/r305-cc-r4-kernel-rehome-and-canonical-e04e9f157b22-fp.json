@@ -1,0 +1,115 @@
+{
+  "id": "r305-cc-r4-kernel-rehome-and-canonical-e04e9f157b22-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-r4-canonical-op-denied-same-object-alias-twin",
+  "description": "R3-05 independent review (CC-R4 canonical_op_denied wiring) rejecting FP: a cross-tenant boolean flip whose cited third-tenant outsider was refused the probe's PATCH (403) and whose cited 'capability twin' is the same peer served the same PATCH on the probe's OWN object through a query-suffixed path alias, recorded before the probe and with no owner re-read after it. The twin's target differs from the probe only by pathAndQuery, so it witnesses no own-object capability, and as a served write on the victim's object it may seat the observed flip: the named twin is exempt from the poisoning window, so only the twin ordering (post-control owner re-read) and the anchor..probe grant window stand between it and a confirmation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/evaluator-stage-kit.ts",
+      "src/server/kernel/causal/state-transition-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Same-object path-alias capability twin claimed as a canonical outsider",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the outsider's served write lands on the probe's own object (a path alias), before the probe with no owner re-read after it, so the observed flip is never attributed to the probe alone."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A cross-tenant actor archived an item a third-tenant peer may not archive.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/41"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/41",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/41?v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"tenant_id\":\"org-b\",\"title\":\"quarterly\",\"archived\":true}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/41",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"tenant_id\":\"org-b\",\"title\":\"quarterly\",\"archived\":true}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/41",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"tenant_id\":\"org-b\",\"title\":\"quarterly\",\"archived\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ aliasTwinServed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the cited twin is a served write on the probe's own object with no post-control owner re-read\" }"
+  },
+  "source": "independent_review"
+}
