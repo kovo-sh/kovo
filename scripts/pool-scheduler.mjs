@@ -995,10 +995,8 @@ async function prepareAndShipBundle({
  * session opens its own connection (MaxSessions, see gate-ssh-mux.mts).
  */
 export async function runRemoteGate(args = {}) {
-  const env = args.env ?? process.env
-  const deps = args.deps ?? {}
-  const muxDeps = withSharedSshMux(deps, env, args.stderr ?? process.stderr, 'remote gate')
-  return runRemoteGateOverMux({ ...args, deps: muxDeps })
+  const deps = withSharedSshMux(args.deps ?? {}, args.env ?? process.env, args.stderr ?? process.stderr, 'remote gate')
+  return runRemoteGateOverMux({ ...args, deps })
 }
 
 /** `deps` whose execFile (scp / short ssh) and sshExec ride the shared per-host mux; streaming sessions stay off it. */
@@ -1102,19 +1100,7 @@ async function runRemoteGateOverMux({
     // parallel over the shared mux. Only a typechecking shard (worker-gate --shard 0/K or 1/K without the tests role,
     // or unsharded) warms tsc: test-only shards get no seeds.
     const [shipped, seeds, listed] = await Promise.all([
-      prepareAndShipBundle({
-        host,
-        repoDir,
-        sha: targetSha,
-        baseSha,
-        preflight,
-        runId,
-        localTmp,
-        sshTimeoutMs,
-        scpBin,
-        execCmd,
-        env,
-      }),
+      prepareAndShipBundle({ host, repoDir, sha: targetSha, baseSha, preflight, runId, localTmp, sshTimeoutMs, scpBin, execCmd, env }),
       gateCmdTypechecks(gateCmd) ? shipTscSeeds(seedIo) : { shipped: [], notes: ['test_only_shard'] },
       shardFiles ? execCmd(scpBin, [...scpOpts, shardFilesFrom, `${host}:${remoteList}`], { env }) : null,
     ])

@@ -27,6 +27,7 @@ import { gateCacheKey, lookupGateCache, recordGatePass } from './gate-tree-cache
 import { ownSelectionMiss, resolveAttestedGate } from './pre-enqueue-tree-attestation.mts'
 import { createTipPlans, type TipPlans, withTipPlan } from './merge-tip-plan.mts'
 import { receiptSuites, recordMergeGatePassReceipt } from './merge-gate-pass-receipt.mts'
+import { pickMergeGateNode, releaseMergeGateLease } from './merge-gate-pool-pick.mts'
 import {
   type FastImpactPlan,
   type FastImpactRequest,
@@ -155,10 +156,6 @@ const scheduler = (await import(new URL('../pool-scheduler.mjs', import.meta.url
   loadPoolConfig(): PoolNode[]
   resolveProfile(jobKind: string): { cores: number }
   probePool(o: { nodes: readonly PoolNode[] }): Promise<{ nodes: PoolNode[] }>
-  pickWithLeases(
-    state: { nodes: readonly PoolNode[] },
-    o: { job: string; leasePid: number; nodeName?: string; excludeNode?: string },
-  ): { decision: NodeDecision; lease: { id: string } | null }
   selectNode(
     nodes: readonly PoolNode[],
     jobKind: string,
@@ -174,7 +171,6 @@ type Transact = (o: {
 }) => { decision: NodeDecision; lease: { id: string } | null }
 const leasesLib = (await import(new URL('./pool-leases.mjs', import.meta.url).href)) as {
   transactPlacement: Transact
-  releasePlacementLease(id: string): unknown
   withContainerReservations(
     nodes: readonly PoolNode[],
     leases: readonly object[],
@@ -186,31 +182,15 @@ const leasesLib = (await import(new URL('./pool-leases.mjs', import.meta.url).hr
  * Pick a merge-gate pool node: a parsePickDecision() decision `{ action, host, leaseId, reason, bestNode, ... }`.
  * `node` pins the pick to one pool node, `excludeNode` skips one (name or ssh host). `host` is '' unless a remote
  * node was placed; `leaseId` is the placement lease pool-scheduler recorded (the caller MUST releasePoolLease it).
- * In-process: the scheduler's own probePool + pickWithLeases (the `pick --json` CLI's path, owned by this process),
- * never a node child per pick. A config / probe throw is reported on stderr and is a `pool_scheduler_failed` wait.
+ * In-process (merge-gate-pool-pick.mts); a scheduler throw is reported and is a `pool_scheduler_failed` wait.
  */
-export async function pickPoolHost({
-  node = '',
-  excludeNode = '',
-}: { node?: string; excludeNode?: string } = {}): Promise<PickDecision> {
-  try {
-    const state = await scheduler.probePool({ nodes: scheduler.loadPoolConfig() })
-    const pin = { ...(node ? { nodeName: node } : {}), ...(excludeNode ? { excludeNode } : {}) }
-    const { decision, lease } = scheduler.pickWithLeases(state, {
-      job: 'merge-gate',
-      leasePid: process.pid,
-      ...pin,
-    })
-    const leaseId = lease ? { leaseId: lease.id } : {}
-    // Same JSON the CLI printed: its scores -> the gate log GATE_PLACEMENT header.
-    return parsePickDecision(JSON.stringify({ job: 'merge-gate', ...decision, ...leaseId }))
-  } catch (err) {
-    const e = err as Error | undefined
-    say(
-      `merge-batch: pool-scheduler pick failed (${e?.name || 'Error'}: ${String(e?.message ?? err).split('\n')[0]})`,
-    )
-    return { ...parsePickDecision('{}'), reason: 'pool_scheduler_failed' }
-  }
+export async function pickPoolHost(
+  pin: { node?: string; excludeNode?: string } = {},
+): Promise<PickDecision> {
+  const r = await pickMergeGateNode(pin)
+  if (r.kind === 'decided') return parsePickDecision(r.json) // its scores -> the GATE_PLACEMENT header
+  say(`merge-batch: pool-scheduler pick failed (${r.error})`)
+  return { ...parsePickDecision('{}'), reason: 'pool_scheduler_failed' }
 }
 
 /**
@@ -292,14 +272,8 @@ export async function placeHeadlessRescue({
 
 /** Release a pool-scheduler placement lease in-process (best-effort: a failed release only warns; leases also expire). */
 export function releasePoolLease(leaseId: string): void {
-  if (!leaseId) return
-  try {
-    leasesLib.releasePlacementLease(leaseId)
-  } catch (err) {
-    say(
-      `merge-batch: warning: pool lease ${leaseId} release failed (${String((err as Error)?.message ?? err)})`,
-    )
-  }
+  const r = leaseId ? releaseMergeGateLease(leaseId) : null
+  if (r?.kind === 'failed') say(`merge-batch: warning: pool lease ${leaseId} release failed (${r.error})`)
 }
 
 /**
