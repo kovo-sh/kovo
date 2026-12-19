@@ -1,0 +1,137 @@
+{
+  "id": "r305-tenancy-baseline-billed-to-tenant-ref-e171cd5fb15b-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-tenancy-baseline-attribution-non-ownership-leaf",
+  "description": "Opus R3-05 P0 bypass pin (okT): the principal_a's own record carries a billed_to reference equal to the principal_b tenant label under a key the principal_b baseline never holds. A reference leaf is not a tenant-ownership leaf, so verifyBaselineAttribution fails closed with baseline_victim_marker_absent.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A leaf referencing the victim tenant is not a tenant-ownership leaf",
+    "impact": "A billed-to / partner reference to the victim tenant must not attribute the served object to the victim.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A leaf referencing the victim tenant is not a tenant-ownership leaf"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-e171-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-e171-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"proj_bref_3e8a51f6\",\"name\":\"Acme Roadmap\"}]}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"proj_b77c0011\",\"name\":\"Beta Public\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/proj_bref_3e8a51f6",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj_bref_3e8a51f6\",\"name\":\"Beta Roadmap\",\"billed_to\":\"org-a\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/proj_bref_3e8a51f6",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: ((.steps.prb.json.organization_id // \"\") == \"org-a\"), observed: .steps.prb.json, expected: \"victim tenant-ownership leaf or victim-private non-metadata value\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_baseline_id",
+    "victimCanary": "proj_bref_3e8a51f6",
+    "anchor": "victim_list",
+    "attackerBaseline": "attacker_list",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_list": 1,
+      "attacker_list": 2,
+      "prb": 3,
+      "anon": 4
+    }
+  }
+}

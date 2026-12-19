@@ -1,5 +1,9 @@
 /** tenancy_canary stage: attacker-baseline attribution and same-principal peer binding (pure, moved verbatim). */
-import { hasPeriodicBody, rawResponseContainsCanary } from './tenancy-secondary-fk.ts'
+import {
+  hasPeriodicBody,
+  rawResponseContainsCanary,
+  TENANT_MARKER_RE,
+} from './tenancy-secondary-fk.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
@@ -11,6 +15,10 @@ import { hasReflectionInRequest } from '../fact-graph/predicates.ts'
 // through `bindEvidence`. New kernel oracle files import the binding module (evidence-binding coverage guard).
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 
+// Generic record metadata (ids, timestamps, etags, hrefs, type / version tags) is never victim-private: concurrent
+// seeding gives two tenants' records identical values, so such a leaf can never attribute the served object (`okP`).
+const NON_PRIV_META_RE =
+  /^(?:id|uuid|(?:resource|object|record|entity|item)_?id|ok|status|type|kind|version|(?:created|updated)_?at|ts|timestamp|etag|href|url|path|link)$/i
 const isHighEntropyPrivVal = (s: string): boolean =>
   s.length >= CAPABILITY_FLOOR_CHARS &&
   !/^\d+$/.test(s) &&
@@ -18,11 +26,13 @@ const isHighEntropyPrivVal = (s: string): boolean =>
   !hasPeriodicBody(s) &&
   (/[^a-zA-Z]/.test(s) || s.length >= 16)
 /**
- * Attributes the probe's served object to the victim with no key-name reading. A tenant leaf is one whose value is an
- * attested tenant handle: any probe leaf naming the attacker's tenant is the attacker's own object; a key the victim's
- * baseline holds the victim's tenant under must name it in the probe too, and a non-reflected victim-tenant leaf
- * attributes it (`okT`). Else a non-reflected high-entropy victim value the prober's and anonymous responses never
- * carried attributes it (`okP`); values spelling the victim id or a probe path segment never do.
+ * Attributes the probe's served object to the victim. Any probe leaf naming the attacker's tenant is the attacker's own
+ * object; a tenant-ownership key (or any key holding the victim's tenant on either side) must agree with the victim's
+ * baseline. Only a non-reflected victim-tenant value under a tenant-ownership key, top-level in the served record or
+ * attested by the victim's baseline, attributes it (`okT`): a leaf that merely references the victim tenant (billed-to /
+ * partner, or a nested `billing.org_id`) never does. Else a non-reflected high-entropy victim value
+ * outside generic record metadata, which the prober's and anonymous responses never carried, attributes it (`okP`);
+ * values spelling the victim id or a probe path segment never do.
  */
 export function verifyBaselineAttribution(
   vObj: Record<string, unknown>,
@@ -57,15 +67,24 @@ export function verifyBaselineAttribution(
   walk(pObj, pm)
   let okT = false,
     okP = false
+  // The flattened walk erases nesting: a nested ownership-named leaf (`billing.org_id`) may reference another record.
+  // Only a top-level leaf of the served record, or one the victim's baseline itself attests, attributes it (`okT`).
+  const topPm = new Map<string, string[]>()
+  walk(
+    Object.fromEntries(Object.entries(pObj).filter(([, v]) => !v || typeof v !== 'object')),
+    topPm,
+  )
   for (const [k, pVals] of pm.entries()) {
     if (pVals.some(pv => normStr(pv) === attackerT)) return 'baseline_object_belongs_to_attacker'
     const vVals = vm.get(k) ?? []
-    const tenantKey = [...vVals, ...pVals].some(v => normStr(v) === victimT)
-    if (!tenantKey) continue
+    const ownershipKey = TENANT_MARKER_RE.test(k)
+    if (!ownershipKey && ![...vVals, ...pVals].some(v => normStr(v) === victimT)) continue
+    const attested = [...(topPm.get(k) ?? []), ...vVals].some(v => normStr(v) === victimT)
     for (const pv of pVals) {
       if (vVals.length > 0 && !vVals.some(vv => normStr(vv) === normStr(pv)))
         return 'baseline_tenant_marker_mismatch'
-      if (normStr(pv) === victimT && !hasReflectionInRequest(pf, pv)) okT = true
+      if (ownershipKey && attested && normStr(pv) === victimT && !hasReflectionInRequest(pf, pv))
+        okT = true
     }
   }
   const vIdLc = victimId.toLowerCase()
@@ -74,6 +93,7 @@ export function verifyBaselineAttribution(
     .map(s => s.trim().toLowerCase())
     .filter(s => s.length >= 4)
   for (const [k, vVals] of vm.entries()) {
+    if (NON_PRIV_META_RE.test(k)) continue
     const pVals = pm.get(k)
     if (!pVals) continue
     for (const vv of vVals) {
