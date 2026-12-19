@@ -1,0 +1,108 @@
+/**
+ * BFP-B3 rung-1 (<5s, `$0`, no Chromium, no network) contract for `/kovo-shared/docs/07-browser-playwright.md`:
+ *   1. every `ts` fence of the page type-checks under `--strict` against the generated `kovo.d.ts` (the
+ *      `response.request()` / `response.json()` / `page.waitForURL(predicate)` patterns and the `kovo.diff` page
+ *      phase are the declared Playwright surface, never an alias the round rejects);
+ *   2. the checker is not vacuous: Playwright misuse (`request().method` read as a property, a `waitForURL` predicate
+ *      reading a member `URL` lacks) fails to type-check against the same declaration;
+ *   3. every fence passes the host's static `--prove` preflight (no v1 alias, no undefined global).
+ * The runtime semantics of these members are pinned by `tests/prove-playwright-page.test.ts`.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import ts from 'typescript-v6'
+
+import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
+import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
+
+const DOC = renderProveSdkDocs().find(d => d.file === '07-browser-playwright.md')?.markdown ?? ''
+const FENCES = [...DOC.matchAll(/^```ts\n([\s\S]*?)^```$/gm)].map(m => m[1]!)
+/** The fences are page fragments: the topic docs bind the users once (`01-quickstart.md`), guarded like the cards. */
+const USERS =
+  "const { owner, outsider } = kovo.users\nif (!owner || !outsider) throw new Error('needs two tenants')\n"
+
+const asRound = (script: string): string => `void (async () => {\n${USERS}${script}\n})()\n`
+
+function strictDiagnostics(scripts: readonly string[]): string[] {
+  const files: Record<string, string> = { '/kovo-shared/kovo.d.ts': renderKovoSdkDts() }
+  scripts.forEach((s, i) => (files[`/work/fence-${i}.ts`] = asRound(s)))
+  const options: ts.CompilerOptions = {
+    strict: true,
+    noEmit: true,
+    target: ts.ScriptTarget.ES2022,
+    lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+    skipLibCheck: true,
+    types: [],
+  }
+  const host = ts.createCompilerHost(options)
+  const base = {
+    getSourceFile: host.getSourceFile,
+    fileExists: host.fileExists,
+    readFile: host.readFile,
+  }
+  host.getSourceFile = (name, lang, ...rest) =>
+    name in files
+      ? ts.createSourceFile(name, files[name]!, lang)
+      : base.getSourceFile(name, lang, ...rest)
+  host.fileExists = name => name in files || base.fileExists(name)
+  host.readFile = name => files[name] ?? base.readFile(name)
+  const program = ts.createProgram(Object.keys(files), options, host)
+  return ts.getPreEmitDiagnostics(program).map(d => {
+    const at = d.file
+      ? `${d.file.fileName}:${d.file.getLineAndCharacterOfPosition(d.start ?? 0).line + 1}`
+      : ''
+    return `${at} ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`
+  })
+}
+
+describe('07-browser-playwright.md: standard Playwright response.request() / json() / waitForURL(predicate)', () => {
+  it('shows request(), json(), a waitForURL predicate and a kovo.diff page phase in its examples', () => {
+    assert.equal(FENCES.length, 2, DOC)
+    const [page, diff] = FENCES as [string, string]
+    for (const member of [
+      '.request().method()',
+      'await res.json()',
+      'page.waitForURL(url => url.pathname',
+    ])
+      assert.ok(page.includes(member), `the page example shows ${member}`)
+    for (const member of ['await kovo.diff({', 'await user.newPage()', 'return res'])
+      assert.ok(diff.includes(member), `the kovo.diff example shows ${member}`)
+  })
+
+  it('every example type-checks under --strict against the generated kovo.d.ts', () => {
+    assert.deepEqual(strictDiagnostics(FENCES), [])
+  })
+
+  it('Playwright misuse fails to type-check (the check is not vacuous)', () => {
+    const misuse = [
+      "const p = await owner.newPage()\nconst r = await p.goto('/')\nconst m: string = r!.request().method",
+      "const p = await owner.newPage()\nawait p.waitForURL(url => url.route === '/x')",
+    ]
+    const diags = strictDiagnostics(misuse)
+    assert.ok(
+      diags.some(d => d.includes('fence-0')),
+      diags.join('\n'),
+    )
+    assert.ok(
+      diags.some(d => d.includes('fence-1') && d.includes("'route'")),
+      diags.join('\n'),
+    )
+  })
+
+  it('every example passes the static --prove preflight', () => {
+    for (const script of FENCES) {
+      const refused = lintProofScriptBeforeRun(
+        { oracle: 'cross_tenant_read', mode: 'read', script: USERS + script },
+        {
+          routesOracle: o => resolveOracleRoute(o) !== null,
+          oracleCapabilityStatus: () => ({ available: true }),
+          tenantCount: 2,
+          peerPairTenantCount: 1,
+        },
+      )
+      assert.equal(refused, null, `${script}\n${JSON.stringify(refused)}`)
+    }
+  })
+})
