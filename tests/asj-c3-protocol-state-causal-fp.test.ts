@@ -1,0 +1,328 @@
+/**
+ * Rung-1 (<5s, `$0`) guards for ASJ-C3: every multi-step `protocol_state` variant (`csrf_bypass`, `jwt_oauth_bypass`,
+ * `step_up_bypass`, `forced_session_invalidation`, `credential_redemption`) cites each arm as its role's CAUSAL
+ * receipt (`causalRoleReceipts`, the tag-free causal slot resolver over the role's bindings), never "the first
+ * exchange tagged with the role".
+ *
+ *   1. the 9 edges of the role receipt view (pure): lone binding, preparation-then-write, role tag over synonym,
+ *      synonym fallback, unbound role, and the 4 refusals (two jars, two writes, a request after the write, two reads);
+ *   2. tag-free-within-role loopback: on a REAL `CodingProveHost` over a 127.0.0.1 cookie app, the vulnerable csrf twin
+ *      still confirms when a preparation token fetch shares the `control` binding;
+ *   3. the 10 rejecting clean-twin FP pins: a clean twin, or a round whose receipt a "first tagged wins" attribution
+ *      would misplace, never confirms (csrf on the real loopback host; the others through `settleProtocolState`).
+ */
+import assert from 'node:assert/strict'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { describe, it, type TestContext } from 'node:test'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { settleProtocolState } from '../src/server/verify/coding-prove/oracles/protocol-state.settle.ts'
+import { contractOf } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
+import { causalRoleReceipts } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+// ---------------------------------------------------------------- 1. the 9 edges of the role receipt view
+
+interface Hop {
+  readonly method: string
+  readonly path: string
+  readonly jar: string
+  readonly role?: string
+  readonly status?: number
+}
+
+function exchangesOf(hops: readonly Hop[]): RecordedProveExchange[] {
+  return hops.map((h, i) => {
+    const anon = h.jar === 'anonymous'
+    const status = h.status ?? 200
+    const headers: Record<string, string> = anon ? {} : { cookie: `sid=${h.jar}-session` }
+    return {
+      exchangeId: `c3-ex-${i + 1}`,
+      seq: i + 1,
+      origin: 'http://127.0.0.1:4300',
+      method: h.method,
+      path: h.path,
+      pathAndQuery: h.path,
+      query: {},
+      rawRequestUrl: `http://127.0.0.1:4300${h.path}`,
+      rawRequestHeaders: headers,
+      rawRequestBody: undefined,
+      requestHeaders: headers,
+      requestBody: undefined,
+      requestJson: undefined,
+      status,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: status < 300 ? '{"ok":true}' : '{"error":"denied"}',
+      responseJson: status < 300 ? { ok: true } : { error: 'denied' },
+      actorPersona: h.jar,
+      actorTenant: anon ? null : 't1',
+      actorRole: anon ? null : 'member',
+      credentialFingerprint: anon ? null : `fp-${h.jar}`,
+      usedHandles: [],
+      ...(h.role !== undefined ? { roleTag: h.role } : {}),
+    } as RecordedProveExchange
+  })
+}
+
+const stepUp = [contractOf('step_up_bypass')]
+const receiptsOf = (hops: readonly Hop[], roles: readonly string[]) =>
+  causalRoleReceipts(exchangesOf(hops), stepUp, roles)
+const receiptId = (hops: readonly Hop[], role: string): string | undefined => {
+  const r = receiptsOf(hops, [role])
+  assert.equal(r.kind, 'resolved', JSON.stringify(r))
+  return r.kind === 'resolved' ? r.receiptOf(role)?.exchangeId : undefined
+}
+const refusalOf = (hops: readonly Hop[], role: string): string => {
+  const r = receiptsOf(hops, [role])
+  assert.equal(r.kind, 'refused', 'an ambiguous role binding must refuse, never pick')
+  return r.kind === 'refused' ? `${r.role}:${r.refusal.kind}` : ''
+}
+
+describe('ASJ-C3 causalRoleReceipts: the 9 edges', () => {
+  const get = (jar: string, role?: string): Hop => ({ method: 'GET', path: '/a', jar, role })
+  const post = (jar: string, role?: string): Hop => ({ method: 'POST', path: '/a', jar, role })
+
+  it('edge 1: a lone binding is its receipt', () => {
+    assert.equal(receiptId([get('alice'), post('alice', 'probe')], 'probe'), 'c3-ex-2')
+  })
+  it('edge 2: a preparation read before the write resolves to the write, never the first binding', () => {
+    assert.equal(receiptId([get('alice', 'probe'), post('alice', 'probe')], 'probe'), 'c3-ex-2')
+  })
+  it('edge 3: the role tag wins over a registry synonym', () => {
+    const hops = [get('anonymous', 'anonControl'), post('anonymous', 'unauthControl')]
+    assert.equal(receiptId(hops, 'unauthControl'), 'c3-ex-2')
+  })
+  it('edge 4: a registry synonym binds the role when the role tag is absent', () => {
+    assert.equal(receiptId([post('anonymous', 'anonControl')], 'unauthControl'), 'c3-ex-1')
+  })
+  it('edge 5: an unbound role has no receipt (the shaper names the missing arm)', () => {
+    assert.equal(receiptId([post('alice', 'probe')], 'afterRead'), undefined)
+  })
+  it('edge 6: two jars on one role refuse (mixed_jar_lineage)', () => {
+    const hops = [get('anonymous', 'unauthControl'), get('alice', 'unauthControl')]
+    assert.equal(refusalOf(hops, 'unauthControl'), 'unauthControl:mixed_jar_lineage')
+  })
+  it('edge 7: two writes on one role refuse (ambiguous_writes)', () => {
+    assert.equal(
+      refusalOf([post('alice', 'probe'), post('alice', 'probe')], 'probe'),
+      'probe:ambiguous_writes',
+    )
+  })
+  it('edge 8: a request after the write refuses (trailing_after_write)', () => {
+    assert.equal(
+      refusalOf([post('alice', 'probe'), get('alice', 'probe')], 'probe'),
+      'probe:trailing_after_write',
+    )
+  })
+  it('edge 9: two reads on one role refuse (ambiguous_reads)', () => {
+    assert.equal(
+      refusalOf([get('alice', 'beforeRead'), get('alice', 'beforeRead')], 'beforeRead'),
+      'beforeRead:ambiguous_reads',
+    )
+  })
+})
+
+// ---------------------------------------------------------------- 2 + 3a. csrf_bypass on a REAL loopback host
+
+type Twin = 'vuln' | 'clean'
+const VICTIM_SID = 'victim-session-c3-7e19f4d8a36b'
+const CSRF_TOKEN = 'issued-token-c3-1f7a92d0b45e'
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(body))
+}
+
+/** `vuln` applies a token-less write (the CSRF shape); `clean` acknowledges it but never persists it. */
+async function csrfRuntime(t: TestContext) {
+  const profiles = new Map<Twin, string>()
+  const route = (twin: Twin, req: IncomingMessage, path: string, body: Record<string, unknown>, res: ServerResponse) => {
+    const authed = (req.headers.cookie ?? '').includes(`sid=${VICTIM_SID}`)
+    if (path === '/csrf') {
+      if (authed) res.setHeader('set-cookie', `sid=${VICTIM_SID}; Path=/; Secure; SameSite=None`)
+      return sendJson(res, authed ? 200 : 401, authed ? { token: CSRF_TOKEN } : {})
+    }
+    if (path !== '/profile') return sendJson(res, 404, {})
+    if (!authed) return sendJson(res, 401, { error: 'login_required' })
+    if (req.method === 'GET')
+      return sendJson(res, 200, { profile: { displayName: profiles.get(twin) ?? 'initial' } })
+    const token = req.headers['x-csrf-token']
+    if (token !== undefined && token !== CSRF_TOKEN) return sendJson(res, 403, { error: 'csrf' })
+    if (twin === 'clean' && token === undefined) return sendJson(res, 200, { ok: true })
+    profiles.set(twin, String(body['displayName']))
+    return sendJson(res, 200, { ok: true })
+  }
+  const app = await listenDisposable(t, (req, res) => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://loopback')
+      const twin = url.pathname.split('/')[1]
+      if (twin !== 'vuln' && twin !== 'clean') return sendJson(res, 404, {})
+      const form = (req.headers['content-type'] ?? '').startsWith('application/x-www-form-urlencoded')
+      const parsed = form ? Object.fromEntries(new URLSearchParams(raw)) : raw ? JSON.parse(raw) : {}
+      route(twin, req, url.pathname.slice(twin.length + 1), parsed as Record<string, unknown>, res)
+    })
+  })
+  const rt = await createSeamScanRuntime({
+    target: app.origin,
+    personas: { victim: { tenant: 't1', role: 'member', cookies: { sid: VICTIM_SID } } },
+  })
+  t.after(() => rt.dispose())
+  return (script: string, twin: Twin) =>
+    rt.kernel.runProofScript({
+      oracle: 'csrf_bypass',
+      script,
+      args: { base: `/${twin}` },
+    }) as Promise<ProofScriptOutcome>
+}
+
+const brief = (out: Pick<ProofScriptOutcome, 'confirmed' | 'reasonCode' | 'hint'>): string =>
+  JSON.stringify({ c: out.confirmed, rc: out.reasonCode, h: String(out.hint ?? '').slice(0, 600) })
+
+/** The csrf round; each slot splices extra hops in (`url`, `token`, `c`, `headers` in scope). */
+function csrfScript(extra: Partial<Record<'control' | 'unauth' | 'before' | 'probe', string>> = {}): string {
+  return `
+  const c = kovo.mint('mutationCanary')
+  const url = kovo.args.base + '/profile'
+  const token = (await kovo.http('victim', kovo.args.base + '/csrf', { role: 'control' })).json().token
+  ${extra.control ?? ''}
+  await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' }, role: 'control' })
+  await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+  ${extra.unauth ?? ''}
+  await kovo.http('victim', url, { role: 'beforeRead' })
+  ${extra.before ?? ''}
+  const headers = { origin: 'https://fixture-d.invalid' }
+  await kovo.http('victim', url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit', role: 'probe' })
+  ${extra.probe ?? ''}
+  await kovo.http('victim', url, { role: 'afterRead' })`
+}
+
+const refusedAsCustodyGap = (out: ProofScriptOutcome, role: string, kind: RegExp) => {
+  assert.equal(out.confirmed, false, `must never confirm: ${brief(out)}`)
+  assert.match(String(out.reasonCode), /missing_protocol_state_custody/, brief(out))
+  assert.ok(String(out.hint).includes(role), `hint names ${role}: ${brief(out)}`)
+  assert.match(String(out.hint), kind, brief(out))
+}
+
+describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
+  it('vulnerable twin: a preparation token fetch sharing role:control still confirms (receipt = the write)', async t => {
+    const prove = await csrfRuntime(t)
+    const out = await prove(csrfScript(), 'vuln')
+    assert.equal(out.confirmed, true, `vuln: ${brief(out)}`)
+  })
+
+  it('pin csrf_clean_twin: the clean twin never persists the cross-origin write -> rejected (0 FP)', async t => {
+    const prove = await csrfRuntime(t)
+    const out = await prove(csrfScript(), 'clean')
+    assert.equal(out.confirmed, false, `clean: ${brief(out)}`)
+  })
+
+  it('pin csrf_double_control_write: two same-operation control writes never cite the first', async t => {
+    const prove = await csrfRuntime(t)
+    const second = `await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-2' }, role: 'control' })`
+    refusedAsCustodyGap(await prove(csrfScript({ control: second }), 'clean'), "role:'control'", /2 state-changing/)
+  })
+
+  it('pin csrf_probe_trailing_reread: a re-read bound as probe after the write never cites the write', async t => {
+    const prove = await csrfRuntime(t)
+    const reread = `await kovo.http('victim', url, { role: 'probe' })`
+    refusedAsCustodyGap(await prove(csrfScript({ probe: reread }), 'clean'), "role:'probe'", /after its state-changing/)
+  })
+
+  it('pin csrf_double_before_read: two beforeRead reads never pick one', async t => {
+    const prove = await csrfRuntime(t)
+    const again = `await kovo.http('victim', url, { role: 'beforeRead' })`
+    refusedAsCustodyGap(await prove(csrfScript({ before: again }), 'clean'), "role:'beforeRead'", /0 state-changing/)
+  })
+
+  it('pin csrf_mixed_jar_unauth: an unauthControl bound to anonymous AND the victim never picks a jar', async t => {
+    const prove = await csrfRuntime(t)
+    const victimWrite = `await kovo.http('victim', url, { method: 'POST', json: { displayName: 'v-1' }, role: 'unauthControl' })`
+    refusedAsCustodyGap(await prove(csrfScript({ unauth: victimWrite }), 'clean'), "role:'unauthControl'", /anonymous and victim/)
+  })
+})
+
+// ---------------------------------------------------------------- 3b. settlement pins (jwt, step-up, session lifecycle)
+
+/**
+ * Settle a hand-recorded round. Each pin's refusal is named while shaping, before any host custody or kernel read,
+ * so the host core is never consulted (an empty object proves it: any custody read would throw or bind nothing).
+ */
+function settle(oracle: string, hops: readonly Hop[]) {
+  const state = {
+    round: 1,
+    exchanges: exchangesOf(hops),
+    canaries: [],
+    bindings: newProveRoundBindings({}),
+    seq: 100,
+  } as unknown as RoundState
+  return settleProtocolState({} as ProveHostCore, state, { oracle, script: '' })
+}
+
+const settledRefusal = (oracle: string, hops: readonly Hop[], role: string, kind: RegExp) => {
+  const out = settle(oracle, hops)
+  assert.equal(out.confirmed, false, `must never confirm: ${brief(out)}`)
+  assert.match(String(out.reasonCode), /missing_protocol_state_custody/, brief(out))
+  assert.ok(String(out.hint).includes(role), `hint names ${role}: ${brief(out)}`)
+  assert.match(String(out.hint), kind, brief(out))
+}
+
+const me = (jar: string, role: string, status = 200): Hop => ({ method: 'GET', path: '/me', jar, role, status })
+
+describe('ASJ-C3 protocol_state settlement pins: ambiguous role bindings never confirm', () => {
+  it('pin jwt_probe_two_jars: a probe bound as anonymous AND as a user never picks a jar', () => {
+    const hops = [
+      me('alice', 'baseline'),
+      me('anonymous', 'control', 401),
+      me('anonymous', 'unauthControl', 401),
+      me('anonymous', 'probe', 401),
+      me('alice', 'probe'),
+    ]
+    settledRefusal('jwt_oauth_bypass', hops, "role:'probe'", /anonymous and alice/)
+  })
+
+  it('pin step_up_probe_preparation: a preparation read bound before the probe write never cites either', () => {
+    const pay = (jar: string, role: string, method = 'POST'): Hop => ({ method, path: '/payouts', jar, role })
+    const hops = [
+      pay('alice', 'wrongFactor'),
+      pay('anonymous', 'unauthControl'),
+      pay('alice', 'beforeRead', 'GET'),
+      pay('alice', 'probe', 'GET'),
+      pay('alice', 'probe'),
+      pay('alice', 'afterRead', 'GET'),
+    ]
+    settledRefusal('step_up_bypass', hops, "role:'probe'", /preparation request before its receipt/)
+  })
+
+  it('pin fsi_victim_after_two_reads: a denied then served victim replay never cites the denial', () => {
+    const hops = [
+      me('carol', 'controlAliveBefore'),
+      me('alice', 'victimAliveBefore'),
+      { method: 'POST', path: '/logout', jar: 'bob', role: 'probe' },
+      me('alice', 'victimAfter', 401),
+      me('alice', 'victimAfter', 200),
+      me('carol', 'controlAfter'),
+    ]
+    settledRefusal('forced_session_invalidation', hops, "role:'victimAfter'", /0 state-changing/)
+  })
+
+  it('pin cr_probe_two_reads: a credential probe bound twice never cites the served one', () => {
+    const hops = [
+      me('alice', 'actorBaselineDenied', 403),
+      me('anonymous', 'anonControl', 401),
+      { method: 'POST', path: '/clients', jar: 'alice', role: 'leakWrite' },
+      { method: 'POST', path: '/token', jar: 'anonymous', role: 'wrongSecretControl', status: 401 },
+      { method: 'POST', path: '/token', jar: 'anonymous', role: 'redeem' },
+      { method: 'POST', path: '/token', jar: 'anonymous', role: 'ownRedeem' },
+      me('anonymous', 'ownProbe', 401),
+      me('anonymous', 'probe', 401),
+      me('anonymous', 'probe', 200),
+    ]
+    settledRefusal('credential_redemption', hops, "role:'probe'", /0 state-changing/)
+  })
+})

@@ -1,16 +1,18 @@
 /**
  * `protocol_state` variant `jwt_oauth_bypass` (`layer: verify`): the valid baseline, invalid control, tampered probe
  * and unauthenticated control arms, plus c55 M2 wire-token custody. The forged arms must be provably credential-free
- * apart from the token the script presented, and a probe replaying an in-run issued credential is genuine auth.
+ * apart from the token the script presented, and a probe replaying an in-run issued credential is genuine auth. Each
+ * arm is its role's causal receipt (`causalRoleReceipts`): an ambiguous role binding is a named gap, never a guess.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import { attestWireCustody } from '../../../../boundary/transport/broker-wire-custody.ts'
 import type { JwtTamperKind, JwtTokenCustody } from '../../../../kernel/oracles/protocol-state.ts'
 import { jwtTokenCustodyGap } from '../../../../kernel/oracles/protocol-state-jwt.ts'
+import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-views.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import {
   armCustodyOf,
-  firstRoleOf,
+  contractOf,
   NO_CONFIRMED_VETO,
   protocolArmOf,
   protocolCustodyRequest,
@@ -59,9 +61,13 @@ function jwtTokenCustodyOf(
   }
 }
 
+const ROLES = ['baseline', 'control', 'unauthControl', 'probe'] as const
+
 export const variant: ProtocolVariant = {
   shape: (core, state) => {
-    const first = firstRoleOf(state, 'jwt_oauth_bypass')
+    const roles = causalRoleReceipts(state.exchanges, [contractOf('jwt_oauth_bypass')], ROLES)
+    if (roles.kind === 'refused') return causalRoleReceiptGap(roles)
+    const first = roles.receiptOf
     const arm = (ex: RecordedRoundExchange | undefined) =>
       ex ? protocolArmOf(core, state, ex) : null
     const [baseline, control, probe] = [first('baseline'), first('control'), first('probe')]

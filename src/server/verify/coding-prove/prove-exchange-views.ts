@@ -1,7 +1,8 @@
 /**
  * Kernel exchange views of a `CodingProveHost` recorded round exchange (`layer: verify`): the pure field projections
  * each settlement oracle consumes (tenancy canary, intra-tenant RBAC, protocol-state arm custody, and the shared
- * compute-expr / query-differential view).
+ * compute-expr / query-differential view), plus the causal receipt view of a round's role bindings
+ * ({@link causalRoleReceipts}).
  */
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
@@ -9,7 +10,14 @@ import type { ComputeExprExchange } from '../../kernel/oracles/compute-expr.ts'
 import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
 import type { QueryDiffExchange } from '../../kernel/oracles/query-differential.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
+import type { OracleModeSpec } from './oracle-spec-compile.ts'
+import {
+  causalSlotRefusalMessage,
+  resolveCausalSlot,
+  type CausalSlotRefusal,
+} from './prove-causal-slot-resolver.ts'
 import { roundHostOrder, type HostOrderFields } from './prove-host-order.ts'
+import { roleTagsWithSynonyms } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -218,3 +226,46 @@ export function roundFactOf(
     ...order,
   }
 }
+
+/** The wire facts the causal receipt view reads: the role binding plus the resolver's host order, method and jar. */
+type RoleBoundExchange = Pick<RecordedRoundExchange, 'seq' | 'method' | 'actorPersona' | 'roleTag'>
+
+/**
+ * The causal receipt of each role of a round, or the first role whose bindings do not resolve to one receipt. A role
+ * binds the exchanges tagged with it, else (in synonym order) the first registry synonym that tags any; those bindings,
+ * in host commit order, resolve through the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`): one jar,
+ * its one state-changing request as its last request, else its one request. A second write, a second jar, a request
+ * after the write or two reads bound to one role refuse instead of citing a guess (never "the first tagged wins").
+ */
+export type CausalRoleReceipts<E extends RoleBoundExchange> =
+  | { readonly kind: 'resolved'; readonly receiptOf: (role: string) => E | undefined }
+  | { readonly kind: 'refused'; readonly role: string; readonly refusal: CausalSlotRefusal }
+
+/** Resolve every role in `roles` (see {@link CausalRoleReceipts}); an unbound role's receipt is `undefined`. */
+export function causalRoleReceipts<E extends RoleBoundExchange>(
+  exchanges: readonly E[],
+  modes: readonly OracleModeSpec[],
+  roles: readonly string[],
+): CausalRoleReceipts<E> {
+  const receipts = new Map<string, E>()
+  for (const role of roles) {
+    const tags = roleTagsWithSynonyms(modes, role)
+    const bound = tags
+      .map(tag => exchanges.filter(e => e.roleTag === tag))
+      .find(hits => hits.length > 0)
+    if (bound === undefined) continue
+    const resolved = resolveCausalSlot([...bound].sort((a, b) => a.seq - b.seq))
+    if (resolved.kind === 'refused') return { kind: 'refused', role, refusal: resolved.refusal }
+    receipts.set(role, resolved.exchange)
+  }
+  return { kind: 'resolved', receiptOf: role => receipts.get(role) }
+}
+
+/** The host choreography gap of a refused role binding, named before the kernel runs (no typed arm sub-gap). */
+export const causalRoleReceiptGap = (
+  r: Extract<CausalRoleReceipts<RoleBoundExchange>, { kind: 'refused' }>,
+) => ({
+  gap: causalSlotRefusalMessage(`role:'${r.role}'`, r.refusal),
+  reasonCode: 'missing_protocol_state_custody' as const,
+  subGap: null,
+})

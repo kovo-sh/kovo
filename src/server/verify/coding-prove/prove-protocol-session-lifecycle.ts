@@ -1,6 +1,8 @@
 /**
  * C104a session-lifecycle `protocol_state` shapers (`layer: verify`): the `forced_session_invalidation` and
- * `credential_redemption` kernel requests, built from a round's role-tagged host-recorded exchanges. The host supplies
+ * `credential_redemption` kernel requests, built from a round's role-bound host-recorded exchanges: each arm is its
+ * role's causal receipt (`causalRoleReceipts`, the tag-free causal slot resolver over the role's bindings), and a role
+ * whose bindings do not resolve to one receipt is a named gap, never "the first tagged wins". The host supplies
  * only attested facts (principal + credential fingerprint per arm, sealed order stamps, the declared privilege tier of
  * the probe's persona, the complete round transcript); every judgement stays with the pure kernel evaluators in
  * `kernel/oracles/protocol-state-reauth.ts`. A missing required arm shapes nothing (`null`), so the
@@ -13,6 +15,8 @@ import type {
 } from '../../kernel/oracles/protocol-state.ts'
 import { assertNever } from '../../run-status.ts'
 import type { NonAuthzCustodyRequest } from '../inline/non-authz-dispatch.ts'
+import type { OracleModeSpec } from './oracle-spec-compile.ts'
+import { causalRoleReceiptGap, causalRoleReceipts } from './prove-exchange-views.ts'
 import type { DeclaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -28,8 +32,8 @@ export type SessionLifecycleOracle = Extract<
 
 /** The round facts a session-lifecycle shaper reads (closures over the settlement's host custody). */
 export interface SessionLifecycleRound {
-  /** First exchange tagged with `role` or one of its registry synonyms. */
-  readonly first: (role: string) => RecordedRoundExchange | undefined
+  /** The sub-oracle's registry contract: its roles and their synonyms. */
+  readonly contract: OracleModeSpec
   /** The kernel arm of one recorded exchange (attested principal, credential fingerprint, host spans). */
   readonly armOf: (ex: RecordedRoundExchange) => ProtocolReadArm
   readonly exchanges: readonly RecordedRoundExchange[]
@@ -47,7 +51,10 @@ export interface ShapedSessionLifecycle {
   readonly vulnClass: string
 }
 
-/** A host custody gap named before the kernel runs (a `credential_redemption` chain outside its sealed run/round/origin). */
+/**
+ * A host custody gap named before the kernel runs: a role binding without one causal receipt, or a
+ * `credential_redemption` chain outside its sealed run/round/origin.
+ */
 export interface SessionLifecycleGap {
   readonly gap: string
   readonly reasonCode: 'missing_protocol_state_custody'
@@ -87,16 +94,25 @@ function actorTierOf(privilege: DeclaredPersonaPrivilege): SessionActorTier {
   }
 }
 
+const ROLES_OF: Readonly<Record<SessionLifecycleOracle, readonly string[]>> = {
+  forced_session_invalidation: [...FSI_ROLES, 'actorBaselineDenied'],
+  credential_redemption: CR_ROLES,
+}
+
 /**
  * Shape the sub-oracle's kernel request; `null` when a required arm is missing, a {@link SessionLifecycleGap} when a
- * `credential_redemption` chain arm breaks the redeemed token leaf's `(run, round, origin)` seal.
+ * role's bindings do not resolve to one causal receipt or a `credential_redemption` chain arm breaks the redeemed token
+ * leaf's `(run, round, origin)` seal.
  */
 export function shapeSessionLifecycle(
   oracle: SessionLifecycleOracle,
   round: SessionLifecycleRound,
 ): ShapedSessionLifecycle | SessionLifecycleGap | null {
+  const receipts = causalRoleReceipts(round.exchanges, [round.contract], ROLES_OF[oracle])
+  if (receipts.kind === 'refused') return causalRoleReceiptGap(receipts)
+  const first = receipts.receiptOf
   const arm = (role: string): ProtocolReadArm | null => {
-    const ex = round.first(role)
+    const ex = first(role)
     return ex ? round.armOf(ex) : null
   }
   const transcript = round.exchanges.map(round.armOf)
@@ -106,8 +122,8 @@ export function shapeSessionLifecycle(
   })
   switch (oracle) {
     case 'forced_session_invalidation': {
-      const probe = round.first('probe')
-      if (!probe || FSI_ROLES.some(r => round.first(r) === undefined)) return null
+      const probe = first('probe')
+      if (!probe || FSI_ROLES.some(r => first(r) === undefined)) return null
       const input = {
         controlAliveBefore: arm('controlAliveBefore'),
         victimAliveBefore: arm('victimAliveBefore'),
@@ -118,13 +134,13 @@ export function shapeSessionLifecycle(
         actorTier: actorTierOf(round.privilegeOf(probe.actorPersona)),
         transcript,
       }
-      const cited = [...FSI_ROLES, 'actorBaselineDenied'].map(r => round.first(r))
+      const cited = [...FSI_ROLES, 'actorBaselineDenied'].map(r => first(r))
       return { request: wrap({ oracle, input }), cited, vulnClass: 'auth_bypass' }
     }
     case 'credential_redemption': {
-      const leakWrite = round.first('leakWrite')
+      const leakWrite = first('leakWrite')
       const chain = CR_ROLES.flatMap(role => {
-        const exchange = round.first(role)
+        const exchange = first(role)
         return exchange ? [{ role, exchange }] : []
       })
       if (!leakWrite || chain.length !== CR_ROLES.length) return null
@@ -153,7 +169,7 @@ export function shapeSessionLifecycle(
       }
       return {
         request: wrap({ oracle, input }),
-        cited: CR_ROLES.map(r => round.first(r)),
+        cited: CR_ROLES.map(r => first(r)),
         vulnClass: 'auth_bypass',
       }
     }
