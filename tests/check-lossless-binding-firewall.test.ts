@@ -244,6 +244,9 @@ describe('scripts/check-lossless-binding-firewall.ts (in-process main)', () => {
     return root
   }
   const run = (...args: string[]) => runCliInProcess(main, args, { cwd: REPO_ROOT })
+  // Both real-tree its read the same `--json` scan (no `--write-pending` on the real tree): run it once, lazily.
+  let realTreeScan: ReturnType<typeof run> | undefined
+  const realTree = () => (realTreeScan ??= run('--json'))
 
   it('fails a synthetic lossy fixture outside the ratchet, naming every rule', async () => {
     const r = await run('--root', fixture(LOSSY, {}))
@@ -332,7 +335,7 @@ describe('scripts/check-lossless-binding-firewall.ts (in-process main)', () => {
 
   it('the C60-FINAL fact adapter query merge keeps repeated keys (no URLSearchParams#set, no pending debt)', async () => {
     const adapter = 'src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-    const r = await run('--json')
+    const r = await realTree()
     assert.equal(r.status, 0, r.stderr)
     const report = JSON.parse(r.stdout) as { findings: { file: string; rule: string }[] }
     assert.deepEqual(
@@ -348,7 +351,7 @@ describe('scripts/check-lossless-binding-firewall.ts (in-process main)', () => {
   })
 
   it('passes on the real tree with zero findings in the n7 / n8 coding-prove files', async () => {
-    const r = await run('--json')
+    const r = await realTree()
     assert.equal(r.status, 0, r.stderr)
     const report = JSON.parse(r.stdout) as { counts: Record<string, number>; scannedFiles: number }
     assert.ok(report.scannedFiles > 0)
