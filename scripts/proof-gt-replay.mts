@@ -370,22 +370,31 @@ async function buildReport(opts: {
   return { report, replayProcessMaxRssBytes: run.replayProcessMaxRssBytes }
 }
 
+function parseCliArgs() {
+  try {
+    return parseArgs({
+      options: {
+        cassettes: { type: 'string' },
+        baseline: { type: 'string' },
+        bucket: { type: 'string' },
+        apps: { type: 'string' },
+        jobs: { type: 'string' },
+        'fail-on-fp': { type: 'boolean' },
+        'fail-on-accounting-broken': { type: 'boolean' },
+        'max-age-hours': { type: 'string' },
+        json: { type: 'string' },
+        'write-live-md': { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    })
+  } catch (err) {
+    // `node:util` parseArgs rejections (unknown option, missing value) are CLI argument errors: show the usage line.
+    throw new UsageError(err instanceof Error ? err.message : String(err), { cause: err })
+  }
+}
+
 async function main(): Promise<number> {
-  const { values } = parseArgs({
-    options: {
-      cassettes: { type: 'string' },
-      baseline: { type: 'string' },
-      bucket: { type: 'string' },
-      apps: { type: 'string' },
-      jobs: { type: 'string' },
-      'fail-on-fp': { type: 'boolean' },
-      'fail-on-accounting-broken': { type: 'boolean' },
-      'max-age-hours': { type: 'string' },
-      json: { type: 'string' },
-      'write-live-md': { type: 'string' },
-      help: { type: 'boolean', short: 'h' },
-    },
-  })
+  const { values } = parseCliArgs()
   if (values.help) {
     process.stdout.write(`${USAGE}\n`)
     return 0
@@ -448,8 +457,10 @@ async function main(): Promise<number> {
 try {
   process.exitCode = await main()
 } catch (error) {
+  // Only CLI argument errors get the usage line: runtime/cassette errors keep their message as the last stderr line.
+  const usage = error instanceof UsageError ? `${USAGE}\n` : ''
   process.stderr.write(
-    `proof-gt-replay: ${redact(error instanceof Error ? error.message : String(error))}\n${USAGE}\n`,
+    `proof-gt-replay: ${redact(error instanceof Error ? error.message : String(error))}\n${usage}`,
   )
   process.exitCode = 2
 }
