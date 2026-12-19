@@ -178,7 +178,8 @@ const canonical = (v: unknown): string =>
 const PLAYWRIGHT_ENTER_FRAME_BODY = 'enter-frame'
 const entersFrame = (step: string, args: readonly unknown[]): boolean =>
   step === 'frameLocator' ||
-  (step === 'locator' && args.some(a => typeof a === 'string' && a.includes(PLAYWRIGHT_ENTER_FRAME_BODY)))
+  (step === 'locator' &&
+    args.some(a => typeof a === 'string' && a.includes(PLAYWRIGHT_ENTER_FRAME_BODY)))
 
 const childSite = (site: ActionSite, step: string, args: readonly unknown[]): ActionSite => ({
   custody: site.custody,

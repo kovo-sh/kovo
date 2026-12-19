@@ -270,7 +270,10 @@ describe('owner.secret(...) in user.newPage() fills', () => {
     )
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const refused = 'secret_foreign_origin'
-    assert.equal(out.returnValue, [refused, refused, refused, refused, refused, refused, 'ok'].join('|'))
+    assert.equal(
+      out.returnValue,
+      [refused, refused, refused, refused, refused, refused, 'ok'].join('|'),
+    )
     assert.deepEqual(
       fake.log.filter(l => l.startsWith('fill')),
       [`fill label=User alice @${ORIGIN}/login`],
