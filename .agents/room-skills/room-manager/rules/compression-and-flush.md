@@ -6,7 +6,6 @@ Hard if/then operating triggers. Complements [`test-ladder.md`](../../../rules/t
 
 **Invariant (wall-clock velocity, not rationing):** never debug on a `20m` live run what you can flush in `<20s` at `$0`. Climb the canonical 4-rung verification ladder in [`test-ladder.md`](../../../rules/test-ladder.md#canonical-4-rung-verification-ladder-never-skip-a-rung) strictly in order, pinning a `<5s` Rung 1 guard for every new bug:
 
-- **If** a recall drop, false reject, or seam bug can be reproduced at Rung 1 (`<5s` guard budget) or Rung 2 (`~3s`, `$0` cassette replay), **then** reproduce and fix it there — **never** iterate on a `20m` live run.
 - **If** verifying a fix on Rung 3 paired micro-apps, **then** pass `--frontier-only` and apply **Graduate-on-Green** (never keep re-running already-green micro-apps in the inner loop; re-run only ungraduated frontier pairs or pairs directly coupled to the touched seam).
 - **If** Rungs 1–3 are green and real-world confirmation is required, **then** run Rung 4 with `--skip-smoke` (never re-run smoke on a lower-rung-verified build).
 

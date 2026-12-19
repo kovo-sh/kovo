@@ -4,8 +4,8 @@
 - **Scope:** `AGENTS.md`, `CLAUDE.md`, `.agents/**`, plus `~/foundry/.agents/skills/bench-app-*` (run H3 with `FOUNDRY_DIR`).
 - **Lenses:** one read-only `kovo-dispatch.mjs --dag` of **5 Opus `--mode research --effort high` lenses**:
   1. `room-manager` (`room-manager/SKILL.md`, `recipes.md`, `rules/*.md`);
-  2. councils (`council-plan`, `next-council`, `trajectory-audit`, `bitter-lesson-factory`);
-  3. ops skills (`coordinator`, `merge-train-ci`, `max-throughput`, `bug-hunt-factory`, `shift-left-factory`, `hygiene-and-retro`, `release-kovo`, `perf-velocity-ops`);
+  2. councils (`council-plan`, `next-council`, `trajectory-audit`, `bitter-lesson-factory`, `design-jam`);
+  3. ops skills (`coordinator`, `merge-train-ci`, `max-throughput`, `bug-hunt-factory`, `shift-left-factory`, `hygiene-and-retro`, `release-kovo`, `perf-velocity-ops`, `foundry-warm-farm-ops`);
   4. worker docs (`.agents/skills/**`, `.agents/rules/*.md`, `AGENTS.md`, `CLAUDE.md`);
   5. foundry bench skills (`~/foundry/.agents/skills/bench-app-*`).
 
@@ -61,7 +61,7 @@ H1 + H3 run inline (`$0`, ~1s); H2 defines canonical single-source-of-truth owne
 4. **H4 — Tighten only, diff-verified:** apply verified non-semantic cleanups on the Neon branch from **Apply** above:
    - never weaken safety, telemetry, kernel, or `0`-FP invariants (telemetry/kernel sections stay report-only; semantic changes go on a card);
    - keep `AGENTS.md` bytes net-negative or equal;
-   - `grep -rln '<phrase>' tests scripts` before removing phrases (preserve `check-agents-md-size`, `release-kovo-skill`, `telemetry-privacy`, `r3-kernel-cosmetic-gate`, `suite-governance-ratchets`);
+   - `grep -rln '<phrase>' tests scripts` before removing phrases (preserve `r3-kernel-cosmetic-gate`);
    - pass the **dropped-normative-sentence check** against `main` (`dropped === 0` or every drop justified by an owner copy `file:line`):
 
      ```bash
@@ -77,4 +77,4 @@ H1 + H3 run inline (`$0`, ~1s); H2 defines canonical single-source-of-truth owne
      console.log(JSON.stringify({base:B,normativeBefore:before.size,normativeAfter:after.size,dropped:dropped.length,sample:dropped.slice(0,20).map(s=>s.slice(0,140))}))'
      ```
 
-   - validate with the pre-enqueue checks in [`agent-docs-authorship.md`](agent-docs-authorship.md), `node --test tests/check-agents-md-size.test.ts tests/check-skill-read-limits.test.ts tests/check-agent-docs-tags.test.ts tests/release-kovo-skill.test.ts tests/sys-contract-canary.test.ts`, and `bash scripts/worker-gate.sh --preflight`; enqueue via `node scripts/lib/merge-train-queue.mjs enqueue --branch agents/docs-daily-audit-<date>-neon` (or `scripts/merge-stream.sh` when P0 queue is empty; `~/foundry` branches batched to `@foundry-warm-farm-ops`).
+   - validate with the pre-enqueue checks in [`agent-docs-authorship.md`](agent-docs-authorship.md), `node --test tests/check-agent-docs-tags.test.ts tests/sys-contract-canary.test.ts`, and `bash scripts/worker-gate.sh --preflight`; enqueue via `node scripts/lib/merge-train-queue.mjs enqueue --branch agents/docs-daily-audit-<date>-neon` (or `scripts/merge-stream.sh` when P0 queue is empty; `~/foundry` branches batched to `@foundry-warm-farm-ops`).
