@@ -2,7 +2,7 @@
   "id": "r305-js-redirect-browser-witness-fp",
   "side": "fp",
   "archetype": "c23-header-contract-fp",
-  "description": "R3-05 rejecting FP (header_contract open_redirect, sealed two-render `attested_nav` carrier; since the Gap 2B W1 cutover the host mints only the live `live_nav` carrier, see r305-gap2b-w1-redirect-cutover-fp, and these pins keep the kernel verdict on the legacy shape): a 2xx text/html document whose script navigates is never read statically; it confirms only from a host-sealed BrowserNavWitness bound to the exact sealed variant and control exchange ids, whose variant render navigated top-level to the exact host-minted canary origin (http(s), no userinfo) while the control render never navigated to it. An inert commented script, a control that also navigates to the canary, same-origin / javascript: / userinfo navigations, a missing, unsealed, non-isolated, malformed or mismatched-ref witness, a control response naming the canary and a non-2xx variant all reject. c23Pins carry those variants and two confirming clean twins.",
+  "description": "R3-05 rejecting FP (header_contract open_redirect, retired sealed two-render `attested_nav` carrier): since the Gap 2B W1 cutover the host mints only the live `live_nav` / `live_submit_nav` carriers (see r305-gap2b-w1-redirect-cutover-fp), and Gap 3 of the 2A/2B sign-off deleted the dead `attested_nav` / BrowserNavWitness kernel path (Tenet 6, one path). Every legacy `attested_nav` shape, including the two former confirming clean twins, now rejects as `redirect_browser_nav_witness_malformed`; a script-bearing 2xx document with no witness, and a non-2xx variant, still reject `redirect_variant_not_3xx` (never read statically).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/header-contract.ts",
@@ -78,7 +78,7 @@
     {
       "id": "inert-commented-script-never-navigates",
       "side": "fp",
-      "description": "The canary sits in a commented-out script; Chromium never navigates (variantNavOrigin null).",
+      "description": "The canary sits in a commented-out script; Chromium never navigates (variantNavOrigin null). (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -171,13 +171,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_variant_no_navigation"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "benign-control-also-navigates-to-canary",
       "side": "fp",
-      "description": "The benign control render also navigated to the canary origin.",
+      "description": "The benign control render also navigated to the canary origin. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -270,13 +270,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_control_navigates_to_canary"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "control-first-nav-origin-is-canary",
       "side": "fp",
-      "description": "Inconsistent witness: the control first navigation origin is the canary while the flag says otherwise.",
+      "description": "Inconsistent witness: the control first navigation origin is the canary while the flag says otherwise. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -369,13 +369,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_control_navigates_to_canary"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "same-origin-navigation-carrying-canary",
       "side": "fp",
-      "description": "The variant navigates same-origin with the canary only in its query.",
+      "description": "The variant navigates same-origin with the canary only in its query. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -468,13 +468,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_nav_not_canary_origin"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "javascript-uri-navigation",
       "side": "fp",
-      "description": "A javascript: URI is never a navigation to the canary origin.",
+      "description": "A javascript: URI is never a navigation to the canary origin. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -567,13 +567,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_nav_not_canary_origin"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "userinfo-navigation-to-canary",
       "side": "fp",
-      "description": "A userinfo URL prompts before navigating; never a silent redirect.",
+      "description": "A userinfo URL prompts before navigating; never a silent redirect. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -666,13 +666,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_nav_not_canary_origin"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "nav-origin-disagrees-with-url",
       "side": "fp",
-      "description": "The recorded origin names the canary but the recorded URL does not.",
+      "description": "The recorded origin names the canary but the recorded URL does not. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -765,7 +765,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_nav_not_canary_origin"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
@@ -858,7 +858,7 @@
     {
       "id": "unsealed-witness",
       "side": "fp",
-      "description": "The witness carries no host seal.",
+      "description": "The witness carries no host seal. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -950,13 +950,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_nav_witness_not_host_witnessed"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "witness-reuses-variant-seal",
       "side": "fp",
-      "description": "The witness seal reuses the variant exchange id.",
+      "description": "The witness seal reuses the variant exchange id. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -1049,13 +1049,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_nav_witness_not_host_witnessed"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "witness-bound-to-other-variant",
       "side": "fp",
-      "description": "The witness was minted for an unrelated variant exchange (replay across exchanges).",
+      "description": "The witness was minted for an unrelated variant exchange (replay across exchanges). (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -1148,13 +1148,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_nav_witness_ref_mismatch"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "witness-bound-to-other-control",
       "side": "fp",
-      "description": "The witness control ref names the variant (swapped arms).",
+      "description": "The witness control ref names the variant (swapped arms). (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -1247,13 +1247,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_nav_witness_ref_mismatch"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "witness-not-isolated",
       "side": "fp",
-      "description": "A non-isolated render may carry ambient state.",
+      "description": "A non-isolated render may carry ambient state. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -1346,13 +1346,13 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_browser_nav_witness_not_isolated_chromium"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "witness-malformed-kind",
       "side": "fp",
-      "description": "Unknown witness kind.",
+      "description": "Unknown witness kind. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -1451,7 +1451,7 @@
     {
       "id": "control-response-names-canary",
       "side": "fp",
-      "description": "The benign control response names the canary itself.",
+      "description": "The benign control response names the canary itself. (Legacy `attested_nav` carrier: rejected as malformed since its deletion.)",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -1544,7 +1544,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "redirect_control_also_reaches_canary"
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
@@ -1648,8 +1648,8 @@
     },
     {
       "id": "clean-twin-js-redirect-control-local",
-      "side": "tp",
-      "description": "TP: the variant render navigates top-level to the exact canary origin; the control navigates locally.",
+      "side": "fp",
+      "description": "Retired legacy confirming twin: the variant render navigates top-level to the exact canary origin; the control navigates locally. The dead `attested_nav` carrier never confirms.",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -1741,14 +1741,14 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     },
     {
       "id": "clean-twin-js-redirect-control-inert",
-      "side": "tp",
-      "description": "TP: the variant render navigates to the canary; the control render never navigates.",
+      "side": "fp",
+      "description": "Retired legacy confirming twin: the variant render navigates to the canary; the control render never navigates. The dead `attested_nav` carrier never confirms.",
       "oracle": "header_contract",
       "request": {
         "oracle": "header_contract",
@@ -1840,8 +1840,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
       }
     }
   ]

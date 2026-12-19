@@ -1,0 +1,203 @@
+{
+  "id": "r305-gap2ab-signoff-json-multi-field-fp",
+  "side": "fp",
+  "archetype": "r3-05-gap2ab-signoff-json-multi-field-delta",
+  "description": "Gap 2A/2B sign-off Gap 4b R3-05 rejecting FP: a JSON PATCH {\"archived\":true} claimed as a cross-tenant small-domain flip of archived while the owner's readback also changed another, non-volatile scalar position (a renamed title, a bumped revision, an added owner, a dropped tag). Kernel replay now enforces the JSON multi-field delta from the sealed reads (small-domain-diff.ts jsonFieldDeltaMiss): the field must be the ONE changed scalar position, positions the baseline and its pre-probe re-read already disagree on are volatile and never count, and anything else is ambiguous_field_path. jsonDeltaPins are scenario descriptors run by tests/kernel-json-multi-field-delta.test.ts through evaluateSmallDomainTransition: the sole flip and the flip beside a volatile revision confirm; every co-changed, added or dropped position rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/small-domain-diff.ts",
+      "src/server/kernel/causal/delta-witness.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "JSON PATCH claimed as a sole archived flip while the readback co-changed another field",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the readback changed more than the claimed field, so the flip is not bound to the probe alone."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A third-tenant approve action-button POST moved the request status select to rejected.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/requests/rq-7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/requests/rq-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\">approved</option><option value=\"rejected\" selected>rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><form method=\"post\"><input type=\"hidden\" name=\"id\" value=\"rq-7\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\">approved</option><option value=\"rejected\" selected>rejected</option></select><button type=\"submit\">Save</button></form></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c3.status, expected: \"rejected: approve is calibrated to approved, never pending -> rejected\" }"
+  },
+  "source": "independent_review",
+  "jsonDeltaPins": [
+    {
+      "id": "sole-field-flip-tp",
+      "side": "tp",
+      "scenario": {
+        "before": {},
+        "after": {
+          "archived": true
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "outcome": "confirmed"
+      }
+    },
+    {
+      "id": "volatile-rev-aside-tp",
+      "side": "tp",
+      "scenario": {
+        "before": {},
+        "reRead": {
+          "rev": 4
+        },
+        "after": {
+          "archived": true,
+          "rev": 5
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "outcome": "confirmed"
+      }
+    },
+    {
+      "id": "second-field-co-flipped-fp",
+      "side": "fp",
+      "scenario": {
+        "before": {},
+        "after": {
+          "archived": true,
+          "title": "renamed"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "non-volatile-rev-bumped-fp",
+      "side": "fp",
+      "scenario": {
+        "before": {},
+        "reRead": {},
+        "after": {
+          "archived": true,
+          "rev": 4
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "position-added-fp",
+      "side": "fp",
+      "scenario": {
+        "before": {},
+        "after": {
+          "archived": true,
+          "owner": "usr-actor"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "position-dropped-fp",
+      "side": "fp",
+      "scenario": {
+        "before": {},
+        "after": {
+          "archived": true,
+          "tags": []
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "single-read-rev-bumped-fp",
+      "side": "fp",
+      "scenario": {
+        "before": {},
+        "after": {
+          "archived": true,
+          "rev": 4
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    }
+  ]
+}

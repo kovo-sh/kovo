@@ -154,7 +154,7 @@ describe('liveNavWitnessError (@kernel)', () => {
     const nav = arm.rootNavAttempts[0]!
     const bad: unknown[] = [
       null,
-      { ...w, kind: 'attested_nav' },
+      { ...w, kind: 'sealed_render' },
       { ...w, variant: undefined },
       { ...w, variant: { ...arm, jarRef: '' } },
       { ...w, variant: { ...arm, actions: [1] } },

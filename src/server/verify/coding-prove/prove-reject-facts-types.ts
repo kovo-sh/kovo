@@ -191,6 +191,9 @@ export interface FieldScopeClaimGapFacts {
   readonly kind: 'field_scope_claim_gap'
   readonly binarySteps: readonly number[]
   readonly contentType: string | null
+  /** The `baseline` (p_priv) and `probe` (p_low) arms' acting persona ids: the pivot's `kovo.diff` control / probe. */
+  readonly baselinePersona: string
+  readonly probePersona: string
 }
 
 /**

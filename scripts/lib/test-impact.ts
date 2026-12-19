@@ -16,7 +16,7 @@
  *
  * The graph follows static and dynamic imports, exact repo paths, and directory references. An unresolved import
  * in code (lexer-checked) makes that one file opaque; graph errors and protected paths widen to the full inventory.
- * The closure lanes (merge-gate graph lane, pre-enqueue) route registered JSON, add kernel/parity suites, run
+ * The closure lanes (merge-gate graph lane, pre-enqueue) route data JSON (`dataFileRoute`), add kernel suites, run
  * the exact closure (no ratio fallback), trace data files through their path / directory referrers, and resolve
  * deleted files as ghost nodes. The default (CLI) lane keeps those FULL plus a 40% closure-ratio fallback.
  * Storage / boundary layers and `scripts/**` tooling are graph-scoped like any other code (a script a shell/npm
@@ -41,6 +41,8 @@ import {
   gateRunnerFiles,
   gateSelectorFiles,
   KERNEL_MANIFEST,
+  NESTED_BUILD_INPUT_RE,
+  SELECTOR_ROOT,
 } from './test-impact-routes.mts'
 import { type ChangeBase, narrowClosureTests } from './test-impact-barrel-symbols.mts'
 import {
@@ -57,7 +59,6 @@ export {
   gateRunnerFiles,
   gateSelectorFiles,
   KERNEL_MANIFEST,
-  SCRIPTS_JSON_TEST_ROUTING,
   type ScriptsJsonRoute,
 } from './test-impact-routes.mts'
 
@@ -159,6 +160,7 @@ const FAST_TEST_RE = /^tests\/(?:(?:sim|kernel-prop|chaos)\/)?[^/]+\.test\.ts$/
 /**
  * Always-on spine of every scoped (non-narrow) selection. The kernel suite (KERNEL_SUITE_RE) joins it whenever a
  * change is kernel-touched: a kernel/metadata file, any file below KERNEL_DIRS, or a kernel-observed dependency.
+ * Fail closed: an entry missing from the selector's own checkout (a stale spine) or deleted by the diff is FULL.
  */
 const ALWAYS_ON_SPINE: ReadonlySet<string> = new Set([
   'tests/kernel-parity-pin.test.ts',
@@ -179,12 +181,6 @@ const KERNEL_SUITE_RE =
 /** `kernel-core` mandatory safety core (CPU-RADICAL-EFFICIENCY: a), beside every reverse importer of a manifest file. */
 const KERNEL_CORE_RE =
   /^tests\/(?:kernel-prop\/[^/]+|[^/]*(?:kernel|parity|contract|invariant|r305)[^/]*|verification-lead-lattice-and-admission)\.test\.ts$/
-/** Safety-core anchors: one missing from the fast universe (deleted / tier-excluded / not shipped) fails `kernel-core` closed. */
-const KERNEL_CORE_ANCHORS = [
-  'tests/kernel-parity-pin.test.ts',
-  'tests/sys-contract-canary.test.ts',
-  'tests/verification-lead-lattice-and-admission.test.ts',
-]
 /** Tier rows (`"tier|tests/x.test.ts|reason"`) in run-fast-tests.sh EXCLUDE_SPECS / UI_TIER_PINNED. */
 const TIER_ROW_RE = /^\s*"[a-z][a-z0-9-]*\|(tests\/[^|"]+\.test\.ts)\|/gm
 
@@ -200,9 +196,6 @@ const FULL_TRIGGERS: ReadonlyArray<readonly [RegExp, string]> = [
 ]
 /** Non-code files whose readers are found via path literals (docs pinned by suites). */
 const NON_CODE_SCOPED_RE = /^(?:(?:docs|plans|\.agents|\.opencode)\/.+|[^/]+\.md)$/
-/** Nested build inputs and dotfiles (closure-lane data routing keeps them FULL: they configure whole trees). */
-const NESTED_BUILD_INPUT_RE =
-  /(?:^|\/)(?:package(?:-lock)?\.json|tsconfig[^/]*\.json|Dockerfile[^/]*|\.[^/]+|[^/]+\.(?:sh|bash))$/
 const TRACED_TOPS = new Set(['src', 'worker', 'tests', 'scripts'])
 
 /** Kernel closure roots: every manifest file plus every code file under KERNEL_DIRS (existing files only). */
@@ -211,6 +204,38 @@ function kernelRoots(root: string, kernel: ReadonlySet<string>): string[] {
     listCodeFiles(root, d),
   )
   return [...new Set([...kernel, ...dirs])].filter(f => existsSync(resolve(root, f))).sort()
+}
+
+/**
+ * Readers of a `referrers` data JSON: files naming it by path, plus, for a `<name>.d/` drop-in, files naming its
+ * drop-in directory or its sibling `<name>.json` ledger (whose loader merges every drop-in). A flat `scripts/*.json`
+ * never takes the `scripts/` directory's walkers (every gate script).
+ */
+export function dataReaders(
+  graph: ImportGraph,
+  reverse: ReadonlyMap<string, readonly string[]>,
+  f: string,
+): string[] {
+  const dir = f.slice(0, f.lastIndexOf('/'))
+  const out = new Set(reverse.get(f) ?? [])
+  if (dir.endsWith('.d')) {
+    for (const r of reverse.get(`${dir.slice(0, -2)}.json`) ?? []) out.add(r)
+    for (const refs of [graph.preciseDirRefs, graph.dirRefs, graph.runtimeDirRefs])
+      for (const r of refs.get(dir) ?? []) out.add(r)
+  }
+  return [...out]
+}
+
+/** A spine entry the selector's own checkout lacks, or one this diff deletes from `root` (see ALWAYS_ON_SPINE). */
+function staleSpineEntry(
+  root: string,
+  changed: readonly string[],
+  universe: readonly string[],
+): string | undefined {
+  const own = root === SELECTOR_ROOT ? universe : listFastTests(SELECTOR_ROOT).universe
+  return [...ALWAYS_ON_SPINE].find(
+    t => !own.includes(t) || (changed.includes(t) && !universe.includes(t)),
+  )
 }
 
 export function listFastTests(
@@ -339,17 +364,22 @@ export function computeImpactedTests(
     const preEnqueue = opts.preEnqueue
     const kernelClosure = !!preEnqueue || !!kernelCore || opts.kernelScope === 'pre-enqueue-closure'
     const [metadataChanged, scopedJson, guardTests, dataFiles]: string[][] = [[], [], [], []]
+    /** `referrers`-routed JSONs (a subset of `scopedJson`): seeded by their readers, FULL without one. */
+    const readerJson: string[] = []
     /** Shell/npm entrypoints running a changed file: seeds traced like changed files (their spawning suites). */
     const shellSeeds = new Set<string>()
     const shellRunners = new Map<string, string[]>()
     for (const f of changed) {
       const route = kernelClosure ? dataFileRoute(f) : undefined
-      if (kernelClosure && !route && /^scripts\/[^/]+\.json$/.test(f))
-        return full(`unclassified scripts/*.json (register it in SCRIPTS_JSON_TEST_ROUTING): ${f}`)
       if (route?.mode === 'full')
         return full(`touches full-suite config JSON (${route.reason}): ${f}`)
-      if (route) guardTests.push(...route.tests)
-      if (route && route.mode !== 'referrers') {
+      if (route?.mode === 'referrers') {
+        scopedJson.push(f)
+        readerJson.push(f)
+        continue
+      }
+      if (route) {
+        guardTests.push(...route.tests)
         ;(route.mode === 'scoped' ? scopedJson : metadataChanged).push(f)
         continue
       }
@@ -364,17 +394,15 @@ export function computeImpactedTests(
           [...loadGuards().edges.values()].some(edges =>
             edges.some(([target, kind]) => kind === 'path' && target === f),
           ))
-      // A `referrers` registry is traced as data: the full reverse reach of its path / directory referrers.
-      const cls =
-        scopedShell || route?.mode === 'referrers'
-          ? 'data'
-          : classifyChanged(
-              root,
-              f,
-              kernelClosure ? new Set<string>() : kernel,
-              machinery,
-              kernelClosure,
-            )
+      const cls = scopedShell
+        ? 'data'
+        : classifyChanged(
+            root,
+            f,
+            kernelClosure ? new Set<string>() : kernel,
+            machinery,
+            kernelClosure,
+          )
       if (typeof cls === 'object') return full(cls.full)
       if (cls === 'data') dataFiles.push(f)
       const viaShell = shellRunnable(root, f, kernelClosure)
@@ -393,6 +421,11 @@ export function computeImpactedTests(
     const { universe } = listFastTests(root, preEnqueue ? changed : [])
     fastTestCount = universe.length
     if (universe.length === 0) return full('no fast tests discovered')
+    const staleSpine = staleSpineEntry(root, changed, universe)
+    if (staleSpine !== undefined)
+      return full(
+        `always-on spine suite missing from the fast universe (fail-closed): ${staleSpine}`,
+      )
     const kRoots = kernelRoots(root, kernel)
     const graphRoots = [...new Set([...universe, ...kRoots])]
     const guardScan = loadGuards()
@@ -428,13 +461,11 @@ export function computeImpactedTests(
     const edges = buildReverseEdges(graph)
     const core = kernelTouched ? kernelCore : undefined
     if (core) {
-      const failClosed =
-        changed.find(f => graph.opaque.has(f) || (f.startsWith('tests/') && ghosts.has(f))) ??
-        KERNEL_CORE_ANCHORS.find(t => !universe.includes(t))
+      const failClosed = changed.find(
+        f => graph.opaque.has(f) || (f.startsWith('tests/') && ghosts.has(f)),
+      )
       if (failClosed)
-        return full(
-          `kernel-core lane fails closed (opaque/deleted change or missing safety anchor): ${failClosed}`,
-        )
+        return full(`kernel-core lane fails closed (opaque/deleted change): ${failClosed}`)
     }
     const changedSet = new Set([...changed, ...shellSeeds])
     const universeSet = new Set(universe)
@@ -449,6 +480,20 @@ export function computeImpactedTests(
     const scopedSet = new Set(scopedJson)
     const seeds = new Set([...changedSet].filter(f => !scopedSet.has(f)))
     for (const f of scopedJson) for (const t of directObserverTests(reachScope, f)) seeds.add(t)
+    // A `referrers` JSON: its readers (fail closed without one outside tests/) and the suites reaching one in a hop.
+    // A shell entry passing it to a checker (the gate's unconditional static phase) is a reader that seeds no suite.
+    for (const f of readerJson) {
+      const readers = dataReaders(graph, reverse, f)
+      if (
+        !readers.some(r => !r.startsWith('tests/')) &&
+        shellEntrySeeds((shell ??= shellEntries(root)), f).length === 0
+      )
+        return full(
+          `data JSON has no reader outside tests/ (path, drop-in directory, or shell entry): ${f}`,
+        )
+      for (const r of readers)
+        for (const t of [r, ...(reverse.get(r) ?? [])]) if (universeSet.has(t)) seeds.add(t)
+    }
     const dirRootTests = new Set<string>()
     const dirObservers = (f: string, refs: ReadonlyMap<string, ReadonlySet<string>>): string[] =>
       [...refs].flatMap(([dir, referrers]) =>
@@ -469,8 +514,6 @@ export function computeImpactedTests(
         )
       for (const o of observers) seeds.add(o)
     }
-    if (kernelClosure && changed.some(f => /^scripts\/[^/]+\.json$/.test(f)))
-      guardTests.push('tests/scripts-json-selector-coverage.test.ts')
     if (!narrow) {
       for (const t of guardTests) seeds.add(t)
       // Manifest readers observe every kernel file without a direct edge.

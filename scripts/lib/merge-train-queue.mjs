@@ -1119,6 +1119,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       stream,
       preflightVerified,
       priority,
+      criticalReason = null,
       drum = null,
       lease,
       allowLedgers,
@@ -1145,6 +1146,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       stream,
       preflightVerified: verified,
       priority,
+      criticalReason, // admitTicketLane: a requested critical lane keeps its operator reason (never capped to high)
       drum,
       lease,
       allowLedgers,

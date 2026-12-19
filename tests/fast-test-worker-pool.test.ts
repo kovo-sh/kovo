@@ -9,7 +9,8 @@
  *  2. Timeouts: a hung file loses only its own process; the next file starts on a fresh one.
  *  3. Affinity: env-profile files see their profile preset, repo guards get their preload, and a fresh process of
  *     another affinity retires the oldest idle one (live processes never exceed the concurrent runs).
- *  4. Runner e2e: warm by default, trap hits re-run isolated (authoritative), a warm-only failure is a
+ *  4. Admission: `warmSourceFacts` + `warmEligibility` pick warm vs isolated and the env-profile / repo-guard affinity.
+ *  5. Runner e2e: warm by default, trap hits re-run isolated (authoritative), a warm-only failure is a
  *     WARM_FALLBACK_RED isolated re-run, never a silent green.
  */
 import assert from 'node:assert/strict'
@@ -30,8 +31,10 @@ import {
   createWarmRunnerPool,
   FAST_TEST_WORKER_HEAP_RECYCLE_BYTES,
   spawnIsolatedFastTest,
+  type WarmAdmissionFacts,
   type WarmAffinity,
   type WarmFileResult,
+  warmEligibility,
   warmVerdict,
 } from '../scripts/lib/fast-test-worker-pool.mts'
 import { parseTapOutput } from '../scripts/runtime-profile.ts'
@@ -46,6 +49,12 @@ interface SchedulingModule {
     expectedMs: (file: string) => number
     affected: string[]
   }): Array<UnitClass & { files: string[]; expectedMs: number; affected: boolean }>
+  warmSourceFacts(input: {
+    file: string
+    source: string | null
+    repoGuardMember: boolean
+  }): Pick<WarmAdmissionFacts, 'file' | 'isolatedHeader' | 'isolatePath' | 'env' | 'repoGuard'>
+  parseIsolatedHeader(source: string): { reason: string } | null
 }
 const S = (await import(
   pathToFileURL(join(REPO_ROOT, 'scripts/lib/fast-test-batches.mjs')).href
@@ -356,5 +365,124 @@ describe('fast-test warm executor', { concurrency: true }, () => {
       /ISOLATION_REQUIRED tests\/chdir\.test\.ts: process\.chdir; routed to isolated execution/,
     )
     assert.match(res.stderr, /WARM_FALLBACK_RED tests\/warm-only-red\.test\.ts: warm failed/)
+  })
+})
+
+// Moved from the retired tests/cluster-static-runner-and-signal-ledger.test.ts (deleted on main).
+describe('fast-test warm admission', () => {
+  const PURE_SRC = `${HEAD}test('x', () => { assert.equal(1, 1) })\n`
+  const admit = (
+    file: string,
+    source: string,
+    extra: Partial<WarmAdmissionFacts> & { repoGuardMember?: boolean } = {},
+  ) => {
+    const { repoGuardMember = false, ...facts } = extra
+    return warmEligibility({
+      ...S.warmSourceFacts({ file, source, repoGuardMember }),
+      uiTier: false,
+      kernelOrCritical: false,
+      learnedIsolate: false,
+      ...facts,
+    })
+  }
+
+  test('scoped KOVO_ALLOW_LOCAL_LAB set/restore and the module constant share one env-profile affinity', () => {
+    const scoped = [
+      `const prev = ${PENV}.KOVO_ALLOW_LOCAL_LAB`,
+      "test('x', () => {",
+      `  ${PENV}.KOVO_ALLOW_LOCAL_LAB = '1'`,
+      `  try { } finally { if (prev === undefined) delete ${PENV}.KOVO_ALLOW_LOCAL_LAB; else ${PENV}.KOVO_ALLOW_LOCAL_LAB = prev }`,
+      '})',
+    ].join('\n')
+    const lab = {
+      kind: 'warm',
+      affinity: { kind: 'env-profile', env: { KOVO_ALLOW_LOCAL_LAB: '1' } },
+    }
+    assert.deepEqual(admit('tests/lab.test.ts', scoped), lab)
+    // Same affinity as the module-scope constant profile, so they may share one warm process.
+    assert.deepEqual(
+      admit('tests/mod.test.ts', `${PENV}.KOVO_ALLOW_LOCAL_LAB = '1'\n${PURE_SRC}`),
+      lab,
+    )
+    assert.deepEqual(admit('tests/p.test.ts', PURE_SRC), {
+      kind: 'warm',
+      affinity: { kind: 'plain' },
+    })
+
+    const indented = (line: string) => `test('x', () => {\n  ${line}\n})\n`
+    assert.deepEqual(admit('tests/a.test.ts', indented(`${PENV}.KOVO_ALLOW_LOCAL_LAB = '0'`)), {
+      kind: 'isolated',
+      reason: 'global:env-flag-value',
+    })
+    assert.deepEqual(admit('tests/a.test.ts', `${PENV}.KOVO_ALLOW_LOCAL_LAB = '0'\n${scoped}`), {
+      kind: 'isolated',
+      reason: 'global:env-profile-conflict',
+    })
+    // Other env writes are contained per file by the driver (diffed, flagged, restored): still warm in the profile.
+    assert.deepEqual(
+      admit('tests/a.test.ts', `${scoped}\n${indented(`${PENV}.KOVO_DATA_DIR = '/x'`)}`),
+      lab,
+    )
+    // State the driver cannot restore stays isolated.
+    const consoleWrite = `${['console', 'log'].join('.')} = () => {}`
+    assert.deepEqual(admit('tests/a.test.ts', indented(consoleWrite)), {
+      kind: 'isolated',
+      reason: 'global:console-assign',
+    })
+  })
+
+  test('kernel suites run warm only when statically pure; read-only repo guards share the guard affinity', () => {
+    const rootHook = `before(() => {})\n${PURE_SRC}`
+    assert.deepEqual(admit('tests/kernel-x.test.ts', PURE_SRC), {
+      kind: 'warm',
+      affinity: { kind: 'plain' },
+    })
+    assert.deepEqual(admit('tests/kernel-x.test.ts', rootHook), {
+      kind: 'isolated',
+      reason: 'kernel-or-critical',
+    })
+    assert.deepEqual(admit('tests/k.test.ts', rootHook, { kernelOrCritical: true }), {
+      kind: 'isolated',
+      reason: 'kernel-or-critical',
+    })
+    assert.deepEqual(admit('tests/x.test.ts', rootHook), {
+      kind: 'warm',
+      affinity: { kind: 'plain' },
+    })
+    assert.deepEqual(admit('tests/g.test.ts', PURE_SRC, { repoGuardMember: true }), {
+      kind: 'warm',
+      affinity: { kind: 'repo-guard' },
+    })
+    const scopedEnv = `import { withEnv } from './helpers/with-env.ts'\n${PURE_SRC}`
+    assert.deepEqual(admit('tests/g.test.ts', scopedEnv, { repoGuardMember: true }), {
+      kind: 'warm',
+      affinity: { kind: 'plain' },
+    })
+    assert.deepEqual(admit('tests/g.test.ts', PURE_SRC, { learnedIsolate: true }), {
+      kind: 'isolated',
+      reason: 'learned-interference',
+    })
+    assert.deepEqual(admit('tests/sim/s.test.ts', PURE_SRC), {
+      kind: 'isolated',
+      reason: 'path:/sim/',
+    })
+  })
+
+  test('explicit isolated header isolates the file', () => {
+    assert.deepEqual(admit('tests/h.test.ts', `// ${HDR}: binds a fixed port\n${PURE_SRC}`), {
+      kind: 'isolated',
+      reason: 'header:@isolated',
+    })
+    assert.deepEqual(admit('tests/h.test.ts', `/**\n * Suite.\n * ${HDR}\n */\n${PURE_SRC}`), {
+      kind: 'isolated',
+      reason: 'header:@isolated',
+    })
+    assert.deepEqual(S.parseIsolatedHeader(`/* ${HDR} */\n`), { reason: '' })
+    assert.deepEqual(S.parseIsolatedHeader(`// ${HDR}: binds a fixed port\n`), {
+      reason: 'binds a fixed port',
+    })
+    // Only the header counts: a mention deep in a test body or inside a string is not an opt-in.
+    assert.equal(S.parseIsolatedHeader(`${'// filler\n'.repeat(500)}// ${HDR}\n`), null)
+    assert.equal(admit('tests/h.test.ts', `const s = '${HDR}'\n${PURE_SRC}`).kind, 'warm')
   })
 })

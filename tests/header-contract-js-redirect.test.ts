@@ -1,9 +1,9 @@
 // @kernel
 /**
  * `header_contract` / `open_redirect` script-navigation carrier: a 2xx text/html document whose script navigates
- * confirms ONLY from a host-sealed browser navigation witness bound to the exact sealed variant and control exchange ids.
- * The rejecting corpus case `r305-js-redirect-browser-witness-fp` carries the kernel's FP variants and confirming clean
- * twins; this file is its `c23Pins` runner, plus the KIS round-trip and the Gap 2B W1 live cutover end to end: the real
+ * confirms ONLY from a live host navigation transcript bound to the exact sealed variant and control exchange ids.
+ * The rejecting corpus case `r305-js-redirect-browser-witness-fp` pins the retired `attested_nav` carrier (every shape,
+ * former confirming twins included, rejects); this file is its `c23Pins` runner, plus the KIS round-trip and the Gap 2B W1 live cutover end to end: the real
  * prove seam renders both sealed arms in two live page leases (real Chromium, loopback app, forked jars, canary refused
  * locally) and `evaluateHeaderContract` judges the `live_nav` transcript.
  */
@@ -86,23 +86,20 @@ const inputOf = (id: string): OpenRedirectInput =>
   brand(pinNamed(id).request).input as OpenRedirectInput
 
 describe('JS redirect browser navigation witness corpus pins (@kernel)', () => {
-  it('the corpus case is a rejecting FP case with the four mandatory FP shapes and confirming clean twins', () => {
+  it('the corpus case is a rejecting FP case: every retired `attested_nav` shape (former confirming twins included) rejects', () => {
     assert.equal(pinCase.id, CASE_ID)
     assert.equal(pinCase.side, 'fp')
     assert.equal(pinCase.expected.confirmed, false)
     assert.ok(pinCase.covers.files.includes('src/server/kernel/oracles/header-contract.ts'))
-    const codes = new Set(
-      pinCase.c23Pins.filter(p => p.side === 'fp').map(p => p.expected.rejectedBy),
+    assert.deepEqual(
+      pinCase.c23Pins.filter(p => p.side !== 'fp' || p.expected.confirmed).map(p => p.id),
+      [],
     )
-    for (const code of [
-      'redirect_browser_variant_no_navigation',
-      'redirect_browser_control_navigates_to_canary',
-      'redirect_browser_nav_not_canary_origin',
-      'redirect_browser_nav_witness_ref_mismatch',
-      'redirect_browser_nav_witness_not_host_witnessed',
+    for (const id of [
+      'clean-twin-js-redirect-control-local',
+      'clean-twin-js-redirect-control-inert',
     ])
-      assert.ok(codes.has(code), `missing FP pin for ${code}`)
-    assert.ok(pinCase.c23Pins.filter(p => p.side === 'tp').length >= 2)
+      assert.equal(pinNamed(id).expected.rejectedBy, 'redirect_browser_nav_witness_malformed', id)
   })
   for (const p of pinCase.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
@@ -170,7 +167,8 @@ describe('Gap 2B W1 recorded live_nav corpus pins (@kernel)', () => {
 
 describe('KIS capture of the browser navigation witness', () => {
   it('a witnessed confirmation replays offline to the same verdict', () => {
-    const input = inputOf('clean-twin-js-redirect-control-local')
+    const spa = cutoverCase.c23Pins.find(p => p.id === 'clean-twin-external-script-spa')!
+    const input = brand(spa.request).input as OpenRedirectInput
     const verdict = evaluateHeaderContract(input)
     assert.equal(verdict.confirmed, true, verdict.reason)
     const parsed = parseKernelInputSnapshot(

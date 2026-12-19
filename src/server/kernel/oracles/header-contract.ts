@@ -20,8 +20,8 @@
  *     Stored shape (variant never carried the canary): the round is the GET trigger as control, ONE canary-carrying write,
  *     then the identical trigger as variant, by a principal sharing no session (cookie / credential) with the writer.
  *     Writer privilege is not host-declared here, so only a wire-attested credential-free anonymous write counts.
- *     A 2xx document's script-driven navigation is never read statically: it confirms only from a host-sealed isolated
- *     Chromium `browserNavWitness` over the exact sealed arms (`support/redirect-browser-nav.ts`).
+ *     A 2xx document's script-driven navigation is never read statically: it confirms only from a live host transcript
+ *     (`browserNavWitness`) of the exact sealed arms (`support/redirect-browser-nav.ts`).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -1280,7 +1280,7 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
       'control and variant target different endpoints',
     )
   }
-  // Carrier: a 3xx `Location`; else a host-sealed Chromium navigation witness of a 2xx document when one is supplied;
+  // Carrier: a 3xx `Location`; else a live host navigation transcript of a 2xx document when one is supplied;
   // else the 2xx document's declarative refresh (`Refresh` header / head `<meta>`).
   const location = v.status !== null && REDIRECT_STATUSES.has(v.status)
   const browser = !location && input.browserNavWitness != null

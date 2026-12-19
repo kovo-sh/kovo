@@ -1,7 +1,8 @@
 /**
- * Shared ledger routing table for the merge-gate graph-lane suites (`tests/test-impact-generated-ledgers*.test.ts`):
- * each generated ledger / manifest / baseline JSON and the governing suites its route must name, plus the merge-gate
- * graph lane (`kernelScope: 'pre-enqueue-closure'`, as `scripts/lib/gate-graph-select.mts` calls it).
+ * Shared ledger expectations for the merge-gate graph-lane suites (`tests/test-impact-generated-ledgers*.test.ts`):
+ * each generated ledger / manifest / baseline JSON, its derived route mode, and the governing suites its selection
+ * must reach (a `kernel-metadata` route names them; a `referrers` JSON reaches them through its readers), plus the
+ * merge-gate graph lane (`kernelScope: 'pre-enqueue-closure'`, as `scripts/lib/gate-graph-select.mts` calls it).
  */
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,19 +25,19 @@ export const EXPECTED: Readonly<
   Record<string, { mode: ScriptsJsonRoute['mode']; tests: string[] }>
 > = {
   'scripts/evidence-view-pending.json': {
-    mode: 'kernel-metadata',
+    mode: 'referrers',
     tests: ['tests/kernel-evidence-view-firewall.test.ts'],
   },
   'scripts/bl-heuristic-baseline.json': {
-    mode: 'scoped',
+    mode: 'referrers',
     tests: [
       'tests/bl-factory-ranker-and-ratchet.test.ts',
       'tests/bl-ledger-baseline-identity.test.ts',
       'tests/bl-definition-vs-reference-inventory.test.ts',
     ],
   },
-  'scripts/path-moves.json': { mode: 'scoped', tests: MOVE_SUITES },
-  [DROP_IN]: { mode: 'scoped', tests: MOVE_SUITES },
+  'scripts/path-moves.json': { mode: 'referrers', tests: MOVE_SUITES },
+  [DROP_IN]: { mode: 'referrers', tests: MOVE_SUITES },
   'scripts/kernel-manifest.json': {
     mode: 'kernel-metadata',
     tests: [
@@ -46,7 +47,7 @@ export const EXPECTED: Readonly<
     ],
   },
   'scripts/size-baseline.json': {
-    mode: 'scoped',
+    mode: 'referrers',
     tests: ['tests/suite-governance-ratchets.test.ts'],
   },
 }

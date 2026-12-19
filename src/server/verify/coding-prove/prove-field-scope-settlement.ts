@@ -195,10 +195,10 @@ async function settleMembership(
  */
 function binaryClaimGapOf(
   exchanges: readonly RecordedProveExchange[],
-  arms: readonly RecordedProveExchange[],
+  baseline: RecordedProveExchange,
   probe: RecordedProveExchange,
 ): FieldScopeClaimGapFacts | null {
-  const binary = arms.filter(ex => ex.binaryCustody !== undefined)
+  const binary = [baseline, probe].filter(ex => ex.binaryCustody !== undefined)
   if (binary.length === 0) return null
   const type = Object.entries(probe.responseHeaders).find(
     ([k]) => k.toLowerCase() === 'content-type',
@@ -207,6 +207,8 @@ function binaryClaimGapOf(
     kind: 'field_scope_claim_gap',
     binarySteps: binary.map(ex => exchanges.indexOf(ex) + 1),
     contentType: type?.[1] ?? null,
+    baselinePersona: baseline.actorPersona,
+    probePersona: probe.actorPersona,
   }
 }
 
@@ -228,7 +230,8 @@ export async function settleFieldScopeRls(
       gap(
         pathTemplate,
         'missing_witness_role',
-        "Tag p_priv's canonical read role:'baseline' and p_low's alternate op role:'probe'.",
+        "Bind p_priv's canonical read as baseline, then p_low's alternate op as the kovo.diff probe arm: " +
+          'kovo.bind({ baseline: await priv.fetch(url) }); kovo.diff({ control, probe: () => low.fetch(altUrl, init) })',
       ),
       roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', {
         baseline: priv,
@@ -236,7 +239,7 @@ export async function settleFieldScopeRls(
       }),
     )
   // A binary body's every rejection below carries the `resource_scoped_rbac` pivot (no JSON field to mask).
-  const binary = binaryClaimGapOf(state.exchanges, [priv, probe], probe)
+  const binary = binaryClaimGapOf(state.exchanges, priv, probe)
   const claim = claimParamsOf(effectiveProveArgs(state.bindings))
   if (claim.kind === 'gap')
     return withRejectFacts(gap(pathTemplate, 'missing_field_scope_claim', claim.hint), binary)
@@ -248,7 +251,9 @@ export async function settleFieldScopeRls(
       gap(
         pathTemplate,
         'missing_victim_canary',
-        "Mint exactly one kovo.mint('victimCanary') into the object's field (role:'victimSetup').",
+        "Mint exactly one owner canary into the object's field from the owner's kovo.diff setup: " +
+          "kovo.diff({ setup: () => owner.fetch(url, { method: 'POST', json: { field: kovo.mint.canary({ kind: 'owner' }) } }), " +
+          'control, probe })',
       ),
       binary,
     )

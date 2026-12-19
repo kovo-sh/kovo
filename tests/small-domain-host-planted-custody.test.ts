@@ -336,8 +336,12 @@ describe('K6 host_planted small-domain custody (kernel.evaluateCausalProof)', ()
       return a
     }
     const e = req.effect
+    const { probeField } = e
+    assert.notEqual(probeField.kind, 'calibrated_submitter')
+    if (probeField.kind === 'calibrated_submitter') return
     const effect: SmallDomainTransitionEffect = {
       ...e,
+      probeField,
       target: mapTargetArms(e.target, arm),
       create: arm('anchor'),
       entityOrigin: { kind: 'host_planted', pk: { kind: 'number', value: PK } },

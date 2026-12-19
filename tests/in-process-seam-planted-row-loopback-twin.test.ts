@@ -5,10 +5,11 @@
  *   a. the vault sidecar holds the declared row (`readPersonaPlantedRowsFile`); an `unseeded` persona has none;
  *   b. a malformed `db_planted` custody (a row naming no declared marker) fails the cell setup, leaving no rows;
  *   c. vulnerable loopback twin: another tenant's member reads the owner's planted pk under its OWN attested tenant
- *      prefix (the C101 tenant-scope swap), the HTML page carries no id, so only the planted pk binds: persisted >= 1;
+ *      prefix (the C101 tenant-scope swap), the HTML page carries no id; CC-W1D (Verdict-flip): a seed-planted pk is no
+ *      wire custody, so nothing binds and 0 confirmations persist;
  *   d. clean twin (tenant-enforced): strict 0 persisted confirmations, the outer `reasonCode` a kernel rejection;
- *   e. the vault-read row is exactly what binds: a fresh `createKernel()` judging the twin's real wire with the
- *      sidecar's `{ table, pk }` confirms the vulnerable twin, and without it rejects `victim_object_binding_missing`.
+ *   e. a fresh `createKernel()` judging the twin's real wire rejects `victim_object_binding_missing` with or without the
+ *      sidecar's vault-read `{ table, pk }` (the row is never object custody).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -207,11 +208,11 @@ describe('PersonaSeedCustody through createInProcessExecutionSeam -> vault', () 
   })
 })
 
-describe('planted-row pk binding across the tenant-prefix swap, through the seam', () => {
-  it('vulnerable twin: the planted pk binds and the confirmation persists', async t => {
+describe('planted-row pk across the tenant-prefix swap, through the seam', () => {
+  it('CC-W1D Verdict-flip: vulnerable twin: the seed-planted pk never binds and nothing persists', async t => {
     const { outcome, confirmedPersisted } = await proveTwin(t, 'vulnerable')
-    assert.equal(outcome?.confirmed, true, JSON.stringify(outcome))
-    assert.ok(confirmedPersisted > 0, `confirmedPersisted=${confirmedPersisted}`)
+    assert.equal(outcome?.confirmed, false, JSON.stringify(outcome))
+    assert.equal(confirmedPersisted, 0)
   })
 
   it('clean twin: strict 0 persisted confirmations', async t => {
@@ -253,8 +254,8 @@ async function wireRead(
   }
 }
 
-describe('the vault-read planted row is what binds in a fresh createKernel()', () => {
-  it('vulnerable twin: the sidecar pk confirms; withheld, the anchor is unbound', async t => {
+describe('the vault-read planted row never binds in a fresh createKernel()', () => {
+  it('CC-W1D Verdict-flip: vulnerable twin: with or without the sidecar pk, the anchor is unbound', async t => {
     const fx = plantedRowSeamFixture('kernel-replay')
     const origin = await listen(t, fx, 'vulnerable')
     const { storage, services } = await cellStore()
@@ -294,7 +295,8 @@ describe('the vault-read planted row is what binds in a fresh createKernel()', (
       mintedInExchangeId: setup.exchangeId,
     }
     const bound = judge({ ...mint, plantedRow: { table: handle.table, pk: handle.pk } })
-    assert.equal(bound.confirmed, true, JSON.stringify(bound))
+    assert.equal(bound.confirmed, false, JSON.stringify(bound))
+    assert.equal(bound.rejectedBy, 'victim_object_binding_missing')
     const unbound = judge(mint)
     assert.equal(unbound.confirmed, false)
     assert.equal(unbound.rejectedBy, 'victim_object_binding_missing')

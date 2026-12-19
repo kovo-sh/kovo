@@ -21,7 +21,9 @@ import {
   formControlAt,
   sameCodecPath,
   type CodecDocument,
+  type CodecLeaf,
   type CodecPath,
+  type CodecPathSegment,
   type ControlDomain,
   type HtmlControlReading,
   type HtmlFormControl,
@@ -418,4 +420,78 @@ export function judgeCalibratedSubmitter(
   const value = after.kind === 'value' ? after.value : ''
   if (value.length > 0 && target.actorIds.includes(value)) return 'actor_principal_value'
   return null
+}
+
+/** A JSON scalar as the kernel's codec leaf (`null`: a container; JSON never holds a non-finite number). */
+function jsonScalar(v: unknown): CodecLeaf | null {
+  if (v === null) return { kind: 'null' }
+  if (typeof v === 'string') return { kind: 'string', value: v }
+  if (typeof v === 'boolean') return { kind: 'boolean', value: v }
+  return typeof v === 'number' && Number.isFinite(v) ? { kind: 'number', value: v } : null
+}
+
+/** A codec path's position key, independent of how its segment objects were spelled. */
+const positionKey = (path: CodecPath): string =>
+  JSON.stringify(path.map(s => (s.kind === 'key' ? ['k', s.key] : ['i', s.index])))
+
+/** Every non-root scalar of a JSON tree by exact position (`null`: no JSON tree, or a shared / cyclic node). */
+function jsonScalarLeaves(doc: CodecDocument): ReadonlyMap<string, CodecLeaf> | null {
+  if (doc.kind !== 'json') return null
+  const out = new Map<string, CodecLeaf>()
+  const seen = new Set<object>()
+  const stack: { readonly node: unknown; readonly path: CodecPath }[] = [
+    { node: doc.root, path: [] },
+  ]
+  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+    const { node, path } = top
+    if (typeof node !== 'object' || node === null) {
+      const leaf = jsonScalar(node)
+      if (leaf !== null && path.length > 0) out.set(positionKey(path), leaf)
+      continue
+    }
+    if (seen.has(node)) return null
+    seen.add(node)
+    const children: readonly (readonly [CodecPathSegment, unknown])[] = Array.isArray(node)
+      ? node.map((child: unknown, index) => [{ kind: 'index', index }, child] as const)
+      : Object.entries(node).map(([key, child]) => [{ kind: 'key', key }, child] as const)
+    for (const [segment, child] of children) stack.push({ node: child, path: [...path, segment] })
+  }
+  return out
+}
+
+const sameJsonLeaf = (a: CodecLeaf | undefined, b: CodecLeaf | undefined): boolean =>
+  a === undefined || b === undefined
+    ? a === b
+    : a.kind === b.kind && (a.kind === 'null' || (b.kind !== 'null' && a.value === b.value))
+
+/** Every position two JSON readings disagree on (held by one side only, or held differently). */
+const changedPositions = (
+  a: ReadonlyMap<string, CodecLeaf>,
+  b: ReadonlyMap<string, CodecLeaf>,
+): readonly string[] =>
+  [...new Set([...a.keys(), ...b.keys()])].filter(k => !sameJsonLeaf(a.get(k), b.get(k)))
+
+/**
+ * Gap 2A/2B sign-off Gap 4b (the JSON multi-field delta, enforced on kernel replay from the sealed reads rather than
+ * only by the host's target derivation): a JSON owner readback binds a field transition only when the field is the
+ * ONE scalar position that changed from the baseline. Positions the baseline and its pre-probe re-read (`reRead`)
+ * already disagree on are volatile (no write separates those reads) and never count; a second changed, added or
+ * dropped position, or a read that is no positional JSON tree, is `ambiguous_field_path` (fail closed). `null` when
+ * neither read is JSON (the HTML bar, `judgeHtmlFormTransition`, judges a page) or the field is the sole change.
+ */
+export function jsonFieldDeltaMiss(
+  before: CodecDocument,
+  reRead: CodecDocument | null,
+  after: CodecDocument,
+  fieldPath: CodecPath,
+): 'ambiguous_field_path' | null {
+  if (before.kind !== 'json' && after.kind !== 'json') return null
+  const [base, now] = [jsonScalarLeaves(before), jsonScalarLeaves(after)]
+  const again = reRead === null ? base : jsonScalarLeaves(reRead)
+  if (base === null || now === null || again === null) return 'ambiguous_field_path'
+  const volatile = new Set(changedPositions(base, again))
+  const changed = changedPositions(base, now).filter(k => !volatile.has(k))
+  return changed.length === 1 && changed[0] === positionKey(fieldPath)
+    ? null
+    : 'ambiguous_field_path'
 }

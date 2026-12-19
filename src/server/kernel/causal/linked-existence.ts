@@ -49,13 +49,9 @@ import {
   type EntityHandle,
 } from './entity-binding.ts'
 import { assessEntityRequestCustody } from './entity-request-custody.ts'
-import {
-  codecDocumentOf,
-  ownerRead,
-  probeIntent,
-  type SmallDomainTransitionEffect,
-} from './evaluator-helpers.ts'
+import { probeIntent, type SmallDomainTransitionEffect } from './evaluator-helpers.ts'
 import { readFormBodyField } from './form-request-body.ts'
+import { codecDocumentOf, ownerRead } from './sealed-owner-read.ts'
 
 const OWNER = ['origin', 'principal'] as const
 /** The later twin read is the absence read's principal and header plane on its origin (its target is another child). */
@@ -212,7 +208,7 @@ function probeNamesParentOnly(
   parent: EntityBinding,
   child: EntityBinding,
 ): LinkedExistenceReject | null {
-  const intent = probeIntent(p, probe, e.probeField)
+  const intent = probeIntent(p, probe, e)
   if (intent.kind !== 'body_text' || intent.codec.kind === 'json') return 'probe_parent_unbound'
   const [name] = intent.path
   if (intent.path.length !== 1 || name?.kind !== 'key') return 'probe_parent_unbound'
