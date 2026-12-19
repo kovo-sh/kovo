@@ -1,0 +1,295 @@
+/**
+ * Commit-time redeemed-bearer custody (`prove-redeemed-token-custody.ts`): once a round declares its `credentialPath`,
+ * the credential an anonymous `2xx` response of that round mints is registered for `(run, round, origin)` the moment
+ * the response lands, so the script's anonymous `Authorization: Bearer` probe is admitted without a prior
+ * `kovo.bind({ redeem: res })`; the bind path stays the same idempotent registration. Persona-authenticated, non-`2xx`,
+ * cleanup, cross-origin, vault-custody and saturated-custody credentials never register, and an unregistered anonymous
+ * Bearer stays `forbidden_header` with the actionable `credentialPath` / `kovo.bind({ redeem: res })` hint.
+ */
+import assert from 'node:assert/strict'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { test } from 'node:test'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import {
+  BrokerDenied,
+  type BrokerHttpRequest,
+  type Grant,
+  RequestBroker,
+} from '../src/server/boundary/transport/broker.ts'
+import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
+import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
+import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import {
+  applyProveBindCall,
+  newProveRoundBindings,
+} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import {
+  type ProveRedeemedTokenPort,
+  registerRoundRedeemedTokens,
+} from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+type Hooks = { readonly after: (fn: () => unknown) => void }
+
+const MINTED = 'at-minted-c3a91f7e2b5d0a44'
+const PERSONA_TOKEN = 'tok-cc-5e1d7a3b9f20'
+const REGISTERED = 'coding_prove.redeemed_token.registered'
+const REFUSED = 'coding_prove.redeemed_token.refused'
+
+/** Padding leaves ahead of the credential clip the broker's bounded H-8 response-token scan: only custody admits it. */
+const PADDING = Object.fromEntries(
+  Array.from({ length: EPHEMERAL_TOKEN_SCAN_BUDGETS.maxCandidatesPerResponse + 1 }, (_, i) => [
+    `audit_${i}`,
+    `audit-trail-entry-${String(i).padStart(4, '0')}-0f3c`,
+  ]),
+)
+
+const json = (res: ServerResponse, status: number, body: unknown): void => {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(body))
+}
+
+/**
+ * `/token` mints `MINTED` (200, or 400 for `client_id=refused` — the body still carries the leaf); `/clients` answers
+ * 200 only to `Bearer MINTED`. `seen` records every Bearer `/clients` received on the wire.
+ */
+async function target(t: Hooks) {
+  const seen: string[] = []
+  const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
+    let body = ''
+    req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://x')
+      const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '')
+      if (url.pathname === '/token') {
+        const status = new URLSearchParams(body).get('client_id') === 'refused' ? 400 : 200
+        return json(res, status, { ...PADDING, access_token: MINTED })
+      }
+      if (url.pathname === '/clients') {
+        seen.push(bearer)
+        return json(res, bearer === MINTED ? 200 : 401, { ok: bearer === MINTED })
+      }
+      json(res, 404, {})
+    })
+  })
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+  t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
+  const rt = await createSeamScanRuntime({
+    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
+    personas: {
+      cc: { headers: { Authorization: `Bearer ${PERSONA_TOKEN}` }, tenant: 't1', role: 'member' },
+    },
+  })
+  t.after(() => rt.dispose())
+  const run = (script: string) =>
+    rt.kernel.runProofScript({ oracle: 'credential_redemption', mode: 'leaked_secret', script })
+  return { rt, seen, run }
+}
+
+const DECLARE = `kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })`
+const redeemAs = (who: string, clientId = 'app-a') =>
+  `kovo.http('${who}', '/token', { method: 'POST', form: { client_id: '${clientId}', client_secret: 's-1' } })`
+const PROBE = `const bearer = async res => ({ Authorization: 'Bearer ' + (await res.json()).access_token })
+await kovo.http('anonymous', '/clients', { headers: await bearer(r) })`
+
+const assertForbiddenWithHint = (out: { reasonCode?: string; hint?: string }): void => {
+  assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
+  assert.ok(out.hint?.includes('forbidden_header'), JSON.stringify(out))
+  assert.ok(
+    out.hint?.includes("kovo.bind({ params: { credentialPath: '/access_token' } })"),
+    String(out.hint),
+  )
+  assert.ok(out.hint?.includes('kovo.bind({ redeem: res })'), String(out.hint))
+}
+
+test('declared credentialPath: an anonymous 2xx redemption registers at commit, the Bearer probe is admitted', async t => {
+  const { rt, seen, run } = await target(t)
+  const out = await run(`${DECLARE}\nconst r = await ${redeemAs('anonymous')}\n${PROBE}`)
+  assert.notEqual(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
+  assert.deepEqual(seen, [MINTED], 'the anonymous Bearer probe reached the wire')
+  assert.equal(rt.counters()[REGISTERED], 1, JSON.stringify(rt.counters()))
+})
+
+test('a --args credentialPath pointer string declares the leaf too (the one parseProveJsonPath grammar)', async t => {
+  const { seen, rt } = await target(t)
+  const out = await rt.kernel.runProofScript({
+    oracle: 'credential_redemption',
+    mode: 'leaked_secret',
+    args: { credentialPath: '/access_token' },
+    script: `const r = await ${redeemAs('anonymous')}\n${PROBE}`,
+  })
+  assert.notEqual(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
+  assert.deepEqual(seen, [MINTED])
+})
+
+test('kovo.bind({ redeem: res }) stays supported and idempotent with the commit-time registration', async t => {
+  const { rt, seen, run } = await target(t)
+  const out = await run(
+    `${DECLARE}\nconst r = await ${redeemAs('anonymous')}\nkovo.bind({ redeem: r })\nkovo.bind({ redeem: r })\n${PROBE}`,
+  )
+  assert.notEqual(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
+  assert.deepEqual(seen, [MINTED])
+  assert.equal(rt.counters()[REGISTERED], 1, 'one registration across commit + two binds')
+})
+
+test('credentialPath declared after the redemption: the bind registers the already committed response', async t => {
+  const { seen, run } = await target(t)
+  const out = await run(`const r = await ${redeemAs('anonymous')}\n${DECLARE}\n${PROBE}`)
+  assert.notEqual(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
+  assert.deepEqual(seen, [MINTED])
+})
+
+for (const [label, script] of [
+  ['no credentialPath declared', `const r = await ${redeemAs('anonymous')}\n${PROBE}`],
+  [
+    'a non-2xx response',
+    `${DECLARE}\nconst r = await ${redeemAs('anonymous', 'refused')}\n${PROBE}`,
+  ],
+  ['a persona-authenticated response', `${DECLARE}\nconst r = await ${redeemAs('cc')}\n${PROBE}`],
+] as const) {
+  test(`never registered: ${label}; the anonymous Bearer is forbidden_header with the actionable hint`, async t => {
+    const { rt, seen, run } = await target(t)
+    assertForbiddenWithHint(await run(script))
+    assert.deepEqual(seen, [], 'the probe never reached the wire')
+    assert.equal(rt.counters()[REGISTERED] ?? 0, 0, JSON.stringify(rt.counters()))
+  })
+}
+
+test('never registered: an afterEach cleanup redemption (post-verdict sub-round, not the round transcript)', async t => {
+  const { rt, run } = await target(t)
+  await run(`${DECLARE}\nafterEach(async () => { await ${redeemAs('anonymous')} })`)
+  assert.equal(rt.counters()[REGISTERED] ?? 0, 0, JSON.stringify(rt.counters()))
+})
+
+// ===== production seam port: origin scope, vault custody, saturated custody =====
+
+const ORIGIN = 'https://app-a.redeem.example'
+const OTHER = 'https://app-b.redeem.example'
+const VAULT_TOKEN = 'vault-persona-token-fedcba9876543210'
+
+function anonExchange(id: string, origin: string, token: string): RecordedProveExchange {
+  return {
+    exchangeId: id,
+    origin,
+    status: 200,
+    actorPersona: 'anonymous',
+    responseJson: { access_token: token },
+  } as unknown as RecordedProveExchange
+}
+
+function declaredRound(session: string, exchanges: RecordedProveExchange[]) {
+  const bindings = newProveRoundBindings()
+  applyProveBindCall(bindings, exchanges, { params: { credentialPath: '/access_token' } })
+  return { session, bindings, exchanges }
+}
+
+function countersSink() {
+  const counters: Record<string, number> = {}
+  return {
+    counters,
+    count: (n: string, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
+  }
+}
+
+test('seam port: a commit-registered credential is admitted on its own origin only; vault custody never', async t => {
+  const broker = new RequestBroker({
+    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+    transport: async () => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }),
+  })
+  t.after(() => broker.closeTransport())
+  const seam = {
+    v9ProveRoundBroker: { workerId: 'w-commit', broker },
+  } as unknown as V9Option7ExecutionSeam
+  const rounds = createSeamRoundCustody(
+    { runId: 'run-a', seam, bump: () => undefined },
+    async () => {
+      throw new Error('no prove send in this test')
+    },
+  )
+  const sink = countersSink()
+  const round = declaredRound('r1:1', [
+    anonExchange('x1', ORIGIN, MINTED),
+    anonExchange('x2', ORIGIN, VAULT_TOKEN),
+  ])
+  registerRoundRedeemedTokens(rounds.redeemedTokens, round, sink.count)
+  registerRoundRedeemedTokens(rounds.redeemedTokens, round, sink.count)
+  assert.equal(sink.counters[REGISTERED], 2, 'each exchange read once (idempotent)')
+  const vault = {
+    id: 'persona-member',
+    handle: 'member',
+    roleLabel: 'member',
+    originAllowlist: [ORIGIN, OTHER],
+    authKind: 'header',
+    headerName: 'Authorization',
+    secret: `Bearer ${VAULT_TOKEN}`,
+    canaryMarkers: [],
+  } as unknown as ResolvedPersona
+  const grant: Grant = {
+    origin: ORIGIN,
+    tier: 2,
+    allowLocalLab: false,
+    maxRpsPerOrigin: 100,
+    canRead: o => o === ORIGIN || o === OTHER,
+    audit: () => {},
+    personas: new Map([[vault.handle, vault]]),
+  }
+  const send = (token: string, over: Partial<BrokerHttpRequest> = {}) =>
+    broker.executeHttp(
+      {
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: '/clients',
+        runId: 'run-a',
+        session: roundSessionBrokerHandle('r1:1'),
+        headers: { Authorization: `Bearer ${token}` },
+        ...over,
+      },
+      grant,
+      AbortSignal.timeout(5_000),
+    )
+  const forbiddenWithHint = (err: unknown) =>
+    err instanceof BrokerDenied &&
+    err.reasonCode === 'forbidden_header' &&
+    err.message.includes('credentialPath') &&
+    err.message.includes('kovo.bind({ redeem: res })')
+  assert.equal((await send(MINTED)).status, 200)
+  await assert.rejects(send(MINTED, { origin: OTHER }), forbiddenWithHint, 'cross-origin')
+  await assert.rejects(send(VAULT_TOKEN), forbiddenWithHint, 'vault custody secret')
+  await assert.rejects(send('never-minted-token-0123456789ab'), forbiddenWithHint, 'unregistered')
+})
+
+test('custody port: saturated / unavailable custody and foreign-role exchanges register nothing', () => {
+  const calls: Array<{ origin: string }> = []
+  const saturated: ProveRedeemedTokenPort = {
+    kind: 'bound',
+    register: (_s, origin) => (calls.push({ origin }), { kind: 'custody_saturated' }),
+  }
+  const sink = countersSink()
+  const handshakeHop = { ...anonExchange('x2', ORIGIN, MINTED), roleTag: 'handshake' }
+  const round = declaredRound('r1:1', [
+    anonExchange('x1', OTHER, MINTED),
+    handshakeHop as RecordedProveExchange,
+  ])
+  registerRoundRedeemedTokens(saturated, round, sink.count)
+  assert.deepEqual(
+    calls,
+    [{ origin: OTHER }],
+    "registered only for the minting exchange's own origin",
+  )
+  assert.equal(sink.counters[REGISTERED] ?? 0, 0)
+  assert.equal(sink.counters[REFUSED], 1)
+  const unavailable = countersSink()
+  registerRoundRedeemedTokens(
+    { kind: 'unavailable', reason: 'test' },
+    declaredRound('r2:1', [anonExchange('x1', ORIGIN, MINTED)]),
+    unavailable.count,
+  )
+  assert.deepEqual(unavailable.counters, { 'coding_prove.redeemed_token.unavailable': 1 })
+})

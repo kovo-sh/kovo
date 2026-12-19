@@ -144,6 +144,20 @@ function classifyCallerAuthorization(
 }
 
 /**
+ * The denied well-formed `Bearer` value on a request whose redeemed-token channel is wired (`isRedeemedToken`): name the
+ * two ways a round registers a credential an anonymous `2xx` response of THAT round minted, before the Bearer probe.
+ */
+function redeemedBearerHint(value: string, options: ValidateCallerHeadersOptions): string {
+  if (options.isRedeemedToken === undefined) return ''
+  if (extractBearerTokenDigest('authorization', value) === null) return ''
+  return (
+    ` No redeemed token matches this Bearer for this round and origin: if an anonymous 2xx response of this round ` +
+    `minted it, declare that response leaf with kovo.bind({ params: { credentialPath: '/access_token' } }) ` +
+    `(or bind the response with kovo.bind({ redeem: res })) before sending the anonymous Authorization: Bearer probe.`
+  )
+}
+
+/**
  * Extract the credential token from an `Authorization: Bearer <token>` header and compute its
  * SHA-256 hex digest for provenance-bound ephemeral channel verification. Returns null for
  * non-Bearer, malformed, or implausibly short/long values.
@@ -211,13 +225,12 @@ export function validateCallerHeaders(
             reasonCode: 'forbidden_header',
             reason:
               canonicalName === 'authorization'
-                ? `Header "${k}" cannot be set directly; reference an approved persona handle instead, ` +
-                  `or for an in-run minted/leaked token use kovo_verify with ctx.seal_capability(...) + ` +
-                  `{ capability: { handle, target: "bearer" } } (omit as/persona).` +
+                ? `Header "${k}" cannot be set directly; reference an approved persona handle instead.` +
                   (allowSelfMinted && allowSynthProbe
                     ? ` For an anon header-presence-only guard differential, the ONLY allowed synthetic value is ` +
                       `exactly "Authorization: Bearer ${SYNTHETIC_INVALID_BEARER_SENTINEL}".`
-                    : '')
+                    : '') +
+                  redeemedBearerHint(v, options)
                 : `Header "${k}" cannot be set directly; reference an approved persona handle instead.`,
           }
         default:

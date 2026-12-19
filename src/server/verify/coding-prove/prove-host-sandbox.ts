@@ -368,8 +368,13 @@ export function openRoundSandbox(
   const scrub = (t: unknown) => scrubMintedSecretsFromBody(t, state)
   const view = (recorded: RecordedRoundExchange) =>
     frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub)
+  // Redeemed-bearer custody: one idempotent registration at every commit the script sees (a cleanup request rides a
+  // post-verdict sub-round, never `state.exchanges`) and at every `kovo.bind`.
+  const registerRedeemed = () =>
+    registerRoundRedeemedTokens(core.wire.redeemedTokens, state, (n, d) => core.onCounter?.(n, d))
   const frame = (recorded: RecordedRoundExchange) => {
     recordScopedExchange(recorded)
+    registerRedeemed()
     const framed = view(recorded)
     // Tier-1 `kovo.diff` attribution: a phase returning this `user.fetch()` response names its own exchange.
     bindDiffPageResponse(framed, recorded.exchangeId)
@@ -513,7 +518,7 @@ export function openRoundSandbox(
   // `kovo.bind` (direct or via `kovo.diff`); a bound `credential_redemption` redeem arm registers its minted bearer.
   const bindRound = (raw: unknown): void => {
     applyProveBindCall(state.bindings, state.exchanges, raw)
-    registerRoundRedeemedTokens(core.wire.redeemedTokens, state, (n, d) => core.onCounter?.(n, d))
+    registerRedeemed()
   }
   const kovoApi = Object.freeze({
     round,

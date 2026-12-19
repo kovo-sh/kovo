@@ -1,22 +1,27 @@
 /**
- * Runtime redeemed-bearer custody of a `credential_redemption` round (`layer: verify`): once the script binds the
- * round's credential-free `redeem` / `ownRedeem` arm (`kovo.bind`), the host reads the minted credential at the
- * round's declared `credentialPath` leaf of that arm's recorded `2xx` JSON response and registers its SHA-256 digest
- * with the run broker for exactly `(run, round session, origin of that arm)` (`RequestBroker.registerRedeemedTokenDigests`).
- * The round's later credential-free `probe` / `ownProbe` presenting it as `Authorization: Bearer` is then admitted on
- * the anonymous caller plane of that ONE round and origin; another round, run or origin stays `forbidden_header`, and
- * the broker refuses any run custody value (vault persona secrets, their history, isolated logins, retired jar values)
- * at registration and at every admission.
+ * Runtime redeemed-bearer custody of a `credential_redemption` round (`layer: verify`): once the round declares its
+ * `credentialPath` (`kovo.bind({ params })` / `--args`, the ONE `parseProveJsonPath` grammar the settlement reads), the
+ * host reads the minted credential at that leaf of every anonymous `2xx` JSON response the round commits and registers
+ * its SHA-256 digest with the run broker for exactly `(run, round session, origin of that exchange)`
+ * (`RequestBroker.registerRedeemedTokenDigests`). It runs at commit time (every script-visible exchange the round
+ * appends) and again on every `kovo.bind` (an arm committed before its `credentialPath` was declared, a `redeem` /
+ * `ownRedeem` bind), through this one idempotent function. The round's later credential-free `probe` / `ownProbe`
+ * presenting it as `Authorization: Bearer` is then admitted on the anonymous caller plane of that ONE round and origin;
+ * another round, run or origin stays `forbidden_header`, and the broker refuses any run custody value (vault persona
+ * secrets, their history, isolated logins, retired jar values) at registration and at every admission.
  *
  * The host reads only the leaf the settlement contract names; it never scans or guesses which value is a credential.
- * A missing / non-string leaf, a persona-authenticated or non-`2xx` arm registers nothing (fail closed: the probe then
- * rides only the transport's other admission channels).
+ * A missing / non-string leaf, a persona-authenticated or non-`2xx` exchange, an exchange carrying another role's tag
+ * (host handshake hops, Chromium-sent cross-site requests, other bound slots) and an `afterEach` cleanup request (it
+ * rides a post-verdict sub-round, never the round transcript) register nothing (fail closed: the probe then rides only
+ * the transport's other admission channels).
  */
 import { createHash } from 'node:crypto'
 import type { RedeemedTokenRegistration } from '../../boundary/transport/broker-redeemed-tokens.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { readPath } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { assertNever } from '../../run-status.ts'
+import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import { effectiveProveArgs, type ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
@@ -41,10 +46,16 @@ export const NO_REDEEMED_TOKEN_BROKER: ProveRedeemedTokenPort = Object.freeze({
   reason: 'transport_owns_no_run_broker',
 })
 
-/** `credential_redemption` roles whose response mints the credential the round replays. */
+/**
+ * `credential_redemption` roles whose response mints the credential the round replays; an untagged exchange (a script
+ * request not yet bound to any slot) is a redemption candidate too, any other tag is not.
+ */
 const REDEMPTION_ROLES: ReadonlySet<string> = new Set(['redeem', 'ownRedeem'])
 
-/** Exchange ids already registered per round (keyed by the round's own bindings object; dropped with the round). */
+/**
+ * `credentialPath \0 exchangeId` pairs already read per round (keyed by the round's own bindings object, shared by its
+ * sub-rounds; dropped with the round).
+ */
 const REGISTERED = new WeakMap<ProveRoundBindings, Set<string>>()
 
 /** The round facts the registration reads. */
@@ -54,11 +65,16 @@ export interface RedeemedTokenRound {
   readonly exchanges: readonly RecordedProveExchange[]
 }
 
+/** The declared `credentialPath` (`'/a/b'`, `'a.b'` or `['a', 'b']`), or `null` when absent / malformed. */
 function credentialPathOf(bindings: ProveRoundBindings): readonly string[] | null {
   const raw = effectiveProveArgs(bindings)['credentialPath']
-  return Array.isArray(raw) && raw.length > 0 && raw.every(seg => typeof seg === 'string')
-    ? (raw as readonly string[])
-    : null
+  if (typeof raw !== 'string' && !Array.isArray(raw)) return null
+  try {
+    return parseProveJsonPath(raw as string | readonly string[])
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err
+    return null
+  }
 }
 
 /** The minted credential of one bound redemption arm, or `null` (fail closed). */
@@ -72,7 +88,9 @@ function mintedCredentialOf(ex: RecordedProveExchange, path: readonly string[]):
 }
 
 /**
- * Register every newly bound redemption arm's minted credential (module doc); `count` receives the host counters
+ * Register the minted credential of every redemption candidate the round committed and this function has not read yet
+ * under the declared `credentialPath` (module doc); idempotent per `(credentialPath, exchange)`. `count` receives the
+ * host counters
  * (`coding_prove.redeemed_token.{registered,refused,unavailable}`).
  */
 export function registerRoundRedeemedTokens(
@@ -84,10 +102,12 @@ export function registerRoundRedeemedTokens(
   if (path === null) return
   const done = REGISTERED.get(round.bindings) ?? new Set<string>()
   REGISTERED.set(round.bindings, done)
+  const pathKey = JSON.stringify(path)
   for (const ex of round.exchanges) {
-    if (ex.roleTag === undefined || !REDEMPTION_ROLES.has(ex.roleTag) || done.has(ex.exchangeId))
-      continue
-    done.add(ex.exchangeId)
+    if (ex.roleTag !== undefined && !REDEMPTION_ROLES.has(ex.roleTag)) continue
+    const key = `${pathKey}\0${ex.exchangeId}`
+    if (done.has(key)) continue
+    done.add(key)
     const credential = mintedCredentialOf(ex, path)
     if (credential === null) continue
     if (port.kind === 'unavailable') {
