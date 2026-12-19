@@ -759,8 +759,10 @@ describe('runHostDeliverableGate placement', () => {
       join(state, 'compute-pool.json'),
       JSON.stringify({ nodes: [{ name: 'local', disabled: true }, 'kovo-test-nohost-1'] }),
     )
+    // Drop the runner's ambient CI=true: poolOffByEnv pins CI hosts local, bypassing the heavy runner.
+    const { CI: _ambientCi, ...hostEnv } = process.env
     const env = {
-      ...process.env,
+      ...hostEnv,
       ...GIT_ENV,
       KOVO_STATE_DIR: state,
       KOVO_TMPDIR: join(f.root, 'tmp'),

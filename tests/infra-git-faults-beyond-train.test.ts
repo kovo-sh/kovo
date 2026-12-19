@@ -260,7 +260,10 @@ test('runPlacedPreEnqueueCheck: a remote exit 0 without a PRE_ENQUEUE_RESULT lin
   const state = join(dir, 'state')
   mkdirSync(state)
   const runEnv: Record<string, string | undefined> = {
-    ...Object.fromEntries(Object.entries(plainGitEnv).filter(([k]) => !/^_?KOVO_/.test(k))),
+    // Drop the runner's ambient CI=true too: poolOffByEnv pins CI hosts local (no remote placement).
+    ...Object.fromEntries(
+      Object.entries(plainGitEnv).filter(([k]) => !/^_?KOVO_/.test(k) && k !== 'CI'),
+    ),
     KOVO_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
     KOVO_TMPDIR: join(dir, 'tmp'),
