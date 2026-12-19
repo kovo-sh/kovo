@@ -475,6 +475,53 @@ Do you want to commit it so anyone can boot the same lab? Secrets stay in `.kovo
 **What the user will see:** one question about which app to test. Then you working on the lab file, if needed. The
 app starts empty: Kovo does not add test data to it yet (that comes in a later version).
 
+### Test accounts (personas)
+
+The most serious bugs, such as one user reading or changing another user's data, only show up when Kovo is signed
+in. Kovo calls a test account a persona. Ask the user for at least two test accounts in different tenants (two
+organizations, teams or workspaces; in an app without tenants, two separate users). Never use the user's own real
+account. Run these in the app's repo: they act on the lab's project (or pass `--project <id>`).
+
+```sh
+kovo persona list --json
+```
+
+`data.personas` lists the accounts the project already has. Add each missing account. The secret (password, cookie,
+token) is never an argument, and never ask for it in chat:
+
+- Email and password: `kovo persona add --handle alice --tenant org-a --kind login --email alice@example.com --json`
+- Cookie header, bearer token, or an API key header: `--kind cookie`, `--kind bearer`, or
+  `--kind header --header-name X-Api-Key` instead of `--kind login --email …`
+- Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
+  `storageState.json`, then run `kovo persona add --handle bob --tenant org-b --storage-state <file> --json`.
+
+Without a secret, `kovo persona add` returns `needs_human` (exit 3) with the same command ending in `--secret-prompt`
+in `remediation[].command`. Give that line to the user in full: they run it in their own terminal and type the secret
+at a hidden prompt. Never run `--secret-prompt` yourself. Use `--secret-stdin` only when the secret is already in a
+file the user named (`kovo persona add … --secret-stdin --json < <file>`).
+
+Then check that each account signs in:
+
+```sh
+kovo persona test alice --json
+```
+
+- `ok`: Kovo signed in.
+- `inconclusive` (exit 7): the page looked the same signed out. Ask the user for a page that only signed-in users can
+  open and retry with `--verify-path /<path>`.
+- `error`: the sign-in failed (`data.check.outcome`, `message`). If the secret is wrong or expired, run
+  `kovo persona remove <handle> --json` and add the account again.
+
+Scan signed in by passing every account, at least two in different tenants:
+
+```sh
+kovo scan --persona alice --persona bob --json
+```
+
+`kovo scan` in the repo uses the lab's project. Its envelope lists the project's accounts in
+`data.personas.available` and the ones it signed in as in `data.personas.approved`. A scan without `--persona` runs
+signed out.
+
 ### Testing a live app (last resort)
 
 Kovo tests apps in this order. Move down only when the step above failed:

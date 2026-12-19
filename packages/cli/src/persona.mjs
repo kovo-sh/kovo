@@ -1,0 +1,357 @@
+// `kovo persona add|list|remove|test`: the project's test accounts ("personas") over the dashboard's server functions.
+// Secrets come only from stdin (`--secret-stdin`) or a hidden TTY prompt (`--secret-prompt`): never argv, never echoed.
+import { randomUUID } from 'node:crypto'
+import { isAbsolute, resolve } from 'node:path'
+import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
+import { normalizeOrigin } from './live-target.mjs'
+import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
+import { personaView, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
+import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
+import { agentCommand, labForCwd } from './runs.mjs'
+import { CliError, table } from './util.mjs'
+
+/**
+ * @typedef {import('./persona-scan.mjs').PersonaView} PersonaView
+ * @typedef {{ kind: 'text', text: string } | { kind: 'tty' }} StdinRead
+ * @typedef {{ kind: 'line', text: string } | { kind: 'too_long' } | { kind: 'cancelled' } | { kind: 'no_tty' }} PromptRead
+ * @typedef {{ readStdin: () => Promise<StdinRead>, prompt: (label: string) => Promise<PromptRead> }} SecretIo
+ * @typedef {{ kind: 'secret', value: string } | { kind: 'missing', reason: string }} SecretRead
+ * @typedef {{ projectId: string, source: 'flag' | 'lab' }} PersonaProject
+ */
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** Server `personaHandle` format (src/domain/persona.ts). */
+const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
+const SECRET_KINDS = Object.freeze(['login', 'cookie', 'bearer', 'header'])
+const LOGIN_ADAPTERS = Object.freeze(['browser_session', 'json'])
+const PRIVILEGES = Object.freeze(['viewer', 'member', 'editor', 'admin', 'owner'])
+/** The server caps a persona secret at 4096 characters; the prompt buffer holds that many 4-byte characters. */
+const SECRET_PROMPT_BYTES = 4 * 4096 + 1
+const PROMPT_LABEL = Object.freeze({
+  login: 'Password: ', cookie: 'Cookie header value: ', bearer: 'Bearer token: ', header: 'Header value: ',
+})
+
+/** @type {SecretIo} */
+const PROCESS_IO = {
+  readStdin: async () => (process.stdin.isTTY ? { kind: 'tty' } : { kind: 'text', text: await readProcessStdin() }),
+  prompt: label =>
+    process.stdin.isTTY && typeof process.stdin.setRawMode === 'function'
+      ? readHiddenLine({ input: process.stdin, output: process.stderr, prompt: label, maxBytes: SECRET_PROMPT_BYTES })
+      : Promise.resolve({ kind: 'no_tty' }),
+}
+
+const usage = (message, hint) => new CliError(message, { exitCode: 8, hint })
+
+/** Human-mode emit: the same statuses and exit codes as the envelope, as plain lines. */
+function textEmit(ctx) {
+  return (status, message, _data, fixes = []) => {
+    const print = status === 'ok' ? ctx.out : ctx.err
+    print(message)
+    for (const fix of fixes) print(fix.command ? `  ${fix.text}: ${fix.command}` : `  ${fix.text}`)
+    return AGENT_EXIT_CODES[status]
+  }
+}
+
+function connect(ctx, flags) {
+  return resolveConnection(ctx, { url: flags.url, token: flags.token, home: resolveHome(ctx, flags.dir) })
+}
+
+/**
+ * The project the command acts on: `--project <id>`, else the lab `kovo lab boot` registered for the repo holding
+ * the cwd.
+ * @returns {PersonaProject}
+ */
+export function personaProject(ctx, flags) {
+  if (flags.project !== undefined) {
+    if (!UUID_RE.test(flags.project)) throw usage('--project must be a project id (UUID).', 'kovo runs list --json')
+    return { projectId: flags.project, source: 'flag' }
+  }
+  const lab = labForCwd(resolveHome(ctx, flags.dir), ctx.cwd)
+  if (lab !== null && UUID_RE.test(lab.projectId)) return { projectId: lab.projectId, source: 'lab' }
+  throw usage(
+    'No project: pass --project <id> (project ids are in kovo runs list --json), or run this in the repo of a lab '
+      + 'Kovo booted.',
+    'kovo lab boot --json',
+  )
+}
+
+function noPositionals(positionals) {
+  if (positionals.length) throw usage(`Unexpected argument "${positionals[0]}".`, 'kovo persona --help')
+}
+
+function personaRef(positionals, sub) {
+  const ref = positionals[0]
+  if (!ref) throw usage(`Name the persona: kovo persona ${sub} <handle|id>.`, 'kovo persona list --json')
+  return String(ref)
+}
+
+/** Look up one persona of the project by handle or id. */
+async function findPersona(ctx, conn, project, ref) {
+  const personas = personaViews(await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId }))
+  const resolved = resolvePersonaRefs(personas, [ref])
+  if (resolved.kind === 'unknown') {
+    const known = personas.map(p => p.handle).join(', ') || 'none yet'
+    throw usage(`No persona "${ref}" in project ${project.projectId} (its personas: ${known}).`,
+      `kovo persona list --project ${project.projectId} --json`)
+  }
+  return resolved.personas[0]
+}
+
+const describe = p => `${p.handle} (${p.authKind}${p.tenantRef ? `, tenant ${p.tenantRef}` : ''})`
+
+/** `kovo persona list [--project <id>] [--json]`. */
+export function cmdPersonaList(ctx, flags, positionals) {
+  return agentCommand(ctx, flags, 'persona list', async emit => {
+    noPositionals(positionals)
+    const project = personaProject(ctx, flags)
+    const personas = personaViews(await rpcCall(ctx, connect(ctx, flags), 'projectData', { projectId: project.projectId }))
+    const data = { projectId: project.projectId, projectSource: project.source, personas }
+    if (emit) {
+      if (!personas.length) {
+        return emit('ok', `Project ${project.projectId} has no test accounts yet. Add one with kovo persona add.`, data)
+      }
+      const message = `Project ${project.projectId} has ${personas.length} test account(s): `
+        + `${personas.map(describe).join(', ')}. Scan signed in with kovo scan --persona <handle>.`
+      return emit('ok', message, data)
+    }
+    if (!personas.length) {
+      ctx.out(`No test accounts yet in project ${project.projectId}. Add one with \`kovo persona add\`.`)
+      return 0
+    }
+    ctx.out(table(personas.map(p => [p.handle, p.authKind, p.tenantRef ?? '', p.privilege ?? '', p.roleLabel, p.id]),
+      ['HANDLE', 'KIND', 'TENANT', 'PRIVILEGE', 'ROLE', 'ID']))
+    return 0
+  })
+}
+
+/** Quote one argument for the user's shell only when it needs it. */
+const arg = value => (/^[A-Za-z0-9@%+=:,./_-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`)
+
+/** The same `persona add` the agent ran, with `--secret-prompt`, for the user to run in their own terminal. */
+function userPromptCommand(ctx, flags, project) {
+  const bin = ctx.platform === 'win32' ? '& "$HOME\\.kovo\\bin\\kovo.cmd"' : '~/.kovo/bin/kovo'
+  const parts = [bin, 'persona', 'add', '--project', project.projectId]
+  for (const name of ['handle', 'kind', 'email', 'login-url', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
+    'verify-path']) {
+    if (flags[name] !== undefined) parts.push(`--${name}`, arg(String(flags[name])))
+  }
+  for (const origin of flags.origin ?? []) parts.push('--origin', arg(origin))
+  parts.push('--secret-prompt')
+  return parts.join(' ')
+}
+
+/**
+ * Read the persona secret from exactly one source: stdin or the hidden prompt.
+ * @param {Record<string, any>} flags @param {SecretIo} io @returns {Promise<SecretRead>}
+ */
+async function readSecret(flags, io) {
+  if (flags['secret-stdin']) {
+    const read = await io.readStdin()
+    if (read.kind === 'tty') {
+      throw usage('--secret-stdin reads a piped secret (kovo persona add … --secret-stdin < file), not the keyboard. '
+        + 'To type it, run the command with --secret-prompt instead.', 'kovo persona add --help')
+    }
+    const value = read.text.replace(/\r?\n$/, '')
+    if (!value.trim()) throw usage('--secret-stdin read an empty secret.', 'kovo persona add --help')
+    return { kind: 'secret', value }
+  }
+  if (!flags['secret-prompt']) return { kind: 'missing', reason: 'This persona needs its secret (password, cookie or token).' }
+  const read = await io.prompt(PROMPT_LABEL[flags.kind])
+  switch (read.kind) {
+    case 'line':
+      return read.text.trim() ? { kind: 'secret', value: read.text } : { kind: 'missing', reason: 'No secret was entered.' }
+    case 'no_tty':
+      return { kind: 'missing', reason: '--secret-prompt reads the secret from the keyboard, so the user must run it.' }
+    case 'cancelled':
+      return { kind: 'missing', reason: 'Cancelled: no secret was entered.' }
+    case 'too_long':
+      return { kind: 'missing', reason: 'That secret is longer than 4096 characters.' }
+    default:
+      throw new CliError(`Unexpected prompt result: ${String(/** @type {any} */ (read).kind)}`)
+  }
+}
+
+/** Validate the `add` flags before any server call; returns the persona kind (`storage_state` for a browser session). */
+function checkAddFlags(flags) {
+  const example = 'kovo persona add --handle alice --tenant org-a --kind login --email alice@example.com --secret-prompt'
+  if (!flags.handle || !HANDLE_RE.test(flags.handle)) {
+    throw usage('--handle must be 1-48 lowercase letters, digits, "_" or "-", starting with a letter or digit.', example)
+  }
+  if (flags.privilege !== undefined && !PRIVILEGES.includes(flags.privilege)) {
+    throw usage(`--privilege must be one of ${PRIVILEGES.join('|')}.`, example)
+  }
+  if (flags['secret-stdin'] && flags['secret-prompt']) throw usage('Use either --secret-stdin or --secret-prompt.', example)
+  if (flags['storage-state'] !== undefined) {
+    if (flags.kind !== undefined) throw usage('--storage-state is its own kind of persona: drop --kind.', example)
+    if (flags['secret-stdin'] || flags['secret-prompt']) {
+      throw usage('--storage-state holds the signed-in session: drop --secret-stdin/--secret-prompt.', example)
+    }
+    for (const name of ['email', 'login-url', 'adapter', 'header-name']) {
+      if (flags[name] !== undefined) throw usage(`--${name} does not apply to --storage-state.`, example)
+    }
+    return 'storage_state'
+  }
+  if (!SECRET_KINDS.includes(flags.kind)) {
+    throw usage(`--kind must be one of ${SECRET_KINDS.join('|')} (or pass --storage-state <file>).`, example)
+  }
+  const loginOnly = ['email', 'login-url', 'adapter', 'verify-path']
+  if (flags.kind === 'login') {
+    if (!flags.email) throw usage('--kind login needs --email (the account to sign in as).', example)
+    if (flags.adapter !== undefined && !LOGIN_ADAPTERS.includes(flags.adapter)) {
+      throw usage(`--adapter must be ${LOGIN_ADAPTERS.join(' or ')}.`, example)
+    }
+  } else {
+    for (const name of loginOnly) {
+      if (flags[name] === undefined) continue
+      const extra = name === 'verify-path' ? ' (pass it to kovo persona test instead)' : ''
+      throw usage(`--${name} only applies to --kind login${extra}.`, example)
+    }
+  }
+  if (flags.kind === 'header' ? !flags['header-name'] : flags['header-name'] !== undefined) {
+    throw usage('--header-name is required with --kind header, and only applies to it.', example)
+  }
+  return flags.kind
+}
+
+/** A Playwright `storageState.json` export, sent as-is; its contents never reach an error message. */
+function readStorageState(ctx, path) {
+  const file = isAbsolute(path) ? path : resolve(ctx.cwd, path)
+  let text
+  try {
+    text = ctx.readTextFile(file)
+  } catch (error) {
+    throw usage(`Cannot read --storage-state ${file} (${error?.code ?? 'read failed'}).`, 'kovo persona add --help')
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    parsed = null
+  }
+  const state = parsed?.storageState ?? parsed
+  if (!state || typeof state !== 'object' || !(Array.isArray(state.cookies) || Array.isArray(state.origins))) {
+    throw usage(`${file} is not a Playwright storageState.json (a JSON object with "cookies" and/or "origins").`,
+      'kovo persona add --help')
+  }
+  return text.trim()
+}
+
+/** Replace every occurrence of the secret in a server message before it is shown. */
+const scrub = (text, secret) => (secret ? String(text).split(secret).join('[redacted]') : String(text))
+
+/**
+ * `kovo persona add …`: register one test account on the project. Without a secret source (or with
+ * `--secret-prompt` and no terminal) it stops with `needs_human` and the exact command the user runs themselves.
+ * @param {SecretIo} [io]
+ */
+export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
+  return agentCommand(ctx, flags, 'persona add', async agentEmit => {
+    const emit = agentEmit ?? textEmit(ctx)
+    noPositionals(positionals)
+    const kind = checkAddFlags(flags)
+    const project = personaProject(ctx, flags)
+    const conn = connect(ctx, flags)
+    const detail = await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId })
+    const origins = flags.origin?.length
+      ? [...new Set(flags.origin.map(o => normalizeOrigin(o)))]
+      : (detail?.assets ?? []).filter(a => !a?.thirdParty && typeof a?.origin === 'string').map(a => a.origin)
+    if (!origins.length) throw usage(`Project ${project.projectId} has no origins yet: pass --origin <url>.`, 'kovo persona add --help')
+    const base = {
+      requestId: randomUUID(), projectId: project.projectId, handle: flags.handle, roleLabel: flags.role ?? flags.handle,
+      tenantRef: flags.tenant ?? null, privilege: flags.privilege ?? null, originAllowlist: origins, canaryMarkers: [],
+    }
+    const verifyPath = flags['verify-path'] === undefined ? {} : { verifyPath: flags['verify-path'] }
+    let created
+    if (kind === 'storage_state') {
+      const storageState = readStorageState(ctx, flags['storage-state'])
+      created = await rpcCall(ctx, conn, 'registerBrowserSessionPersona', { ...base, storageState, ...verifyPath })
+    } else {
+      const secret = await readSecret(flags, io)
+      if (secret.kind === 'missing') {
+        const command = userPromptCommand(ctx, flags, project)
+        const message = `${secret.reason} The user (not the agent) runs this in their own terminal and types it at a `
+          + `hidden prompt: ${command} Agents: relay that line in full and wait; never ask for the secret in chat or `
+          + 'put it on a command line.'
+        return emit('needs_human', message, { projectId: project.projectId, handle: flags.handle },
+          [{ text: 'The user runs this in their own terminal', command }])
+      }
+      const loginConfig = {
+        adapter: flags.adapter ?? 'browser_session', email: flags.email,
+        ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }), ...verifyPath,
+      }
+      const input = {
+        ...base, authKind: kind, secret: secret.value,
+        ...(kind === 'login' ? { loginConfig } : {}), ...(kind === 'header' ? { headerName: flags['header-name'] } : {}),
+      }
+      try {
+        created = await rpcCall(ctx, conn, 'registerPersona', input)
+      } catch (error) {
+        throw new CliError(scrub(error?.message ?? error, secret.value), { exitCode: error?.exitCode ?? 1, hint: error?.hint })
+      }
+    }
+    if (typeof created?.id !== 'string') throw new CliError('The Kovo server returned no persona id.')
+    const persona = personaView(created)
+    const test = `kovo persona test ${persona.handle} --project ${project.projectId}`
+    return emit('ok', `Added persona ${describe(persona)} to project ${project.projectId}. Check that it signs in: ${test}`,
+      { projectId: project.projectId, persona }, [{ text: 'Check that the persona signs in', command: test }])
+  })
+}
+
+/** `kovo persona remove <handle|id> [--project <id>] [--json]`. */
+export function cmdPersonaRemove(ctx, flags, positionals) {
+  return agentCommand(ctx, flags, 'persona remove', async agentEmit => {
+    const emit = agentEmit ?? textEmit(ctx)
+    const ref = personaRef(positionals, 'remove')
+    const project = personaProject(ctx, flags)
+    const conn = connect(ctx, flags)
+    const persona = await findPersona(ctx, conn, project, ref)
+    await rpcCall(ctx, conn, 'removePersona', { requestId: randomUUID(), projectId: project.projectId, personaId: persona.id })
+    return emit('ok', `Removed persona ${persona.handle} from project ${project.projectId}.`,
+      { projectId: project.projectId, persona })
+  })
+}
+
+/**
+ * `kovo persona test <handle|id> [--origin <url>] [--verify-path <path>]`: sign in as the persona on the server and
+ * report the server's verdict (`ok` signed in; `inconclusive` looked like anonymous; anything else failed).
+ */
+export function cmdPersonaTest(ctx, flags, positionals) {
+  return agentCommand(ctx, flags, 'persona test', async agentEmit => {
+    const emit = agentEmit ?? textEmit(ctx)
+    const ref = personaRef(positionals, 'test')
+    const path = flags['verify-path']
+    if (path !== undefined && (!path.startsWith('/') || path.startsWith('//'))) {
+      throw usage('--verify-path must be a path on the app that starts with "/" (for example /account).', 'kovo persona test --help')
+    }
+    const project = personaProject(ctx, flags)
+    const conn = connect(ctx, flags)
+    const persona = await findPersona(ctx, conn, project, ref)
+    const result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
+      projectId: project.projectId, personaId: persona.id,
+      ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...(path === undefined ? {} : { path }),
+    })
+    const check = {
+      outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
+      httpStatus: typeof result?.status === 'number' ? result.status : null, hint: result?.authHint ?? null,
+    }
+    const data = { projectId: project.projectId, persona, check }
+    const where = `${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
+    const again = `kovo persona test ${persona.handle} --project ${project.projectId}`
+    if (check.outcome === 'ok') {
+      return emit('ok', `Persona ${persona.handle} signs in: ${where} differs from a signed-out request.`, data)
+    }
+    if (check.outcome === 'inconclusive') {
+      const message = `Persona ${persona.handle} reached ${where}, but the page looks the same signed out, so Kovo cannot `
+        + 'tell whether the sign-in worked. Retry with a page only signed-in users can open (--verify-path /<path>).'
+      return emit('inconclusive', message, data, [
+        { text: `Retry with a page only signed-in users can open: ${again} --verify-path /<path>`, command: null },
+      ])
+    }
+    const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.`
+      + `${check.hint ? ` ${check.hint}` : ''} If the secret is wrong or expired, remove the persona and add it again `
+      + 'with a fresh secret.'
+    return emit('error', message, data, [
+      { text: 'Remove the persona, then add it again', command: `kovo persona remove ${persona.handle} --project ${project.projectId}` },
+    ])
+  })
+}

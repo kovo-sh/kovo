@@ -315,12 +315,13 @@ const PROMPT_BYTES = 513
 /**
  * Read one line from a TTY with echo off (raw mode: the terminal shows nothing while the user types or pastes).
  * Bytes collect in one fixed buffer that is zeroed before returning.
- * @param {{ input: NodeJS.ReadStream, output: { write: (text: string) => unknown }, prompt: string }} io
+ * `maxBytes` sizes that buffer (default: an OpenRouter key); one more byte reads as `too_long`.
+ * @param {{ input: NodeJS.ReadStream, output: { write: (text: string) => unknown }, prompt: string, maxBytes?: number }} io
  * @returns {Promise<{ kind: 'line', text: string } | { kind: 'too_long' } | { kind: 'cancelled' }>}
  */
-export function readHiddenLine({ input, output, prompt }) {
+export function readHiddenLine({ input, output, prompt, maxBytes = PROMPT_BYTES }) {
   return new Promise(resolve => {
-    const buf = Buffer.alloc(PROMPT_BYTES)
+    const buf = Buffer.alloc(maxBytes)
     let len = 0
     let overflow = false
     const finish = result => {
@@ -341,7 +342,7 @@ export function readHiddenLine({ input, output, prompt }) {
         }
         if (byte === 0x03 || (byte === 0x04 && len === 0)) return finish({ kind: 'cancelled' }) // Ctrl-C, Ctrl-D
         if (byte === 0x7f || byte === 0x08) len = Math.max(0, len - 1)
-        else if (len < PROMPT_BYTES) buf[len++] = byte
+        else if (len < maxBytes) buf[len++] = byte
         else overflow = true
       }
       if (typeof chunk !== 'string') chunk.fill(0)

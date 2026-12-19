@@ -11,6 +11,7 @@ import {
   unscannableLiveMessage,
 } from './live-target.mjs'
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
+import { planScanPersonas } from './persona-scan.mjs'
 import { exportRunToRepo } from './run-export.mjs'
 import { holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
@@ -446,6 +447,12 @@ async function scan(ctx, flags, emit) {
   const scanOrigins = target.kind === 'local_lab' ? target.origins : origins
   let projectId = target.kind === 'local_lab' ? target.projectId : given
   const detail = projectId === given ? givenDetail : await rpcCall(ctx, conn, 'projectData', { projectId })
+  // Personas (test accounts) to sign in as: handles/ids of this project's personas; they raise an unset tier to 2.
+  const personaPlan = planScanPersonas({ projectId: projectId ?? null, detail, refs: flags.persona ?? [], tier: tierRaw })
+  if (personaPlan.kind === 'usage') throw usage(personaPlan.message, personaPlan.hint)
+  const tier = personaPlan.tier
+  const personas = personaPlan.summary
+  const approvedPersonas = personaPlan.approvedIds.length ? { approvedPersonaIds: personaPlan.approvedIds } : {}
   // The server derives its read-only `prod_readonly` mode for a public project below tier 3 without `yolo`.
   const policy = production ? { approvalPolicy: 'strict' } : {}
   const targetSummary = target.kind === 'live'
@@ -476,7 +483,8 @@ async function scan(ctx, flags, emit) {
     projectId,
     goal: goalParts.join('\n\n').slice(0, 8000),
     sourceMode: 'public',
-    ...(tierRaw !== undefined ? { capabilityTier: tierRaw } : {}),
+    ...(tier !== undefined ? { capabilityTier: tier } : {}),
+    ...approvedPersonas,
     budgetUsd,
     ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
     ...policy,
@@ -513,7 +521,8 @@ async function scan(ctx, flags, emit) {
       assetIds,
       expectedScopeRevision: Number(data.run.scopeRevision ?? 0),
       consent: true,
-      ...(tierRaw !== undefined ? { capabilityTier: tierRaw } : {}),
+      ...(tier !== undefined ? { capabilityTier: tier } : {}),
+      ...approvedPersonas,
       budgetUsd,
       ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
       ...policy,
@@ -524,8 +533,9 @@ async function scan(ctx, flags, emit) {
   if (flags.wait === false) {
     const url = `${conn.origin}/runs/${runId}`
     if (emit) {
-      const message = `Started run ${runId}. Follow it with \`kovo runs inspect ${runId} --json\`.`
-      return emit('ok', message, { runId, projectId, budget, target: targetSummary, url })
+      const message = `Started run ${runId}${personaNote(personas)}. `
+        + `Follow it with \`kovo runs inspect ${runId} --json\`.${personaHint(personas)}`
+      return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, url })
     }
     ctx.out(runId)
     return 0
@@ -537,7 +547,8 @@ async function scan(ctx, flags, emit) {
   for (;;) {
     const hold = runHold(data)
     if (hold.kind !== 'none') {
-      return runHeld(ctx, emit, runId, data, hold, { projectId, budget, target: targetSummary, url: `${conn.origin}/runs/${runId}` })
+      const extra = { projectId, budget, target: targetSummary, personas, url: `${conn.origin}/runs/${runId}` }
+      return runHeld(ctx, emit, runId, data, hold, extra)
     }
     if (TERMINAL_STATUSES.includes(data?.run?.status)) break
     const line = `${data?.run?.phase}/${data?.run?.status}`
@@ -571,8 +582,8 @@ async function scan(ctx, flags, emit) {
   const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, sarif.content, endedAt)
   if (emit) {
     const url = `${conn.origin}/runs/${runId}`
-    const data = { ...summary, runId, budget, target: targetSummary, failOn, url, reports: written, export: exported }
-    return emit(SCAN_STATUS[exitCode], scanResultMessage(summary, exitCode, failOn, exported), data)
+    const data = { ...summary, runId, budget, target: targetSummary, personas, failOn, url, reports: written, export: exported }
+    return emit(SCAN_STATUS[exitCode], `${scanResultMessage(summary, exitCode, failOn, exported)}${personaHint(personas)}`, data)
   } else {
     printSummary(ctx, summary)
     ctx.out(`Budget    : ${budgetLabel(budget)}`)
@@ -583,6 +594,21 @@ async function scan(ctx, flags, emit) {
     ctx.out(`Result    : ${exitCode === 0 ? 'PASS' : exitCode === 2 ? `FAIL (verified findings >= ${failOn})` : `INCOMPLETE (run ${summary.status})`}`)
   }
   return exitCode
+}
+
+/** @param {{ approved: string[] }} personas */
+function personaNote(personas) {
+  return personas.approved.length ? ` signed in as ${personas.approved.join(', ')}` : ''
+}
+
+/**
+ * Points the agent at the project's personas when the scan ran signed out.
+ * @param {{ approved: string[], available: {handle: string}[] }} p
+ */
+function personaHint(p) {
+  if (p.approved.length || !p.available.length) return ''
+  return ` This project has test accounts (${p.available.map(x => x.handle).join(', ')}) that this scan did not use; `
+    + 'pass --persona <handle> (at least two, in different tenants) to test signed in.'
 }
 
 /**

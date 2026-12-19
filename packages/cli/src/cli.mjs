@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { runDoctor } from './doctor.mjs'
 import { cmdTargetClear, cmdTargetConfirm, cmdTargetShow } from './live-target.mjs'
 import { cmdMcp } from './mcp.mjs'
+import { cmdPersonaAdd, cmdPersonaList, cmdPersonaRemove, cmdPersonaTest } from './persona.mjs'
 import {
   cmdRunsApprovals, cmdRunsApprove, cmdRunsBudget, cmdRunsDeny, cmdRunsPause, cmdRunsResume, cmdRunsStop,
 } from './run-control.mjs'
@@ -40,6 +41,7 @@ Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
 Scanning (Web-RPC against the running server):
   scan      Create a project + run for --origin URLs and wait for results
   runs      list | inspect | export | approvals | approve | deny | stop | pause | resume | budget <run-id>
+  persona   add | list | remove | test: the test accounts Kovo signs in as (pass them to scan --persona)
   target    confirm <url> | show | clear: record the user's permission to scan a live staging/production app
 
 Coding agents:
@@ -184,7 +186,7 @@ Exits 1 if any required check fails.`,
     options: {
       ...DIR, ...CONN,
       origin: { type: 'string', multiple: true },
-      project: str, name: str, repo: str, goal: str, tier: str,
+      project: str, name: str, repo: str, goal: str, tier: str, persona: { type: 'string', multiple: true },
       budget: str, 'budget-usd': str, 'max-rps': str, wait: bool, 'no-wait': bool, timeout: str,
       sarif: str, markdown: str, json: bool, 'fail-on': str,
     },
@@ -192,8 +194,10 @@ Exits 1 if any required check fails.`,
     help: `Usage: kovo scan --origin <url> [--origin <url> ...] [options]
 
 Create a project and run on the running Kovo server, approve the requested origins, wait for the
-run to finish, and gate on verified findings. When the run's app is a local repo Kovo booted, the
-readable results (report.md, findings.json, findings.sarif, run.json) go to <repo>/.kovo/runs/<run-id>/.
+run to finish, and gate on verified findings. Run in the repo of a lab Kovo booted, it scans that lab's
+project; the envelope lists the project's test accounts in data.personas. When the run's app is a
+local repo Kovo booted, the readable results (report.md, findings.json, findings.sarif, run.json) go to
+<repo>/.kovo/runs/<run-id>/.
 
 A live app (any origin that is not a lab Kovo booted) needs the user's permission first: the first scan stops with
 needs_human (exit 3) and a question to relay, answered with \`kovo target confirm\`. Live scans default to
@@ -209,7 +213,8 @@ Options:
   --name <text>         Project name for a new project
   --repo <url>          Source repository URL recorded as run context
   --goal <text>         Run goal (default: find and verify exploitable vulnerabilities)
-  --tier <0-3>          Capability tier
+  --tier <0-3>          Capability tier (default 2 with --persona, else the server default)
+  --persona <handle|id> Sign in as this test account of the project (repeatable; see \`kovo persona list\`)
   --budget <preset>     Spend cap: quick ($10), standard ($25, default) or deep ($50)
   --budget-usd <n>      Custom spend cap in USD (0.1-500; not with --budget)
   --max-rps <n>         Max requests per second per origin (live apps: default 10)
@@ -262,6 +267,55 @@ user's own answer. --scope route|prefix also allows similar requests for a while
 budget: raise the run's spend cap (USD, up to 500); --resume continues a budget-paused run.
 
 Common options: --url <url>, --token <hex>, --dir <path>`,
+  },
+  persona: {
+    subcommands: {
+      list: { options: { ...DIR, ...CONN, project: str, json: bool }, run: cmdPersonaList },
+      add: {
+        options: {
+          ...DIR, ...CONN, project: str, handle: str, role: str, tenant: str, privilege: str, kind: str, email: str,
+          'login-url': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
+          'verify-path': str, 'storage-state': str, 'secret-stdin': bool, 'secret-prompt': bool, json: bool,
+        },
+        run: cmdPersonaAdd,
+      },
+      remove: { options: { ...DIR, ...CONN, project: str, json: bool }, run: cmdPersonaRemove },
+      test: { options: { ...DIR, ...CONN, project: str, origin: str, 'verify-path': str, json: bool }, run: cmdPersonaTest },
+    },
+    help: `Usage:
+  kovo persona list [--json]
+  kovo persona add --handle <h> --kind login --email <email> (--secret-prompt | --secret-stdin) [options]
+  kovo persona add --handle <h> --kind cookie|bearer (--secret-prompt | --secret-stdin) [options]
+  kovo persona add --handle <h> --kind header --header-name <name> (--secret-prompt | --secret-stdin) [options]
+  kovo persona add --handle <h> --storage-state <file> [options]
+  kovo persona test <handle|id> [--verify-path <path>] [--origin <url>] [--json]
+  kovo persona remove <handle|id> [--json]
+
+Test accounts ("personas") Kovo signs in as, so a scan can check that one user cannot reach another's data.
+Add at least two accounts in different tenants, then scan with \`kovo scan --persona <a> --persona <b>\`.
+The secret (password, cookie header, token, header value) is never an argument: --secret-prompt asks for it
+at a hidden prompt (needs a terminal: the user runs it), --secret-stdin reads it from a pipe or file.
+For SSO, OAuth or MFA sign-in, sign in once in your own browser, export Playwright's storageState.json, and
+pass it with --storage-state.
+
+Options:
+  --project <id>        Project (default: the lab Kovo booted for the repo holding the current directory)
+  --handle <h>          Short name: lowercase letters, digits, _ and - (add)
+  --kind <kind>         login (email + password), cookie (Cookie header), bearer (token), header (add)
+  --email <email>       Account to sign in as (--kind login)
+  --login-url <url>     Sign-in page or login API URL (--kind login; optional)
+  --adapter <a>         browser_session (fill the sign-in form, default) or json (POST a JSON login API)
+  --header-name <name>  Header that carries the secret (--kind header)
+  --tenant <ref>        Tenant, organization or workspace the account belongs to
+  --role <label>        Role label (default: the handle)
+  --privilege <p>       viewer|member|editor|admin|owner
+  --origin <url>        Origins the account may sign in to (add: repeatable, default every project origin; test: one)
+  --verify-path <path>  A page only signed-in users can open (add: --kind login or --storage-state; test)
+  --storage-state <f>   Playwright storageState.json of a signed-in browser session
+  --secret-prompt       Type the secret at a hidden prompt (terminal only)
+  --secret-stdin        Read the secret from stdin
+  --json                One kovo.agent/v1 envelope
+  --url, --token, --dir Server, session and Kovo home (default: saved session / KOVO_URL / KOVO_TOKEN)`,
   },
   target: {
     subcommands: {
@@ -329,7 +383,7 @@ export async function runCli(argv, overrides = {}) {
   if (typeof overrides.latestRelease === 'function') ctx.latestRelease = overrides.latestRelease
   const [command, ...rest] = argv
   // Agent-facing commands: with --json, an argument error is one `usage` envelope too (never stderr text alone).
-  const onboardingJson = ['setup', 'status', 'lab', 'uninstall', 'scan', 'runs', 'target'].includes(command) &&
+  const onboardingJson = ['setup', 'status', 'lab', 'uninstall', 'scan', 'runs', 'target', 'persona'].includes(command) &&
     rest.includes('--json')
   try {
     if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
