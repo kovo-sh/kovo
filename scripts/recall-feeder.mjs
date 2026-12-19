@@ -644,9 +644,7 @@ function printStatus(queuePath, json) {
   }
   const line = nodes.map(nodeLine).join(' ')
   log(`pool ${line || '(none)'}${poolError ? ` error=${poolError}` : ''}`)
-  log(
-    `aimd cwnd=${aimdState?.cwnd ?? MIN_CWND} cooldownUntil=${aimdState?.cooldownUntilMs ?? 0}`,
-  )
+  log(`aimd cwnd=${aimdState?.cwnd ?? MIN_CWND} cooldownUntil=${aimdState?.cooldownUntilMs ?? 0}`)
 }
 
 /** Poll period ceiling while the queue is empty (each tick spawns pool-scheduler + ssh probes + ps). */
