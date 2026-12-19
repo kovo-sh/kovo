@@ -104,8 +104,10 @@ export function readSeedLane(
   exchanges: RoundState['exchanges'],
   boundSeed: ProveCanaryMint | undefined,
 ): { readonly seedMint: ProveCanaryMint | undefined; readonly formattedLane: boolean } {
-  if (mode !== 'read' || boundSeed === undefined) return { seedMint: boundSeed, formattedLane: false }
-  if (boundSeed.format !== 'slug' && boundSeed.format !== 'uuid') return { seedMint: boundSeed, formattedLane: false }
+  if (mode !== 'read' || boundSeed === undefined)
+    return { seedMint: boundSeed, formattedLane: false }
+  if (boundSeed.format !== 'slug' && boundSeed.format !== 'uuid')
+    return { seedMint: boundSeed, formattedLane: false }
   const seedMint = readSeedOf(exchanges, boundSeed)
   return { seedMint, formattedLane: seedMint === undefined }
 }

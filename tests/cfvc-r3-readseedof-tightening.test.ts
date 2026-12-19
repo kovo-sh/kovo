@@ -11,16 +11,28 @@ import type { ProveCanaryMint } from '../src/server/verify/coding-prove/prove-te
 import type { ProveCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
 
 const seed = (format?: ProveCanaryFormat): ProveCanaryMint =>
-  ({ kind: 'victimCanary', handle: 'h1', plaintext: 'p1', ...(format ? { format } : {}) }) as ProveCanaryMint
-const probe = (handles: string[]) => ({ roleTag: 'probe', usedHandles: handles }) as unknown as RecordedProveExchange
+  ({
+    kind: 'victimCanary',
+    handle: 'h1',
+    plaintext: 'p1',
+    ...(format ? { format } : {}),
+  }) as ProveCanaryMint
+const probe = (handles: string[]) =>
+  ({ roleTag: 'probe', usedHandles: handles }) as unknown as RecordedProveExchange
 const addressed = [probe(['h1'])]
 
 describe('readSeedLane', () => {
   for (const format of ['slug', 'uuid'] as const)
     it(`${format}: a probe-addressed seed demotes to the formatted client-ID lane`, () => {
-      assert.deepEqual(readSeedLane('read', addressed, seed(format)), { seedMint: undefined, formattedLane: true })
+      assert.deepEqual(readSeedLane('read', addressed, seed(format)), {
+        seedMint: undefined,
+        formattedLane: true,
+      })
       const s = seed(format)
-      assert.deepEqual(readSeedLane('read', [probe(['other'])], s), { seedMint: s, formattedLane: false })
+      assert.deepEqual(readSeedLane('read', [probe(['other'])], s), {
+        seedMint: s,
+        formattedLane: false,
+      })
     })
 
   for (const format of ['email', 'url', 'httpsUrl'] as const)
@@ -30,7 +42,10 @@ describe('readSeedLane', () => {
     })
 
   it('unanchored / failed setup never falls through to formattedVictimBinding', () => {
-    assert.deepEqual(readSeedLane('read', addressed, undefined), { seedMint: undefined, formattedLane: false })
+    assert.deepEqual(readSeedLane('read', addressed, undefined), {
+      seedMint: undefined,
+      formattedLane: false,
+    })
   })
 
   it('non-read modes keep the bound seed', () => {
