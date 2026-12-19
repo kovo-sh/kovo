@@ -47,10 +47,13 @@ function bodyFieldNames(b: CsrfStampBody): Set<string> {
     const env = decodeMultipartEnvelope(b.contentType, text)
     return new Set(env?.parts.flatMap(p => (p.name === null ? [] : [p.name])) ?? [])
   }
-  if (ct.includes('application/x-www-form-urlencoded')) return new Set(new URLSearchParams(text).keys())
+  if (ct.includes('application/x-www-form-urlencoded'))
+    return new Set(new URLSearchParams(text).keys())
   if (ct.includes('json')) {
     const parsed = text ? safeJsonParse<unknown>(text, null) : null
-    return new Set(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed) : [])
+    return new Set(
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed) : [],
+    )
   }
   return new Set()
 }
@@ -58,7 +61,8 @@ function bodyFieldNames(b: CsrfStampBody): Set<string> {
 /** The one outgoing jar cookie the injected header mirrors (see the module header), else `null`. */
 function mirroredJarCookie(i: CsrfWireStampInput): string | null {
   const name = i.token.detectedName
-  if (i.injectedHeaderName === null || i.token.sourceKind !== 'cookie' || name === undefined) return null
+  if (i.injectedHeaderName === null || i.token.sourceKind !== 'cookie' || name === undefined)
+    return null
   const equal = [...i.outgoingCookies].filter(([, raw]) => raw === i.headerValue)
   if (equal.length !== 1 || equal[0]![0] !== name || i.vaultCookies.has(name)) return null
   const entries = [...i.jar.cookies.values()].filter(c => c.name === name)

@@ -12,7 +12,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { SessionJar } from '../src/server/boundary/transport/broker-jar.ts'
-import { bindCsrfCarrier, type CsrfCarrierHop } from '../src/server/boundary/transport/broker-jar-csrf.ts'
+import {
+  bindCsrfCarrier,
+  type CsrfCarrierHop,
+} from '../src/server/boundary/transport/broker-jar-csrf.ts'
 import { stampWireCsrfBinding } from '../src/server/boundary/transport/broker-csrf-wire-stamp.ts'
 import type {
   HostWireAuthCustody,
@@ -28,7 +31,9 @@ import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 // ---------------------------------------------------------------------------------------------------------------------
 const HOST = 'https://app-a.example.invalid'
 
-function jarWith(cookies: ReadonlyArray<{ name: string; value: string; httpOnly?: boolean }>): SessionJar {
+function jarWith(
+  cookies: ReadonlyArray<{ name: string; value: string; httpOnly?: boolean }>,
+): SessionJar {
   const jar: SessionJar = {
     ...{ jarKey: 'jk', assignmentKey: 'ak', runId: 'default', assignmentId: 'a1', role: 'probe' },
     ...{ session: 's1', scopeRevision: 0, cookies: new Map(), csrfTokens: new Map() },
@@ -40,14 +45,20 @@ function jarWith(cookies: ReadonlyArray<{ name: string; value: string; httpOnly?
     jar.cookies.set(`app-a.example.invalid\0/\0${c.name}`, {
       ...{ key: c.name, origin: HOST, domain: 'app-a.example.invalid', hostOnly: true },
       ...{ name: c.name, value: c.value, path: '/', secure: true, httpOnly: c.httpOnly === true },
-      ...{ sameSite: 'Lax', setAt: Date.now() },
+      ...{ sameSite: 'Lax', setAt: Date.now(), rotatedFromResponse: false, writeCount: 1 },
     })
   return jar
 }
 
 function hop(jar: SessionJar, over: Partial<CsrfCarrierHop> = {}): CsrfCarrierHop {
   return {
-    ...{ jar, url: new URL(`${HOST}/app/notes/new`), method: 'POST', bind: true, crossOrigin: false },
+    ...{
+      jar,
+      url: new URL(`${HOST}/app/notes/new`),
+      method: 'POST',
+      bind: true,
+      crossOrigin: false,
+    },
     callerHeaders: {},
     outboundHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
     ...{ vaultHeaderNames: [], vaultCookies: new Map(), outgoingCookies: new Map() },
@@ -55,7 +66,11 @@ function hop(jar: SessionJar, over: Partial<CsrfCarrierHop> = {}): CsrfCarrierHo
     ...over,
   }
 }
-const ports = { decodeToken: (raw: string) => raw, registerSecret: () => undefined, emit: () => undefined }
+const ports = {
+  decodeToken: (raw: string) => raw,
+  registerSecret: () => undefined,
+  emit: () => undefined,
+}
 const ANON_TOK = 'anon-csrf-4e1b7a9c3d5f2e80'
 
 describe('ABN R6 host binder: sealed pre-redaction WireCsrfBinding', () => {
@@ -63,7 +78,11 @@ describe('ABN R6 host binder: sealed pre-redaction WireCsrfBinding', () => {
     const jar = jarWith([{ name: 'csrftoken', value: ANON_TOK }])
     const h = hop(jar, { outgoingCookies: new Map([['csrftoken', ANON_TOK]]) })
     const bound = bindCsrfCarrier(h, ports)
-    assert.equal(h.outboundHeaders['x-csrftoken'], ANON_TOK, 'the binder injected the header itself')
+    assert.equal(
+      h.outboundHeaders['x-csrftoken'],
+      ANON_TOK,
+      'the binder injected the header itself',
+    )
     assert.deepEqual(bound.wireBinding, {
       headerName: 'x-csrftoken',
       mirroredCookie: 'csrftoken',
@@ -76,7 +95,10 @@ describe('ABN R6 host binder: sealed pre-redaction WireCsrfBinding', () => {
     const h = hop(jar, {
       outgoingCookies: new Map([['csrftoken', ANON_TOK]]),
       callerHeaders: { 'X-CSRFToken': ANON_TOK },
-      outboundHeaders: { 'content-type': 'application/x-www-form-urlencoded', 'X-CSRFToken': ANON_TOK },
+      outboundHeaders: {
+        'content-type': 'application/x-www-form-urlencoded',
+        'X-CSRFToken': ANON_TOK,
+      },
     })
     const b = bindCsrfCarrier(h, ports).wireBinding
     assert.equal(b?.headerName ?? null, null)
@@ -86,39 +108,73 @@ describe('ABN R6 host binder: sealed pre-redaction WireCsrfBinding', () => {
   test('the stamp never names a vault, HttpOnly, value-ambiguous or non-cookie mirror', () => {
     const base = {
       jar: jarWith([{ name: 'csrftoken', value: ANON_TOK }]),
-      token: { value: ANON_TOK, sourceKind: 'cookie' as const, detectedName: 'csrftoken', updatedAt: 0 },
+      token: {
+        value: ANON_TOK,
+        sourceKind: 'cookie' as const,
+        detectedName: 'csrftoken',
+        updatedAt: 0,
+      },
       injectedHeaderName: 'x-csrftoken',
       headerValue: ANON_TOK,
       outgoingCookies: new Map([['csrftoken', ANON_TOK]]),
       vaultCookies: new Map<string, string>(),
       carrierField: 'csrfmiddlewaretoken',
-      before: { body: 'title=Ada', multipartParts: undefined, contentType: 'application/x-www-form-urlencoded' },
-      after: { body: 'title=Ada', multipartParts: undefined, contentType: 'application/x-www-form-urlencoded' },
+      before: {
+        body: 'title=Ada',
+        multipartParts: undefined,
+        contentType: 'application/x-www-form-urlencoded',
+      },
+      after: {
+        body: 'title=Ada',
+        multipartParts: undefined,
+        contentType: 'application/x-www-form-urlencoded',
+      },
     }
-    assert.equal(stampWireCsrfBinding(base)?.mirroredCookie, 'csrftoken', 'control: the clean stamp mirrors')
+    assert.equal(
+      stampWireCsrfBinding(base)?.mirroredCookie,
+      'csrftoken',
+      'control: the clean stamp mirrors',
+    )
     const vault = new Map([['csrftoken', ANON_TOK]])
     assert.equal(stampWireCsrfBinding({ ...base, vaultCookies: vault })?.mirroredCookie, null)
     const httpOnly = jarWith([{ name: 'csrftoken', value: ANON_TOK, httpOnly: true }])
     assert.equal(stampWireCsrfBinding({ ...base, jar: httpOnly })?.mirroredCookie, null)
-    const shared = new Map([['csrftoken', ANON_TOK], ['sessionid', ANON_TOK]])
+    const shared = new Map([
+      ['csrftoken', ANON_TOK],
+      ['sessionid', ANON_TOK],
+    ])
     assert.equal(stampWireCsrfBinding({ ...base, outgoingCookies: shared })?.mirroredCookie, null)
     const meta = { ...base.token, sourceKind: 'meta' as const }
     assert.equal(stampWireCsrfBinding({ ...base, token: meta })?.mirroredCookie, null)
-    assert.equal(stampWireCsrfBinding({ ...base, injectedHeaderName: null }), null, 'nothing bound: no stamp')
+    assert.equal(
+      stampWireCsrfBinding({ ...base, injectedHeaderName: null }),
+      null,
+      'nothing bound: no stamp',
+    )
   })
 
   test('attached body fields split into the binder carrier and same-form companions (multipart)', () => {
     const ct = 'multipart/form-data; boundary=kovoR6'
-    const part = (k: string, v: string): string => `--kovoR6\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`
+    const part = (k: string, v: string): string =>
+      `--kovoR6\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`
     const b = stampWireCsrfBinding({
       jar: jarWith([]),
-      token: { value: ANON_TOK, sourceKind: 'hidden_input', detectedName: 'csrfmiddlewaretoken', updatedAt: 0 },
+      token: {
+        value: ANON_TOK,
+        sourceKind: 'hidden_input',
+        detectedName: 'csrfmiddlewaretoken',
+        updatedAt: 0,
+      },
       injectedHeaderName: null,
       headerValue: ANON_TOK,
       outgoingCookies: new Map(),
       vaultCookies: new Map(),
       carrierField: 'csrfmiddlewaretoken',
-      before: { body: `${part('title', 'Ada')}--kovoR6--\r\n`, multipartParts: undefined, contentType: ct },
+      before: {
+        body: `${part('title', 'Ada')}--kovoR6--\r\n`,
+        multipartParts: undefined,
+        contentType: ct,
+      },
       after: {
         body: `${part('title', 'Ada')}${part('csrfmiddlewaretoken', ANON_TOK)}${part('form_nonce', 'n1')}--kovoR6--\r\n`,
         multipartParts: undefined,
@@ -151,7 +207,9 @@ const CANARY = 'kovo_tc_8b1d4e7a2c5f3096b8e1d4a7c2f5e3b9'
 const B = 'kovoR6Boundary'
 const MP = `multipart/form-data; boundary=${B}`
 const mp = (fields: ReadonlyArray<readonly [string, string]>): string =>
-  fields.map(([k, v]) => `--${B}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`).join('') + `--${B}--\r\n`
+  fields
+    .map(([k, v]) => `--${B}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`)
+    .join('') + `--${B}--\r\n`
 const IMPORT = mp([['file', 'a.csv']])
 /** Synthetic host scrub placeholders (`broker-csrf-attestation.ts` form; digests are fills). */
 const ANON_PH = `[redacted:csrf:anon-jar:csrftoken#sha256-${'a1'.repeat(32)}]`
@@ -181,7 +239,11 @@ const OWNER_WIRE: Wire = {
 }
 const hmac = (s: string): WireBindingHmac => s.padEnd(64, '0') as WireBindingHmac
 const custody = (names: readonly string[]): HostWireAuthCustody => ({
-  wireCredentialAtoms: names.map((name, i) => ({ carrier: 'cookie', name, valueHmac: hmac(`c${i}`) })),
+  wireCredentialAtoms: names.map((name, i) => ({
+    carrier: 'cookie',
+    name,
+    valueHmac: hmac(`c${i}`),
+  })),
   setCookieTransitions: [],
   livenessAblatedAtomHmac: null,
   hostPersonaBinding: { kind: 'unbound' },
@@ -225,7 +287,10 @@ const ownerForm = (attrs = ''): Ex =>
     method: 'GET',
     requestHeaders: { cookie: `sessionid=${SESSION_PH}` },
     body: '<form method="post"></form>',
-    responseHeaders: { 'content-type': 'text/html', 'set-cookie': `csrftoken=${OWNER_PH}; Path=/${attrs}` },
+    responseHeaders: {
+      'content-type': 'text/html',
+      'set-cookie': `csrftoken=${OWNER_PH}; Path=/${attrs}`,
+    },
     csrfWireBinding: undefined,
   })
 const anonForm = anon('ex-form', 200, {
@@ -238,7 +303,10 @@ const anonBound = { cookie: ANON_COOKIE, 'x-csrftoken': SCRUB }
 /** The anonymous PRG multipart create: cookie + binder header redacted, the binder's CSRF field only on the wire. */
 const probe = (extra: Partial<Ex> = {}): Ex =>
   anon('ex-prb', 302, {
-    requestBody: mp([['title', 'Ada'], ['note', CANARY]]),
+    requestBody: mp([
+      ['title', 'Ada'],
+      ['note', CANARY],
+    ]),
     requestHeaders: { 'content-type': MP, ...anonBound },
     responseHeaders: { location: LIST, 'content-type': 'text/html' },
     csrfWireBinding: BINDING,
@@ -286,7 +354,9 @@ function factLogOf(exchanges: readonly Ex[]): HostFactLog {
       wireAuthCustody: x.wireAuthCustody,
     }
     log.recordExchange(
-      Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) as unknown as HostExchangeFactInput,
+      Object.fromEntries(
+        Object.entries(input).filter(([, v]) => v !== undefined),
+      ) as unknown as HostExchangeFactInput,
     )
   }
   return log
@@ -306,7 +376,10 @@ function verdict(f: Flow = {}) {
     read('ex-before', '<ul><li>Grace owner-note</li></ul>'),
     anonForm,
     owner('ex-ctl', 302, {
-      requestBody: mp([['title', 'Grace'], ['note', 'owner-note']]),
+      requestBody: mp([
+        ['title', 'Grace'],
+        ['note', 'owner-note'],
+      ]),
       responseHeaders: { location: LIST, 'content-type': 'text/html' },
     }),
     f.prb ?? probe(),
@@ -339,7 +412,7 @@ const rejected = (v: V): void => assert.equal(v.confirmed, false, v.reason)
 describe('ABN R6 kernel: Rule 8 over a sealed WireCsrfBinding after outbound CSRF redaction', () => {
   test('the host fact log projects csrfWireBinding + wireAuthCustody onto receipt transcript entries', () => {
     const log = factLogOf([{ ...probe(), seq: 1, wireAuthCustody: custody(['csrftoken']) }])
-    const [entry] = log.toReceiptTranscript().entries as Array<Record<string, unknown>>
+    const [entry] = log.toReceiptTranscript().entries as unknown as Array<Record<string, unknown>>
     assert.deepEqual(entry!.csrfWireBinding, BINDING)
     assert.deepEqual(entry!.wireAuthCustody, custody(['csrftoken']))
     assert.ok(Object.isFrozen(entry!.csrfWireBinding), 'the host fact copy is frozen')
@@ -351,19 +424,36 @@ describe('ABN R6 kernel: Rule 8 over a sealed WireCsrfBinding after outbound CSR
 
   test('positive: a stripped sibling Cookie reads its names from the wire-auth custody atoms -> CONFIRMED', () => {
     const headers = { 'content-type': MP, 'x-csrftoken': SCRUB }
-    confirmed(verdict({ a: sibling({ requestHeaders: headers, wireAuthCustody: custody(['csrftoken', 'sessionid']) }) }))
+    confirmed(
+      verdict({
+        a: sibling({
+          requestHeaders: headers,
+          wireAuthCustody: custody(['csrftoken', 'sessionid']),
+        }),
+      }),
+    )
     // Twin: the custody atoms carry csrftoken twice (multiplicity is read from the atoms too).
     const dup = custody(['csrftoken', 'csrftoken', 'sessionid'])
     rejected(verdict({ a: sibling({ requestHeaders: headers, wireAuthCustody: dup }) }))
     // Twin: the custody atoms name only csrftoken (no cookie beside the mirrored one).
-    rejected(verdict({ a: sibling({ requestHeaders: headers, wireAuthCustody: custody(['csrftoken']) }) }))
+    rejected(
+      verdict({ a: sibling({ requestHeaders: headers, wireAuthCustody: custody(['csrftoken']) }) }),
+    )
   })
 
   test('clean twin: an Authorization header the binding names is never a mirror -> REJECTED', () => {
     const auth = { ...BINDING, headerName: 'authorization' }
     const wire = { ...OWNER_WIRE, headerNames: ['authorization', 'cookie'] }
     const headers = { 'content-type': MP, cookie: OWNER_JAR, authorization: SCRUB }
-    rejected(verdict({ a: sibling({ csrfWireBinding: auth, wireCredentialProvenance: wire, requestHeaders: headers }) }))
+    rejected(
+      verdict({
+        a: sibling({
+          csrfWireBinding: auth,
+          wireCredentialProvenance: wire,
+          requestHeaders: headers,
+        }),
+      }),
+    )
   })
 
   test('clean twin: an unattested caller-supplied header (no binding) -> REJECTED', () => {
@@ -380,13 +470,21 @@ describe('ABN R6 kernel: Rule 8 over a sealed WireCsrfBinding after outbound CSR
 
   test('clean twin: an HttpOnly-issued or vault-custody mirror -> REJECTED', () => {
     rejected(verdict({ form: ownerForm('; HttpOnly') }))
-    const vault = { ...OWNER_WIRE, vaultCookieNames: ['csrftoken', 'sessionid'], jarCookieNames: [] }
+    const vault = {
+      ...OWNER_WIRE,
+      vaultCookieNames: ['csrftoken', 'sessionid'],
+      jarCookieNames: [],
+    }
     rejected(verdict({ a: sibling({ wireCredentialProvenance: vault }) }))
   })
 
   test('clean twin: duplicate cookie name -> REJECTED', () => {
     const dup = `csrftoken=${OWNER_PH}; csrftoken=${OWNER_PH}; sessionid=${SESSION_PH}`
-    rejected(verdict({ a: sibling({ requestHeaders: { 'content-type': MP, cookie: dup, 'x-csrftoken': SCRUB } }) }))
+    rejected(
+      verdict({
+        a: sibling({ requestHeaders: { 'content-type': MP, cookie: dup, 'x-csrftoken': SCRUB } }),
+      }),
+    )
   })
 
   test('clean twin: unredacted header and cookie values that differ -> REJECTED', () => {
@@ -395,11 +493,24 @@ describe('ABN R6 kernel: Rule 8 over a sealed WireCsrfBinding after outbound CSR
     const form = ownerForm()
     const plainForm = {
       ...form,
-      responseHeaders: { ...form.responseHeaders, 'set-cookie': 'csrftoken=owner-csrf-1c7e3a9b5d2f4068; Path=/' },
+      responseHeaders: {
+        ...form.responseHeaders,
+        'set-cookie': 'csrftoken=owner-csrf-1c7e3a9b5d2f4068; Path=/',
+      },
     }
     // Control: equal plaintext confirms; a differing value is no copy of the cookie.
-    confirmed(verdict({ form: plainForm, a: sibling({ requestHeaders: headers('owner-csrf-1c7e3a9b5d2f4068') }) }))
-    rejected(verdict({ form: plainForm, a: sibling({ requestHeaders: headers('pat-alice-5d2e8c1b9a7f3e60') }) }))
+    confirmed(
+      verdict({
+        form: plainForm,
+        a: sibling({ requestHeaders: headers('owner-csrf-1c7e3a9b5d2f4068') }),
+      }),
+    )
+    rejected(
+      verdict({
+        form: plainForm,
+        a: sibling({ requestHeaders: headers('pat-alice-5d2e8c1b9a7f3e60') }),
+      }),
+    )
   })
 
   test('clean twin: a mirrored cookie no earlier response issued -> REJECTED', () => {
@@ -411,18 +522,30 @@ describe('ABN R6 kernel: Rule 8 over a sealed WireCsrfBinding after outbound CSR
   })
 
   test('clean twin: a binder companion, or a carrier the witness lacks, on the sibling -> REJECTED', () => {
-    const companion = { ...BINDING, bodyFields: [...BINDING.bodyFields, { name: 'form_nonce', kind: 'companion' as const }] }
+    const companion = {
+      ...BINDING,
+      bodyFields: [...BINDING.bodyFields, { name: 'form_nonce', kind: 'companion' as const }],
+    }
     rejected(verdict({ a: sibling({ csrfWireBinding: companion }) }))
-    const extra = { ...BINDING, bodyFields: [...BINDING.bodyFields, { name: 'second_token', kind: 'carrier' as const }] }
+    const extra = {
+      ...BINDING,
+      bodyFields: [...BINDING.bodyFields, { name: 'second_token', kind: 'carrier' as const }],
+    }
     rejected(verdict({ a: sibling({ csrfWireBinding: extra }) }))
   })
 
   test('clean twin: the probe re-sets the mirrored cookie -> REJECTED', () => {
     const rotated = `[redacted:csrf:anon-jar:csrftoken#sha256-${'c3'.repeat(32)}]`
     const prb = probe({
-      responseHeaders: { location: LIST, 'content-type': 'text/html', 'set-cookie': `csrftoken=${rotated}; Path=/` },
+      responseHeaders: {
+        location: LIST,
+        'content-type': 'text/html',
+        'set-cookie': `csrftoken=${rotated}; Path=/`,
+      },
     })
-    const w = witness({ requestHeaders: { 'content-type': MP, cookie: `csrftoken=${rotated}`, 'x-csrftoken': SCRUB } })
+    const w = witness({
+      requestHeaders: { 'content-type': MP, cookie: `csrftoken=${rotated}`, 'x-csrftoken': SCRUB },
+    })
     rejected(verdict({ prb, w }))
   })
 

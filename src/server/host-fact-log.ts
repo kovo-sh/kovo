@@ -1749,7 +1749,10 @@ export class HostFactLog {
       log.recordExchange(
         omitUndefined({
           ...pickKeys(entry, TRANSCRIPT_PASSTHROUGH_KEYS),
-          ...pickKeys(rawEntry as Pick<HydratableEntry, HostWireBindingKey>, HOST_WIRE_BINDING_KEYS),
+          ...pickKeys(
+            rawEntry as Pick<HydratableEntry, HostWireBindingKey>,
+            HOST_WIRE_BINDING_KEYS,
+          ),
           seq: seqOrIndex(entry.seq, index),
           exchangeId: entry.exchangeId,
           op: entry.op || undefined,

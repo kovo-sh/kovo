@@ -409,7 +409,8 @@ function setAsideScrub(
 ): Pick<Entry, 'requestPlaneVaultScrubbed' | 'carrierText'> {
   const hostForm = (h: [string, string]): boolean => {
     const v = String(h[1]).trim()
-    if (!isCookie(h)) return !isRedacted(v) || v === INJECTED_HEADER_SCRUB || isHostCsrfScrubDigest(v)
+    if (!isCookie(h))
+      return !isRedacted(v) || v === INJECTED_HEADER_SCRUB || isHostCsrfScrubDigest(v)
     return v.split(';').every(part => {
       const p = splitPair(part)
       return !!p && !isRedacted(p[0]) && (!isRedacted(p[1]) || isHostCsrfScrubDigest(p[1]))
@@ -481,7 +482,9 @@ const cookieOnlyCarrier = (
   const bound = new Set(wire.sources.includes('csrf_bind') ? wire.headerNames.map(lower) : [])
   // ABN R6: a host-mirrored header copying a name the probe sent and did not re-set, beside another cookie.
   const hostSync =
-    mirror && anonNames.has(mirror.cookie) && names.some(n => n !== mirror.cookie) ? [mirror.header] : []
+    mirror && anonNames.has(mirror.cookie) && names.some(n => n !== mirror.cookie)
+      ? [mirror.header]
+      : []
   const syncNames = new Set([
     ...hostSync,
     ...Object.entries(a.step.requestHeaders ?? {}).flatMap(h =>

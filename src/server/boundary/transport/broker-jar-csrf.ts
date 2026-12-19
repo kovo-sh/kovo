@@ -778,7 +778,10 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
       ...{ headerValue: token.value, carrierField: field.name },
       before: { body: echoedBody, multipartParts, contentType: contentTypeBefore },
       after: {
-        ...{ body: body.body, multipartParts: body.body === echoedBody ? multipartParts : undefined },
+        ...{
+          body: body.body,
+          multipartParts: body.body === echoedBody ? multipartParts : undefined,
+        },
         contentType: headerEntry(hop.outboundHeaders, 'content-type')?.[1] ?? '',
       },
     }),
