@@ -38,6 +38,11 @@ import {
   type RecordedBody,
   type RecordedHeaders,
 } from '../support/browser-stack-custody.ts'
+import {
+  bindEvidence,
+  operationRequirement,
+  type RecordedRequest,
+} from '../support/evidence-binding.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
 import { exchangeIsPostRedirectGet, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 
@@ -267,6 +272,21 @@ function ambientIssue(
       ]
 }
 
+/** The exchange as a host-recorded request (its lossless entity as the wire body), or `null` when unreadable. */
+function recordedRequest(ex: SealedCdpWireExchange): RecordedRequest | null {
+  const url = httpUrlOf(ex.url)
+  const body = losslessBodyText(ex.requestEntity)
+  if (url === null || body === null || ex.requestEntity.kind !== 'lossless') return null
+  const mediaType = ex.requestEntity.mediaType
+  return {
+    origin: url.origin,
+    method: ex.method,
+    pathAndQuery: `${url.pathname}${url.search}`,
+    requestHeaders: mediaType.length > 0 ? { 'content-type': mediaType } : null,
+    requestBody: body.length > 0 ? body : undefined,
+  }
+}
+
 const sameEntity = (a: RecordedBody, b: RecordedBody): boolean => {
   const [ta, tb] = [losslessBodyText(a), losslessBodyText(b)]
   if (ta === null || ta !== tb || a.kind !== 'lossless' || b.kind !== 'lossless') return false
@@ -298,12 +318,15 @@ function twinIssue(input: BrowserCsrfInput, twin: CsrfUnauthTwin): string | null
   )
   if (prov !== null) return `twin request: ${prov[1]}`
   const vx = input.crossSiteRequest
-  if (
-    tx.method !== vx.method ||
-    tx.url !== vx.url ||
-    !sameEntity(tx.requestEntity, vx.requestEntity)
-  )
-    return 'twin request is not the identical method, URL and request entity'
+  const [twinReq, victimReq] = [recordedRequest(tx), recordedRequest(vx)]
+  const identical =
+    twinReq !== null &&
+    victimReq !== null &&
+    tx.url === vx.url &&
+    twinReq.method === victimReq.method &&
+    bindEvidence([operationRequirement(victimReq, twinReq)]).bound
+  if (!identical || !sameEntity(tx.requestEntity, vx.requestEntity))
+    return 'twin request is not the identical method, URL, decoded operation and request entity'
   const cookies = attachedList(tx.attachedCookies)
   if (cookies === null || cookies.some(c => c.name === input.custody.sessionCookie.name))
     return 'twin request attached a session cookie (or its cookie list is truncated)'
@@ -365,7 +388,10 @@ function victimIssue(input: BrowserCsrfInput): Issue | null {
   const order = strictHostChain(chain('', input.beforeReadback, ex, input.afterReadback))
   if (!order.ok) return ['browser_csrf_host_order_broken', order.reason]
   if (!accepted(ex, input.targetOrigin)) {
-    return ['browser_csrf_request_refused', 'cross-site request was not answered 2xx or a same-origin PRG']
+    return [
+      'browser_csrf_request_refused',
+      'cross-site request was not answered 2xx or a same-origin PRG',
+    ]
   }
   if (input.afterReadback.stateDigest === input.beforeReadback.stateDigest) {
     return ['browser_csrf_no_state_change', 'protected state did not change after the request']
