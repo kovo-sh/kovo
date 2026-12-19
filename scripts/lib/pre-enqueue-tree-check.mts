@@ -13,7 +13,7 @@ import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
 import { phaseClock } from './pre-enqueue-phase-ms.mts'
 import { pinSignatureFailure } from './pre-enqueue-pin-signature-guard.mts'
-import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { assertNever, conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT } from './node-runtime-pin.mts'
 import type {
   PreEnqueueDeps,
@@ -242,17 +242,26 @@ function typecheck(
   })
   const verdict = syncGateVerdict(tsc, 'typecheck', code => code)
   if (verdict.kind === 'inconclusive') return verdict
-  const budget = verdict.value === 0 ? gateTscBudgetVerdict(tsc) : null
-  if (budget?.ok) return null
-  if (budget)
-    return conclusive({
-      ok: false,
-      reason: 'tsc',
-      detail: budget.line,
-      failedFiles: [],
-      firstError: budget.line,
-      ...stats(0, 0, 'typecheck'),
-    })
+  if (verdict.value === 0) {
+    const budget = gateTscBudgetVerdict(tsc)
+    switch (budget.kind) {
+      case 'pass':
+        return null
+      case 'unjudged': // an unreadable compiler identity or a host-load wall-time overrun: no verdict on the tree
+        return inconclusive('no_verdict', `typecheck: ${budget.line}`)
+      case 'over-budget':
+        return conclusive({
+          ok: false,
+          reason: 'tsc',
+          detail: budget.line,
+          failedFiles: [],
+          firstError: budget.line,
+          ...stats(0, 0, 'typecheck'),
+        })
+      default:
+        return assertNever(budget)
+    }
+  }
   const output = [tsc.stdout, tsc.stderr].filter(Boolean).join('\n')
   const lines = output.split('\n').filter(line => TSC_ERROR_RE.test(line))
   const detail =
