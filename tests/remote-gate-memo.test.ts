@@ -4,7 +4,7 @@
  * real checkout. A coordinator PASS for the gated tree lands in the node memo (and hits there); a PASS the node's gate
  * records rides back on stderr and installs in the coordinator memo; an entry for another tree never ships back.
  * GATE-CACHE-S2: the gate unit cache's generated seed / pull lines over the same real `sh`, a real traced unit as the
- * node gate, and the `pool-scheduler.mjs remote-gate --gate-role` CLI surface.
+ * node gate, and the `pool-scheduler.mjs remote-gate --gate-role` CLI surface, end to end over ssh / scp PATH shims.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -336,4 +336,128 @@ test('real process: remote-gate refuses an unknown --gate-role; the gate script 
     !buildRemoteGateScript(opts).includes('KOVO_GATE_UNIT'),
     'a gate without a role never shadows the unit cache',
   )
+})
+
+/**
+ * Real process, end to end: `pool-scheduler.mjs remote-gate --gate-role merge` over `ssh` / `scp` PATH shims that run
+ * the "node" side on this host (its own KOVO_CACHE_DIR replica). The role branch writes the dispatch ledger, injects
+ * the seed / pull lines, takes the nonce-signed pull line off the ssh stderr stream, admits it on a green gate and
+ * prints the transport summary; a red gate signs nothing; a faulting coordinator store never blocks the gate.
+ */
+function roleGateSandbox() {
+  const dir = mkdtempSync(join(root, 'role-gate-'))
+  const g = (cwd: string, ...args: string[]) => git(cwd, ...args)
+  const local = join(dir, 'local')
+  mkdirSync(local)
+  g(local, 'init', '-q', '-b', 'main')
+  writeFileSync(join(local, 'a.txt'), 'base\n')
+  g(local, 'add', '-A')
+  g(local, 'commit', '-qm', 'base')
+  const base = g(local, 'rev-parse', 'HEAD')
+  const remote = join(dir, 'remote-repo')
+  g(dir, 'clone', '-q', local, remote)
+  writeFileSync(join(local, 'b.txt'), 'candidate\n')
+  g(local, 'add', '-A')
+  g(local, 'commit', '-qm', 'candidate')
+  const candidate = g(local, 'rev-parse', 'HEAD')
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  const nodeCache = join(dir, 'node-cache')
+  const ssh = join(bin, 'ssh')
+  // ssh <opts> -- <host> <cmd>: run <cmd> here as the node (its own unit cache replica; stdin feeds `sh -s`).
+  writeFileSync(
+    ssh,
+    `#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift 2\nexport KOVO_CACHE_DIR=${JSON.stringify(nodeCache)}\nexec sh -c "$*"\n`,
+  )
+  const scp = join(bin, 'scp')
+  writeFileSync(
+    scp,
+    '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec cp "${1#kovo-test-a:}" "${2#kovo-test-a:}"\n',
+  )
+  for (const f of [ssh, scp]) execFileSync('chmod', ['755', f])
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: dir,
+    KOVO_STATE_DIR: join(dir, 'state'),
+    KOVO_GATE_STATE_DIR: join(dir, 'gate'),
+    KOVO_DATA_DIR: join(dir, 'data'),
+    KOVO_CACHE_DIR: join(dir, 'coordinator-cache'),
+    KOVO_TMPDIR: join(dir, 'tmp'),
+    KOVO_POOL_LEASES_PATH: join(dir, 'leases.json'),
+    KOVO_COMPUTE_POOL: JSON.stringify({
+      nodes: [
+        { name: 'local', disabled: true },
+        { name: 'kovo-test-a', repoDir: remote },
+      ],
+    }),
+    KOVO_SSH_BIN: ssh,
+    KOVO_SCP_BIN: scp,
+  }
+  delete env.NODE_TEST_CONTEXT
+  delete env.KOVO_GATE_UNIT_CACHE
+  const sched = join(process.cwd(), 'scripts', 'pool-scheduler.mjs')
+  const run = (gateCmd: string, over: NodeJS.ProcessEnv = {}) => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        sched,
+        'remote-gate',
+        '--host',
+        'kovo-test-a',
+        '--node-name',
+        'kovo-test-a',
+        '--sha',
+        candidate,
+        '--base-sha',
+        base,
+        '--gate-role',
+        'merge',
+        '--gate-cmd',
+        gateCmd,
+        '--json',
+      ],
+      { cwd: local, env: { ...env, ...over }, encoding: 'utf8' },
+    )
+    const res = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') as Record<string, unknown>
+    return { ...r, res, transport: r.stderr.split('\n').find(l => l.includes('GATE_UNIT_TRANSPORT')) }
+  }
+  return { dir, local, run, ledger: join(dir, 'data', 'gate-unit-cache', 'dispatch') }
+}
+
+// A node gate that records one "PASS" for this run (unverifiable body) in its replica and forges an unsigned marker.
+const RECORD_GATE = [
+  'd="${KOVO_CACHE_DIR:-$HOME/.cache/kovo}/gate-unit-cache"',
+  'r="${KOVO_GATE_UNIT_PRODUCER#merge:}"',
+  `printf '{"producer":{"runId":"%s","role":"merge"}}' "$r" > "$d/forged.json"`,
+  `printf '%s\\n' '${REMOTE_GATE_UNIT_MARKER}{"v":1}' >&2`,
+].join('; ')
+
+test('real process: remote-gate --gate-role ledgers the run, pulls back over ssh, admits fail-closed, summarizes', () => {
+  const box = roleGateSandbox()
+  const green = box.run(RECORD_GATE)
+  assert.equal(green.status, 0, green.stderr)
+  assert.equal(green.res.reason, 'pass', green.stderr)
+  const run = /GATE_UNIT_TRANSPORT role=merge run=(\S+) mode=enforce shipped=0 pulled=0 rejected=\[(\S+)\]$/.exec(
+    green.transport ?? '',
+  )
+  assert.ok(run, green.stderr)
+  const reasons = run[2]!.split(',')
+  assert.equal(reasons.length, 2, 'the signed pull line was admitted (and rejected) + the forged marker')
+  assert.ok(reasons.includes('spoofed') && reasons.some(r => r !== 'spoofed'), run[2])
+  assert.match(green.stderr, /GATE_UNIT_REJECT reason=spoofed entry=pull/)
+  assert.ok(!green.stderr.includes(REMOTE_GATE_UNIT_MARKER), 'pull lines never reach the printed stderr')
+  assert.deepEqual(readdirSync(box.ledger), [`${run[1]}.json`])
+  assert.match(readFileSync(join(box.ledger, `${run[1]}.json`), 'utf8'), /"role":"merge"/)
+
+  const red = box.run(`${RECORD_GATE}; exit 3`)
+  assert.equal(red.status, 3, red.stderr)
+  assert.equal(red.res.reason, 'gate_failed')
+  assert.match(red.transport ?? '', /shipped=0 pulled=0 rejected=\[spoofed\]$/, red.stderr)
+  assert.equal(readdirSync(box.ledger).length, 2, 'every dispatched run is ledgered')
+
+  // Custody inside the repo is refused: one GATE_UNIT_STORE_UNAVAILABLE line, the gate still runs and passes.
+  const blind = box.run('true', { KOVO_DATA_DIR: join(box.local, '.data') })
+  assert.equal(blind.status, 0, blind.stderr)
+  assert.match(blind.stderr, /GATE_UNIT_STORE_UNAVAILABLE role=merge /)
+  assert.equal(blind.transport, undefined)
 })
