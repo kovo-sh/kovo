@@ -38,7 +38,10 @@ import { collectSubjectIds, isNullDataPayload } from '../support/rbac-wire-premi
 import { containsToken, sealedRequestJson } from '../support/rbac-role-rank.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
-import { principalsProvablyDistinct, type PrincipalRelation } from '../support/rbac-markup-readback.ts'
+import {
+  principalsProvablyDistinct,
+  type PrincipalRelation,
+} from '../support/rbac-markup-readback.ts'
 import { sameDecodedOperation } from '../support/rbac-wire-readback.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import { isAnonExchange, normStr, type TenantActor } from '../support/tenant-identity.ts'

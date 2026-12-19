@@ -81,7 +81,10 @@ const GUARD: IntraTenantRolePremise = {
   requiredRole: 'owner',
   scope: 'target',
 }
-function input(priv: IntraTenantRbacExchange, probe: IntraTenantRbacExchange): IntraTenantRbacInput {
+function input(
+  priv: IntraTenantRbacExchange,
+  probe: IntraTenantRbacExchange,
+): IntraTenantRbacInput {
   return {
     probeExchange: probe,
     privilegedControlExchange: priv,
@@ -130,7 +133,10 @@ test('@kernel binary readback FP: a shared, missing or same-actor fingerprint ne
     arm: 'mismatch',
   })
   // The TP twin: distinct fingerprints and distinct actors bind the binary arm.
-  assert.deepEqual(armOf(priv, sx('probe', 2, MEMBER, FP_MEMBER)), { distinct: true, arm: 'binary' })
+  assert.deepEqual(armOf(priv, sx('probe', 2, MEMBER, FP_MEMBER)), {
+    distinct: true,
+    arm: 'binary',
+  })
 })
 
 /** Live KIS v3 custody: each persona's vault-bound credential atoms (run-scoped HMACs). */
