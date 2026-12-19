@@ -7,7 +7,8 @@ import {
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import { canonicalizeReflectionText } from '../fact-graph/text-codecs.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
+import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import {
   isHostMarkerToken,
@@ -24,7 +25,7 @@ import {
   NO_MARKUP_READBACK_ATTESTATION,
 } from './intra-tenant-rbac-readback.ts'
 export { markerReplacedPriorScalar } from './intra-tenant-rbac-readback.ts'
-import type { IntraTenantRbacExchange } from './intra-tenant-rbac.ts'
+import type { IntraTenantRbacExchange, IntraTenantRolePremise } from './intra-tenant-rbac.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import {
   type CallerCalibration,
@@ -488,15 +489,34 @@ const sameCredKey = (a: FactExchange, b: FactExchange): boolean => {
 /**
  * EXP-B4-BINARY-READBACK: the main read-BFLA state parity. A declared non-HTML, non-JSON pair (PDF, CSV, image, octet
  * stream) binds only by exact sealed bytes between distinct principals, disjoint from every unattributed / anonymous
- * response in `graph` (`assessExactByteReadback`); every other pair keeps `readBflaStatesMatch`.
+ * response in `graph` (`assessExactByteReadback`); every other pair keeps `readBflaStatesMatch` under `dcal`
+ * (`validatedPremiseCalibration`, never one rebuilt here for the pair).
  */
 export function readBflaReadbackParity(
   privFact: FactExchange,
   probeFact: FactExchange,
   graph: readonly FactExchange[],
+  dcal: CallerCalibration,
 ): boolean {
-  const dcal = sharedCallerCalibration(privFact, probeFact, graph)
   return readBflaParityArm(privFact, probeFact, graph, dcal) !== 'mismatch'
+}
+/**
+ * R3-05 P0 1accfb5fee7e: the caller calibration `D_cal` the generic read-BFLA confirm may excuse. Only a validated
+ * `same_handler_read_framing` premise licenses one, and only its own: `D_cal` of its owner read vs the probe, outside
+ * which it proved an owner-first canary. No other premise binds a canary outside `D_cal`, and a sibling rendered with
+ * the same caller redaction (privileged-only links / fields) would excuse exactly the privileged-only subtree, so
+ * every other premise is uncalibrated (exact JSON equality). Call only after the premise validated.
+ */
+export function validatedPremiseCalibration(
+  premise: IntraTenantRolePremise | null | undefined,
+  transcript: readonly IntraTenantRbacExchange[],
+  graph: EvidenceFactGraph,
+  probeFact: FactExchange,
+): CallerCalibration {
+  if (premise?.kind !== 'same_handler_read_framing') return NO_CALIBRATION
+  const own = transcript.filter(e => e.exchangeId === premise.ownerReadId)
+  const fact = own.length === 1 ? graph.exchangesById.get(oracleFactId(own[0]!)) : undefined
+  return fact ? sharedCallerCalibration(fact, probeFact, graph.exchanges) : NO_CALIBRATION
 }
 /**
  * C88-W0-K1: which read-BFLA parity arm bound the pair (`binary`: exact sealed bytes; `structured`: JSON / markup
