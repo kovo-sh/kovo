@@ -7,7 +7,9 @@ import { JOB_STARTING } from './background-job.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
-import { connectOpenRouter, prepareOpenRouter, saveOpenRouter } from './openrouter-auth.mjs'
+import {
+  connectOpenRouter, keyPromptCommand, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter,
+} from './openrouter-auth.mjs'
 import {
   browserSignIn,
   pendingKeyFile,
@@ -212,6 +214,7 @@ const setupDeps = {
   restartNow: ctx => windows.restartNow(runtimeCommandContext(ctx), { consent: true }),
   stopSignInListener,
   recordListenerFailure,
+  promptKey: () => promptOpenRouterKey({ input: process.stdin, output: process.stderr }),
   pickApp,
   probeRunningApp,
   registerRunningApp,
@@ -241,8 +244,22 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       )
     if (flags['restart-now'] && flags['restart-later'])
       throw new CliError('Choose one restart option.', { exitCode: 8 })
-    if (flags['skip-model-key'] && (flags['key-stdin'] || flags['model-key']))
+    if (flags['skip-model-key'] && (flags['key-stdin'] || flags['key-prompt'] || flags['model-key']))
       throw new CliError('Choose either --skip-model-key or a way to add the key.', { exitCode: 8 })
+    if (flags['key-prompt'] && flags['key-stdin'])
+      throw new CliError('Choose either --key-prompt or --key-stdin.', { exitCode: 8 })
+    let typed = null
+    if (flags['key-prompt']) {
+      const got = await deps.promptKey()
+      if (got.kind !== 'key') return emitKeyPromptIssue(ctx, emit, got)
+      // From here on the typed key takes the exact `--key-stdin` path.
+      typed = got.key
+      const readStdin = async () => typed ?? ''
+      flags = { ...flags, 'key-stdin': true }
+      const { connectOpenRouter: connect, prepareOpenRouter: prepare } = deps
+      deps.connectOpenRouter = (c, conn, options) => connect(c, conn, { ...options, readStdin })
+      deps.prepareOpenRouter = (c, options) => prepare(c, { ...options, readStdin })
+    }
     const lock = acquireSetupLock(home, ctx.now())
     if (lock.kind === 'busy') {
       const { pid, step, startedAt } = lock.owner
@@ -291,9 +308,38 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       if (window) await notifyStopped(ctx, deps, { status: 'error', message: String(error?.message ?? error), data: {} })
       throw error
     } finally {
+      typed = null
       lock.release()
     }
   })
+}
+
+/** `--key-prompt` gave no key: no TTY (an agent ran it), the user cancelled, or the input was not a key. */
+function emitKeyPromptIssue(ctx, emit, got) {
+  const command = keyPromptCommand(ctx.platform)
+  const relay = remediation('The user (not the agent) runs this in their own terminal', command)
+  switch (got.kind) {
+    case 'no_tty':
+      return emit(
+        'needs_human',
+        `--key-prompt reads the OpenRouter key from the keyboard, so the user must run it in their own terminal: ${command} `
+          + 'Agents: relay that line to the user in full and wait for them; never run it yourself, ask for the key in '
+          + 'chat, or pipe a pasted key.',
+        {},
+        [relay],
+      )
+    case 'cancelled':
+      return emit('needs_human', 'Cancelled: no OpenRouter key was entered.', {}, [relay])
+    case 'invalid':
+      return emit(
+        'needs_human',
+        'That is not an OpenRouter key (expected 8-512 printable characters, no spaces). Copy the key again and retry.',
+        {},
+        [relay],
+      )
+    default:
+      throw new CliError(`Unexpected key prompt result: ${String(got?.kind)}`)
+  }
 }
 
 async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {

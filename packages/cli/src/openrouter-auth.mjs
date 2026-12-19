@@ -46,8 +46,9 @@ const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
  * @typedef {'key_input' | 'callback' | 'code_exchange' | 'key_check' | 'key_save'} SignInStage where a key attempt failed
  * @typedef {{ kind: 'needs_human', stage: SignInStage, reason: string, action: string, url: string | null }} ConnectNeedsHuman
  * @typedef {{ kind: 'blocked', stage: SignInStage, reason: string, remediation: Remediation[] }} ConnectBlocked
- * @typedef {{ kind: 'remote', reason: string, action: string }} ConnectRemote an SSH session whose OPENROUTER_API_KEY was
- *   rejected: the next step is a new key in the shell profile (never a localhost browser sign-in)
+ * @typedef {{ kind: 'remote', reason: string, action: string, command: string }} ConnectRemote an SSH session whose
+ *   OPENROUTER_API_KEY was rejected: the next step is a new key typed into `command` by the user in their own terminal
+ *   (never a localhost browser sign-in)
  * @typedef {ConnectReady | ConnectNeedsHuman | ConnectBlocked | ConnectRemote} ConnectResult
  * @typedef {{ kind: 'connected' } | { kind: 'failed', reason: string }} PageOutcome
  * @typedef {(outcome: PageOutcome) => void} AnswerPage answers the browser tab still waiting on the OAuth callback
@@ -81,10 +82,28 @@ const RETRY_KEY = 'Sign in again with `kovo setup --json`, or pipe a different k
 /** True when Kovo runs over SSH: a localhost sign-in link or dashboard would land on another computer. */
 export const isRemoteSession = env => Boolean(String(env.SSH_CONNECTION ?? '').trim() || String(env.SSH_TTY ?? '').trim())
 
-const REJECTED_REMOTE_ENV_KEY =
-  `OpenRouter rejected the key in OPENROUTER_API_KEY. Create a new key at ${OPENROUTER_KEYS_URL}, replace the ` +
-  'export OPENROUTER_API_KEY=... line in your shell profile with it, restart the agent from a new shell, and run ' +
-  'kovo setup --json again.'
+/**
+ * The one line a remote user types in their own terminal. Absolute path: a fresh SSH shell may lack `~/.kovo/bin`.
+ * @param {string} platform `process.platform` of the Kovo machine
+ */
+export const keyPromptCommand = platform =>
+  platform === 'win32' ? '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt' : '~/.kovo/bin/kovo setup --key-prompt'
+
+/** Remote key route: the keys page, the hidden-prompt line, then the OPENROUTER_API_KEY fallback. @param {string} platform */
+export const remoteKeySteps = platform =>
+  `Create a key at ${OPENROUTER_KEYS_URL}, then run this in your own terminal (not through the agent): `
+  + `${keyPromptCommand(platform)} It asks for the key without showing it and saves it to Kovo. `
+  + 'Tell the agent when it is done. Fallback: '
+  + (platform === 'win32'
+    ? 'set an OPENROUTER_API_KEY user environment variable'
+    : 'add export OPENROUTER_API_KEY=<key> to your shell profile')
+  + ', restart the agent from a new shell, and run setup again.'
+
+/** @returns {ConnectRemote} */
+function rejectedRemoteEnvKey(platform) {
+  const text = `OpenRouter rejected the key in OPENROUTER_API_KEY. ${remoteKeySteps(platform)}`
+  return { kind: 'remote', reason: text, action: text, command: keyPromptCommand(platform) }
+}
 
 /** @param {SignInStage} stage @returns {ConnectNeedsHuman} */
 function needsHuman(stage, reason, action, url = null) {
@@ -290,6 +309,72 @@ export async function readProcessStdin() {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+/** A key typed at the hidden prompt can never be longer than this (KEY_RE's maximum); one more byte flags overflow. */
+const PROMPT_BYTES = 513
+
+/**
+ * Read one line from a TTY with echo off (raw mode: the terminal shows nothing while the user types or pastes).
+ * Bytes collect in one fixed buffer that is zeroed before returning.
+ * @param {{ input: NodeJS.ReadStream, output: { write: (text: string) => unknown }, prompt: string }} io
+ * @returns {Promise<{ kind: 'line', text: string } | { kind: 'too_long' } | { kind: 'cancelled' }>}
+ */
+export function readHiddenLine({ input, output, prompt }) {
+  return new Promise(resolve => {
+    const buf = Buffer.alloc(PROMPT_BYTES)
+    let len = 0
+    let overflow = false
+    const finish = result => {
+      input.removeListener('data', onData)
+      input.setRawMode(false)
+      input.pause()
+      buf.fill(0)
+      output.write('\n')
+      resolve(result)
+    }
+    const onData = chunk => {
+      const bytes = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
+      for (const byte of bytes) {
+        if (byte === 0x0d || byte === 0x0a) {
+          const result = overflow ? { kind: 'too_long' } : { kind: 'line', text: buf.toString('utf8', 0, len) }
+          if (typeof chunk !== 'string') chunk.fill(0)
+          return finish(result)
+        }
+        if (byte === 0x03 || (byte === 0x04 && len === 0)) return finish({ kind: 'cancelled' }) // Ctrl-C, Ctrl-D
+        if (byte === 0x7f || byte === 0x08) len = Math.max(0, len - 1)
+        else if (len < PROMPT_BYTES) buf[len++] = byte
+        else overflow = true
+      }
+      if (typeof chunk !== 'string') chunk.fill(0)
+    }
+    output.write(prompt)
+    input.setRawMode(true)
+    input.on('data', onData)
+    input.resume()
+  })
+}
+
+/**
+ * `kovo setup --key-prompt`: ask for the key on the user's own terminal with echo off and validate it with KEY_RE.
+ * @param {{ input: NodeJS.ReadStream, output: { write: (text: string) => unknown } }} io
+ * @returns {Promise<{ kind: 'key', key: string } | { kind: 'no_tty' } | { kind: 'invalid' } | { kind: 'cancelled' }>}
+ */
+export async function promptOpenRouterKey({ input, output }) {
+  if (!input.isTTY || typeof input.setRawMode !== 'function') return { kind: 'no_tty' }
+  const read = await readHiddenLine({ input, output, prompt: 'OpenRouter key: ' })
+  switch (read.kind) {
+    case 'cancelled':
+      return { kind: 'cancelled' }
+    case 'too_long':
+      return { kind: 'invalid' }
+    case 'line': {
+      const key = read.text.trim()
+      return KEY_RE.test(key) ? { kind: 'key', key } : { kind: 'invalid' }
+    }
+    default:
+      throw new CliError(`Unexpected prompt result: ${String(/** @type {any} */ (read).kind)}`)
+  }
+}
+
 /**
  * Pick the key source: `--key-stdin` > `OPENROUTER_API_KEY` > browser sign-in.
  * @returns {Promise<KeyResult>}
@@ -358,7 +443,7 @@ async function checkKey(ctx, { key, source, answer }, origin) {
     return source === 'oauth'
       ? needsHuman('key_check', 'OpenRouter did not accept the new key.', RETRY_OAUTH)
       : source === 'env' && isRemoteSession(ctx.env)
-        ? { kind: 'remote', reason: REJECTED_REMOTE_ENV_KEY, action: REJECTED_REMOTE_ENV_KEY }
+        ? rejectedRemoteEnvKey(ctx.platform)
         : source === 'env'
         ? needsHuman('key_check', 'OpenRouter rejected the key from OPENROUTER_API_KEY.',
           `Unset OPENROUTER_API_KEY, then ${RETRY_KEY[0].toLowerCase()}${RETRY_KEY.slice(1)}`)

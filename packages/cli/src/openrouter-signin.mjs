@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startDetachedNode } from './detached-process.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
-import { isRemoteSession, OPENROUTER_KEYS_URL, prepareOpenRouter, saveOpenRouter, SIGN_IN_TIMEOUT_MS } from './openrouter-auth.mjs'
+import { isRemoteSession, keyPromptCommand, prepareOpenRouter, remoteKeySteps, saveOpenRouter, SIGN_IN_TIMEOUT_MS } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { runWindowsPowerShell } from './runtime/index.mjs'
@@ -40,7 +40,7 @@ const LISTENER_START_MS = 10_000
  *   | {kind:'needs_human', reason:string, action:string, url:string|null}
  *   | {kind:'retry', failure:SignInFailure, action:string, url:string} the previous listener failed (now recorded);
  *     a fresh one waits at `url`
- *   | {kind:'remote', reason:string, action:string} an SSH session: the localhost callback cannot reach the user's
+ *   | {kind:'remote', reason:string, action:string, command:string} an SSH session: the localhost callback cannot reach the user's
  *     browser, so no listener is started and the key route leads
  *   | {kind:'blocked', reason:string, remediation:{title:string, command:string}[]}} SignInResult
  */
@@ -218,11 +218,6 @@ export const waitingResult = (url, fresh) => ({
   url,
 })
 
-/** The remote fallback: the existing OPENROUTER_API_KEY route (never a key pasted into chat). */
-const REMOTE_KEY_STEPS =
-  'If your browser is on another computer, the browser sign-in cannot finish. Create a key at ' +
-  `${OPENROUTER_KEYS_URL}, add export OPENROUTER_API_KEY=<key> to your shell profile, restart the agent from a new ` +
-  'shell, and run setup again. Kovo saves the key, so the line can be removed afterwards.'
 
 /**
  * One non-blocking look at the background sign-in; starts a listener when none is live. Returns within ~10 s.
@@ -235,10 +230,13 @@ const REMOTE_KEY_STEPS =
 export async function browserSignIn(ctx, home, options) {
   if (isRemoteSession(ctx.env) && !options.forceBrowser) {
     stopSignInListener(home)
+    // The hidden-prompt line leads (never a key pasted into chat); OPENROUTER_API_KEY stays the fallback.
+    const steps = remoteKeySteps(ctx.platform)
     return {
       kind: 'remote',
-      reason: `This looks like a remote (SSH) session. ${REMOTE_KEY_STEPS}`,
-      action: `${REMOTE_KEY_STEPS} To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.`,
+      reason: `This looks like a remote (SSH) session, so the browser sign-in cannot finish. ${steps}`,
+      action: `${steps} To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.`,
+      command: keyPromptCommand(ctx.platform),
     }
   }
   const state = readSignInState(home)

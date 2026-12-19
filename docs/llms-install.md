@@ -80,11 +80,16 @@ not on the computer running the browser. Kovo detects this, starts no browser si
 with `data.remote: true` and `data.signInUrl: null`. Relay these steps to the user in full, in your own reply:
 
 1. Create a key at https://openrouter.ai/settings/keys.
-2. Add `export OPENROUTER_API_KEY=<key>` to your shell profile (for example `~/.bashrc` or `~/.zshrc`).
-3. Restart the coding agent from a new shell, then ask it to run setup again (`kovo setup --json`).
+2. Run this one line in your own terminal (not through the agent). It asks for the key without showing it and saves
+   it to Kovo:
+   - macOS or Linux: `~/.kovo/bin/kovo setup --key-prompt`
+   - Windows (PowerShell): `& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`
+3. Tell the agent when it is done; the agent then runs `kovo setup --json` again.
 
-Kovo saves the key, so the line can be removed from the profile afterwards. Never ask the user to paste the key
-into the chat, and never pipe a key the user pasted. If the user forwards the sign-in port themselves, run
+The exact line is also `remediation[0].command`: the USER runs it, never you. Do not run `--key-prompt` yourself
+(without a terminal it only returns `needs_human`), never ask the user to paste the key into the chat, and never pipe
+a key the user pasted. Fallback if the user cannot run it: add `export OPENROUTER_API_KEY=<key>` to the shell profile
+and restart the agent from a new shell. If the user forwards the sign-in port themselves, run
 `kovo setup --json --browser-signin` to use the browser sign-in anyway.
 
 **What the user will see:** a few lines of download progress, then "installed Kovo CLI". No prompts.
@@ -142,7 +147,7 @@ Say one short sentence. Do not explain internals. The common cases:
   and then continues by itself. Keep checking back; you do not need to ask the user to tell you when they are done.
   If the link expired or the sign-in failed, the next run returns a fresh `data.signInUrl`: write that new link out
   in full again.
-- **Remote session (`data.remote` is `true`).** See "Setting up on a remote machine" below.
+- **Remote session (`data.remote` is `true`).** See "Setting up on a remote machine" above.
 - **OpenRouter rejected the key.** "OpenRouter rejected that key. Please sign in again, or paste a different key."
   Run `kovo setup --json` for a fresh sign-in link. If the user has a key, they can pipe it in themselves:
   `kovo setup --json --key-stdin` reads it from stdin (never put it on argv or in the chat).
