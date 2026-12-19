@@ -16,10 +16,22 @@
  *    wait. A `critical` pick that waits posts itself there (`postCriticalWaiter`) and takes itself down once placed.
  *    A waiter whose pid is gone is pruned by readers, so a crashed P0 never holds the pool.
  */
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
-import { TICKET_PRIORITIES, normalizeTicketPriority, type TicketPriority } from './merge-train-priority.mts'
+import {
+  TICKET_PRIORITIES,
+  normalizeTicketPriority,
+  type TicketPriority,
+} from './merge-train-priority.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 
 /** A job yielding every eligible node to a more urgent waiter (never a terminal refusal). */
@@ -27,7 +39,11 @@ export const PRIORITY_YIELD_REASON = 'priority_yield'
 /** Env fallback of a pick's fleet lane (a `KOVO_JOB_*` per-job variable, dispatch-job-env.mts). */
 const JOB_PRIORITY_ENV = 'KOVO_JOB_PRIORITY'
 /** Kinds a `critical` pick may place onto reserved gate headroom. */
-const PREEMPT_JOB_KINDS: readonly string[] = Object.freeze(['coding-worker', 'pre-enqueue-check', 'worker-gate'])
+const PREEMPT_JOB_KINDS: readonly string[] = Object.freeze([
+  'coding-worker',
+  'pre-enqueue-check',
+  'worker-gate',
+])
 /** Non-critical kinds that yield to a waiting `critical` job. */
 const YIELD_JOB_KINDS: readonly string[] = Object.freeze(['coding-worker', 'pre-enqueue-check'])
 const WAITERS_DIR = 'pool-admission-waiters'
@@ -51,7 +67,9 @@ export interface WaiterBoard {
 /** Waiting-board location: beside the pool-leases ledger; `null` (process-local) when the ledger is too. */
 export function admissionBoardDir(env: NodeJS.ProcessEnv = process.env): string | null {
   if (leasesDisabled(env, process.execArgv)) return null
-  const root = env.KOVO_POOL_LEASES_PATH ? dirname(env.KOVO_POOL_LEASES_PATH) : resolveKovoStateDir(env)
+  const root = env.KOVO_POOL_LEASES_PATH
+    ? dirname(env.KOVO_POOL_LEASES_PATH)
+    : resolveKovoStateDir(env)
   return join(root, WAITERS_DIR)
 }
 
@@ -61,7 +79,9 @@ export function placementLane(raw: unknown, env: NodeJS.ProcessEnv = {}): Ticket
   if (given === undefined) return 'normal'
   const lane = normalizeTicketPriority(given)
   if ((TICKET_PRIORITIES as readonly unknown[]).includes(lane)) return lane as TicketPriority
-  throw new TypeError(`priority must be ${TICKET_PRIORITIES.join('|')} or p0..p3 (got ${JSON.stringify(given)})`)
+  throw new TypeError(
+    `priority must be ${TICKET_PRIORITIES.join('|')} or p0..p3 (got ${JSON.stringify(given)})`,
+  )
 }
 
 /** Whether a pick of `jobKind` at `lane` takes the P0 preemption path. */
@@ -100,7 +120,8 @@ export function yieldToCritical(
   waiters: readonly BoardWaiter[],
   selfPid: number,
 ): CriticalYield {
-  if (lane === 'critical' || typeof jobKind !== 'string' || !YIELD_JOB_KINDS.includes(jobKind)) return { kind: 'clear' }
+  if (lane === 'critical' || typeof jobKind !== 'string' || !YIELD_JOB_KINDS.includes(jobKind))
+    return { kind: 'clear' }
   const names = new Set(candidates)
   const nodes = new Set<string>()
   let by: BoardWaiter | null = null
@@ -177,5 +198,9 @@ export function fileBoard(dir: string): WaiterBoard {
 /** In-memory board (tests, and a process-local ledger). */
 export function memoryBoard(): WaiterBoard {
   const m = new Map<string, BoardWaiter>()
-  return { list: () => [...m.values()], put: (k, e) => void m.set(k, e), drop: k => void m.delete(k) }
+  return {
+    list: () => [...m.values()],
+    put: (k, e) => void m.set(k, e),
+    drop: k => void m.delete(k),
+  }
 }

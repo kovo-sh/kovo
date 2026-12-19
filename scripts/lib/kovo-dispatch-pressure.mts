@@ -210,9 +210,11 @@ export async function awaitPressureAdmission(
 
 type AdmitWhy = Extract<Decision, { kind: 'admit' }>['why']
 const isCriticalAdmission = (why: AdmitWhy): boolean =>
-  why.kind === 'exempt' && (why.reason === 'operator_critical' || why.reason === 'critical_priority')
+  why.kind === 'exempt' &&
+  (why.reason === 'operator_critical' || why.reason === 'critical_priority')
 /** `critical_priority` / `operator_critical` for a critical exemption, else the admission kind. */
-const admitTag = (why: AdmitWhy): string => (isCriticalAdmission(why) && why.kind === 'exempt' ? why.reason : why.kind)
+const admitTag = (why: AdmitWhy): string =>
+  isCriticalAdmission(why) && why.kind === 'exempt' ? why.reason : why.kind
 
 async function sleep(ms: number, signal: AbortSignal): Promise<'slept' | 'aborted'> {
   try {

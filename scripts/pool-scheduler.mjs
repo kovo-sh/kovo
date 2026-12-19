@@ -1686,8 +1686,9 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const board = leaseOpts.board ?? priorityBoard(env)
   const contest = yieldToCritical(job, priority, nodes.map((n) => n.name), boardWaiters(board, job), ownerPid)
   const open = contest.kind === 'yield' ? nodes.filter((n) => !contest.nodes.has(n.name)) : nodes
-  const yielded = open.length === 0 && contest.kind === 'yield'
-    ? { action: 'wait', reason: PRIORITY_YIELD_REASON, behind: `${contest.by.job}:critical`, bestHeadroom: null, bestNode: null, rejected: [] }
+  const behind = contest.kind === 'yield' ? `${contest.by.job}:critical` : null
+  const yielded = open.length === 0 && behind
+    ? { action: 'wait', reason: PRIORITY_YIELD_REASON, behind, bestHeadroom: null, bestNode: null, rejected: [] }
     : null
   const select = ({ lastPlacedAt, leases, gateDemand }) => (seen = leases, yielded ?? selectNode(withContainerReservations(
     open, leases, now), job, leaseInflight(leases, now), { lastPlacedAt, requiredCap, gateDemand, ...floor }))
