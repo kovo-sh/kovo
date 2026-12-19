@@ -3,8 +3,8 @@
  * Speculative batch merge train (Bors / GitHub-Merge-Queue style).
  *
  * N ready branches -> ONE combined ephemeral merge tip -> ONE gate. PASS fast-forwards <base> in a single CAS ref update. FAIL
- * (not MAIN_RED) ejects the one member owning every failing test (lib/merge-batch-blame.mts) and re-gates the rest; else each
- * member gates SOLO, one per pool node (lib/merge-batch-solo-fanout.mts); passers land in rolling groups, a red group bisects.
+ * (not MAIN_RED) ejects the culprits a triage model names (lib/merge-batch-smart-triage.mts), else the owners of every failing
+ * test (lib/merge-batch-blame.mts), and re-gates the rest; else each member gates SOLO, one per pool node, rolling landings.
  *
  * Invariants (shared with scripts/merge-stream.sh):
  *   - `main-red.lock` blocks everything unless --clear-red-lock (lock removed only after a PASS landing);
@@ -87,10 +87,11 @@ import { createGateHealthRecorder } from './lib/gate-worker-health-evidence.mts'
 import { createFlakyTracker } from './lib/merge-batch-flaky.mts'
 import { defaultFlakyDispatchDeps } from './lib/flaky-test-dispatch.mts'
 import { isKernelOrCriticalTestFileWithTags } from './test-tiers.ts'
-import { formatSoloFanoutLine, partitionSolo, runBlameEjection, runRollingFanout, soloFanoutSlots } from './lib/merge-batch-solo-fanout.mts'
+import { runBlameEjection, runSoloFanout } from './lib/merge-batch-solo-fanout.mts'
 import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { redGateOwnership } from './lib/merge-batch-static-findings.mts'
+import { createSmartTriage } from './lib/merge-batch-smart-triage.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
   from './lib/merge-batch-publish.mts'
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
@@ -282,6 +283,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const flaky = createFlakyTracker({ repo, stateDir: opts.stateDir, queueDir: opts.queueDir, dryRun: opts.dryRun,
     identityEnv: identityEnv(repo, process.env), isKernelTest,
     now, say, dispatch: { ...defaultFlakyDispatchDeps(say), ...deps.flakyDispatch } })
+  const smartTriage = createSmartTriage({ git, repo, opts, say, model: deps.smartTriageModel }) // SMART-TRIAGE: model names culprits
   const postMergeReview = deps.postMergeReview || startPostMergeReview
   const opusCleared = new Map() // branch sha -> 'PREMERGE_NOTE' (a bound premerge note; the range review may skip)
   let postMerge = null
@@ -634,29 +636,27 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     say(formatPiggybackEjectLine(mix))
     await Promise.all([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
   }
-  async function ejectOrFanout(res, red, retries) { // SPLIT-COST b / typecheck+static findings: eject the owner set, re-gate the rest together
-    const gateLog = res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : ''
-    const { own, lines, note } = redGateOwnership(git, repo, { ...res, gateLog, baseRed: red?.tests ?? [] }, { reach: testReachIn(repo) })
+  async function ejectOrFanout(res, red, retries) { // SMART-TRIAGE first, then SPLIT-COST b / typecheck+static findings blame
+    const gateLog = res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : '', baseRed = red?.tests ?? []
+    if (!res.triaged) return smartTriage(res, { gateLog, baseRed, regate: (rest) => test(rest, 'any'), land: (r) => land(r, retries),
+      eject: (b, note) => set(b.name, 'GATE_FAILED', b.sha, note, res.logPath, null, baseRed),
+      regateFailed: (r) => settleFail({ ...r, triaged: true }, retries), record: (d) => ledger.triage(d, res.baseSha),
+      fallback: () => ejectOrFanout({ ...res, triaged: true }, red, retries) })
+    const { own, lines, note } = redGateOwnership(git, repo, { ...res, gateLog, baseRed }, { reach: testReachIn(repo) })
     for (const line of lines) say(line)
     return runBlameEjection(own, res.group, { record: (o) => ledger.blame(o, res.baseSha), gated: (r) => r.group,
       regate: (rest) => test(rest, 'any'),
       isPass: (r) => r.group.length > 0 && r.pass, land: (r) => land(r, retries), fanout: (g) => soloFanout(g, retries),
       blame: (b, tests) => foldInfraVerdict(blameVerdict(tests.length ? [b] : [], `${b.name} reaches no failing test alone`), {
         inconclusive: (f, detail) => fault([b], 'gate', f, detail, { logPath: res.logPath }),
-        conclusive: () => set(b.name, 'GATE_FAILED', b.sha, note(b, tests), res.logPath, null, red?.tests ?? []) }) })
+        conclusive: () => set(b.name, 'GATE_FAILED', b.sha, note(b, tests), res.logPath, null, baseRed) }) })
   }
   /** Red batch: every member solo (one gate per pool node); passers land in rolling groups as slots free up. */
-  async function soloFanout(group, retries) {
-    const t = now()
-    const slots = soloFanoutSlots(await soloHosts(), localGateState())
-    ledger.soloFanout(group, slots)
-    const solos = await runRollingFanout(group, slots, { now, say, landed: ledger.rollingLand,
+  async function soloFanout(group, retries) { // lib/merge-batch-solo-fanout.mts runSoloFanout; each failure settles on its solo log
+    return runSoloFanout(group, { hosts: soloHosts, local: localGateState, now, say, fanout: ledger.soloFanout, landed: ledger.rollingLand,
       gateOne: async (b, slot) => ledger.solo(await test([b], slot.hint, slot.host)),
-      isPass: (res) => res.group.length > 0 && res.pass, roll: (passers, slot) => rollPassers(passers, slot, retries),
+      roll: (passers, slot) => rollPassers(passers, slot, retries), settle: (res) => settleFail(res, retries),
       isLanded: (res) => ['MERGED', 'WOULD_MERGE'].includes(results.get(res.group[0].name)?.status) })
-    const { passed, failed } = partitionSolo(solos)
-    say(formatSoloFanoutLine({ batch: group.length, nodes: slots.length, passed: passed.length, failed: failed.length, wallMs: now() - t }))
-    for (const res of failed) await settleFail(res, retries) // exact solo log (or MAIN_RED) per failure
   }
   /** One rolling group on a free slot: a lone passer gated on the current base lands as-is, else gate base + group. */
   async function rollPassers(passers, slot, retries) {

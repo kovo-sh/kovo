@@ -1,9 +1,10 @@
 /**
  * Durable ledger of merge-batch split decisions: `<state>/merge-batch-decisions.jsonl`, one JSON row per decision a
  * red batch takes (blame ejection, ambiguous blame, solo fan-out and its per-member results, rolling landings, bisect
- * halves). The same decisions still print to the consumer's stdout/stderr; the ledger is what the live view reads
- * when that stream went to a dead socket. A failed append prints `BATCH_DECISION_LEDGER_WRITE_FAILED` to stderr and
- * never throws: the ledger never stops a landing.
+ * halves, and smart triage's verdicts / ejections / re-gate / fallback). Rows are a discriminated union on `kind`;
+ * readers switch on it with `assertNever`. The same decisions still print to the consumer's stdout/stderr; the
+ * ledger is what the live view reads when that stream went to a dead socket. A failed append prints
+ * `BATCH_DECISION_LEDGER_WRITE_FAILED` to stderr and never throws: the ledger never stops a landing.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,8 +16,40 @@ import { assertNever } from './merge-infra-verdict.mts'
 
 export const BATCH_DECISION_LEDGER_FILE = 'merge-batch-decisions.jsonl'
 
+export type TriageVerdictKind = 'culprit' | 'safe' | 'unsure'
+export type TriageConfidence = 'high' | 'med' | 'low'
+
+/** One smart-triage decision (merge-batch-smart-triage). `batch` is the gated tip of the red batch. */
+export type TriageDecision =
+  | {
+      readonly kind: 'triage_verdict'
+      readonly batch: string
+      readonly branch: string
+      readonly verdict: TriageVerdictKind
+      readonly confidence: TriageConfidence
+      readonly evidence: string
+    }
+  | {
+      readonly kind: 'triage_eject'
+      readonly batch: string
+      readonly branch: string
+      readonly evidence: string
+    }
+  | {
+      readonly kind: 'triage_regate'
+      readonly batch: string
+      readonly branches: readonly string[]
+      readonly outcome: 'pass' | 'fail'
+    }
+  | {
+      readonly kind: 'triage_fallback'
+      readonly batch: string
+      readonly reason: string
+    }
+
 /** One split decision (the `attributeFailingTests` result rides on the blame rows). */
 export type BatchDecision =
+  | TriageDecision
   | {
       readonly kind: 'blame_eject'
       readonly owners: readonly {
@@ -141,6 +174,7 @@ export function createBatchDecisionLedger(o: BatchDecisionLedgerOpts) {
     appendBatchDecision(o.stateDir, { ...decision, at, batchId: o.batchId, baseSha })
   }
   return {
+    triage: (decision: TriageDecision, baseSha?: string) => record(decision, baseSha),
     blame: (own: TestOwnership<{ readonly name: string }>, baseSha?: string) =>
       record(blameDecision(own), baseSha),
     batchFail: (res: LedgerGateResult, baseRed: readonly string[]) =>

@@ -195,7 +195,12 @@ describe('merge-batch solo fan-out', () => {
       .map(l => JSON.parse(l))
     const kinds = ledger.map(r => r.kind)
     assert.equal(kinds[0], 'batch_fail')
-    assert.match(kinds[1], /^blame_(ambiguous|eject)$/)
+    assert.equal(
+      kinds[1],
+      'triage_fallback',
+      'smart triage (no model in a hermetic run) falls back first',
+    )
+    assert.match(kinds[2], /^blame_(ambiguous|eject)$/)
     const fan = ledger.find(r => r.kind === 'solo_fanout')
     assert.deepEqual(fan.members, names)
     assert.equal(fan.nodes.length, 3)
