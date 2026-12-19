@@ -8,11 +8,6 @@
   },
   "allow": [
     {
-      "file": "tests/cq-3-merge-gate.test.ts",
-      "target": "tests/QUARANTINE.json",
-      "reason": "validates the checked-in quarantine manual-entry cap"
-    },
-    {
       "file": "tests/r3-06-quarantine.test.ts",
       "target": "tests/QUARANTINE.json",
       "reason": "verifies the checked-in quarantine schema, cap and retired debt"
