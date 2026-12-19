@@ -19,7 +19,11 @@
  *   3. ONE typecheck of <base> + every mergeable queued ticket merged together, in the same batch
  *      (merge-train-claim-typecheck.mts): a red group settles the owners of its error files `failed` /
  *      STATIC_COLLISION (error files + the <base> / sibling shas they conflict with); an unmapped or shared error
- *      file, unparsable tsc output or a red <base> typecheck settles nobody (the gate decides).
+ *      file, unparsable tsc output or a red <base> typecheck settles nobody (the gate decides). A missing-module
+ *      error is owned by the ONE member deleting / renaming away the module it names.
+ *   4. After a green group typecheck, the gate's static registry on the same tree (merge-train-group-precheck.mts):
+ *      red checks attributed by the batch gate's own line-level blame; owners settle STATIC_COLLISION only once the
+ *      rest (without them) typechecks and passes those checks green. One `GROUP_PRECHECK` line + ledger row per run.
  * Batch placement (`batchPlacement`): the pool registry decides (post-job-remote-offload `isLocalNodeDisabled`).
  * With `local` enabled (or the pool off) the batch runs in a detached worktree under the kovo tmp dir
  * (`~/.cache/kovo/tmp`, never `/tmp`). With `local` disabled it runs on ONE pool node: `pool-scheduler.mjs pick
@@ -43,6 +47,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
+import type { GitRunner } from './merge-batch-blame.mts'
 import { trainGitEnv } from './merge-batch-landing.mts'
 import {
   assertNever,
@@ -61,10 +66,17 @@ import {
   type RestOutcome,
   type RestRegate,
   type RestTypecheckRun,
-  restTypecheckVerdict,
   type SettledTypecheck,
   type TypecheckGroup,
 } from './merge-train-claim-typecheck.mts'
+import {
+  formatGroupPrecheck,
+  groupPrecheckRow,
+  groupStaticScript,
+  groupStaticVerdict,
+  recordGroupPrecheck,
+  restPrecheckVerdict,
+} from './merge-train-group-precheck.mts'
 import { isGeneratedJsonOnlyConflict } from './merge-train-manifest-conflict.mts'
 import { markFailed, queuePath, readQueue } from './merge-train-queue.mjs'
 import { recheckUnverifiedTickets } from './merge-train-unverified-recheck.mts'
@@ -100,6 +112,7 @@ type Pending = {
   readonly id: string
   readonly rev: string
   readonly files: readonly string[]
+  readonly deleted: readonly string[]
   readonly conflicted: readonly string[]
 }
 type CheckRun =
@@ -128,8 +141,11 @@ const FRAME = 'KOVO_QUEUED_RECHECK_FRAME'
 const FRAME_RE = /^KOVO_QUEUED_RECHECK_FRAME (\S+) (\d+) ?([A-Za-z0-9+/=]*)$/
 const CLONES_ARGS = ['--experimental-strip-types', 'scripts/check-clones.ts', '--root', '.']
 const OXFMT_SCRIPT = 'scripts/check-oxfmt-changed.mjs'
-/** pool-profiles job kind of the batch: check-clones is a whole-repo TypeScript parse. */
-const RECHECK_JOB_KIND = 'tsc'
+/**
+ * pool-profiles job kind of the batch: `merge-train-check` (typecheck-sized, the train's own landing checks) is placed
+ * in the `merge-gate` workload class (pool-admission-order `workloadClassOf`), like the batch gate it pre-checks.
+ */
+const RECHECK_JOB_KIND = 'merge-train-check'
 /** spawnSync `timeout: 0` = no wall clock: the scheduler bounds its own ssh connects; a batch runs as long as a local one. */
 const NO_WALL_CLOCK = 0
 const MERGED_COMMIT_ENV = Object.freeze({
@@ -205,12 +221,20 @@ function planTicket(
       : lines(mustGit(repo, ['ls-tree', '-r', '--name-only', tree, '--', ...touched], env)).filter(
           f => want.has(f),
         )
+  const removed = [
+    'diff',
+    '--name-only',
+    '--no-renames',
+    '--diff-filter=D',
+    `${mainSha}...${t.sha}`,
+  ]
+  const deleted = lines(mustGit(repo, removed, env)).filter(f => !skip.includes(f))
   const msg = `queued recheck: ${t.branch} merged onto ${mainSha.slice(0, 12)}`
   const rev = mustGit(repo, ['commit-tree', tree, '-p', mainSha, '-m', msg], {
     ...env,
     ...MERGED_COMMIT_ENV,
   })
-  return { ticket: t, id, rev, files, conflicted: skip }
+  return { ticket: t, id, rev, files, deleted, conflicted: skip }
 }
 
 /**
@@ -571,12 +595,13 @@ async function regateRest(
         kind: 'unchecked',
         reason: `fold left out ${rest.left.map(l => `${l.id} (${l.reason})`).join(',')}`,
       }
-    const step = { rev: rest.rev, script: groupTypecheckScript(rest.rev, 'rest') }
+    const statics = regate.checks.length ? groupStaticScript('rest', regate.checks) : []
+    const step = { rev: rest.rev, script: [...groupTypecheckScript(rest.rev, 'rest'), ...statics] }
     const b = await guardedBatch(repo, mainSha, env, [], step)
     if (b.kind === 'unplaced') return { kind: 'unchecked', reason: `unplaced: ${b.reason}` }
     return { kind: 'ran', read: k => b.frames.get(k) }
   }
-  const { outcome, tc } = restTypecheckVerdict(regate, await restRun())
+  const { outcome, tc } = restPrecheckVerdict(regate, await restRun())
   process.stdout.write(`${restLine(outcome, regate, tc)}\n`)
   return tc
 }
@@ -588,12 +613,23 @@ function restLine(outcome: RestOutcome, regate: RestRegate, tc: SettledTypecheck
   return `QUEUED_RECHECK_TYPECHECK_REST ${outcome.toUpperCase()} owners=${names(regate.owners)} rest=${names(regate.rest)}${why}`
 }
 
+/** merge-batch-blame `GitRunner` over this host's git (a failing call throws unless `allowFail`). */
+function blameRunner(env: Env): GitRunner {
+  return (cwd, args, opts) => {
+    const r = git(cwd, args, env)
+    if (r.status !== 0 && !opts?.allowFail)
+      throw new Error(`git ${args.join(' ')} failed (rc=${r.status}): ${r.err}`)
+    return { ok: r.status === 0, out: r.out }
+  }
+}
+
 const recheckTicket = (j: Pending): RecheckTicket => ({
   id: j.id,
   branch: j.ticket.branch,
   sha: j.ticket.sha,
   rev: j.rev,
   files: j.files,
+  deleted: j.deleted,
   conflicted: j.conflicted,
 })
 
@@ -618,6 +654,7 @@ async function recheckQueue(o: {
   let batch: BatchRun | null = null
   let group: TypecheckGroup | null = null
   let tc: SettledTypecheck = { kind: 'none', reason: 'no batch ran' }
+  let checks: 'tsc' | 'tsc+static' = 'tsc'
   const plumbing = (args: readonly string[]) =>
     git(o.repo, args, { ...o.env, ...MERGED_COMMIT_ENV })
   if (jobs.length > 0) {
@@ -626,11 +663,23 @@ async function recheckQueue(o: {
     } catch (err) {
       tc = { kind: 'error', detail: errorOf(err).detail }
     }
-    const step = group && { rev: group.rev, script: groupTypecheckScript(group.rev, 'group') }
+    const script = (rev: string) => [
+      ...groupTypecheckScript(rev, 'group'),
+      ...groupStaticScript('group', []),
+    ]
+    const step = group && { rev: group.rev, script: script(group.rev) }
     batch = await guardedBatch(o.repo, mainSha, o.env, jobs, step)
     const ran = batch
     if (tc.kind !== 'error' && ran.kind === 'ran') {
-      const v = groupTypecheckVerdict(k => ran.frames.get(k), group, mainSha)
+      const read = (k: string) => ran.frames.get(k)
+      let v = groupTypecheckVerdict(read, group, mainSha)
+      if (v.kind === 'pass' && group) {
+        const say = (line: string) => void process.stdout.write(`${line}\n`)
+        const blameGit = blameRunner(o.env)
+        const s = groupStaticVerdict(read, group, v, { git: blameGit, repo: o.repo, mainSha, say })
+        v = s.tc
+        checks = s.checks
+      }
       tc = v.kind === 'regate' ? await regateRest(o.repo, mainSha, o.env, plumbing, v) : v
     }
   }
@@ -657,6 +706,18 @@ async function recheckQueue(o: {
         { env: o.env },
       ),
   })
+  if (jobs.length > 0) {
+    const row = groupPrecheckRow({
+      at: new Date().toISOString(),
+      unplacedBatch: batch?.kind === 'unplaced',
+      unplaced: counts.unplaced,
+      group,
+      tc,
+      checks,
+    })
+    process.stdout.write(`${formatGroupPrecheck(row)}\n`)
+    recordGroupPrecheck(o.file, row)
+  }
   const tally = Object.entries(counts).map(([k, n]) => `${k}=${n}`)
   tally.push(`unverified_rechecked=${rechecked.started}`)
   const ranOn = batch === null ? 'none' : batch.kind === 'ran' ? batch.where : 'unplaced'
