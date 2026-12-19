@@ -472,7 +472,10 @@ export function selectShardFloorNode(
     return { action: 'wait', reason, bestHeadroom: null, bestNode: null, rejected, floorChecks }
   }
   rows.sort(
-    (a, b) => a.gates - b.gates || b.h.effectiveFreeRatio - a.h.effectiveFreeRatio || a.placedAt - b.placedAt,
+    (a, b) =>
+      a.gates - b.gates ||
+      b.h.effectiveFreeRatio - a.h.effectiveFreeRatio ||
+      a.placedAt - b.placedAt,
   )
   const best = rows[0]
   return {

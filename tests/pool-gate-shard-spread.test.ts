@@ -152,7 +152,12 @@ describe('concurrent sharded merge gates spread across idle gate-capable nodes',
     rows[3] = node(W(3), { load1: 2, load5: 2 })
     const idle = selectNode(rows, 'merge-gate', {}, {})
     assert.equal(idle.node, W(3))
-    const busy = selectNode(rows, 'merge-gate', leaseInflight([agedGateLease(W(3))], Date.now()), {})
+    const busy = selectNode(
+      rows,
+      'merge-gate',
+      leaseInflight([agedGateLease(W(3))], Date.now()),
+      {},
+    )
     assert.equal(busy.action, 'place')
     assert.ok([W(0), W(1), W(2)].includes(busy.node), busy.node)
   })
