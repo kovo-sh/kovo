@@ -96,7 +96,7 @@ test('(b) deleting a file a recent landing added is STALE_REVERT', t => {
   )
 })
 
-test('(b2) orphan root: deleting a root-commit file is clean; a later landing\'s file still flags until Revert-of', t => {
+test("(b2) orphan root: deleting a root-commit file is clean; a later landing's file still flags until Revert-of", t => {
   const env = setup(t)
   assert.equal(env.git('log', '-1', '--format=%P', 'main'), '', 'base is a 0-parent orphan root')
   const [landing] = env.land('add-test', { 'tests/new-guard.test.ts': 'pin\n' })
