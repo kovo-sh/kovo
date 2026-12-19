@@ -8,6 +8,7 @@
  * (`tests/cc-r3-k3-canonical-op-denied.test.ts`).
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
@@ -61,8 +62,8 @@ const patch = (who: string | null, path: string, status: number): Raw => ({
   ),
 })
 
-type Slot = 'before_create' | 'in_grant_window' | 'after_check' | 'after_probe'
-interface Twin {
+export type Slot = 'before_create' | 'in_grant_window' | 'after_check' | 'after_probe'
+export interface Twin {
   /** Where the capability twin sits in host order (default: before the owner's create, outside every window). */
   readonly at?: Slot
   /** The twin's principal (default: the denied outsider) and its status (default: served). */
@@ -73,7 +74,7 @@ interface Twin {
   readonly probeStatus?: number
 }
 
-function request(t: Twin = {}): CausalProofRequest {
+export function request(t: Twin = {}): CausalProofRequest {
   const at = t.at ?? 'before_create'
   // A foreign twin leaves the denial its own uncited session-capability custody (after the readback), so the reject
   // below is the capability binding itself, never the forgery plane.
@@ -97,7 +98,9 @@ function request(t: Twin = {}): CausalProofRequest {
   const handle = (value: string) => ({ kind: 'string', value }) as const
   return {
     family: 'small_domain_transition',
-    ledger: custody(steps.map(([tag, r], i) => ({ origin: ORIGIN, ...r, exchangeId: tag, seq: i + 1 }))),
+    ledger: custody(
+      steps.map(([tag, r], i) => ({ origin: ORIGIN, ...r, exchangeId: tag, seq: i + 1 })),
+    ),
     premises: [],
     probe: 'probe',
     crossTenant: {
@@ -176,4 +179,24 @@ describe('CC-R4 Item 3: clean twins of the canonical outsider never confirm (0 F
   test('FP: a refused probe never confirms', () => {
     rejects(settle(request({ probeStatus: 403 })))
   })
+})
+
+interface SealerPin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly request: CausalProofRequest
+  readonly expected: { readonly confirmed: boolean; readonly rejectCode?: string; readonly reason?: string }
+}
+const CORPUS = 'tests/parity/corpus/r305-cc-r4-canonical-op-denied-fp.json'
+
+describe(`CC-R4 Item 3: ${CORPUS} sealer pins`, () => {
+  const corpus = JSON.parse(readFileSync(new URL(`../${CORPUS}`, import.meta.url), 'utf8')) as {
+    readonly causalSealerPins: readonly SealerPin[]
+  }
+  for (const pin of corpus.causalSealerPins)
+    test(`${pin.side.toUpperCase()}: ${pin.id}`, () => {
+      const r = settle(pin.request)
+      assert.equal(r.confirmed, pin.expected.confirmed, JSON.stringify(r.ok ? null : r.unsat))
+      if (!pin.expected.confirmed) assert.equal(rejects(r), `${pin.expected.rejectCode}:${pin.expected.reason}`)
+    })
 })

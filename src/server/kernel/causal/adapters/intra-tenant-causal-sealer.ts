@@ -143,29 +143,31 @@ export type CitedSmallDomainTransition = Omit<
   SmallDomainTransitionEffect,
   SmallDomainArm | 'outsider' | 'stability' | 'write' | 'entityOrigin' | 'target' | 'probeField'
 > & { readonly [K in SmallDomainArm]: ArmId } & CitedOutsiderCapability & {
-  /** The cited outsider's host persona tenancy (the sealer binds it to `outsiderControl` as the effect's `outsider`). */
-  readonly outsiderTenancy: PersonaTenancy
-  readonly stability: { readonly kind: 're_read'; readonly arm: ArmId }
-  /** Track 3: a dependent-child existence cites its child, twin creates and twin read (`../linked-existence.ts`). */
-  readonly target: SmallDomainTarget<ArmId>
-  /**
-   * Gap 2A W2 (Move 6): a calibrated action-button probe cites the owner's calibration arms. The sealer never names
-   * them, so the calibration's create and submission stay in the write group every quiet window vetoes.
-   */
-  readonly probeField:
-    | Exclude<
-        SmallDomainTransitionEffect['probeField'],
-        { readonly kind: 'calibrated_submitter' | 'calibrated_command' }
-      >
-    | CalibratedSubmitterField<ArmId>
-    | CalibratedCommandField<ArmId>
-}
+    /** The cited outsider's host persona tenancy (the sealer binds it to `outsiderControl` as the effect's `outsider`). */
+    readonly outsiderTenancy: PersonaTenancy
+    readonly stability: { readonly kind: 're_read'; readonly arm: ArmId }
+    /** Track 3: a dependent-child existence cites its child, twin creates and twin read (`../linked-existence.ts`). */
+    readonly target: SmallDomainTarget<ArmId>
+    /**
+     * Gap 2A W2 (Move 6): a calibrated action-button probe cites the owner's calibration arms. The sealer never names
+     * them, so the calibration's create and submission stay in the write group every quiet window vetoes.
+     */
+    readonly probeField:
+      | Exclude<
+          SmallDomainTransitionEffect['probeField'],
+          { readonly kind: 'calibrated_submitter' | 'calibrated_command' }
+        >
+      | CalibratedSubmitterField<ArmId>
+      | CalibratedCommandField<ArmId>
+  }
 /**
  * CC-R3 K3: the outsider's kind, tagged by key (as `crossTenant` tags the request): no `outsiderPeerOwn` seals the
  * bare `peer_denied`; `outsiderPeerOwn` (the same peer served the same operation on its own object) seals the
  * capability-witnessed `canonical_op_denied` (`./cross-tenant-control.ts`), its twin named, never a window poisoner.
  */
-type CitedOutsiderCapability = { readonly outsiderPeerOwn?: never } | { readonly outsiderPeerOwn: ArmId }
+type CitedOutsiderCapability =
+  | { readonly outsiderPeerOwn?: never }
+  | { readonly outsiderPeerOwn: ArmId }
 
 /** A premise handoff (already id-addressed; a seal-minted re-observation has no cited form). */
 export type CitedPremise = Extract<PremiseHandoff, { readonly kind: 'same_epoch_union' }>
@@ -549,7 +551,12 @@ export function smallDomainTransition(
   const outsider: ThirdTenantControl =
     outsiderPeerOwn === undefined
       ? { kind: 'peer_denied', ctrl, tenancy: outsiderTenancy }
-      : { kind: 'canonical_op_denied', ctrl, peerOwn: cite.arm(outsiderPeerOwn), tenancy: outsiderTenancy }
+      : {
+          kind: 'canonical_op_denied',
+          ctrl,
+          peerOwn: cite.arm(outsiderPeerOwn),
+          tenancy: outsiderTenancy,
+        }
   const check = cite.arm(e.stability.arm)
   const target = mapTargetArms(e.target, id => cite.arm(id))
   const f = e.probeField
