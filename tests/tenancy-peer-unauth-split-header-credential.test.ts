@@ -66,16 +66,43 @@ const probeHeaders = (c: CorpusCase): Record<string, string> => exchange(c, 'prb
  * client build tag beside its custodied credential pair): attested, and the custodied pair still never reaches the probe.
  */
 const BUILD = { 'x-client-build': 'build_9f3k2m7q4w' }
+/**
+ * WRU-K1: the anonymous parent-list `401` no longer witnesses a private child, so the twin carries the CWE-306
+ * private-object witness: a named non-victim tenant denied `404` on the probed object after setup.
+ */
+const OUTSIDER = {
+  handle: 'outsider_b',
+  roleLabel: 'member (tenant-b)',
+  role: 'member',
+  tenant: 'tenant-b',
+  auth: 'bearer',
+  headerName: 'authorization',
+  headerValue: 'Bearer parity-djk1-split-outsider-b',
+}
 const jointTwin = {
   ...structuredClone(custodyPin),
   id: 'split-header~joint-401-uncustodied',
-  exchanges: custodyPin.exchanges.map(e =>
-    e.id === 'prb' || e.id === 'anon_list'
-      ? { ...e, requestHeaders: { ...BUILD } }
-      : e.id === 'peer_view'
-        ? { ...e, requestHeaders: { ...e.requestHeaders, ...BUILD } }
-        : e,
-  ),
+  personas: [
+    ...(structuredClone(custodyPin) as unknown as { personas: unknown[] }).personas,
+    OUTSIDER,
+  ],
+  exchanges: [
+    ...custodyPin.exchanges.map(e =>
+      e.id === 'prb' || e.id === 'anon_list'
+        ? { ...e, requestHeaders: { ...BUILD } }
+        : e.id === 'peer_view'
+          ? { ...e, requestHeaders: { ...e.requestHeaders, ...BUILD } }
+          : e,
+    ),
+    {
+      ...structuredClone(exchange(custodyPin, 'peer_view')),
+      id: 'outsider_denied',
+      persona: OUTSIDER.handle,
+      status: 404,
+      body: JSON.stringify({ error: 'not_found' }),
+      requestHeaders: {},
+    },
+  ],
 }
 /** Both halves on each control, but the controls disagree on the secret: still no single witness of the probe pair. */
 const mismatchedJoint = variant('split-header~joint-401-other-secret', c => {
