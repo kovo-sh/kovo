@@ -1,10 +1,11 @@
 /**
  * `missing_authentication` (CWE-306) anon-carrier Rule 8 (ABN R4): the cookie-only authenticated sibling `a` need not
- * carry the witness's exact cookie-name set. On a standard CSRF-cookie route the anonymous jar holds only the CSRF
- * cookie (plus a flash cookie the probe's redirect sets) while the persona sends CSRF + session cookies, so name-set
- * equality was unsatisfiable. The bedrock stays: `a` is a cookie-only, wire-authenticated 2xx replay of the guard
- * request; the witness carries EXACTLY the post-probe jar (sent ∪ set-cookie, verbatim) and is refused
- * `unauthenticated`; the windows stay quiet.
+ * carry the witness's exact cookie-name set, only a superset of it. On a standard CSRF-cookie route the anonymous jar
+ * holds only the CSRF cookie while the persona sends CSRF + session cookies, so name-set equality was unsatisfiable.
+ * The bedrock stays: `a` is a cookie-only, wire-authenticated 2xx replay of the guard request carrying every name the
+ * witness carries (R3-05 review: a name the probe freshly mints that no authenticated replay carries leaves the
+ * witness's refusal vacuous); the witness carries EXACTLY the post-probe jar (sent ∪ set-cookie, verbatim) and is
+ * refused `unauthenticated`; the windows stay quiet.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -137,15 +138,32 @@ const rejected = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.evidence?.rejectedBy, 'probe_not_anonymous', v.reason)
 }
 
-describe('missing_authentication anon-carrier Rule 8: cookie-only sibling, no cookie-name set equality', () => {
+describe('missing_authentication anon-carrier Rule 8: cookie-only sibling carrying a superset of the witness names', () => {
   test('witness jar ["csrftoken"], cookie-only sibling ["csrftoken","sessionid"] -> CONFIRMED', () => {
     const v = verdict(probe(), witness(ANON_CSRF))
     assert.equal(v.confirmed, true, v.reason)
   })
 
-  test('witness jar ["csrftoken","messages"] (flash set by the redirect), same sibling -> CONFIRMED', () => {
-    const v = verdict(probe(FLASH), witness(`${ANON_CSRF}; ${FLASH}`))
+  test('witness jar ["csrftoken","messages"], sibling also carries "messages" -> CONFIRMED', () => {
+    const names = ['csrftoken', 'sessionid', 'messages']
+    const sibling = owner('ex-guard-authed', 200, {
+      pathAndQuery: SIBLING,
+      body: '<p>import ready</p>',
+      requestHeaders: {
+        'content-type': FORM,
+        cookie: `${OWNER_COOKIE}; messages=flash-owner-9d3b7f1a`,
+      },
+      wireCredentialProvenance: { ...WIRE, cookieNames: names, vaultCookieNames: names },
+    })
+    const v = verdict(probe(FLASH), witness(`${ANON_CSRF}; ${FLASH}`), sibling)
     assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('R3-05: the probe mints a name no cookie-only authenticated replay carries -> REJECTED', () => {
+    // The guard may authenticate only by `sessionid`: any jar without it is refused, so the 401 judges nothing.
+    rejected(verdict(probe(FLASH), witness(`${ANON_CSRF}; ${FLASH}`)))
+    const elevated = 'app_auth=elevated-by-probe-4f8a2c6e1b9d'
+    rejected(verdict(probe(elevated), witness(`${ANON_CSRF}; ${elevated}`)))
   })
 
   test('clean twin #1: a sign-up probe mints a valid session; the full minted jar is served -> REJECTED', () => {

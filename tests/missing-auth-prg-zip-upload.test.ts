@@ -2,8 +2,8 @@
  * `missing_authentication` (CWE-306) PRG anonymous upload / mutation flows after the anon-carrier Rule 7 subtraction:
  * a cookie the anonymous response freshly mints (a flash notice) is no veto of its own; it joins the rule 8
  * post-probe session, which must be witnessed still refused as unauthenticated on the sibling guard while a
- * wire-authenticated replay authenticated by its `Cookie` alone is served (its cookie names need not equal the
- * witness's, ABN R4). Pending-signup and public-form decoys stay rejected.
+ * wire-authenticated replay authenticated by its `Cookie` alone, carrying every cookie name of that session, is served
+ * (ABN R4: a superset of the names, not an equal set). Pending-signup and public-form decoys stay rejected.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -272,9 +272,8 @@ describe('missing_authentication PRG anonymous upload with a freshly minted cook
     rejected(verdict(flow({ prb, post: [witness(`app_session=${SESS}`)] })), 'probe_not_anonymous')
   })
 
-  test('(d) the cookie-only authenticated replay need not carry the minted flash cookie name (ABN R4) -> CONFIRMED', () => {
-    const v = verdict(flow({ names: [] }))
-    assert.equal(v.confirmed, true, v.reason)
+  test('(b) R3-05: no cookie-only authenticated replay carries the minted flash cookie name -> REJECTED', () => {
+    rejected(verdict(flow({ names: [] })), 'probe_not_anonymous')
   })
 
   test('(b) public-form decoy: no cookie-only authenticated replay of the guard (it also sends a Bearer) -> REJECTED', () => {

@@ -32,10 +32,10 @@
  *      EXACTLY the post-probe session pairs, served a typed `unauthenticated` outcome, while a wire-authenticated
  *      replay of that same request is served a non-denied 2xx, authenticated by its `Cookie` alone (R3-05 review: a
  *      replay that also carries a bearer / API-key header, on the request or the wire, proves a route that may never
- *      read the session cookie, so its 401 for the session proves nothing); its cookie names need not equal the
- *      witness's (ABN R4: an anonymous jar of only a CSRF / flash cookie never holds the persona's session name, so
- *      name equality is unsatisfiable): the witness's verdict judges the exact, complete post-probe jar, and the
- *      cookie-only replay proves that request's target authenticates by `Cookie`; and every exchange
+ *      read the session cookie, so its 401 for the session proves nothing); its cookie names must include every name
+ *      the witness carries (ABN R4: an anonymous jar of only a CSRF cookie never holds the persona's session name, so
+ *      name equality is unsatisfiable; R3-05 review: a name the probe freshly mints that no authenticated replay
+ *      carries leaves the witness's refusal vacuous, as the guard may never read that name); and every exchange
  *      strictly between the probe and that replay provably did not commit, or is a safe-method read repeating a request
  *      its actor sent before the first anonymous-session issuer (R3-05 review: a side-channel sign-in such as a
  *      device-pairing code elevates the session without its cookie value, and a revocation committed before the replay,
@@ -308,6 +308,11 @@ const settledRead = (x: Entry, prior: readonly Entry[], c: Same): boolean =>
   c.rules.witnessOutcome(x) !== 'other' ||
   (isSafeMethod(x) &&
     prior.some(p => p.step.actor.handle === x.step.actor.handle && sameRequest(p, x, c)))
+/** Rule 8: every cookie name the witness `w` sends is one the authenticated replay `a` sends too. */
+const cookieNamesWithin = (w: Entry, a: Entry): boolean => {
+  const names = new Set((requestCookiePairs(a.step) ?? []).map(([n]) => n))
+  return (requestCookiePairs(w.step) ?? []).every(([n]) => names.has(n))
+}
 /**
  * Rule 8: `a` sends a well-formed, non-empty `Cookie` and can authenticate only through it (no other credential header
  * on the request or the wire).
@@ -445,6 +450,7 @@ export function anonymousCarriers(
           a =>
             a !== w &&
             sameRequest(a, w, same) &&
+            cookieNamesWithin(w, a) &&
             cookieOnlyCarrier(a, rules) &&
             authenticated2xx(a),
         )
