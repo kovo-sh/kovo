@@ -20,23 +20,24 @@ const KEY = 'sk-or-v1-typed-at-the-hidden-prompt'
 
 /** A fake TTY stdin that records raw-mode calls and delivers `chunks` once the reader is listening. */
 function fakeTty(chunks: (string | Buffer)[], isTTY = true) {
-  const input = Object.assign(new EventEmitter(), {
-    isTTY,
-    rawCalls: [] as boolean[],
+  class FakeStdin extends EventEmitter {
+    isTTY = isTTY
+    rawCalls: boolean[] = []
     setRawMode(on: boolean) {
       this.rawCalls.push(on)
       return this
-    },
+    }
     resume() {
       queueMicrotask(() => {
         for (const chunk of chunks) this.emit('data', chunk)
       })
       return this
-    },
+    }
     pause() {
       return this
-    },
-  })
+    }
+  }
+  const input = new FakeStdin()
   let written = ''
   const output = { write: (text: string) => ((written += text), true) }
   return { input, output, written: () => written }
@@ -111,9 +112,9 @@ test('setup --key-prompt with an invalid key stops before any setup step', async
 })
 
 test('setup --key-prompt saves the typed key through the --key-stdin path and never prints it', async t => {
-  const { cli, setup, calls } = harness(t)
+  const { cli, calls } = harness(t)
   let received: string | null = null
-  setup.connectOpenRouter = async (_ctx: unknown, _conn: unknown, options: Record<string, any>) => {
+  const connectOpenRouter = async (_ctx: unknown, _conn: unknown, options: Record<string, any>) => {
     calls.push('model_key_direct')
     assert.equal(options.keyStdin, true)
     received = await options.readStdin()
@@ -127,7 +128,7 @@ test('setup --key-prompt saves the typed key through the --key-stdin path and ne
     }
   }
   const result = await cli(['setup', '--json', '--key-prompt', '--app-current'], {
-    setup: { promptKey: async () => ({ kind: 'key', key: KEY }) },
+    setup: { promptKey: async () => ({ kind: 'key', key: KEY }), connectOpenRouter },
   })
   assert.equal(result.code, 0, result.stderr)
   assert.equal(received, KEY)
