@@ -117,7 +117,9 @@ export function probeIntentCustodyOf(
   // The submitter may sit in any form the baseline declares (an action-button form beside the field's edit form): the
   // kernel binds the probe's request line to the cited form key and judges it.
   const carried = baseline.forms.flatMap(f =>
-    f.submitters.filter(s => carries(claim.probe, s)).map(submitter => ({ formKey: f.key, submitter })),
+    f.submitters
+      .filter(s => carries(claim.probe, s))
+      .map(submitter => ({ formKey: f.key, submitter })),
   )
   if (carried.length === 0) return { kind: 'body_field' }
   const [only] = carried

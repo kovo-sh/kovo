@@ -57,7 +57,11 @@ const page = (id: string, status = 'pending'): string =>
   `<select name="status">${STATUSES.map(v => option(v, status)).join('')}</select>` +
   '<button type="submit">Save</button></form></body></html>'
 
-const persona = (id: string, tenant: string | null, role: string | null): CodingProvePersonaInfo => ({
+const persona = (
+  id: string,
+  tenant: string | null,
+  role: string | null,
+): CodingProvePersonaInfo => ({
   id,
   tenant,
   role,
@@ -299,7 +303,11 @@ describe('Gap 1 Move 6 host -> kernel bridge: planSmallDomainTransition -> evalu
     assert.equal(s.result?.family, 'small_domain_transition')
   })
 
-  const rejecting: readonly { readonly id: string; readonly round: Round; readonly want: string }[] = [
+  const rejecting: readonly {
+    readonly id: string
+    readonly round: Round
+    readonly want: string
+  }[] = [
     {
       id: 'wrong direction: an approve probe claimed as pending -> rejected',
       round: { after: 'rejected' },
