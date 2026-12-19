@@ -43,7 +43,7 @@ import {
   projectFactEvidence,
 } from '../support/typed-outcome.ts'
 import { requestOperation } from '../support/observed-operation.ts'
-import { bodyNamesId } from '../support/response-body-names.ts'
+import { bodyNamesId, responseBodyPlane } from '../support/response-body-names.ts'
 import * as epochs from '../support/prior-grant-epoch.ts'
 import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 import { wireBodyIdentity } from '../support/wire-body-identity.ts'
@@ -461,10 +461,16 @@ function denied(c: Ctx, x: Fx, tokens: Path): boolean {
   const gone = o.kind === 'not_found' && x.isReadOperation && ownerLive(c, x)
   return (bounce || gone) && sessionSurvives(c, x, tokens)
 }
+/**
+ * `f` binds `s` as a record: a request mention, a decoded-JSON leaf or an object id. The vector `keep` filter drops on
+ * it, so it never credits `names`' fail-closed arms (a raw-text substring, an undecidable body); `opaque` rejects those.
+ */
+const namesRecord = (v: V, f: Fx, s: string): boolean =>
+  mentions(v, f, s) || leaves(f.responseJson)?.has(s) === true || f.objectIds.includes(s)
 const notEntitled = (c: Ctx) => (f: Fx) =>
   f !== c.probe &&
   exactKey(f) !== exactKey(c.probe) &&
-  !c.i.inferiorEntitledIds.some(e => names(c.v, f, e.id))
+  !c.i.inferiorEntitledIds.some(e => namesRecord(c.v, f, e.id))
 
 function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anchor: Fx } {
   const first = c.ents[0]?.fx,
@@ -472,9 +478,16 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
   if (!first || !last) return { err: 'premise_entitlement_missing' }
   const { v } = c,
     keep = notEntitled(c)
-  // An undecodable request or walk-exhausted response cannot be classified entitled / unentitled: never drop it.
+  // An undecodable request, walk-exhausted response or cut / lossy / unsealed body (`unknown` plane) cannot be
+  // classified entitled / unentitled: never drop it.
   const opaque = (actor: string): boolean =>
-    c.pre.some(x => by(x, actor) && (requestText(v, x) === null || leaves(x.responseJson) === null))
+    c.pre.some(
+      x =>
+        by(x, actor) &&
+        (requestText(v, x) === null ||
+          leaves(x.responseJson) === null ||
+          responseBodyPlane(v, x).kind === 'unknown'),
+    )
   if (ab.kind === 'temporal') {
     if (opaque(c.a)) return { err: 'premise_tenant_global_shift' }
     const p0 = get(c, ab.preEntitlementProbeId)
