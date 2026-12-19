@@ -33,7 +33,8 @@
  *      {@link formattedMints}, or a `slug` / `uuid` mint the host canary ledger attests, see {@link ledgerMints}) that no other recorded exchange ever sends in any decoded spelling or any random-body
  *      window (nobody else could have planted it, encoded, case-folded or split across fields) and that no exchange before the probe ever returned (fresh). A canary inside
  *      a binary / ZIP upload counts only through the host's `binaryUploadCanariesCarried` attestation
- *      (`missing-authentication-binary-upload.ts`): a `scanned` probe upload carries its attested canaries, and any
+ *      (`missing-authentication-binary-upload.ts`): a `scanned` probe upload carries its attested seed canaries and
+ *      those attested formatted / ledger mints the round's host ledger holds ({@link uploadedRoundMints}), and any
  *      other exchange's upload plants a canary when it is not `scanned` or holds an attested window of it;
  *   3. an authenticated, non-soft-denied 2xx `GET` before the probe (`beforeRead`) and a later one (`afterRead`)
  *      exist whose recorded `pathAndQuery` resolves to EXACTLY the PRG `Location` target (origin, path and query; a
@@ -326,6 +327,27 @@ function ledgerMints(plane: string, hostMints: readonly string[]): readonly Host
 }
 
 /**
+ * The probe's host-attested binary upload canaries (`binaryUploadCanariesCarried`) that are THIS round's host-minted
+ * formatted ({@link formattedMints}) or ledger ({@link ledgerMints}) canaries. Unlike the text plane, an uploaded
+ * `email` / `url` mint is credited only when the round's host canary ledger (`hostMints`) holds that exact value: the
+ * upload's bytes never reach the kernel, so a value the ledger does not attest (unminted, or minted in another round)
+ * is never a canary, and a receipt replay (no ledger) credits none (fail closed). Each value is judged alone, so two
+ * attested values never join into one mint.
+ */
+function uploadedRoundMints(
+  uploaded: readonly string[],
+  hostMints: readonly string[],
+): readonly HostCanary[] {
+  const minted = new Set(hostMints)
+  return [...new Set(uploaded)]
+    .filter(v => minted.has(v))
+    .flatMap(v => {
+      const formatted = formattedMints(v).filter(c => c.value === v)
+      return formatted.length > 0 ? formatted : ledgerMints(v, [v])
+    })
+}
+
+/**
  * Another exchange could have planted `canary`: its decoded request plane carries any {@link CANARY_WINDOW_CHARS}
  * window of the canary's random body (case-insensitive). A literal match alone misses an encoded (`%5F`, `\u005f`),
  * case-folded or split-across-fields plant that the server decodes / joins into the stored canary. An unreadable request
@@ -374,17 +396,14 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
         'the anonymous PRG request body has no readable wire text to take a host canary from.',
     }
   const plane = decodedPlaneSpellings(sent.text, sent.body)
+  const uploaded = binaryUploadCanaries(probe.binaryUploadCanariesCarried)
   const canaries = [
-    ...[
-      ...new Set([
-        ...sent.text.split(/[^A-Za-z0-9_-]+/),
-        ...binaryUploadCanaries(probe.binaryUploadCanariesCarried),
-      ]),
-    ]
+    ...[...new Set([...sent.text.split(/[^A-Za-z0-9_-]+/), ...uploaded])]
       .filter(isHighEntropyTenancyCanary)
       .map(seedCanary),
     ...formattedMints(plane),
     ...ledgerMints(plane, hostMints),
+    ...uploadedRoundMints(uploaded, hostMints),
   ]
   if (canaries.length === 0)
     return {

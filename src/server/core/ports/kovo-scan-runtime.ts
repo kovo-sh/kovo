@@ -67,6 +67,12 @@ export interface RuntimeHttpRequest {
   readonly leaseToken?: string
   /** C93 M1: the hop's host-stamped caller (its broker jar budget + quiesce attribution). Absent => `run_session`. */
   readonly caller?: RuntimeRoundCaller
+  /**
+   * The sending prove round's host canary ledger plaintexts (`kovo.mint`, formatted `slug` / `uuid` / `email` / `url`
+   * mints included) at send time: the transport attests exactly these inside a binary upload's bytes (the fact keeps
+   * the bytes as a digest only). Absent => no prove round sent the hop (only `kovo_*` seed canaries are attested).
+   */
+  readonly roundMints?: readonly string[]
 }
 
 /**

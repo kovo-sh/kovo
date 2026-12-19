@@ -437,6 +437,8 @@ async function sendAdmittedExchange(
           session: p.sessionKey,
           caller: state.caller,
           ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
+          // This round's host canary ledger so far: the egress attests these inside binary upload bytes.
+          roundMints: state.canaries.map(c => c.plaintext),
         },
         p.signal,
         // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.

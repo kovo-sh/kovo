@@ -303,6 +303,8 @@ export function createSeamSend(
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(proveHop && req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
       ...(custody ? { hostCustody: custody } : {}),
+      // The round's host canary ledger: the egress attests exactly these values inside a binary upload's bytes.
+      ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
       // The prove round's held exclusive quiesce lease (its worker + token ride the broker request).
       ...(hold ? { quiesce: hold } : {}),
       // C93 M1: the hop's caller (a swarm worker sends under its own worker-scoped broker assignment).

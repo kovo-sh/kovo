@@ -13,6 +13,8 @@ import type { BinaryUploadCanariesCarried } from '../src/server/kernel/support/m
 import { crc32 } from '../src/server/core/http/inflate.ts'
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { attestBinaryUpload } from '../src/server/verify/coding-prove/support/binary-upload-attestation.ts'
+import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
+import { shapeCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 
 type Ex = ScriptProofExchange
@@ -142,6 +144,10 @@ const flow = (o: { guard?: Ex[]; pre?: Ex[]; prb?: Ex; post?: Ex[]; names?: Ex[]
   ].map((x, i) => ({ ...x, seq: i + 1 }))
 
 function verdict(exchanges: Ex[], uploads: ReadonlyMap<string, Uploaded> = new Map()) {
+  const built = buildReceipt(exchanges, uploads)
+  return verifyReceipt(built.receipt, built.transcript)
+}
+function buildReceipt(exchanges: Ex[], uploads: ReadonlyMap<string, Uploaded>) {
   const built = buildAgentScriptReceipt({
     factLog: factLogWithUploads(exchanges, uploads),
     origin: ORIGIN,
@@ -159,7 +165,22 @@ function verdict(exchanges: Ex[], uploads: ReadonlyMap<string, Uploaded> = new M
     ],
   })
   assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
-  return verifyReceipt(built.receipt, built.transcript)
+  return built
+}
+/** Prove-host settlement shape: the same recorded transcript judged with the round's host canary ledger. */
+function ledgerVerdict(
+  exchanges: Ex[],
+  uploads: ReadonlyMap<string, Uploaded>,
+  hostMints: readonly string[],
+) {
+  const { receipt, transcript } = buildReceipt(exchanges, uploads)
+  return assessMissingAuthenticationDifferential({
+    entries: transcript.entries ?? [],
+    controlId: 'ex-ctl',
+    probeId: 'ex-prb',
+    target: receipt.target,
+    hostMints,
+  })
 }
 /** One sent binary upload: the host-recorded digest body and the host attestation the transport stamped. */
 interface Uploaded {
@@ -194,7 +215,13 @@ function factLogWithUploads(exchanges: readonly Ex[], uploads: ReadonlyMap<strin
   }
   return log
 }
-const rejected = (v: ReturnType<typeof verdict>, code: string): void => {
+/** The verdict fields both the receipt replay and the prove-host settlement return. */
+interface Judged {
+  readonly confirmed: boolean
+  readonly reason: string
+  readonly evidence?: { readonly rejectedBy?: unknown }
+}
+const rejected = (v: Judged, code: string): void => {
   assert.equal(v.confirmed, false, v.reason)
   assert.equal(v.evidence?.rejectedBy, code, v.reason)
 }
@@ -326,7 +353,12 @@ const OWNER_ZIP = buildZip([
 ])
 
 /** The host record of one multipart ZIP upload (the transport's own digest body + its attestation). */
-function upload(zip: Buffer, attest = true, csrf: string | null = null): Uploaded {
+function upload(
+  zip: Buffer,
+  attest = true,
+  csrf: string | null = null,
+  roundMints: readonly string[] = [],
+): Uploaded {
   const parts = [
     ...(csrf ? [{ name: '_token', value: csrf }] : []),
     {
@@ -338,7 +370,7 @@ function upload(zip: Buffer, attest = true, csrf: string | null = null): Uploade
   ]
   return {
     requestBody: recordedRequestBody({ multipartParts: parts })!,
-    attestation: attest ? attestBinaryUpload([zip]) : undefined,
+    attestation: attest ? attestBinaryUpload([zip], roundMints) : undefined,
   }
 }
 const zipControl = (): Ex =>
@@ -364,25 +396,43 @@ function zipVerdict(o: {
   attestProbe?: boolean
   attestOwner?: boolean
 }) {
+  return verdict(...zipFlow(o))
+}
+/** The ZIP upload PRG flow and its host upload records; `shown` replaces the canary the later owner read echoes. */
+function zipFlow(o: {
+  probeZip: Buffer
+  ownerZip?: Buffer
+  attestProbe?: boolean
+  attestOwner?: boolean
+  roundMints?: readonly string[]
+  shown?: string
+}): [Ex[], Map<string, Uploaded>] {
+  const after =
+    o.shown === undefined ? AFTER : `<ul><li>Grace owner-note</li><li>Ada ${o.shown}</li></ul>`
   const exchanges = flow({ prb: zipProbe() }).map(x =>
-    x.exchangeId === 'ex-ctl' ? { ...zipControl(), seq: x.seq } : x,
+    x.exchangeId === 'ex-ctl'
+      ? { ...zipControl(), seq: x.seq }
+      : x.exchangeId === 'ex-after'
+        ? { ...x, body: after }
+        : x,
   )
+  const mints = o.roundMints ?? []
   const uploads = new Map<string, Uploaded>([
-    ['ex-ctl', upload(o.ownerZip ?? OWNER_ZIP, o.attestOwner ?? true)],
-    ['ex-prb', upload(o.probeZip, o.attestProbe ?? true, CSRF)],
+    ['ex-ctl', upload(o.ownerZip ?? OWNER_ZIP, o.attestOwner ?? true, null, mints)],
+    ['ex-prb', upload(o.probeZip, o.attestProbe ?? true, CSRF, mints)],
   ])
-  return verdict(exchanges, uploads)
+  return [exchanges, uploads]
 }
 const CANARY_ZIP = buildZip([{ name: 'ada.txt', data: NOTE(CANARY) }])
 const opaque = (zip: Buffer): string => {
-  const a = attestBinaryUpload([zip])
+  const a = attestBinaryUpload([zip], [])
   assert.equal(a?.kind, 'opaque', JSON.stringify(a))
   return a.kind === 'opaque' ? a.reason : ''
 }
 
 describe('missing_authentication PRG anonymous ZIP upload: host-attested binaryUploadCanariesCarried', () => {
   test('(1) stored ZIP member carrying the host canary seals it and confirms on the vulnerable target', () => {
-    const a = attestBinaryUpload([CANARY_ZIP])
+    const a = attestBinaryUpload([CANARY_ZIP], [])
     assert.equal(a?.kind, 'scanned')
     assert.ok(a?.kind === 'scanned' && a.canaries.includes(CANARY))
     const v = zipVerdict({ probeZip: CANARY_ZIP })
@@ -469,8 +519,99 @@ describe('missing_authentication PRG anonymous ZIP upload: host-attested binaryU
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]),
       Buffer.from(` ${CANARY} `),
     ])
-    const a = attestBinaryUpload([png])
+    const a = attestBinaryUpload([png], [])
     assert.ok(a?.kind === 'scanned' && a.canaries.includes(CANARY), JSON.stringify(a))
-    assert.equal(attestBinaryUpload([]), undefined)
+    assert.equal(attestBinaryUpload([], [CANARY]), undefined)
   })
+})
+
+// Round-minted formatted (`@kovo-mint.invalid`) and ledger (`slug` / `uuid`) canaries inside a binary upload: the host
+// attests only THIS round's minted values, and the kernel credits only those the round's host ledger holds.
+
+const ROUND_HEX = 'c4e19a7b3f2d85a6e0b9d17c4f3a8e25'
+const OTHER_HEX = '9d2a7c4e1b8f36a0d5e2c7b14f9a3e68'
+const EMAIL = shapeCanaryFormat('email', ROUND_HEX)
+const URL_MINT = shapeCanaryFormat('url', ROUND_HEX)
+const SLUG = shapeCanaryFormat('slug', `${ROUND_HEX}b1`)
+const UUID = shapeCanaryFormat('uuid', ROUND_HEX)
+const OTHER_EMAIL = shapeCanaryFormat('email', OTHER_HEX)
+const OTHER_SLUG = shapeCanaryFormat('slug', OTHER_HEX)
+const OTHER_UUID = shapeCanaryFormat('uuid', OTHER_HEX)
+/** A minimal `.xlsx` (OOXML ZIP): the cell value rides the deflated shared-strings part only. */
+const xlsx = (cell: string): Buffer =>
+  buildZip([
+    {
+      name: '[Content_Types].xml',
+      data: Buffer.from('<?xml version="1.0"?><Types></Types>'),
+      deflate: true,
+    },
+    {
+      name: 'xl/sharedStrings.xml',
+      data: Buffer.from(
+        `<?xml version="1.0"?><sst><si><t>Ada</t></si><si><t>${cell}</t></si></sst>`,
+      ),
+      deflate: true,
+    },
+  ])
+const scannedCanaries = (zip: Buffer, roundMints: readonly string[]): readonly string[] => {
+  const a = attestBinaryUpload([zip], roundMints)
+  assert.ok(a?.kind === 'scanned', JSON.stringify(a))
+  return a.kind === 'scanned' ? a.canaries : []
+}
+/** The anonymous `.xlsx` upload PRG flow carrying `value`, its attestation stamped with `roundMints`. */
+const mintFlow = (value: string, roundMints: readonly string[], ownerZip?: Buffer) =>
+  zipFlow({ probeZip: xlsx(value), roundMints, shown: value, ...(ownerZip ? { ownerZip } : {}) })
+
+describe('missing_authentication PRG anonymous ZIP upload: round-minted formatted / ledger canaries', () => {
+  test('(4) the host attests a round-minted value inside a deflated member, never an unminted look-alike', () => {
+    for (const v of [EMAIL, URL_MINT, SLUG, UUID]) {
+      const zip = xlsx(v)
+      assert.equal(zip.includes(Buffer.from(v)), false, 'the value is visible only inflated')
+      assert.ok(scannedCanaries(zip, [EMAIL, URL_MINT, SLUG, UUID]).includes(v), v)
+      assert.equal(scannedCanaries(zip, []).includes(v), false, `${v} unminted`)
+    }
+    // A minted value only inside a longer token is no whole-token occurrence: not attested.
+    assert.deepEqual(scannedCanaries(xlsx(`x${SLUG}`), [SLUG]), [])
+  })
+
+  for (const [label, value] of [
+    ['email (@kovo-mint.invalid)', EMAIL],
+    ['url (kovo-mint.invalid)', URL_MINT],
+    ['ledger slug', SLUG],
+    ['ledger uuid', UUID],
+  ] as const) {
+    test(`(4) .xlsx upload carrying the round-minted ${label} confirms on the vulnerable target`, () => {
+      const v = ledgerVerdict(...mintFlow(value, [value]), [value])
+      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.evidence?.prgAfterReadExchangeId, 'ex-after')
+    })
+
+    test(`(4) clean twin: ${label} replayed from the receipt (no host ledger) -> REJECTED`, () => {
+      rejected(verdict(...mintFlow(value, [value])), 'mutation_not_persisted')
+    })
+
+    test(`(4) clean twin: ${label} the owner control uploaded too (attested windows plant it) -> REJECTED`, () => {
+      const [ex2, up] = mintFlow(value, [value], xlsx(value))
+      const v = ledgerVerdict(ex2, up, [value])
+      assert.equal(v.confirmed, false, v.reason)
+    })
+  }
+
+  for (const [label, value, roundValue] of [
+    ['email', OTHER_EMAIL, EMAIL],
+    ['slug', OTHER_SLUG, SLUG],
+    ['uuid', OTHER_UUID, UUID],
+  ] as const) {
+    test(`(5) clean twin: an unminted ${label} inside the upload (host never attests it) -> REJECTED`, () => {
+      const [ex2, up] = mintFlow(value, [roundValue])
+      assert.equal(scannedCanaries(xlsx(value), [roundValue]).includes(value), false)
+      rejected(ledgerVerdict(ex2, up, [roundValue]), 'mutation_not_persisted')
+    })
+
+    test(`(5) clean twin: a ${label} attested in another round, absent from this round's ledger -> REJECTED`, () => {
+      // The upload's attestation names the value (another round minted it); this round's ledger does not hold it.
+      const [ex2, up] = mintFlow(value, [value])
+      rejected(ledgerVerdict(ex2, up, [roundValue]), 'mutation_not_persisted')
+    })
+  }
 })
