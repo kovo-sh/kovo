@@ -348,6 +348,19 @@ export const KIS_SNAPSHOT_JSON_CEILING = 4 * 1024 * 1024 // kovo-cap: physical: 
 export const KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES = 32 * 1024 * 1024 // kovo-cap: physical: KIS archive member inflate ceiling
 
 /**
+ * Physical zip-bomb ceiling on the ZIP members the host inflates to attest the canaries a binary upload carries
+ * (`binaryUploadCanariesCarried`; 4 MiB summed over one request's members, 4x the 1 MiB in-memory request body bound).
+ * Past it the upload is attested `opaque` (it carries no canary and may have planted any: fail closed), never truncated.
+ */
+export const BINARY_UPLOAD_INFLATE_MAX_BYTES = 4 * 1024 * 1024 // kovo-cap: physical: upload attestation inflate ceiling
+
+/**
+ * Physical ceiling on the distinct canary-window digests one binary upload attestation stamps onto its host fact (16
+ * hex chars each, so <= 64 KiB per exchange). Past it the upload is attested `opaque` (fail closed), never truncated.
+ */
+export const BINARY_UPLOAD_WINDOW_DIGESTS_MAX = 4096 // kovo-cap: physical: upload attestation window digest ceiling
+
+/**
  * C95 M2 soundness bar (not a runtime cap): a `TypedStateDelta` confirms only when its host-randomized alternation
  * rounds carry at least this many bits, the entropy of one 128-bit string `mutationCanary`. Each round credits
  * `floor(log2(|domain| - 1))` bits; boolean / enum toggles are refused (M6B). The pure kernel mirrors it in
@@ -394,6 +407,14 @@ export const ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES = 1024 // kovo-cap: physical:
 export const OOB_CUSTODY_GRACE_DEFAULT_MS = 15_000
 /** Physical ceiling on one requested settle window (ms); a larger request clamps here, never extends the round clock. */
 export const OOB_CUSTODY_GRACE_MAX_MS = 60_000
+/**
+ * `kovo.mint.callback({ reply })`: byte ceilings of a script-declared Stage-1 readback (`new Response(body, init)`, e.g. one
+ * external DTD). A larger body or content type is refused at mint (fail closed); the broker re-checks before serving.
+ */
+export const DECLARED_READBACK_REPLY_BUDGETS = Object.freeze({
+  maxBodyBytes: 4096, // kovo-cap: physical: declared callback reply body ceiling (one DTD / XML document)
+  maxContentTypeBytes: 256, // kovo-cap: physical: declared callback reply content-type header ceiling
+})
 /**
  * Pause between two settle-poll reads (ms). The read count is derived (`floor(budget / interval) + 1`, budget clamped
  * to the round clock's remaining time and {@link OOB_CUSTODY_GRACE_MAX_MS}); no backoff schedule.

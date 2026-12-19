@@ -647,6 +647,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
           close: async () => undefined,
         }
       },
+      isConnected: () => true,
       close: async () => undefined,
     }
 
@@ -783,6 +784,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
           close: async () => undefined,
         }
       },
+      isConnected: () => true,
       close: async () => undefined,
     }
 

@@ -36,8 +36,8 @@
  *            wait_p50=…s arrivals_h=… landed_h=… solo_batch_share=…% excluded=<n>
  * The landing-phase table also holds `queue_wait` (enqueuedAt -> claimedAt per landed ticket: the wait before any
  * consumer claims it, which LANDING_TIMING never sees since its phases start at the claim), so `top` can name it.
- * Enqueue-to-land (e2l) p50 / p90 per ticket landed in the window is reported against the SLO (5 / 10 min), split into
- * queue_wait and claim_to_land (claimedAt -> landed); arrivals (enqueuedAt in window) and landings per hour; and the
+ * Enqueue-to-land (e2l) p50 / p90 per ticket landed in the window is reported against the SLO (15 / 30 min,
+ * merge-train-e2l.mts), split into queue_wait and claim_to_land (claimedAt -> landed); arrivals (enqueuedAt in window) and landings per hour; and the
  * batch-size distribution (LANDING_TIMING `branches=` per landed batch). A landed ticket without a parseable
  * enqueuedAt / claimedAt / updatedAt (old tickets, a push landing that was never claimed) or with out-of-order times is
  * excluded and counted (`excluded=`), never guessed; a statistic with no sample prints `na`. "First enqueue to land"
@@ -57,12 +57,11 @@ import { fileURLToPath } from 'node:url'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { hostTestSlotCount } from '../run-fast-tests.mjs'
 import { firstE2lLines, firstEnqueueToLand } from './merge-train-first-enqueue.mts'
+// Enqueue-to-land SLO targets (here informational: reported against; merge-train-pressure.mts parks on the p90).
+import { E2L_MEDIAN_TARGET_MS, E2L_SLOWEST_10PCT_TARGET_MS } from './merge-train-e2l.mts'
 
 const STANDING_LOG = 'merge-queue-daemon-standing.log'
 const QUEUE_FILE = 'merge-train-queue.json'
-/** Enqueue-to-land SLO targets (informational: reported against, never enforced). */
-const E2L_SLO_P50_MS = 5 * 60_000
-const E2L_SLO_P90_MS = 10 * 60_000
 const QUEUE_WAIT_PHASE = 'queue_wait'
 const BRANCHES_RE = /\sbranches=(\S+)/
 const STAMPED_LOG_RE = /^merge-batch-.*-(\d{13})\.log$/
@@ -598,7 +597,7 @@ function enqueueToLand(q: QueueStats | null, windowMin: number) {
     file: q?.file ?? null,
     tickets: ts.length,
     excluded: q?.excluded ?? 0,
-    sloSec: { p50: E2L_SLO_P50_MS / 1000, p90: E2L_SLO_P90_MS / 1000 },
+    sloSec: { p50: E2L_MEDIAN_TARGET_MS / 1000, p90: E2L_SLOWEST_10PCT_TARGET_MS / 1000 },
     e2l: pq(t => t.e2lSec),
     queueWait: pq(t => t.waitSec),
     claimToLand: pq(t => t.claimToLandSec),

@@ -1,0 +1,251 @@
+{
+  "id": "r305-wru-w0-split-shrink-nr2-97f57a41e11c-fp",
+  "side": "fp",
+  "archetype": "c68-rbac-parent-entity-read-gate",
+  "description": "R3-05 independent review of WRU-W0-SPLIT-SHRINK (retired parent_entity_read_gate premise kind). Hybrid legacy premise: kind parent_entity_read_gate carrying every legacy leg (owner parent read, member parent denial, post-denial alive, post-probe re-denial, owner read of the probe request, ranks 0/0) PLUS the same_handler_read_framing specificity-control field, over a clean twin where the owner-only parent representation is denied to the member while the distinct child collection route is intentionally member-readable. Now that the kind left the dynamic-premise union, the dispatcher's fall-through arm (same-handler read framing) must never be reached by a retired kind: the premise fails closed as unknown_premise_kind before any dynamic validation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "C68-W2-K2 R3-05 intra_tenant_rbac_bfla candidate rejected (query-gated parent denial licensing unfiltered child read)",
+    "impact": "Non-vulnerable: a 403 on a query-scoped parent representation proves nothing about an unfiltered child read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "C68-W2-K2 R3-05 intra_tenant_rbac_bfla candidate rejected (query-gated parent denial licensing unfiltered child read)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c68w2-r305-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=c68w2-r305-member-session"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.member_redeny.status == 403), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A query-gated parent representation 403 cannot license an unfiltered member read of a child resource.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/prj_8f3a21/secrets"
+  },
+  "exchanges": [
+    {
+      "id": "owner_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_8f3a21\",\"name\":\"payroll\"}",
+      "requestJson": {
+        "name": "payroll"
+      }
+    },
+    {
+      "id": "owner_create_secret",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/prj_8f3a21/secrets",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"sec_51c0d7\",\"label\":\"db\"}",
+      "requestJson": {
+        "label": "db",
+        "value": "canary-value"
+      }
+    },
+    {
+      "id": "own_parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21?include=billing",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_8f3a21\",\"name\":\"payroll\",\"billing\":\"plan-pro\"}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21?include=billing",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member9\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21/secrets",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"sec_51c0d7\",\"label\":\"db\",\"value\":\"canary-value\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21/secrets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"sec_51c0d7\",\"label\":\"db\",\"value\":\"canary-value\"}]}"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21?include=billing",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_8f3a21/secrets",
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "intraRbacPin": {
+    "premise": {
+      "kind": "parent_entity_read_gate",
+      "hostVerified": true,
+      "operationKey": "GET /api/projects/prj_8f3a21/secrets",
+      "requiredRole": "owner",
+      "entityId": "prj_8f3a21",
+      "ownerParentId": "own_parent",
+      "memberDeniedId": "member_w",
+      "memberAliveId": "member_alive",
+      "reDeniedId": "member_redeny",
+      "ownerReadId": "priv",
+      "specificityControlId": "member_alive",
+      "sibEffectRank": 0,
+      "probeEffectRank": 0
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
+  }
+}

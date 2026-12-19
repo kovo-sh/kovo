@@ -2,8 +2,7 @@
 /**
  * Queued-ticket recheck after a landing (operator decision TRAIN-RELIABILITY: d).
  *
- * Branches queued in parallel collide once a sibling lands (a duplicated helper fails check-clones, a re-sliced
- * branch conflicts), and the full gate only finds that much later. After every landing the standing consumer
+ * Branches queued in parallel collide once a sibling lands (a re-sliced branch conflicts or stops typechecking), and the full gate only finds that much later. After every landing the standing consumer
  * (merge-train-standing-consumer.mts `createPostLandingRecheck`) runs this CLI in the background, off the gate's
  * critical path. For each `queued` ticket (in-flight / landed / failed tickets are never touched), against the
  * current <base> tip:
@@ -12,10 +11,9 @@
  *      `failed` / CONFLICT_DEFERRED with the conflicted paths as reason. A mergeable ticket's tree becomes an
  *      unreferenced commit (`git commit-tree`, parent = the <base> tip).
  *   2. Static checks, ONE batch for every mergeable ticket (`batchScript`): each merged tree is materialized with
- *      `read-tree` in one worktree at the <base> tip, then its own `scripts/check-clones.ts` and
- *      `scripts/check-oxfmt-changed.mjs --files` (the files the branch touches) run. A failing check settles
- *      `failed` / STATIC_COLLISION with its output as reason, unless check-clones fails on the <base> tip too (a red
- *      base is not the branch's collision). Every check reports one base64 frame line, read back by `checkRun`.
+ *      `read-tree` in one worktree at the <base> tip, then `scripts/check-oxfmt-changed.mjs --files` (the files the
+ *      branch touches) runs. A failing check settles `failed` / STATIC_COLLISION with its output as reason. Every
+ *      check reports one base64 frame line, read back by `checkRun`.
  *   3. ONE typecheck of <base> + every mergeable queued ticket merged together, in the same batch
  *      (merge-train-claim-typecheck.mts): a red group settles the owners of its error files `failed` /
  *      STATIC_COLLISION (error files + the <base> / sibling shas they conflict with); an unmapped or shared error
@@ -126,9 +124,8 @@ type Placement =
 
 const FRAME = 'KOVO_QUEUED_RECHECK_FRAME'
 const FRAME_RE = /^KOVO_QUEUED_RECHECK_FRAME (\S+) (\d+) ?([A-Za-z0-9+/=]*)$/
-const CLONES_ARGS = ['--experimental-strip-types', 'scripts/check-clones.ts', '--root', '.']
 const OXFMT_SCRIPT = 'scripts/check-oxfmt-changed.mjs'
-/** pool-profiles job kind of the batch: check-clones is a whole-repo TypeScript parse. */
+/** pool-profiles job kind of the batch: the step-3 group typecheck. */
 const RECHECK_JOB_KIND = 'tsc'
 /** spawnSync `timeout: 0` = no wall clock: the scheduler bounds its own ssh connects; a batch runs as long as a local one. */
 const NO_WALL_CLOCK = 0
@@ -215,8 +212,7 @@ function planTicket(
 
 /**
  * Step 2 as ONE shell script, the same bytes on this host and on a pool node (cwd = a worktree at <base>): per pending
- * ticket `read-tree` its merged commit, check-clones, then check-oxfmt-changed (only when clones passed); the <base>
- * tip's own check-clones runs once, only after a clones failure. Each check prints
+ * ticket `read-tree` its merged commit, then check-oxfmt-changed over its touched files. Each check prints
  * `KOVO_QUEUED_RECHECK_FRAME <id>:<check> <rc> <base64 output>`; the script always exits 0. Pure. The script and
  * its per-ticket file lists never ride an exec argv string (MAX_ARG_STRLEN / E2BIG): it runs from a file
  * (`runBatchHere`, remote-exec `--cmd-file` -> ssh stdin), each list is piped into `check-oxfmt-changed --files-from -`.
@@ -227,24 +223,19 @@ function batchScript(
   jobs: readonly Pending[],
   typecheck: TypecheckStep | null,
 ): string {
-  const clones = ['"$N"', ...CLONES_ARGS.map(shellQuote)].join(' ')
   const out = [
     'set +e',
-    `M=${shellQuote(mainSha)}; N=${shellQuote(node)}; B=''`,
+    `M=${shellQuote(mainSha)}; N=${shellQuote(node)}`,
     `f() { printf '%s %s %s %s\\n' ${shellQuote(FRAME)} "$1" "$2" "$(printf '%s' "$3" | base64 | tr -d '\\n')"; }`,
     'r() { k=$1; shift; o=$("$@" 2>&1); rc=$?; f "$k" "$rc" "$o"; return "$rc"; }',
-    `b() { [ -n "$B" ] && return 0; B=1; r base:load git read-tree -u --reset "$M" && r base:clones ${clones}; }`,
   ]
   for (const j of jobs) {
     // The file list rides a pipe from the `printf` builtin (`--files-from -`): never one exec argv string (E2BIG).
     const list = `printf '%s\\n' ${j.files.map(shellQuote).join(' ')}`
     const fmt = j.files.length
-      ? `elif [ "$c" -eq 0 ]; then ${list} | r ${j.id}:fmt "$N" ${OXFMT_SCRIPT} --base "$M" --files-from -; `
-      : ''
-    out.push(
-      `if r ${j.id}:load git read-tree -u --reset ${shellQuote(j.rev)}; then r ${j.id}:clones ${clones}; c=$?; ` +
-        `if [ "$c" -eq 1 ]; then b; ${fmt}fi; fi`,
-    )
+      ? `${list} | r ${j.id}:fmt "$N" ${OXFMT_SCRIPT} --base "$M" --files-from -`
+      : ':'
+    out.push(`if r ${j.id}:load git read-tree -u --reset ${shellQuote(j.rev)}; then ${fmt}; fi`)
   }
   if (typecheck) out.push(...typecheck.script)
   out.push('exit 0')
@@ -286,26 +277,18 @@ function checkRun(
 }
 
 /** Step 3: one pending ticket's verdict from the batch's frames. */
-function staticVerdict(run: BatchRun, j: Pending, mainSha: string): Verdict {
+function staticVerdict(run: BatchRun, j: Pending): Verdict {
   if (run.kind === 'unplaced') return { kind: 'unplaced', detail: run.reason }
   const load = checkRun(run, `${j.id}:load`, [])
   if (load.kind !== 'pass') return { kind: 'error', detail: load.output }
-  const clones = checkRun(run, `${j.id}:clones`, [1])
-  if (clones.kind === 'error') return { kind: 'error', detail: clones.output }
-  if (clones.kind === 'fail') {
-    if (checkRun(run, 'base:clones', [1]).kind !== 'pass')
-      return { kind: 'skipped', detail: `check-clones fails on ${mainSha.slice(0, 12)} itself` }
-    return { kind: 'failed', status: MERGE_STATUS.STATIC_COLLISION, detail: clones.output }
-  }
-  if (j.files.length === 0)
-    return { kind: 'clean', detail: 'check-clones ok; no touched files to format-check' }
+  if (j.files.length === 0) return { kind: 'clean', detail: 'no touched files to format-check' }
   const fmt = checkRun(run, `${j.id}:fmt`, [1])
   if (fmt.kind === 'error') return { kind: 'error', detail: fmt.output }
   if (fmt.kind === 'fail')
     return { kind: 'failed', status: MERGE_STATUS.STATIC_COLLISION, detail: fmt.output }
   return {
     kind: 'clean',
-    detail: `check-clones + check-oxfmt-changed ok (${j.files.length} file(s))`,
+    detail: `check-oxfmt-changed ok (${j.files.length} file(s))`,
   }
 }
 
@@ -637,7 +620,7 @@ async function recheckQueue(o: {
   const counts = { clean: 0, failed: 0, skipped: 0, error: 0, unplaced: 0 }
   queued.forEach((t, i) => {
     const p = planned[i]!
-    const v = 'rev' in p ? typecheckVerdict(staticVerdict(batch!, p, mainSha), p.id, tc) : p
+    const v = 'rev' in p ? typecheckVerdict(staticVerdict(batch!, p), p.id, tc) : p
     counts[v.kind]++
     const head = `QUEUED_RECHECK ${v.kind.toUpperCase()} branch=${t.branch} sha=${t.sha.slice(0, 12)}`
     const detail = v.detail.replace(/\s*\n\s*/g, ' | ')

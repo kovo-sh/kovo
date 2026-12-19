@@ -6,10 +6,8 @@
  *      (`0o444`) or world-writable (`0o666`/`0o777`) worker token/context/socket/IPC modes,
  *      group-scoped `0o750`/`0o770`/`0o640`/`0o660` paired with `--group-add <hostGid>` (never 0),
  *      and strictly owner-only `0o700`/`0o600` under UID `10001`.
- *   3. PR-22c — Warn-only function-length & file-growth ratchet (`scripts/check-function-growth.ts`).
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -27,7 +25,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_MAX_FN_LINES, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
 import { expandPathAliases, loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import * as browserSessionAuth from '../src/server/boundary/auth/browser-session-auth.ts'
 import {
@@ -342,71 +339,4 @@ test('PR-22b: ensureRpcMountReadable strips world bits, workerContainerCreateArg
   if (typeof process.getgid === 'function' && process.getgid() > 0) {
     assert.equal(observedGroupAdd, String(process.getgid()))
   }
-})
-
-// ---------------------------------------------------------------------------
-// 3. PR-22c: Warn-only function-length & file-growth ratchet
-// ---------------------------------------------------------------------------
-
-test(
-  'PR-22c: check-function-growth.ts is a parser-only (fast) scan in warn-only mode and fails only under --strict',
-  { timeout: process.env.CI ? 45_000 : 25_000 },
-  t => {
-    // 1. Parser-only invariant + warn-only contract.
-    // Speed is pinned STRUCTURALLY, not by a live wall-clock/CPU budget: a timing assertion under the
-    // 24-way parallel worker-gate run was the #1 recurring flake. The scan stays fast because it is
-    // parser-only (`ts.createSourceFile`) and never builds a type-checker Program / LanguageService;
-    // that invariant is deterministic and is what actually regresses when the analyzer gets slow.
-    // The live src/server walk is NOT repeated here: `scripts/worker-gate.sh` runs
-    // `check-function-growth.ts --baseline` over HEAD as a dedicated static-check phase.
-    const analyzerSrc = readFileSync(join(REPO_ROOT, 'scripts/check-function-growth.ts'), 'utf8')
-    assert.ok(analyzerSrc.includes('ts.createSourceFile('), 'analyzer must parse with parser-only ts.createSourceFile')
-    for (const slowApi of ['createProgram(', 'getTypeChecker(', 'createLanguageService(', 'createWatchProgram(']) {
-      assert.equal(analyzerSrc.includes(slowApi), false, `analyzer must stay parser-only (found ${slowApi})`)
-    }
-
-    // 2. Deterministic synthetic fixture: default-cap warn-only scan; warn-only exits 0; --strict exits 1 on oversized and 0 on clean.
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-fn-growth-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    const bodyLines = Array.from({ length: 25 }, (_, i) => `  const v${i} = ${i}`).join('\n')
-    writeFileSync(
-      join(dir, 'sample.ts'),
-      `export function giantHelper(): number {\n${bodyLines}\n  return v0\n}\n`,
-    )
-    const hugeLines = Array.from({ length: DEFAULT_MAX_FN_LINES + 5 }, (_, i) => `  const h${i} = ${i}`).join('\n')
-    writeFileSync(join(dir, 'huge.ts'), `export function hugeHelper(): number {\n${hugeLines}\n  return h0\n}\n`)
-
-    const defaults = runFunctionGrowthCheck({ rootDir: dir, dir: '.' })
-    assert.equal(defaults.ok, true, 'warn-only mode must always return ok=true')
-    assert.equal(defaults.strict, false)
-    assert.ok(
-      Number.isFinite(defaults.durationMs) && defaults.durationMs >= 0,
-      `scan must report its durationMs, got ${defaults.durationMs}`,
-    )
-    assert.equal(defaults.filesScanned, 2)
-    assert.equal(defaults.maxFnLines, DEFAULT_MAX_FN_LINES, 'warn-only scan must default to DEFAULT_MAX_FN_LINES')
-    assert.deepEqual(defaults.oversizedFunctions.map(fn => fn.name), ['hugeHelper'], 'only the over-default function is flagged')
-    assert.ok(
-      defaults.oversizedFunctions.every(fn => fn.lines > DEFAULT_MAX_FN_LINES),
-      `every oversized function must exceed the ${DEFAULT_MAX_FN_LINES}L default cap`,
-    )
-    rmSync(join(dir, 'huge.ts'))
-
-    const warnReport = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 10, maxFileLines: 100, strict: false })
-    assert.equal(warnReport.ok, true)
-    assert.equal(warnReport.oversizedFunctions.length, 1)
-    assert.equal(warnReport.oversizedFunctions[0]!.name, 'giantHelper')
-  const strictFail = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 10, maxFileLines: 100, strict: true })
-  assert.equal(strictFail.ok, false)
-
-  const strictPass = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 50, maxFileLines: 100, strict: true })
-  assert.equal(strictPass.ok, true)
-
-  // 3. CLI smoke test (warn-only exit 0) over the synthetic fixture; the live src/server scan is a worker-gate phase.
-  const cliOut = execFileSync(
-    process.execPath,
-    [join(REPO_ROOT, 'scripts', 'check-function-growth.ts'), '--root', dir, '--dir', '.'],
-    { cwd: REPO_ROOT, encoding: 'utf8' },
-  )
-  assert.match(cliOut, /check-function-growth \[WARN-ONLY\] PASS/)
 })

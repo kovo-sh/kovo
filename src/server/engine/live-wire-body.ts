@@ -62,6 +62,14 @@ export function requestBodyTextView(req: BodyRequest): string | null {
   return req.body ?? null
 }
 
+/** Every binary payload the request sends (multipart file parts' bytes, or the raw `bodyBase64` bytes). */
+export function requestBinaryPayloads(req: BodyRequest): readonly Buffer[] {
+  if (req.bodyBase64 !== undefined) return [Buffer.from(req.bodyBase64, 'base64')]
+  return (req.multipartParts ?? []).flatMap(p =>
+    p.contentBase64 !== undefined ? [Buffer.from(p.contentBase64, 'base64')] : [],
+  )
+}
+
 const digestOf = (base64: string): string => {
   const bytes = Buffer.from(base64, 'base64')
   return `sha256:${createHash('sha256').update(bytes).digest('hex')} bytes:${bytes.byteLength}`

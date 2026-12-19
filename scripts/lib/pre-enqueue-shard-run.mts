@@ -43,6 +43,7 @@ import {
   medianExpectedMs,
   planDynamicShards,
   readGateTimings,
+  readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
 import {
@@ -294,15 +295,12 @@ export function planPreEnqueueStream(
     all: readonly string[],
     parts: readonly (readonly string[])[],
   ) => { ok: boolean },
+  repoRoot: string,
 ): { readonly heads: string[][]; readonly batches: string[][] } {
   const path = gateTimingsPath()
   const capacities = [...held, ...Array.from({ length: slots }, () => Math.min(...held))]
-  const plan = planDynamicShards(
-    tests,
-    capacities,
-    readGateTimings(path),
-    readShard1PreloadMs(path),
-  )
+  const timings = readPlacementTimings(path, repoRoot, process.env)
+  const plan = planDynamicShards(tests, capacities, timings, readShard1PreloadMs(path))
   const heads = plan.heads.map(h => h.files)
   const out = {
     heads: heads.slice(0, held.length),
@@ -640,6 +638,13 @@ async function runStreamShard(
     deferredBuild: 0,
     selection: `stream: ${groups} group(s)`,
     sharded: 0,
+    phasesMs: {
+      plan: 0,
+      setup: 0,
+      tsc: 0,
+      static: 0,
+      tests: Math.round(performance.now() - started),
+    },
   }
   io.out(`${RESULT_MARKER}${JSON.stringify(receipt)}`)
   return 0
@@ -745,7 +750,12 @@ function emitOverlap(
   if (cr.kind === 'inconclusive') return c.lines.length ? raw(c) : faultLine(cr, io)
   if (tr.kind === 'inconclusive') return t.lines.length ? raw(t) : faultLine(tr, io)
   if (cr.value.ok && tr.value.ok) {
-    io.out(`${RESULT_MARKER}${JSON.stringify({ ...tr.value, tsc: cr.value.tsc, elapsedMs })}`)
+    // The checks half's plan / tsc / static beside the suites half's tests (pre-enqueue-phase-ms.mts).
+    const checks = cr.value.phasesMs
+    const suites = tr.value.phasesMs
+    const phasesMs = checks && suites ? { phasesMs: { ...checks, tests: suites.tests } } : {}
+    const receipt = { ...tr.value, tsc: cr.value.tsc, elapsedMs, ...phasesMs }
+    io.out(`${RESULT_MARKER}${JSON.stringify(receipt)}`)
     return 0
   }
   return faultLine(

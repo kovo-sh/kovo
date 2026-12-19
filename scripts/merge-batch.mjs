@@ -44,7 +44,7 @@
  *        state dir                    main-red.lock + merge-logs: --state-dir, else lib/kovo-state-dir.mts `gate`
  *        KOVO_GATE_CACHE_BYPASS=1     ignore the tree-SHA refs/notes/gate-cache PASS cache (forced fresh gate run)
  *        KOVO_TSC_CACHE_DIR / KOVO_TSC_CACHE_FILE  host incremental-tsc seed a green local gate promotes its buildinfo to
- *                                     (default ~/.cache/kovo/main.tsbuildinfo; scripts/lib/tsc-seed.mts promoteMainSeed)
+ *                                     (default ~/.cache/kovo/main.tsbuildinfo; scripts/lib/tsc-seed.mts promoteCheckoutSeeds)
  *        KOVO_MERGE_LOCK_WAIT_SEC / KOVO_MERGE_LOCK_DIR  bounded wait (default 3600) / path of the repo-wide
  *                                     kovo-dispatch-merge.lock held across gate + landing (scripts/lib/merge-batch-build-cache.mts)
  * Exit:  0 all candidates landed (or already in base), 1 anything left behind, 2 usage error.
@@ -77,7 +77,6 @@ import { createTipChecks, withSpecChecks } from './lib/merge-batch-spec-checks.m
 import { entryPriority } from './lib/merge-train-priority.mts'
 import { mainLandingPathsIn } from './lib/main-landing-bus.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
-import { promoteMainSeed } from './lib/tsc-seed.mts'
 import { plannedShardedGate } from './lib/merge-tip-plan.mts'
 import { MAIN_RED_UNKNOWN, createMainRedClassifier, openFlakyTests, rerunTestsOnBase, writeMainRedLock, rerunChecksOnBase }
   from './lib/merge-batch-main-red.mts'
@@ -87,7 +86,7 @@ import { createGateHealthRecorder } from './lib/gate-worker-health-evidence.mts'
 import { createFlakyTracker } from './lib/merge-batch-flaky.mts'
 import { defaultFlakyDispatchDeps } from './lib/flaky-test-dispatch.mts'
 import { isKernelOrCriticalTestFileWithTags } from './test-tiers.ts'
-import { runBlameEjection, runSoloFanout } from './lib/merge-batch-solo-fanout.mts'
+import { landingTurns, runBinarySplit, runBlameEjection, runSoloFanout } from './lib/merge-batch-solo-fanout.mts'
 import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { redGateOwnership } from './lib/merge-batch-static-findings.mts'
@@ -648,8 +647,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
         inconclusive: (f, detail) => fault([b], 'gate', f, detail, { logPath: res.logPath }),
         conclusive: () => set(b.name, 'GATE_FAILED', b.sha, note(b, tests), res.logPath, null, baseRed) }) })
   }
-  /** Red batch: every member solo (one gate per pool node); passers land in rolling groups as slots free up. */
+  /** Red group: >= 3 members binary-split (bisect); <= 2 every member solo, passers landing in rolling groups. */
   async function soloFanout(group, retries) { // lib/merge-batch-solo-fanout.mts runSoloFanout; each failure settles on its solo log
+    if (group.length >= 3) return bisect(group, retries)
     return runSoloFanout(group, { hosts: soloHosts, local: localGateState, now, say, fanout: ledger.soloFanout, landed: ledger.rollingLand,
       gateOne: async (b, slot) => ledger.solo(await test([b], slot.hint, slot.host)),
       roll: (passers, slot) => rollPassers(passers, slot, retries), settle: (res) => settleFail(res, retries),
@@ -662,16 +662,17 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     // A moved base re-gates the group on the new base inside land(); a red group bisects only its own passers.
     if (combined.group.length) await (combined.pass ? land(combined, retries) : settleFail(combined, retries, bisect))
   }
-  async function bisect(group, retries) {
-    const mid = Math.ceil(group.length / 2), halves = [group.slice(0, mid), group.slice(mid)]
-    ledger.bisect(group, halves)
+  const splitLandTurn = landingTurns() // split halves gate concurrently, land one at a time (each CAS on the base it saw)
+  /** lib/merge-batch-solo-fanout.mts runBinarySplit: halves gate concurrently; a green half lands at once, a red one recurses. */
+  async function bisect(group, retries, depth = 0) {
     // Both halves speculate in parallel on the same base: top-2 pool nodes (worker-1 + worker-2), else remote/local
     // (`local` parked in the registry: both halves remote-only, never a local hint).
     const hosts = await bisectHosts()
     const second = localGateState() === 'enabled' ? 'local' : 'remote'
-    const [l, r] = await Promise.all([test(halves[0], 'remote', hosts?.[0]), test(halves[1], second, hosts?.[1])])
-    for (const res of [l, r]) if (res.group.length && res.pass) await land(res, retries)
-    for (const res of [l, r]) if (res.group.length && !res.pass) await settleFail(res, retries, bisect)
+    return runBinarySplit(group, depth, { say, record: ledger.binarySplit, land: (res) => splitLandTurn(() => land(res, retries)),
+      gateHalf: (half, i) => (i === 0 ? test(half, 'remote', hosts?.[0]) : test(half, second, hosts?.[1])),
+      outcome: (res) => (!res.group.length ? 'dropped' : res.pass ? 'pass' : 'fail'),
+      settleRed: (res, d) => settleFail(res, retries, (g, r) => bisect(g, r, d + 1)) })
   }
   async function solve(group, retries, regate = null, split = soloFanout) {
     if (!group.length) return

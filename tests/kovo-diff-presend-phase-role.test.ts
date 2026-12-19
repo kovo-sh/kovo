@@ -1,9 +1,6 @@
 /**
- * FCJ S1b-1 (<5s, `$0`, loopback only): `kovo.diff` drives the pre-send host brokers by its active phase alone.
- *
- * Unit: every hop a `control` / `probe` / `beforeRead` / `afterRead` phase sends carries that phase's role at send
- * time (`scopedExchangeRole`); `setup` stays unforced; when a phase ends its preparation exchanges drop the role, so
- * only the attributed exchange keeps the arm's slot.
+ * FCJ S1b-1 (<5s, `$0`, loopback only): `kovo.diff` drives the pre-send host brokers by its phases alone (the
+ * probe phase's claimed first hop, `claimDiffProbeHop`, with the slots staged before it already bound).
  *
  * Loopback (production `createSeamScanRuntime` seam, untouched kernel; zero script `{ role }`): a tenancy `delete`
  * probe arm gets its anonymous control BEFORE it; a same-tenant `read` probe arm gets the kernel's `attackerBaseline`
@@ -15,12 +12,6 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
-import {
-  recordScopedExchange,
-  scopedExchangeRole,
-} from '../src/server/verify/coding-prove/prove-bracket.ts'
-import { kovoDiffApi } from '../src/server/verify/coding-prove/prove-diff.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -28,65 +19,6 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
   for (const fn of disposers.reverse()) await fn()
-})
-
-describe('kovo.diff phase role at send time (unit)', () => {
-  it('forces each phase role on its hops and releases it from preparation exchanges', async () => {
-    const round: RecordedProveExchange[] = []
-    const sentRoles: string[] = []
-    const send = async (method: string, path: string) => {
-      const role = scopedExchangeRole()
-      sentRoles.push(`${method} ${path} ${role ?? '-'}`)
-      const ex = {
-        exchangeId: `ex${round.length + 1}`,
-        method,
-        path,
-        usedHandles: [],
-        ...(role === null ? {} : { roleTag: role }),
-      } as unknown as RecordedProveExchange
-      round.push(ex)
-      recordScopedExchange(ex)
-      return ex
-    }
-    const bound: Record<string, string>[] = []
-    const diff = kovoDiffApi({
-      gate: op => op(),
-      callScript: async (fn, args) => fn(...args),
-      onCounter: undefined,
-      bind: slots => void bound.push({ ...slots }),
-      roundExchanges: () => round,
-      view: recorded => recorded.exchangeId,
-      isOwnerCanary: () => false,
-      record: () => {},
-    })
-    await diff({
-      setup: () => send('POST', '/items'),
-      observe: () => send('GET', '/items/1'),
-      control: async () => {
-        await send('GET', '/form')
-        return send('POST', '/items/1/share')
-      },
-      probe: async () => {
-        await send('GET', '/form')
-        return send('POST', '/items/1/share')
-      },
-    })
-    assert.deepEqual(sentRoles, [
-      'POST /items -',
-      'GET /form control',
-      'POST /items/1/share control',
-      'GET /items/1 beforeRead',
-      'GET /form probe',
-      'POST /items/1/share probe',
-      'GET /items/1 afterRead',
-    ])
-    assert.deepEqual(
-      round.map(e => `${e.exchangeId}:${e.roleTag ?? '-'}`),
-      ['ex1:-', 'ex2:-', 'ex3:control', 'ex4:beforeRead', 'ex5:-', 'ex6:probe', 'ex7:afterRead'],
-      'a preparation request never keeps its arm slot',
-    )
-    assert.deepEqual(bound, [{ control: 'ex3', beforeRead: 'ex4', probe: 'ex6', afterRead: 'ex7' }])
-  })
 })
 
 interface Seen {

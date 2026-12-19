@@ -1,7 +1,7 @@
 /**
  * Durable ledger of merge-batch split decisions: `<state>/merge-batch-decisions.jsonl`, one JSON row per decision a
- * red batch takes (blame ejection, ambiguous blame, solo fan-out and its per-member results, rolling landings, bisect
- * halves, and smart triage's verdicts / ejections / re-gate / fallback). Rows are a discriminated union on `kind`;
+ * red batch takes (blame ejection, ambiguous blame, solo fan-out and its per-member results, rolling landings, binary
+ * splits, and smart triage's verdicts / ejections / re-gate / fallback). Rows are a discriminated union on `kind`;
  * readers switch on it with `assertNever`. The same decisions still print to the consumer's stdout/stderr; the
  * ledger is what the live view reads when that stream went to a dead socket. A failed append prints
  * `BATCH_DECISION_LEDGER_WRITE_FAILED` to stderr and never throws: the ledger never stops a landing.
@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import type { MemberReachSummary, TestOwnership } from './merge-batch-blame.mts'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { gateRunMs } from './merge-batch-regate.mts'
-import type { FanoutSlot } from './merge-batch-solo-fanout.mts'
+import type { BinarySplitRecord, FanoutSlot, SplitOutcome } from './merge-batch-solo-fanout.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 
 export const BATCH_DECISION_LEDGER_FILE = 'merge-batch-decisions.jsonl'
@@ -89,9 +89,12 @@ export type BatchDecision =
       readonly landedSha: string
     }
   | {
-      readonly kind: 'bisect'
+      /** A red group split into two halves gated concurrently (`depth` 0 = the first split of a red group). */
+      readonly kind: 'binary_split'
+      readonly depth: number
       readonly group: readonly string[]
       readonly halves: readonly [readonly string[], readonly string[]]
+      readonly outcomes: readonly [SplitOutcome, SplitOutcome]
     }
   | {
       readonly kind: 'batch_fail'
@@ -218,7 +221,13 @@ export function createBatchDecisionLedger(o: BatchDecisionLedgerOpts) {
         branches: landed.flatMap(r => names(r.group)),
         landedSha: o.base(),
       }),
-    bisect: (group: readonly Named[], halves: readonly [readonly Named[], readonly Named[]]) =>
-      record({ kind: 'bisect', group: names(group), halves: [names(halves[0]), names(halves[1])] }),
+    binarySplit: (s: BinarySplitRecord<Named>) =>
+      record({
+        kind: 'binary_split',
+        depth: s.depth,
+        group: names(s.group),
+        halves: [names(s.halves[0]), names(s.halves[1])],
+        outcomes: s.outcomes,
+      }),
   }
 }

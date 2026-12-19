@@ -489,6 +489,7 @@ export function openRoundSandbox(
         const [view] = sandboxPersonaViews([await handshake.loginAs(target, signal)])
         return view!
       }),
+    disposable: handshake.disposable,
   })
   const kovoApi = Object.freeze({
     round,
@@ -515,7 +516,6 @@ export function openRoundSandbox(
     diff: kovoDiffApi({
       ...choreography,
       bind: slots => applyProveBindCall(state.bindings, state.exchanges, slots),
-      roundExchanges: () => state.exchanges,
       view,
       isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
       record: c => diffCalls.push(c),

@@ -249,7 +249,6 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
       callScript: async (fn, args) => fn(...args),
       onCounter: undefined,
       bind: slots => void bound.push({ ...slots }),
-      roundExchanges: () => [],
       view: recorded => recorded.exchangeId,
       isOwnerCanary: handle => owned.has(handle),
       record: call => void records.push(call),

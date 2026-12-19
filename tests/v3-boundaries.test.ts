@@ -742,6 +742,7 @@ test('B3 probeWebsocket & interactive ScopedBrowser: 100% broker-proxied, origin
     const iaOrigin = `http://127.0.0.1:${iaAddr.port}`
 
     const browser = new ScopedBrowser(broker)
+    t.after(() => browser.close()) // the warm pooled Chromium lives until close()
     const canary = 'kovoSinkMarker9876'
     const visit = await browser.visitPage({
       requestGuard: UNGUARDED_REQUESTS,

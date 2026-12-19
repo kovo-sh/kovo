@@ -22,10 +22,7 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
  * carries the innermost forced role.
  */
 interface ExchangeScope {
-  /**
-   * Forced role tag (the active `kovo.diff` phase, `afterRead` for renders); `null` defers to the enclosing scope (else
-   * the script's own `role`).
-   */
+  /** Forced role tag (`afterRead` for renders); `null` defers to the enclosing scope (else the script's own `role`). */
   readonly role: string | null
   /** One read of a `kovo.settle` series: enclosing scopes count the series once, never its reads. */
   readonly seriesRead: boolean

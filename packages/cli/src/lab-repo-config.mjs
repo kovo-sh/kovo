@@ -61,8 +61,10 @@ export async function prepareLabRepo(repo, git) {
         kind: 'refused',
         hint:
           `${rel} contains the value of ${leaked.name} from ${LAB_ENV_FILE}, and files under ${LAB_DIR}/ get ` +
-          `committed. Remove the value from ${rel} and reference the variable instead (\`env_file: .env\` on the ` +
-          `service, or \`\${${leaked.name}}\`). If it is not a secret, move it out of ${LAB_ENV_FILE}. Then retry.`,
+          `committed. If it is a real secret, remove the value from ${rel} and reference the variable instead ` +
+          `(\`env_file: .env\` on the service, or \`\${${leaked.name}}\` in the lab file). If it is not a secret ` +
+          `(a fake key for a lab fake such as Emulate, or a JSON seed that cannot reference a variable), delete ` +
+          `${leaked.name} from ${LAB_ENV_FILE} and keep the value in ${rel}. Then retry.`,
       }
     }
   }

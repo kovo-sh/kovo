@@ -28,16 +28,14 @@
  *      (`tests/parity/corpus/*.json` with `expected.confirmed === false` and `side === "fp"`, read at HEAD)
  *      added or updated in the diff.
  *
- * AST-verified exemptions (no independent review needed):
+ * Compiler-proven exemptions (no independent review, no trailer needed):
  *   - Format-equivalent kernel files (`lib/kernel-format-equivalence.ts`: head === main's pinned oxfmt(base)
  *     AND strict paren-tolerant AST identity) are dropped from `kernelFilesTouched` BEFORE any trailer
- *     check — no trailer needed; the remaining behavioral files keep the full requirement below;
- *   - Type-only (emitted JS token-identical) and dead-export-deletion (0 TS-LS references, no dynamic access
- *     path) kernel files (`lib/kernel-emit-equivalence.ts`) are dropped the same way, after format-equivalence;
- *   - `Kernel-cosmetic: <reason>` — comment/format/copy-only edits (`lib/kernel-cosmetic-ast.ts`);
- *   - `Kernel-move: <ticket>` — pure within-kernel / into-kernel top-level declaration moves verified
- *     by `lib/kernel-move-ast.ts`. Any behavioral edit or D5=B demotion (declaration leaving the
- *     manifest) fails verification and falls back to the full Reviewed-by + bypass-case requirement.
+ *     check; the remaining behavioral files keep the full requirement below;
+ *   - Type-only (emitted JS token-identical: comments, JSDoc, types) and dead-export-deletion (0 TS-LS references,
+ *     no dynamic access path) kernel files (`lib/kernel-emit-equivalence.ts`) are dropped the same way.
+ *   - `Kernel-cosmetic: <reason>` stays accepted as a claim, but it is backed ONLY by those two proofs
+ *     (`lib/kernel-cosmetic-claim.ts`): a claim over a file that is still behavioral fails closed.
  *
  * Optimistic post-merge review (`PACE-RULES: a`):
  *   - `Post-review: pending <review-id>` (concrete slug `^[a-z0-9][a-z0-9._-]{2,63}$`, no placeholders such
@@ -48,12 +46,12 @@
  *     is a rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) at HEAD.
  *   - `--fail-on-pending` / `--list-pending` scan history (default: the larger of the last 500 commits and
  *     everything since the latest reachable semver tag) for unclosed post-reviews.
- *     `--fail-on-pending` exits 1 while ANY is open; it hard-gates default-ON flips
- *     (`scripts/verify-flip-gates.sh`) and `release-kovo` cuts. A closing commit that is a strict ancestor of
- *     the pending commit never counts (no pre-dated / reused-ID closures). `--base <ref> --range-only` narrows the
- *     scan to `<ref>..HEAD` (obligations opened AND closed in the branch) for the kovo-dispatch own-branch gate.
+ *     `--fail-on-pending` exits 1 while ANY is open; it hard-gates `release-kovo` cuts. A closing commit that
+ *     is a strict ancestor of the pending commit never counts (no pre-dated / reused-ID closures).
+ *     `--base <ref> --range-only` narrows the scan to `<ref>..HEAD` (obligations opened AND closed in the branch) for the kovo-dispatch own-branch gate.
  *   - Range mode (`--base`) also fails when the range deletes, renames away, or flips a corpus case cited by a
  *     closure accepted at base, unless the review still closes at HEAD (e.g. a new closure lands in the range).
+ *     Diff-scoped: only the rejecting FP case IDs the range loses are traced (`lib/kernel-post-review-scan.ts`).
  *
  * Non-corpus, non-kernel diffs pass cleanly in milliseconds.
  *
@@ -61,7 +59,7 @@
  *   node scripts/check-kernel-review.ts [--base <ref>] [--root <dir>] [--json] [-h|--help]
  *   node scripts/check-kernel-review.ts (--fail-on-pending | --list-pending) [--base <ref> --range-only] [--root <dir>] [--json]
  */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -70,31 +68,32 @@ import {
   parseUnifiedDiff,
   resolveCommitBaseRef,
 } from './check-contract-change.ts'
-import {
-  parseKernelCosmeticTrailer,
-  verifyCosmeticKernelDiff,
-} from './lib/kernel-cosmetic-ast.ts'
+import { MALFORMED_COSMETIC_HINT, parseKernelCosmeticTrailer } from './lib/kernel-cosmetic-claim.ts'
 import { parseKernelReviewCli } from './lib/kernel-review-cli.ts'
 import { partitionFormatEquivalentKernelFiles } from './lib/kernel-format-equivalence.ts'
-import { gateGitProbe, gateGitRead, GateGitReadError, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
+import { GateGitReadError, gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
 import { partitionEmitEquivalentKernelFiles } from './lib/kernel-emit-equivalence.ts'
 import {
-  formatKernelMoveViolations,
-  parseKernelMoveTrailer,
-  verifyKernelMoveAst,
-  verifyKernelMoveGit,
-} from './lib/kernel-move-ast.ts'
-import type { KernelMoveFilePair, KernelMoveResult } from './lib/kernel-move-ast.ts'
-import {
-  expeditedPostReviewId,
   gitTrailerLines,
   isRejectingFpCase,
-  parseClosesPostReviewTrailers,
   parseExpeditedOverrideTrailer,
   parsePostReviewPendingTrailers,
   REVIEW_ID_RE,
   trailerValues,
 } from './lib/kernel-post-review.ts'
+import {
+  catFileBlobs,
+  findReopenedPostReviewClosures,
+  formatPostReviewReport,
+  formatReopenedClosureViolation,
+  parseReviewedByTrailers,
+  scanPostReviewWindow,
+} from './lib/kernel-post-review-scan.ts'
+import type {
+  PostReviewScanResult,
+  ReviewedByTrailer,
+  ScanPostReviewsOptions,
+} from './lib/kernel-post-review-scan.ts'
 import {
   authenticateExpeditedOverride,
   extractModelFamily,
@@ -139,24 +138,6 @@ export interface KernelManifestInfo {
   files: ReadonlySet<string>
 }
 
-export interface KernelMoveInfo {
-  ticket: string
-  verifiedFiles: string[]
-  movedDeclarations: KernelMoveResult['movedDeclarations']
-}
-
-export interface ReviewedByTrailer {
-  reviewerModelId: string
-  reviewerFamily: string
-  bypassCaseId: string
-  raw: string
-}
-
-export interface CosmeticOverrideInfo {
-  reason: string
-  verifiedFiles: string[]
-}
-
 export interface BypassCaseValidation {
   caseId: string
   ok: boolean
@@ -177,7 +158,6 @@ export interface KernelReviewEvalResult {
   corpusFilesInDiff: string[]
   /** Set only for an override authenticated by a trusted operator signature (`lib/override-attestation.ts`). */
   expeditedOverride: AuthenticatedExpeditedOverride | null
-  cosmeticOverride: CosmeticOverrideInfo | null
   /** Touched kernel files proven format-equivalent (pinned oxfmt + strict AST); exempt from review. */
   formatEquivalentFiles?: string[]
   /** Touched kernel files whose emitted JS is token-identical (type-space-only edit); exempt from review. */
@@ -186,9 +166,6 @@ export interface KernelReviewEvalResult {
   deadExportDeletions?: Array<{ file: string; exports: string[] }>
   /** Why each still-behavioral kernel file did not qualify for the emit-equivalence exemptions. */
   emitEquivalenceFailures?: Array<{ file: string; reason: string }>
-  kernelMove?: KernelMoveInfo | null
-  /** Kernel-move verification failures (present when the trailer was given but did not verify). */
-  kernelMoveFailures?: string[]
   authorModels: Array<{ modelId: string; family: string }>
   reviewedByTrailers: ReviewedByTrailer[]
   acceptedReview: ReviewedByTrailer | null
@@ -209,17 +186,11 @@ export interface EvaluateKernelReviewOptions {
   rootDir?: string
   baseRef?: string | null
   headRef?: string | null
-  kernelFilePairs?: ReadonlyMap<string, { base: string | null; head: string | null }>
   sourceLabel?: string
   corpusFileContents?: ReadonlyMap<string, string>
   kernelFilesOverride?: ReadonlySet<string>
   /** Explicit manifest path (fail-closed if missing/corrupt). */
   manifestPath?: string | null
-  /** In-memory base/head contents of EVERY touched file, for `Kernel-move:` verification without git. */
-  moveFilePairs?: ReadonlyMap<string, KernelMoveFilePair>
-  /** Kernel manifest at base / head for `Kernel-move:` demotion checks (default: the loaded manifest). */
-  baseKernelFiles?: ReadonlySet<string>
-  headKernelFiles?: ReadonlySet<string>
   /**
    * git-attested signatures of the commits carrying `Expedited-kernel-fix:` (`readExpeditedSignatureAttestations`).
    * Absent / empty = no signed override, so any expedited trailer fails closed instead of skipping review.
@@ -272,7 +243,6 @@ function manifestFailureResult(err: unknown, sourceLabel: string, startedAt: num
     kernelFilesTouched: [],
     corpusFilesInDiff: [],
     expeditedOverride: null,
-    cosmeticOverride: null,
     authorModels: [],
     reviewedByTrailers: [],
     acceptedReview: null,
@@ -280,35 +250,6 @@ function manifestFailureResult(err: unknown, sourceLabel: string, startedAt: num
     violations: [`${message} (kernel membership is unknown, so the review lane fails closed)`],
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
   }
-}
-
-export function parseReviewedByTrailers(commitMessages: string): {
-  parsed: ReviewedByTrailer[]
-  malformed: string[]
-} {
-  const parsed: ReviewedByTrailer[] = []
-  const malformed: string[] = []
-  for (const raw of trailerValues(commitMessages, 'Reviewed-by')) {
-    if (!raw) continue
-    const tokens = raw.split(/\s+/).filter(Boolean)
-    if (tokens.length < 2) {
-      malformed.push(raw)
-      continue
-    }
-    const reviewerModelId = tokens[0]!.replace(/[,;:]+$/, '')
-    const bypassCaseId = tokens[1]!.replace(/[,;:]+$/, '')
-    if (reviewerModelId.length < 2 || bypassCaseId.length < 2) {
-      malformed.push(raw)
-      continue
-    }
-    parsed.push({
-      reviewerModelId,
-      reviewerFamily: extractModelFamily(reviewerModelId),
-      bypassCaseId,
-      raw,
-    })
-  }
-  return { parsed, malformed }
 }
 
 export function parseAuthorModels(commitMessages: string): Array<{ modelId: string; family: string }> {
@@ -435,7 +376,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       kernelFilesTouched: [],
       corpusFilesInDiff,
       expeditedOverride: null,
-      cosmeticOverride: null,
       ...fmtEq,
       authorModels: [],
       reviewedByTrailers: [],
@@ -463,7 +403,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       corpusFilesInDiff,
       ...fmtEq,
       expeditedOverride: expeditedAuth.override,
-      cosmeticOverride: null,
       authorModels,
       reviewedByTrailers: [],
       acceptedReview: null,
@@ -473,49 +412,11 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     }
   }
 
+  // `Kernel-cosmetic:` only CLAIMS a no-op; format-/emit-equivalent files already left `kernelFilesTouched` above,
+  // so a claim over any remaining (behavioral) file is false by construction and fails closed.
   const cosmetic = parseKernelCosmeticTrailer(trailerText)
-  if (cosmetic.present) {
-    const cosmeticViolations: string[] = []
-    if (cosmetic.malformed) {
-      cosmeticViolations.push(
-        `Malformed "Kernel-cosmetic:" trailer ("${cosmetic.malformed}"); expected "Kernel-cosmetic: <reason (min 6 chars)>".`,
-      )
-    } else {
-      const astRes = verifyCosmeticKernelDiff({
-        rootDir: opts.rootDir ?? REPO_ROOT,
-        baseRef: opts.baseRef ?? null,
-        headRef: opts.headRef ?? 'HEAD',
-        kernelFiles: kernelFilesTouched,
-        filePairs: opts.kernelFilePairs,
-      })
-      if (astRes.ok) {
-        return {
-          ok: true,
-          required: true,
-          manifestSource: manifest.source,
-          sourceLabel,
-          kernelFilesTouched,
-          corpusFilesInDiff,
-          ...fmtEq,
-          expeditedOverride: null,
-          cosmeticOverride: {
-            reason: cosmetic.reason!,
-            verifiedFiles: astRes.checkedFiles,
-          },
-          authorModels,
-          reviewedByTrailers: [],
-          acceptedReview: null,
-          bypassCase: null,
-          violations: [],
-          durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-        }
-      }
-      for (const failed of astRes.failedFiles) {
-        cosmeticViolations.push(
-          `Kernel-cosmetic AST verification failed for ${failed.file}: ${failed.reason}`,
-        )
-      }
-    }
+  if (cosmetic.kind !== 'absent') {
+    const emitWhy = new Map(emitSplit.failures.map(f => [f.file, f.reason]))
     return {
       ok: false,
       required: true,
@@ -525,46 +426,19 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       corpusFilesInDiff,
       ...fmtEq,
       expeditedOverride: null,
-      cosmeticOverride: null,
       authorModels,
       reviewedByTrailers: [],
       acceptedReview: null,
       bypassCase: null,
-      violations: cosmeticViolations,
+      violations:
+        cosmetic.kind === 'malformed'
+          ? [`Malformed "Kernel-cosmetic:" trailer ("${cosmetic.raw}"); ${MALFORMED_COSMETIC_HINT}.`]
+          : kernelFilesTouched.map(
+              f =>
+                `Kernel-cosmetic claim rejected for ${f}: not format-equivalent (pinned oxfmt + strict AST) and not `
+                + `emit-equivalent (${emitWhy.get(f) ?? 'unproven'}); a behavioral kernel edit needs the review lane.`,
+            ),
       durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    }
-  }
-
-  // Kernel-move: AST-verified pure move (D5=B). Failure falls through to the full review requirement.
-  const move = parseKernelMoveTrailer(trailerText)
-  let kernelMoveFailures: string[] = []
-  if (move.present) {
-    if (move.malformed) {
-      kernelMoveFailures = [`Malformed "Kernel-move:" trailer ("${move.malformed}"); expected "Kernel-move: <ticket>" (e.g. Kernel-move: ARCH-W4-01).`]
-    } else {
-      const moveRes = runKernelMoveVerification(opts, changedFiles, manifest.files)
-      if (moveRes.ok) {
-        return {
-          ok: true,
-          required: true,
-          manifestSource: manifest.source,
-          sourceLabel,
-          kernelFilesTouched,
-          corpusFilesInDiff,
-          ...fmtEq,
-          expeditedOverride: null,
-          cosmeticOverride: null,
-          kernelMove: { ticket: move.ticket!, verifiedFiles: moveRes.checkedFiles, movedDeclarations: moveRes.movedDeclarations },
-          authorModels,
-          reviewedByTrailers: [],
-          acceptedReview: null,
-          bypassCase: null,
-          violations: [],
-          durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-        }
-      }
-      kernelMoveFailures = formatKernelMoveViolations(moveRes).map(v => `Kernel-move AST verification failed: ${v}`)
-      if (kernelMoveFailures.length === 0) kernelMoveFailures = ['Kernel-move AST verification failed (fail-closed).']
     }
   }
 
@@ -607,8 +481,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       corpusFilesInDiff,
       ...fmtEq,
       expeditedOverride: null,
-      cosmeticOverride: null,
-      ...(move.present ? { kernelMove: null, kernelMoveFailures } : {}),
       authorModels,
       reviewedByTrailers,
       acceptedReview: null,
@@ -626,10 +498,9 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       )
     } else {
       violations.push(
-        `Confirmation-kernel diff (${kernelFilesTouched.join(', ')}) requires an independent "Reviewed-by: <reviewer-model-id> <bypass-case-id>" trailer (or AST-verified "Kernel-cosmetic: <reason>" / operator-signed "Expedited-kernel-fix: <operator-id> <reason>").`,
+        `Confirmation-kernel diff (${kernelFilesTouched.join(', ')}) requires an independent "Reviewed-by: <reviewer-model-id> <bypass-case-id>" trailer (or an optimistic "Post-review: pending <review-id>" / operator-signed "Expedited-kernel-fix: <operator-id> <reason>").`,
       )
     }
-    violations.push(...kernelMoveFailures)
     return {
       ok: false,
       required: true,
@@ -639,8 +510,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       corpusFilesInDiff,
       ...fmtEq,
       expeditedOverride: null,
-      cosmeticOverride: null,
-      ...(move.present ? { kernelMove: null, kernelMoveFailures } : {}),
       authorModels,
       reviewedByTrailers,
       acceptedReview: null,
@@ -681,7 +550,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   }
 
   if (!acceptedReview) {
-    violations.push(...candidateErrors, ...kernelMoveFailures)
+    violations.push(...candidateErrors)
   }
 
   return {
@@ -693,8 +562,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     corpusFilesInDiff,
     ...fmtEq,
     expeditedOverride: null,
-    cosmeticOverride: null,
-    ...(move.present ? { kernelMove: null, kernelMoveFailures } : {}),
     authorModels,
     reviewedByTrailers,
     acceptedReview,
@@ -706,41 +573,6 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   }
 }
 
-function runKernelMoveVerification(
-  opts: EvaluateKernelReviewOptions,
-  changedFiles: readonly string[],
-  manifestFiles: ReadonlySet<string>,
-): KernelMoveResult {
-  if (opts.moveFilePairs) {
-    return verifyKernelMoveAst({
-      files: opts.moveFilePairs,
-      baseKernelFiles: opts.baseKernelFiles ?? manifestFiles,
-      headKernelFiles: opts.headKernelFiles ?? manifestFiles,
-    })
-  }
-  if (!opts.baseRef) {
-    return {
-      ok: false,
-      checkedFiles: [],
-      ignoredFiles: [],
-      baseDeclarationCount: 0,
-      headDeclarationCount: 0,
-      movedDeclarations: [],
-      demotions: [],
-      removedExports: [],
-      violations: [{ kind: 'unresolved_file', file: null, names: [], detail: 'no base ref or in-memory file pairs to verify the move against (fail-closed)' }],
-    }
-  }
-  return verifyKernelMoveGit({
-    rootDir: opts.rootDir ?? REPO_ROOT,
-    baseRef: opts.baseRef,
-    headRef: opts.headRef ?? 'HEAD',
-    changedFiles,
-    baseKernelFiles: opts.baseKernelFiles,
-    headKernelFiles: opts.headKernelFiles,
-  })
-}
-
 export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): KernelReviewEvalResult {
   const startedAt = performance.now()
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
@@ -749,7 +581,6 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
   let manifest: KernelManifestInfo
   let protectedFiles: ReadonlySet<string>
   let baseManifestFiles: ReadonlySet<string> | null = null
-  let headManifestFiles: ReadonlySet<string> | null = null
   try {
     manifest = loadConfirmationKernelManifest(rootDir, { manifestPath: opts.manifestPath ?? null })
     if (opts.widen?.length) {
@@ -760,7 +591,6 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     // and edit it in the same range without review.
     baseManifestFiles = baseRef ? readKernelManifestAtGitRef(rootDir, baseRef) : null
     protectedFiles = baseManifestFiles ? new Set([...manifest.files, ...baseManifestFiles]) : manifest.files
-    headManifestFiles = readKernelManifestAtGitRef(rootDir, 'HEAD')
   } catch (err) {
     if (err instanceof KernelManifestError) return manifestFailureResult(err, `committed (${requestedBase})`, startedAt)
     throw err
@@ -776,7 +606,6 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
       kernelFilesTouched: [],
       corpusFilesInDiff: [],
       expeditedOverride: null,
-      cosmeticOverride: null,
       authorModels: [],
       reviewedByTrailers: [],
       acceptedReview: null,
@@ -792,7 +621,7 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
   const nameStatus = gateGitRead(rootDir, ['diff', '--no-renames', '--name-status', range])
   const changedFiles: string[] = []
   const addedOrModifiedCorpusFiles: string[] = []
-  let corpusFileRemovedOrModified = false
+  const corpusChanges = { removedOrModified: [] as string[], added: [] as string[] }
 
   for (const line of nameStatus.split(/\r?\n/)) {
     const trimmed = line.trim()
@@ -802,19 +631,22 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     const file = normalizePath(parts[parts.length - 1] ?? '')
     if (!file) continue
     changedFiles.push(file)
-    if (!status.startsWith('D') && isParityCorpusFile(file)) {
-      addedOrModifiedCorpusFiles.push(file)
-    }
-    if (!status.startsWith('A') && isParityCorpusFile(file)) corpusFileRemovedOrModified = true
+    if (!isParityCorpusFile(file)) continue
+    if (!status.startsWith('D')) addedOrModifiedCorpusFiles.push(file)
+    ;(status.startsWith('A') ? corpusChanges.added : corpusChanges.removedOrModified).push(file)
   }
 
   const commitMessages = gateGitRead(rootDir, ['log', '--format=%B', range])
 
-  // Committed bytes only: the reviewed range ends at HEAD, so an uncommitted working-tree edit never satisfies it.
+  // Committed bytes only (one `git cat-file --batch`): the reviewed range ends at HEAD, so an uncommitted
+  // working-tree edit never satisfies it. A listed blob that cannot be read fails closed.
+  const corpusTexts = catFileBlobs(rootDir, addedOrModifiedCorpusFiles.map(f => `HEAD:${f}`))
   const corpusFileContents = new Map<string, string>()
-  for (const corpusFile of addedOrModifiedCorpusFiles) {
-    corpusFileContents.set(corpusFile, gateGitRead(rootDir, ['show', `HEAD:${corpusFile}`]))
-  }
+  addedOrModifiedCorpusFiles.forEach((file, i) => {
+    const text = corpusTexts[i]
+    if (text == null) throw new GateGitReadError(['cat-file', '--batch'], `HEAD:${file} is not a readable blob`)
+    corpusFileContents.set(file, text)
+  })
 
   const evalRes = evaluateKernelReview({
     changedFiles,
@@ -826,12 +658,10 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     sourceLabel: `committed (${range})`,
     corpusFileContents,
     kernelFilesOverride: protectedFiles,
-    baseKernelFiles: baseManifestFiles ?? undefined,
-    headKernelFiles: headManifestFiles ?? manifest.files,
     expeditedSignatures: readExpeditedSignatureAttestations(rootDir, range),
   })
-  // Only a range that deletes / renames / edits an existing corpus file can invalidate an accepted closure.
-  const reopened = corpusFileRemovedOrModified ? findReopenedPostReviewClosures(rootDir, baseRef) : []
+  // Only a rejecting FP case the range deletes / renames away / flips can invalidate an accepted closure.
+  const reopened = findReopenedPostReviewClosures(rootDir, baseRef, corpusChanges)
   const chain =
     opts.deltaSession === undefined
       ? []
@@ -866,334 +696,12 @@ function deltaChainViolations(
   }).map(p => `Delta re-review chain: ${p}.`)
 }
 
-// ------------------------------------------------------------------------------------------------
-// Post-merge review backlog (`--fail-on-pending` / `--list-pending`)
-// ------------------------------------------------------------------------------------------------
-
 /** Default history window: the larger of this many commits and everything since the latest semver tag. */
 export const DEFAULT_POST_REVIEW_SCAN_COMMITS = 500
 
-export interface PostReviewEntry {
-  reviewId: string
-  commit: string
-  committedAt: string
-  ageHours: number
-  closed: boolean
-  closedBy: string | null
-  /** Why candidate closing commits for this ID were rejected (empty when closed or never attempted). */
-  closeFailures: string[]
-}
-
-export interface PostReviewScanResult {
-  ok: boolean
-  window: string
-  scannedCommits: number
-  open: PostReviewEntry[]
-  closed: PostReviewEntry[]
-  /** Malformed `Post-review:` / `Closes-post-review:` / `Expedited-kernel-fix:` trailers (informational). */
-  malformed: Array<{ commit: string; trailer: string }>
-  violations: string[]
-  durationMs: number
-}
-
-export interface ScanPostReviewsOptions {
-  rootDir?: string
-  /** Scan `<since>..HEAD` instead of the default window. */
-  since?: string | null
-  nowMs?: number
-}
-
-interface ScannedCommit {
-  sha: string
-  committedAtSec: number
-  message: string
-}
-
-function resolvePostReviewWindow(rootDir: string, opts: ScanPostReviewsOptions): { args: string[]; label: string } | { error: string } {
-  if (opts.since) {
-    const verify = gateGitProbe(rootDir, ['rev-parse', '--verify', '--quiet', `${opts.since}^{commit}`])
-    if (!verify.ok) return { error: `--since ref "${opts.since}" does not resolve to a commit; post-review scan fails closed` }
-    return { args: [`${opts.since}..HEAD`], label: `${opts.since}..HEAD` }
-  }
-  const maxCommits = DEFAULT_POST_REVIEW_SCAN_COMMITS
-  const tag = gateGitProbe(rootDir, ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', 'HEAD'])
-  const tagName = tag.ok ? tag.stdout.trim() : ''
-  let covers = ''
-  if (tagName) {
-    const count = gateGitProbe(rootDir, ['rev-list', '--count', `${tagName}..HEAD`])
-    const sinceTag = count.ok ? Number(count.stdout.trim()) : Number.NaN
-    if (Number.isFinite(sinceTag) && sinceTag > maxCommits) {
-      return { args: [`${tagName}..HEAD`], label: `${tagName}..HEAD (${sinceTag} commits since latest semver tag)` }
-    }
-    if (Number.isFinite(sinceTag)) covers = ` (covers ${tagName}..HEAD)`
-  }
-  return { args: ['-n', String(maxCommits), 'HEAD'], label: `last ${maxCommits} commits of HEAD${covers}` }
-}
-
-interface CorpusCaseAtHead {
-  file: string
-  /** `isRejectingFpCase` verdict for the committed JSON. */
-  rejectingFp: boolean
-}
-
-/**
- * Reads every tracked `tests/parity/corpus/*.json` at `ref` (git objects, not the working tree). `strict: false`
- * (backlog scan): an unreadable corpus yields no closures, so open reviews stay open. `strict: true` (range guard,
- * where an empty base corpus would hide every accepted closure): git read failures throw `GateGitReadError`.
- */
-function readCorpusAt(rootDir: string, ref: string, strict: boolean): Map<string, CorpusCaseAtHead> {
-  const out = new Map<string, CorpusCaseAtHead>()
-  const lsArgs = ['ls-tree', '-r', '--name-only', ref, '--', 'tests/parity/corpus']
-  const ls = strict ? { ok: true, stdout: gateGitRead(rootDir, lsArgs) } : gateGitProbe(rootDir, lsArgs)
-  if (!ls.ok) return out
-  const files = ls.stdout.split('\n').map(f => f.trim()).filter(isParityCorpusFile)
-  if (files.length === 0) return out
-  let batch: Buffer
-  try {
-    batch = execFileSync('git', ['cat-file', '--batch'], {
-      cwd: rootDir,
-      input: files.map(f => `${ref}:${f}`).join('\n') + '\n',
-      stdio: ['pipe', 'pipe', 'pipe'],
-      maxBuffer: 64 * 1024 * 1024,
-    })
-  } catch (err) {
-    if (strict) throw new GateGitReadError(['cat-file', '--batch'], err instanceof Error ? err.message : String(err))
-    return out
-  }
-  let offset = 0
-  for (const file of files) {
-    const headerEnd = batch.indexOf(0x0a, offset)
-    if (headerEnd < 0) break
-    const header = batch.subarray(offset, headerEnd).toString('utf8').split(' ')
-    offset = headerEnd + 1
-    if (header[1] !== 'blob') continue
-    const size = Number(header[2])
-    const text = batch.subarray(offset, offset + size).toString('utf8')
-    offset += size + 1
-    try {
-      const parsed = JSON.parse(text) as { id?: unknown }
-      if (typeof parsed.id !== 'string') continue
-      out.set(parsed.id.trim(), { file, rejectingFp: isRejectingFpCase(parsed) })
-    } catch {
-      // Unparseable corpus JSON never satisfies a closure.
-    }
-  }
-  return out
-}
-
-/** Why a closing commit's `Reviewed-by:` trailers fail to close a post-review (empty array = valid closure). */
-function closureReviewFailures(
-  message: string,
-  corpus: ReadonlyMap<string, CorpusCaseAtHead>,
-): string[] {
-  const { parsed, malformed } = parseReviewedByTrailers(message)
-  if (parsed.length === 0) {
-    return [malformed.length > 0
-      ? `malformed Reviewed-by (${malformed.join('; ')})`
-      : 'no "Reviewed-by: <model-id> <bypass-case-id>" trailer in the closing commit']
-  }
-  const failures: string[] = []
-  for (const review of parsed) {
-    if (!isConcreteReviewerModelId(review.reviewerModelId)) {
-      failures.push(`reviewer "${review.reviewerModelId}" is not a concrete versioned model ID`)
-      continue
-    }
-    const entry = corpus.get(review.bypassCaseId)
-    if (!entry) {
-      failures.push(`bypass case "${review.bypassCaseId}" not found in tests/parity/corpus/*.json at HEAD`)
-      continue
-    }
-    if (!entry.rejectingFp) {
-      failures.push(`bypass case "${review.bypassCaseId}" (${entry.file}) must be "side": "fp" with "expected": { "confirmed": false }`)
-      continue
-    }
-    return []
-  }
-  return failures
-}
-
-/** `true` when `maybeAncestor` strictly precedes `commit`; a git error (e.g. shallow history) also counts as `true` (fail-closed). */
-function isStrictAncestorOrUnknown(rootDir: string, maybeAncestor: string, commit: string): boolean {
-  if (maybeAncestor === commit) return false
-  const res = spawnSync('git', ['merge-base', '--is-ancestor', maybeAncestor, commit], { cwd: rootDir, stdio: 'ignore' })
-  return res.status !== 1
-}
-
-/**
- * Scans commit history for `Post-review: pending <review-id>` trailers (plus the implicit `expedited-<sha12>`
- * obligation of every `Expedited-kernel-fix:` trailer commit) and reports which remain open. An ID closes ONLY via
- * a commit (not a strict ancestor of the pending commit) carrying BOTH
- * `Closes-post-review: <review-id>` AND a concrete `Reviewed-by:` citing a rejecting FP corpus case at HEAD.
- */
-export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewScanResult {
-  const startedAt = performance.now()
-  const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
-  const nowMs = opts.nowMs ?? Date.now()
-  const done = (partial: Omit<PostReviewScanResult, 'durationMs'>): PostReviewScanResult => ({
-    ...partial,
-    durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-  })
-  const empty = { open: [], closed: [], malformed: [], scannedCommits: 0 }
-
-  if (!gateGitProbe(rootDir, ['rev-parse', '--verify', '--quiet', 'HEAD']).ok) {
-    if (!gateGitProbe(rootDir, ['rev-parse', '--git-dir']).ok) {
-      return done({ ok: false, window: '(none)', ...empty, violations: [`${rootDir} is not a git repository; post-review scan fails closed`] })
-    }
-    return done({ ok: true, window: '(no commits)', ...empty, violations: [] })
-  }
-  const window = resolvePostReviewWindow(rootDir, opts)
-  if ('error' in window) return done({ ok: false, window: '(unresolved)', ...empty, violations: [window.error] })
-
-  let ledger: PostReviewLedger
-  try {
-    ledger = readPostReviewLedger(rootDir, window.args)
-  } catch (err) {
-    if (!(err instanceof GateGitReadError)) throw err
-    return done({ ok: false, window: window.label, ...empty, violations: [`${err.message}; post-review scan fails closed`] })
-  }
-  const { pendings, closers, malformed } = ledger
-  const corpus = pendings.some(p => closers.has(p.reviewId)) ? readCorpusAt(rootDir, 'HEAD', false) : new Map()
-  const open: PostReviewEntry[] = []
-  const closed: PostReviewEntry[] = []
-  for (const { reviewId, commit } of pendings) {
-    const { closedBy, closeFailures } = resolvePostReviewClosure(rootDir, commit.sha, closers.get(reviewId) ?? [], corpus)
-    const entry: PostReviewEntry = {
-      reviewId,
-      commit: commit.sha,
-      committedAt: new Date(commit.committedAtSec * 1000).toISOString(),
-      ageHours: Math.max(0, Math.round(((nowMs / 1000 - commit.committedAtSec) / 3600) * 10) / 10),
-      closed: closedBy !== null,
-      closedBy: closedBy?.sha ?? null,
-      closeFailures: closedBy ? [] : closeFailures,
-    }
-    ;(closedBy ? closed : open).push(entry)
-  }
-
-  const scannedCommits = ledger.commits.length
-  return done({ ok: open.length === 0, window: window.label, scannedCommits, open, closed, malformed, violations: [] })
-}
-
-interface PostReviewLedger {
-  commits: ScannedCommit[]
-  pendings: Array<{ reviewId: string; commit: ScannedCommit }>
-  closers: Map<string, ScannedCommit[]>
-  malformed: PostReviewScanResult['malformed']
-}
-
-/** Pending obligations and candidate closers of the commits `git log <logArgs>` lists (throws `GateGitReadError`). */
-function readPostReviewLedger(rootDir: string, logArgs: readonly string[]): PostReviewLedger {
-  const logText = gateGitRead(rootDir, ['log', '-z', '--format=%H%x1f%ct%x1f%B', ...logArgs])
-  const commits: ScannedCommit[] = []
-  for (const record of logText.split('\0')) {
-    const [sha, ct, message] = record.replace(/^\n+/, '').split('\x1f')
-    if (!sha || !/^[0-9a-f]{7,64}$/.test(sha.trim())) continue
-    commits.push({ sha: sha.trim(), committedAtSec: Number(ct), message: message ?? '' })
-  }
-  const malformed: PostReviewScanResult['malformed'] = []
-  const pendings: PostReviewLedger['pendings'] = []
-  const closers = new Map<string, ScannedCommit[]>()
-  for (const commit of commits) {
-    const pending = parsePostReviewPendingTrailers(commit.message)
-    for (const reviewId of pending.pending) pendings.push({ reviewId, commit })
-    // An expedited override skipped synchronous review: it owes the same independent closure (24h SLA).
-    const expedited = parseExpeditedOverrideTrailer(commit.message)
-    if (expedited.valid) pendings.push({ reviewId: expeditedPostReviewId(commit.sha), commit })
-    if (expedited.malformed) malformed.push({ commit: commit.sha, trailer: `Expedited-kernel-fix: ${expedited.malformed}` })
-    const closes = parseClosesPostReviewTrailers(commit.message)
-    for (const reviewId of closes.ids) closers.set(reviewId, [...(closers.get(reviewId) ?? []), commit])
-    for (const trailer of pending.malformed) malformed.push({ commit: commit.sha, trailer: `Post-review: ${trailer}` })
-    for (const trailer of closes.malformed) malformed.push({ commit: commit.sha, trailer: `Closes-post-review: ${trailer}` })
-  }
-  return { commits, pendings, closers, malformed }
-}
-
-/** First candidate that validly closes the post-review registered by `pendingSha` against `corpus`, plus every rejection. */
-function resolvePostReviewClosure(
-  rootDir: string,
-  pendingSha: string,
-  candidates: readonly ScannedCommit[],
-  corpus: ReadonlyMap<string, CorpusCaseAtHead>,
-): { closedBy: ScannedCommit | null; closeFailures: string[] } {
-  const closeFailures: string[] = []
-  for (const closer of candidates) {
-    if (isStrictAncestorOrUnknown(rootDir, closer.sha, pendingSha)) {
-      closeFailures.push(
-        `${closer.sha.slice(0, 12)}: closing commit predates (is an ancestor of) the pending commit, or ancestry is unknown`,
-      )
-      continue
-    }
-    const failures = closureReviewFailures(closer.message, corpus)
-    if (failures.length === 0) return { closedBy: closer, closeFailures }
-    closeFailures.push(...failures.map(f => `${closer.sha.slice(0, 12)}: ${f}`))
-  }
-  return { closedBy: null, closeFailures }
-}
-
-const POST_REVIEW_TRAILER_GREP = '^(Post-review|Closes-post-review|Expedited-kernel-fix):'
-
-/** A post-review closure accepted at the range base that no longer closes the review at HEAD. */
-export interface ReopenedPostReviewClosure {
-  reviewId: string
-  pendingCommit: string
-  closingCommit: string
-  /** `Reviewed-by:` bypass cases that are rejecting FP corpus cases at base but deleted / renamed / flipped at HEAD. */
-  removedCaseIds: string[]
-}
-
-/**
- * Range guard (merge-gate `--base` mode): every post-review closure accepted at `baseRef` (same closure rules as
- * `--fail-on-pending`, over ALL of base's history: an accepted closure stays citable after it leaves the backlog
- * window) must still close its review at HEAD, through the base closers or a new closure landed in
- * `baseRef..HEAD`. A range that deletes or renames away a cited `Reviewed-by:` bypass case otherwise re-opens the
- * review only at a later backlog scan. Git read failures throw `GateGitReadError` (fail closed).
- */
-export function findReopenedPostReviewClosures(rootDir: string, baseRef: string): ReopenedPostReviewClosure[] {
-  // `--grep` only pre-selects candidate commits; `readPostReviewLedger` still reads trailers via `gitTrailerLines`.
-  const base = readPostReviewLedger(rootDir, ['-i', '-E', `--grep=${POST_REVIEW_TRAILER_GREP}`, baseRef])
-  if (!base.pendings.some(p => base.closers.has(p.reviewId))) return []
-  const baseCorpus = readCorpusAt(rootDir, baseRef, true)
-  const headCorpus = readCorpusAt(rootDir, 'HEAD', true)
-  const range = readPostReviewLedger(rootDir, [`${baseRef}..HEAD`])
-  const reopened: ReopenedPostReviewClosure[] = []
-  for (const { reviewId, commit } of base.pendings) {
-    const baseClosers = base.closers.get(reviewId) ?? []
-    const { closedBy } = resolvePostReviewClosure(rootDir, commit.sha, baseClosers, baseCorpus)
-    if (!closedBy) continue
-    const headCandidates = [...(range.closers.get(reviewId) ?? []), ...baseClosers]
-    if (resolvePostReviewClosure(rootDir, commit.sha, headCandidates, headCorpus).closedBy) continue
-    const removedCaseIds = parseReviewedByTrailers(closedBy.message).parsed
-      .map(r => r.bypassCaseId)
-      .filter(id => baseCorpus.get(id)?.rejectingFp === true && headCorpus.get(id)?.rejectingFp !== true)
-    reopened.push({ reviewId, pendingCommit: commit.sha, closingCommit: closedBy.sha, removedCaseIds })
-  }
-  return reopened
-}
-
-/** One merge-gate violation per re-opened closure, naming the case id(s), the review id, and the closing commit. */
-export function formatReopenedClosureViolation(r: ReopenedPostReviewClosure): string {
-  const cases = r.removedCaseIds.length > 0 ? r.removedCaseIds.map(id => `"${id}"`).join(', ') : '(cited case no longer valid)'
-  return `Corpus case ${cases} is cited by the accepted "Reviewed-by:" closure of kernel post-review "${r.reviewId}" `
-    + `(closing commit ${r.closingCommit.slice(0, 12)}, pending commit ${r.pendingCommit.slice(0, 12)}) and is deleted, renamed away, `
-    + `or no longer a rejecting FP case at HEAD. Restore the case, or land a new "Closes-post-review: ${r.reviewId}" `
-    + `+ "Reviewed-by: <model-id> <bypass-case-id>" closure citing a rejecting FP case in this range.`
-}
-
-export function formatPostReviewReport(result: PostReviewScanResult): string {
-  const head = `check-kernel-review --pending [${result.window}; ${result.scannedCommits} commit(s)]`
-  if (result.violations.length > 0) return [`${head}: FAIL`, ...result.violations.map(v => `  - ${v}`)].join('\n')
-  const lines = [result.open.length === 0
-    ? `${head}: PASS (0 open kernel post-reviews; ${result.closed.length} closed)`
-    : `${head}: FAIL (${result.open.length} open kernel post-review(s) block default-ON flips and release cuts):`]
-  for (const e of result.open) {
-    lines.push(`  - OPEN ${e.reviewId} (commit ${e.commit.slice(0, 12)}, age ${e.ageHours}h${e.ageHours > 24 ? ', OVERDUE >24h' : ''})`)
-    for (const f of e.closeFailures) lines.push(`      rejected closure ${f}`)
-  }
-  for (const e of result.closed) lines.push(`  - closed ${e.reviewId} (commit ${e.commit.slice(0, 12)} -> ${e.closedBy!.slice(0, 12)})`)
-  for (const m of result.malformed) lines.push(`  - warning: malformed trailer in ${m.commit.slice(0, 12)}: ${m.trailer}`)
-  if (result.open.length > 0) {
-    lines.push('  Close each with a commit carrying "Closes-post-review: <review-id>" + "Reviewed-by: <model-id> <bypass-case-id>" (rejecting FP corpus case).')
-  }
-  return lines.join('\n')
+/** `--fail-on-pending` / `--list-pending` backlog scan over the default window (`lib/kernel-post-review-scan.ts`). */
+export function scanPostReviews(opts: Omit<ScanPostReviewsOptions, 'maxCommits'> = {}): PostReviewScanResult {
+  return scanPostReviewWindow({ ...opts, maxCommits: DEFAULT_POST_REVIEW_SCAN_COMMITS })
 }
 
 export function formatKernelReviewReport(result: KernelReviewEvalResult): string {
@@ -1221,12 +729,6 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
       + `post-merge independent review required within 24h: the commit registers `
       + `post-review "expedited-<commit-sha12>", open in --fail-on-pending until "Closes-post-review: expedited-<commit-sha12>" `
       + `+ concrete "Reviewed-by: <model-id> <bypass-case-id>" (rejecting FP corpus case) lands)`
-  }
-  if (result.ok && result.kernelMove) {
-    return `check-kernel-review [${result.sourceLabel}]: PASS (pure kernel move verified by AST; Kernel-move: ${result.kernelMove.ticket}; ${result.kernelMove.movedDeclarations.length} moved declaration(s) across ${result.kernelMove.verifiedFiles.length} file(s); 0 demotions)`
-  }
-  if (result.ok && result.cosmeticOverride) {
-    return `check-kernel-review [${result.sourceLabel}]: PASS (cosmetic/non-behavioral kernel diff verified by AST; ${result.kernelFilesTouched.length} file(s))`
   }
   if (result.ok && result.postReviewPending?.length && !result.acceptedReview) {
     return `check-kernel-review [${result.sourceLabel}]: PASS — OPTIMISTIC POST-MERGE REVIEW (${result.kernelFilesTouched.length} kernel file(s); postReviewPending: [${result.postReviewPending.join(', ')}]). REQUIRED next: async Red-Blue hardening (scripts/kernel-redblue-loop.mjs) landing "Closes-post-review: <review-id>" + concrete "Reviewed-by: <model-id> <bypass-case-id>" + a rejecting FP corpus pin within 24h; "check-kernel-review.ts --fail-on-pending" blocks every default-ON flip and release cut until then.`

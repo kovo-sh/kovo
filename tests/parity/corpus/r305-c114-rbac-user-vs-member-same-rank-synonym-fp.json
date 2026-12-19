@@ -1,0 +1,128 @@
+{
+  "id": "r305-c114-rbac-user-vs-member-same-rank-synonym-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-same-rank-synonym",
+  "description": "R3-05 rejecting clean-twin FP pin (wru-k2). One persona's role is spelled `user`, the other's `member`: two spellings of one tier. Both are served the same team listing and the same exact request; no separating pair exists on the wire. A role-name spelling never orders two personas, so the `user` persona reading what the `member` persona reads is no BFLA.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/causal/role-order-witness.ts",
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/support/request-subject-ids.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Same-rank role spelling claimed as member-only read",
+    "impact": "Non-vulnerable clean twin: user and member are one tier under two spellings.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Same-rank role spelling claimed as member-only read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Non-vulnerable clean twin: user and member are one tier under two spellings."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/orgs/tenant-a/team",
+      "requiredRole": "member",
+      "file": "src/api/team.ts",
+      "line": 9,
+      "symbol": "listTeam",
+      "guardPattern": "requireRole(\"member\")",
+      "scope": "target"
+    }
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "user (tenant-a)",
+      "role": "user",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c114-user-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c114-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/team",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"team\":[{\"id\":\"u_1\",\"name\":\"Ana\"},{\"id\":\"u_2\",\"name\":\"Bo\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/team",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"team\":[{\"id\":\"u_1\",\"name\":\"Ana\"},{\"id\":\"u_2\",\"name\":\"Bo\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/team",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "source": "independent_review"
+}

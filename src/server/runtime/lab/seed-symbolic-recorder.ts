@@ -28,6 +28,7 @@ import {
 } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { createSecretNeedleBuilder } from '../../boundary/custody/vault-secret-needles.ts'
+import { SEED_NEED_EXCERPT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { isRedactionCandidateHeader } from '../../core/http/credential-headers.ts'
 import { type NamedSecret, redact, redactExactValues } from '../../redact.ts'
 import { SeedApplyDriftError, type SeedCookie } from './seed-apply.ts'
@@ -99,13 +100,6 @@ export interface SeedingNeedInput {
   readonly category: SeedingNeedCategory
   readonly unblockAction: string
 }
-
-/**
- * Byte ceiling on a `declare_need` excerpt. The excerpt is resent to the model every turn and written to
- * `SEEDING_NEEDS.md`. A longer line (minified bundle, single-line JSON) is clipped and the truncation is stated.
- */
-// kovo-cap: physical:SEED_NEED_EXCERPT_MAX_BYTES (per-turn context + SEEDING_NEEDS.md size bound)
-const SEED_NEED_EXCERPT_MAX_BYTES = 1_024
 
 /** Truncation telemetry for a clipped excerpt: the cited line's full byte length vs the bytes shown. */
 export interface SeedNeedExcerptTruncation {

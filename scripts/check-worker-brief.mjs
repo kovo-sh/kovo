@@ -16,8 +16,9 @@
  * Rules are data (`{ id, pattern, replacement, rationale }`) and never contain probe strings.
  *
  * CLI: node scripts/check-worker-brief.mjs <promptFile> [--json] [--strict-callers] [--repo-root <dir>]
- *      [--require-deliverable-check] (exit 0 ok, 1 findings, 2 usage). Seam-caller lease advisories (`SEAM_CALLER_WARN`) go to stderr
- *      and only fail the run (exit 1) under `--strict-callers`.
+ *      [--require-deliverable-check] (exit 0 ok, 1 findings, 2 usage). Seam-caller lease advisories (`SEAM_CALLER_WARN`)
+ *      and caller-neighborhood gaps of a `must_not_exist` manifest (`LEASE_CALLER_GAP_WARNING`,
+ *      lib/brief-lease-caller-gap.mts) go to stderr and only fail the run (exit 1) under `--strict-callers`.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
@@ -553,7 +554,35 @@ function parseCliArgs(argv) {
   return opts
 }
 
-function runCli(argv, { stdout = process.stdout, stderr = process.stderr } = {}) {
+/** `LEASE_CALLER_GAP_WARNING` advisories: unleased direct callers of the brief's `must_not_exist` symbols. */
+async function leaseCallerGapWarnings(text, repoRoot, stderr) {
+  const lease = parseBriefLease(text)
+  const [
+    { scanLeaseCallerGaps, formatLeaseCallerGap },
+    { fileInLease },
+    { defaultSymbolMapCacheDir },
+  ] = await Promise.all([
+    import('./lib/brief-lease-caller-gap.mts'),
+    import('./lib/kovo-dispatch-greening.mjs'),
+    import('./lib/repo-symbol-neighborhood.mts'),
+  ])
+  const scan = await scanLeaseCallerGaps({
+    briefText: text,
+    lease,
+    inLease: file => fileInLease(file, lease),
+    repoRoot,
+    cacheDir: defaultSymbolMapCacheDir(),
+  })
+  if (scan.kind === 'unavailable')
+    stderr.write(
+      `[check-worker-brief] LEASE_CALLER_GAP_UNAVAILABLE ${JSON.stringify(scan.message)}\n`,
+    )
+  const gaps = scan.kind === 'scanned' ? scan.gaps : []
+  for (const gap of gaps) stderr.write(`[check-worker-brief] ${formatLeaseCallerGap(gap)}\n`)
+  return gaps.length
+}
+
+async function runCli(argv, { stdout = process.stdout, stderr = process.stderr } = {}) {
   const opts = parseCliArgs(argv)
   if (!opts || opts.files.length !== 1 || opts.files[0].startsWith('-')) {
     stderr.write(
@@ -583,8 +612,9 @@ function runCli(argv, { stdout = process.stdout, stderr = process.stderr } = {})
   for (const w of seam.warnings) {
     stderr.write(`[check-worker-brief] SEAM_CALLER_WARN ${w.rule} ${w.file}: ${w.message}\n`)
   }
+  const callerGaps = await leaseCallerGapWarnings(text, opts.repoRoot, stderr)
   if (!verdict.ok) return 1
-  return opts.strictCallers && seam.warnings.length > 0 ? 1 : 0
+  return opts.strictCallers && seam.warnings.length + callerGaps > 0 ? 1 : 0
 }
 
 function invokedDirectly() {
@@ -596,9 +626,12 @@ function invokedDirectly() {
   }
 }
 
-/** CLI entry; `run-static-checks.ts` calls it in-process (no Node subprocess fork per brief). */
+/** CLI entry (resolves to the exit code). */
 export function main(argv = process.argv.slice(2)) {
   return runCli(argv)
 }
 
-if (invokedDirectly()) process.exitCode = main(process.argv.slice(2))
+if (invokedDirectly())
+  void main(process.argv.slice(2)).then(code => {
+    process.exitCode = code
+  })

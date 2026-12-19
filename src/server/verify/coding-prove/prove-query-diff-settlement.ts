@@ -1,0 +1,101 @@
+/**
+ * Query-differential settlement (`layer: verify`; the `query_differential` arm of `prove-host-settlement.ts`): the
+ * round's boolean pairs (host-replayed base / second pair / untried styles when missing) judged by the untouched
+ * non-authz custody kernel. The script's own return value is never consulted.
+ */
+import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
+import {
+  dispatchNonAuthzCustody,
+  type NonAuthzCustodyOutcome,
+} from '../inline/non-authz-dispatch.ts'
+import { kernelClassUnresolved, replayExchange } from './prove-compute-expr-settlement.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import { rejectedSettlement, relayCustodyOutcome } from './prove-terminal-evidence.ts'
+import { settledKernelClass } from './prove-oracle-routing.ts'
+import { resolveQueryDifferentialArms } from './prove-query-diff-arms.ts'
+import { replayBooleanPairBaseline } from './prove-control-replay.ts'
+import { toOutcomeOracleExchange } from './prove-exchange-views.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from './prove-round-state.ts'
+import { replayFreshSecondPair, untriedBooleanStyleReplays } from './prove-query-diff-replays.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
+
+/** The kernel class domain of the query-differential settlement (exhaustive over the kernel type). */
+const QUERY_DIFF_CLASSES = {
+  sqli_boolean: true,
+  sqli_error: true,
+  nosqli: true,
+} as const satisfies Record<QueryDiffVulnClass, true>
+
+export async function settleQueryDifferential(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  usedPlaintexts: Set<string>,
+): Promise<RoundExecutionResult> {
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const vulnClass = settledKernelClass(input.oracle, input.mode, QUERY_DIFF_CLASSES)
+  if (vulnClass === null) return kernelClassUnresolved(input, pathTemplate, QUERY_DIFF_CLASSES)
+
+  const scripted = resolveQueryDifferentialArms(
+    state.booleanPairs,
+    state.booleanOperands,
+    state.exchanges,
+    core.targetOrigin,
+    core.onCounter,
+  )
+  // A sent pair without its host-minted base: the host re-runs base -> true -> false (`prove-control-replay.ts`).
+  const resolved =
+    'controlReplay' in scripted ? await replayBooleanPairBaseline(core, state, scripted) : scripted
+  if (!resolved.ok) {
+    const path = resolved.path ? normalizePathTemplate(resolved.path) : pathTemplate
+    return rejectedSettlement(path, resolved.reasonCode, resolved.hint, resolved.failedStage)
+  }
+  const { baselineEx, trueEx, falseEx } = resolved
+  const replay = (src: RecordedRoundExchange, swaps: readonly (readonly [string, string])[]) =>
+    replayExchange(core, state, src, swaps)
+  const replayCtx = { core, state, input, usedPlaintexts, trueEx, falseEx, replay }
+  const pair2 =
+    resolved.pair2TrueEx && resolved.pair2FalseEx
+      ? { trueEx: resolved.pair2TrueEx, falseEx: resolved.pair2FalseEx }
+      : await replayFreshSecondPair(replayCtx, resolved.freshOperandReplay)
+
+  const baseline = toOutcomeOracleExchange(baselineEx)
+  const settleArms = (arms: readonly RecordedRoundExchange[]): NonAuthzCustodyOutcome => {
+    const [t1, f1, t2, f2] = arms.map(toOutcomeOracleExchange)
+    const pair = (t: typeof t1, f: typeof f1) => ({ trueStep: t!, falseStep: f! })
+    const input = { vulnClass, baseline, pair1: pair(t1, f1), pair2: pair(t2, f2) }
+    return dispatchNonAuthzCustody({ family: 'query_differential', input })
+  }
+  let arms = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]
+  let out = settleArms(arms)
+  const replays: string[] = []
+  if (out.reasonCode === 'identical_error_envelopes' && isHttp2xx(baselineEx.status)) {
+    for await (const replay of untriedBooleanStyleReplays(replayCtx)) {
+      const styled = settleArms(replay.arms)
+      replays.push(`${replay.style} -> ${styled.reasonCode}`)
+      if (!styled.confirmed) continue
+      ;[arms, out] = [replay.arms, styled]
+      break
+    }
+  }
+  const replayNote =
+    replays.length > 0 ? `; host replayed untried boolean styles: ${replays.join(', ')}` : ''
+  const receipt = {
+    vulnClass,
+    witnessId: out.witnessId,
+    exchangeIds: [baselineEx, ...arms].map(e => e.exchangeId),
+  }
+  return relayCustodyOutcome(
+    out,
+    normalizePathTemplate(trueEx.path),
+    receipt,
+    `${out.reason}${replayNote}`,
+  )
+}

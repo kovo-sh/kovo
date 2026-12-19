@@ -72,6 +72,7 @@ interface Outcome {
 function fakeChromium(subrequests: readonly Sub[], outcomes: Outcome[]): PlaywrightBrowserLike {
   return {
     close: async () => undefined,
+    isConnected: () => true,
     newContext: async () => {
       let handler: ((route: unknown) => Promise<void> | void) | null = null
       const drive = async (spec: Sub) => {
