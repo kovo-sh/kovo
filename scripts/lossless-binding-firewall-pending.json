@@ -91,10 +91,10 @@
     "description": "Shrink-only per-file ratchet of kernel json-first body identities (rule 12 json-first-body, QA lossy-duplicate-key): `x.json ?? x.text`, boundedCanonicalJson over a parsed field, or a JSON.parse -> serialize identity folds a repeated key last-wins and numbers past 2^53. Key bodies through wireBodyIdentity (src/server/kernel/support/wire-body-identity.ts) and prune with --write-pending.",
     "pending": {
       "src/server/kernel/causal/anon-read-entitlement.ts": 1,
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts": 1,
       "src/server/kernel/invariants/impact-step-binding.ts": 1,
       "src/server/kernel/invariants/state-witness.ts": 1,
       "src/server/kernel/oracles/boundary-witness.ts": 1,
-      "src/server/kernel/oracles/intra-tenant-rbac-premises.ts": 1,
       "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
       "src/server/kernel/oracles/self-role-grant.ts": 1,
       "src/server/kernel/oracles/tenancy-canary.ts": 2,
