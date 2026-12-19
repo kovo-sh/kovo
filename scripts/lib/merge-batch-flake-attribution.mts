@@ -13,8 +13,10 @@
  *
  *   - attributeTests(): the per-test verdict above (force-land reads it beside its base re-run facts).
  *   - attributeGateFailure(): a whole failed gate log: `attributed` only when the log names >= 1 failing test file,
- *     every failed gate phase is the fast-test phase itself (`FAILED_PHASES=`, merge-gate-phases.mts) and EVERY
- *     failing test is `flaky_unreachable`; merge-batch then lands the batch (`FLAKY_UNREACHABLE` line per test).
+ *     every failed gate phase is the fast-test phase itself (`FAILED_PHASES=`, merge-gate-phases.mts), no failure
+ *     line names no test file (`unnamedGateFailures`: a STALE quarantine entry, a runner-level `FAIL:`, a summary
+ *     counting more failed files than the log names) and EVERY failing test is `flaky_unreachable`; merge-batch then
+ *     lands the batch (`FLAKY_UNREACHABLE` line per test).
  *     The log must also prove the selected test set was fully covered (`gateCoverageGap`): a FAIL verdict over a
  *     cancelled shard, a truncated run, a fast run that died without its summary or undispatched tail batches never
  *     lands (fail closed: those files never reached a verdict).
@@ -30,6 +32,7 @@ import {
   openFlakyTests,
 } from './merge-batch-main-red.mts'
 import { git } from './merge-batch-default-gate.mts'
+import { GATE_SUMMARY_RE } from './merge-train-red-lock.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './pre-enqueue-static-ratchets.mts'
@@ -162,6 +165,28 @@ export function nonTestGatePhases(log: string): string[] {
     .map(p => `${p.status} ${p.label}`)
 }
 
+/** run-fast-tests failures that name no test file: a stale quarantine entry (`  STALE <entry>`) and a runner-level
+ *  verdict (`FAIL: benchmarks/results/ drift ...`, `FAIL: pool shard error(s):`, `FAIL: fast-test validation ...`). */
+const STALE_ENTRY_RE = /^ {2}STALE (.+)$/gm
+const RUNNER_FAIL_RE = /^FAIL: (.+)$/gm
+
+/**
+ * Failures of a gate log no named failing test file accounts for: each STALE quarantine entry and runner-level
+ * `FAIL:` line, and a fast-test summary failure count above the distinct failing files the log names. Each one fails
+ * the fast-test phase on its own, so a gate with any is never attributed to its failing test files. Pure.
+ */
+export function unnamedGateFailures(log: string): string[] {
+  const out = [
+    ...[...log.matchAll(STALE_ENTRY_RE)].map(m => `STALE ${m[1].trim()}`),
+    ...[...log.matchAll(RUNNER_FAIL_RE)].map(m => `FAIL: ${m[1].trim()}`),
+  ]
+  const named = failingTestFilesFromGateLog(log).length
+  const counted = log.split('\n').reduce((n, l) => n + Number(GATE_SUMMARY_RE.exec(l)?.[1] ?? 0), 0)
+  if (counted > named)
+    out.push(`fast-test summaries count ${counted} failed file(s), ${named} named`)
+  return out
+}
+
 /** sharded-gate-run.mts per-shard section header: `==== shard <spec> @ <node> (exit <rc>[, cancelled])`. */
 const SHARD_SECTION_RE = /^==== shard (\S+) @ \S+ \(exit [^,)]*(, cancelled)?\)\s*$/gm
 /** worker-gate.sh's final line of a run that reached its verdict (gate-timing-report.mts GATE_WALL_RE). */
@@ -237,6 +262,9 @@ export function attributeGateFailure(
   if (!files.length) return { kind: 'keep', reason: 'the gate log names no failing test file' }
   const phases = nonTestGatePhases(log)
   if (phases.length) return { kind: 'keep', reason: `failed gate phase(s) ${phases.join(' | ')}` }
+  const unnamed = unnamedGateFailures(log)
+  if (unnamed.length)
+    return { kind: 'keep', reason: `failure(s) no test file names: ${unnamed.join(' | ')}` }
   const gap = gateCoverageGap(log)
   if (gap) return { kind: 'keep', reason: `incomplete gate coverage: ${gap}` }
   let verdicts: Map<string, TestAttribution>

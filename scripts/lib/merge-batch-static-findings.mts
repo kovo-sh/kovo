@@ -134,21 +134,26 @@ function findingOwnership<B extends OwnedBranch>(
   try {
     evidence = lineEvidence(git, repo, o, findings)
   } catch (err) {
-    return { kind: 'ambiguous', reason: (err as Error).message }
+    return { kind: 'ambiguous', reason: (err as Error).message, reach: [] }
   }
   const byBranch = new Map<string, GateFinding[]>()
   const ownerOfFile = new Map<string, Set<string>>()
   for (const [i, f] of findings.entries()) {
     const e = evidence[i]!
-    if (e.kind === 'ambiguous') return { kind: 'ambiguous', reason: e.reason }
+    if (e.kind === 'ambiguous') return { kind: 'ambiguous', reason: e.reason, reach: [] }
     byBranch.set(e.owner.name, [...(byBranch.get(e.owner.name) ?? []), f])
     ownerOfFile.set(f.file, (ownerOfFile.get(f.file) ?? new Set()).add(e.owner.name))
   }
   const plan = planOpusEjection(o.group, findings, { byBranch, unattributed: [] })
-  if (!plan.rest.length) return { kind: 'ambiguous', reason: 'every member owns a finding' }
+  if (!plan.rest.length)
+    return { kind: 'ambiguous', reason: 'every member owns a finding', reach: [] }
   const carried = plan.ejected.find(e => e.branch.carry)
   if (carried)
-    return { kind: 'ambiguous', reason: `findings owned by the carried ${carried.branch.name}` }
+    return {
+      kind: 'ambiguous',
+      reason: `findings owned by the carried ${carried.branch.name}`,
+      reach: [],
+    }
   const owners = plan.ejected.map(e => {
     const files = unique(byBranch.get(e.branch.name)!.map(f => f.file))
     return {

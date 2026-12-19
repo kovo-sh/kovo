@@ -20,6 +20,10 @@ you do not need the user to tell you anything else:
 
 ## Ground rules
 
+- **The user cannot see Kovo's output.** Coding agents collapse tool output, so only text you write in your own
+  reply reaches the user. Whenever Kovo gives a link or a command the user must act on (sign-in link, dashboard
+  link, credits page, admin command), write it out in full in your own reply.
+
 - Kovo owns setup progress, not you. It saves progress in `~/.kovo/setup-state.json`. Never edit that file.
 - Pass `--json`. Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr.
 - Branch on the envelope `status` (or the exit code; they always agree). `message` text is advisory.
@@ -69,6 +73,20 @@ The PATH change only applies to new shells. **In this session, call Kovo by its 
 
 Every `kovo …` command below means that absolute path in this session.
 
+### Setting up on a remote machine
+
+Over SSH (a dev VM, a cloud box), the browser sign-in cannot finish: it returns to `localhost` on the Kovo machine,
+not on the computer running the browser. Kovo detects this, starts no browser sign-in, and returns `needs_human`
+with `data.remote: true` and `data.signInUrl: null`. Relay these steps to the user in full, in your own reply:
+
+1. Create a key at https://openrouter.ai/settings/keys.
+2. Add `export OPENROUTER_API_KEY=<key>` to your shell profile (for example `~/.bashrc` or `~/.zshrc`).
+3. Restart the coding agent from a new shell, then ask it to run setup again (`kovo setup --json`).
+
+Kovo saves the key, so the line can be removed from the profile afterwards. Never ask the user to paste the key
+into the chat, and never pipe a key the user pasted. If the user forwards the sign-in port themselves, run
+`kovo setup --json --browser-signin` to use the browser sign-in anyway.
+
 **What the user will see:** a few lines of download progress, then "installed Kovo CLI". No prompts.
 
 ## Step 2: run `kovo setup --json` until it says `ok`
@@ -114,12 +132,14 @@ Say one short sentence. Do not explain internals. The common cases:
   permission prompt", `data.job.kind` is `running` and `data.next.kind` is `running`. The rest of the step runs in
   the background after the user clicks Yes. Wait about 30 seconds and run `kovo setup --json` again (`kovo status
   --json` shows the same progress).
-- **OpenRouter sign-in.** "A browser window opened to sign in to OpenRouter. Please sign in and approve Kovo."
-  The envelope's `message` and `data.signInUrl` carry the live sign-in link; if no browser opened, give the user
-  that link. The link stays valid for 15 minutes. Wait about 20 seconds, then run `kovo setup --json` again: it
+- **OpenRouter sign-in.** Always write the link in your reply: "Sign in to OpenRouter and approve Kovo:
+  <data.signInUrl> (a browser tab may already be open)." Never say only that a browser opened: you cannot know
+  whether it did. The link stays valid for 15 minutes. Wait about 20 seconds, then run `kovo setup --json` again: it
   answers "Waiting for the OpenRouter sign-in" (still `needs_human`, same link) until the user has approved Kovo,
   and then continues by itself. Keep checking back; you do not need to ask the user to tell you when they are done.
-  If the link expired, the next run returns a fresh one.
+  If the link expired or the sign-in failed, the next run returns a fresh `data.signInUrl`: write that new link out
+  in full again.
+- **Remote session (`data.remote` is `true`).** See "Setting up on a remote machine" below.
 - **OpenRouter rejected the key.** "OpenRouter rejected that key. Please sign in again, or paste a different key."
   Run `kovo setup --json` for a fresh sign-in link. If the user has a key, they can pipe it in themselves:
   `kovo setup --json --key-stdin` reads it from stdin (never put it on argv or in the chat).
@@ -271,7 +291,11 @@ app starts empty: Kovo does not add test data to it yet (that comes in a later v
 When `kovo setup --json` returns `ok`, the Kovo dashboard is open in the browser, already signed in. Tell the user:
 "Kovo is installed and your app is running in its lab. The dashboard is open."
 
-Next, the user can start a scan from the dashboard. To fix findings with you, add Kovo's MCP server (`kovo mcp`) to
+Next, the user can start a scan from the dashboard. Before the first scan, tell the user its spend cap in plain words:
+"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it." Use their
+answer: pick the matching `Quick`, `Standard` or `Deep` budget chip in the dashboard, or pass
+`--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never with `--budget`). The
+`kovo scan --json` output reports the choice in `budget` (`preset` and `usd`). To fix findings with you, add Kovo's MCP server (`kovo mcp`) to
 this coding agent; it lists findings and re-checks each fix.
 
 **What the user will see:** the Kovo dashboard, signed in, with their app ready to scan.

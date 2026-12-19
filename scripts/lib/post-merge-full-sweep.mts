@@ -22,9 +22,11 @@
  *
  * Sweep (`scheduleFullSweepAfterLanding`, called by merge-batch-landing.mts `fastForward`): a tip carrying that note
  * (either lane) owes a sweep — its `scheduled` row in `<state>/post-merge-full-sweep.jsonl` is appended BEFORE the tip can be
- * published (`owe`: the --push `prepare` stage; `owe_and_sweep`: a `full` landing once the base moved), and this file
- * is spawned detached (`run`) once the tip is on a base head (`sweep`: the --push `follow`, whether or not local
- * <base> followed origin). The obligation settles only on a conclusive row (`passed` / `regression` /
+ * published (the --push `prepare` stage, or a `full` landing once the base moved). Landings never spawn a runner: the
+ * hourly systemd user timer `kovo-merge-hourly-sweep.timer` (installed on the train host by
+ * scripts/install-merge-hourly-sweep-timer.sh) runs `run` (below), which sweeps the newest owed base head (local or
+ * origin, so a published landing whose local <base> did not follow is still swept). A missed hour shows up as the
+ * `FULL_SWEEP_OVERDUE` line of `merge-queue-daemon.mjs --status` (merge-queue-full-sweep-overdue.mts). The obligation settles only on a conclusive row (`passed` / `regression` /
  * `not_reproduced`) for a head containing it; an `inconclusive` sweep leaves it pending for the next runner. The runner
  * holds `<state>/post-merge-full-sweep.lock` (a live holder => `coalesced`; it re-reads the base heads after each
  * sweep and once more after releasing, even after an inconclusive one), so rapid landings sweep the newest base head
@@ -54,7 +56,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { isKernelOrCriticalTestFile } from '../test-tiers.ts'
 import { type MergeGraphSelection, selectMergeGateTests } from './gate-graph-select.mts'
 import { SHARD_FILE_RE } from './merge-batch-shard-files.mts'
@@ -86,7 +88,6 @@ import {
 import type { TicketPriority } from './merge-train-priority.mts'
 import { computeImpactedTests, type ImpactResult } from './test-impact.ts'
 
-const SELF = fileURLToPath(import.meta.url)
 export { FAST_IMPACT_P0_LANE }
 const LEDGER_FILE = 'post-merge-full-sweep.jsonl'
 const LOCK_FILE = 'post-merge-full-sweep.lock'
@@ -444,74 +445,25 @@ function readLedger(stateDir: string): SweepRecord[] {
 const COVERING: ReadonlySet<SweepEvent> = new Set(['passed', 'regression', 'not_reproduced'])
 
 /**
- * Sweep custody of one landing (merge-batch-landing `fastForward` stage):
- *   - `owe`: before the tip is published (--push `prepare`): ledger the obligation only; nothing to sweep yet.
- *   - `owe_and_sweep`: the base moved to the tip (`full`): ledger the obligation, then spawn the runner.
- *   - `sweep`: origin accepted the tip (--push `follow`, any local outcome): the obligation is already ledgered.
+ * merge-batch-landing `fastForward` / merge-stream-sweep-mark `landed` hook: a FAST_IMPACT_P0- or SCOPED_GATE-marked
+ * tip ledgers its owed full sweep (a `scheduled` row) and nothing else — no runner is spawned per landing. The hourly
+ * `kovo-merge-hourly-sweep.timer` (scripts/install-merge-hourly-sweep-timer.sh) runs `run`, which sweeps the newest owed base head once (`sweepTarget`); that head
+ * contains, and so settles, every older owed landing. An unmarked (full-gate) tip owes nothing. Never throws.
  */
-export type SweepCustody = 'owe' | 'owe_and_sweep' | 'sweep'
-
-/**
- * merge-batch-landing `fastForward` hook: a FAST_IMPACT_P0- or SCOPED_GATE-marked tip records and/or runs its detached
- * full sweep per `custody`. Returns the scheduled runner pid (0: an unmarked (full-gate) landing, or `owe`). Never throws.
- */
-export function scheduleFullSweepAfterLanding(
-  repo: string,
-  base: string,
-  landedSha: string,
-  custody: SweepCustody,
-): number {
+export function scheduleFullSweepAfterLanding(repo: string, base: string, landedSha: string): void {
   const read = readSweepMark(repo, landedSha)
-  if (read.kind === 'none') return 0
+  if (read.kind === 'none') return
   if (read.kind === 'invalid') {
     process.stderr.write(
       `POST_MERGE_FULL_SWEEP_UNSCHEDULED sha=${landedSha} reason=${JSON.stringify(read.detail)}\n`,
     )
-    return 0
+    return
   }
-  const { mark } = read
-  // Ledgered BEFORE the publish / spawn: a runner (this one, a live holder, or the next landing's) always sees it.
-  switch (custody) {
-    case 'owe':
-      append(mark.stateDir, landedSha, { event: 'scheduled', base })
-      return 0
-    case 'owe_and_sweep':
-      append(mark.stateDir, landedSha, { event: 'scheduled', base })
-      break
-    case 'sweep':
-      break
-    default:
-      return assertNever(custody)
-  }
-  const logDir = join(mark.stateDir, 'merge-logs')
-  mkdirSync(logDir, { recursive: true })
-  const fd = openSync(
-    join(logDir, `post-merge-full-sweep-runner-${landedSha.slice(0, 12)}.log`),
-    'a',
+  // Ledgered BEFORE the publish: the next hourly runner (or a live holder's re-read) always sees it.
+  append(read.mark.stateDir, landedSha, { event: 'scheduled', base })
+  process.stderr.write(
+    `POST_MERGE_FULL_SWEEP_SCHEDULED sha=${landedSha} state=${read.mark.stateDir} runner=hourly-timer\n`,
   )
-  try {
-    const args = [SELF, 'run', '--repo', repo, '--base', base, '--state-dir', mark.stateDir]
-    const child = spawn(process.execPath, args, {
-      cwd: repo,
-      detached: true,
-      stdio: ['ignore', fd, fd],
-      env: ensureKovoTmpEnv(process.env),
-    })
-    child.on('error', err =>
-      append(mark.stateDir, landedSha, {
-        event: 'inconclusive',
-        detail: `sweep runner spawn: ${err.message}`,
-      }),
-    )
-    child.unref()
-    const pid = child.pid ?? 0
-    process.stderr.write(
-      `POST_MERGE_FULL_SWEEP_SCHEDULED sha=${landedSha} pid=${pid} state=${mark.stateDir}\n`,
-    )
-    return pid
-  } finally {
-    closeSync(fd)
-  }
 }
 
 /** `git merge-base --is-ancestor`: a git fault throws (the runner fails closed, nothing locked). */
@@ -543,13 +495,25 @@ function sweepTarget(repo: string, base: string, stateDir: string): string | nul
       : !local || contains(repo, local, origin)
         ? [origin]
         : [origin, local]
+  const pending = owedFullSweeps(repo, stateDir).map(r => r.sha)
+  return heads.find(h => pending.some(s => contains(repo, s, h))) ?? null
+}
+
+/** A `scheduled` ledger row: one landing's owed full sweep. */
+export type ScheduledSweep = Extract<SweepRecord, { readonly event: 'scheduled' }>
+
+/**
+ * Every still-owed `scheduled` row of `<state>/post-merge-full-sweep.jsonl` in ledger (append) order: no conclusive row
+ * (`passed` / `regression` / `not_reproduced`) names a head containing it. The runner's `sweepTarget` and the
+ * merge-queue `--status` FULL_SWEEP_OVERDUE line both read the obligation here. A git fault throws.
+ */
+export function owedFullSweeps(repo: string, stateDir: string): ScheduledSweep[] {
   const rows = readLedger(stateDir)
   const covered = rows.filter(r => COVERING.has(r.event)).map(r => r.sha)
-  const pending = rows
-    .filter(r => r.event === 'scheduled')
-    .map(r => r.sha)
-    .filter(s => !covered.some(c => contains(repo, s, c)))
-  return heads.find(h => pending.some(s => contains(repo, s, h))) ?? null
+  return rows.filter(
+    (r): r is ScheduledSweep =>
+      r.event === 'scheduled' && !covered.some(c => contains(repo, r.sha, c)),
+  )
 }
 
 type SweepRun =

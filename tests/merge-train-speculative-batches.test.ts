@@ -313,9 +313,14 @@ describe('merge train: speculative depth-2 pipelined batches', () => {
   test('real consume cycle: a ticket arriving mid-gate is gated speculatively and lands', t => {
     const env = setupRepo(t, ['agents/a', 'agents/late'])
     env.enqueue('agents/a')
-    const marker = join(env.stateDir, 'head-gated')
+    const marker = JSON.stringify(join(env.stateDir, 'head-gated'))
+    const specMarker = JSON.stringify(join(env.stateDir, 'spec-gated'))
     const enqueueLate = `${JSON.stringify(process.execPath)} ${JSON.stringify(LIB)} enqueue --branch agents/late --repo ${JSON.stringify(env.repo)}`
-    const gateCmd = `if [ ! -e ${marker} ]; then touch ${marker}; ${enqueueLate} >/dev/null; sleep 1.6; fi; exit 0`
+    // Handshake, not a wall-clock window: the head gate holds until the speculative gate has started (it touches
+    // `spec-gated`), like pipelineGate() above. The 20s bound only turns a never-started speculation into the
+    // SPECULATIVE assertion failure below instead of an orphaned shell loop.
+    const waitSpec = `i=0; while [ ! -e ${specMarker} ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done`
+    const gateCmd = `if [ ! -e ${marker} ]; then touch ${marker}; ${enqueueLate} >/dev/null; ${waitSpec}; else touch ${specMarker}; fi; exit 0`
     const r = spawnSync(
       process.execPath,
       [LIB, 'consume', '--base', 'main', '--remote-gate', 'off'],

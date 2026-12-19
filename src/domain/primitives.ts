@@ -13,7 +13,15 @@ export const maxSpecBytes = 2 * 1024 * 1024
 export const defaultWorkerMaxTurns = 150
 export const maxWorkerMaxTurns = 300
 export const defaultRunMaxTurns = 2000
-export const defaultBudgetUsd = 25
+/**
+ * Named run spend caps (OpenRouter USD). The one source of truth: the dashboard chips and the run
+ * default derive from it, and `packages/cli/src/runs.mjs` mirrors it (pinned equal by a test).
+ */
+export const budgetPresets = Object.freeze({ quick: 10, standard: 25, deep: 50 } as const)
+export type BudgetPresetName = keyof typeof budgetPresets
+export const defaultBudgetUsd: number = budgetPresets.standard
+export const minBudgetUsd = 0.1
+export const maxBudgetUsd = 500
 export const defaultBudgetRequests = 0
 export const defaultPublicBudgetRequests = 0
 export const defaultLabBudgetRequests = 0

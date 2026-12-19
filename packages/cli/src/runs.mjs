@@ -12,6 +12,38 @@ import { CliError, parseIntOption, parseNumberOption, table } from './util.mjs'
 export const FAIL_ON_LEVELS = Object.freeze(['critical', 'high', 'medium', 'low'])
 export const TERMINAL_STATUSES = Object.freeze(['complete', 'failed', 'stopped', 'paused', 'budget_paused'])
 export const DEFAULT_GOAL = 'Find, verify, and report exploitable security vulnerabilities in the approved origins.'
+/**
+ * Named spend caps (USD). Mirrors `budgetPresets` in src/domain/primitives.ts (this zero-dependency
+ * package cannot import src/); tests/budget-presets.test.ts pins the two tables equal.
+ */
+export const BUDGET_PRESETS = Object.freeze({ quick: 10, standard: 25, deep: 50 })
+const DEFAULT_BUDGET_PRESET = 'standard'
+
+/**
+ * Resolve `--budget <preset>` / `--budget-usd <n>` (mutually exclusive; usage exit 8) to the run's cap.
+ * Neither flag means the `standard` preset, the server default.
+ * @param {{ budget?: string, 'budget-usd'?: string }} flags
+ * @returns {{ kind: 'preset', preset: 'quick' | 'standard' | 'deep', usd: number } | { kind: 'custom', preset: null, usd: number }}
+ */
+export function resolveScanBudget(flags) {
+  const hint = 'kovo scan --budget standard'
+  if (flags.budget !== undefined && flags['budget-usd'] !== undefined) {
+    throw new CliError('Use either --budget <preset> or --budget-usd <n>, not both.', { exitCode: 8, hint })
+  }
+  if (flags['budget-usd'] !== undefined) {
+    return { kind: 'custom', preset: null, usd: parseNumberOption('budget-usd', flags['budget-usd'], { min: 0.1, max: 500 }) }
+  }
+  const preset = flags.budget ?? DEFAULT_BUDGET_PRESET
+  if (!Object.hasOwn(BUDGET_PRESETS, preset)) {
+    throw new CliError(`--budget must be one of ${Object.keys(BUDGET_PRESETS).join('|')} (got "${preset}").`, { exitCode: 8, hint })
+  }
+  return { kind: 'preset', preset, usd: BUDGET_PRESETS[preset] }
+}
+
+function budgetLabel(budget) {
+  return `${budget.kind === 'preset' ? budget.preset : 'custom'} ($${budget.usd} cap)`
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
@@ -229,7 +261,8 @@ export async function cmdScan(ctx, flags) {
   const failOn = flags['fail-on'] ?? 'high'
   if (!FAIL_ON_LEVELS.includes(failOn)) throw new CliError(`--fail-on must be one of ${FAIL_ON_LEVELS.join('|')} (got "${failOn}").`)
   const tierRaw = parseIntOption('tier', flags.tier, { min: 0, max: 3 })
-  const budgetUsd = parseNumberOption('budget-usd', flags['budget-usd'], { min: 0.1, max: 500 })
+  const budget = resolveScanBudget(flags)
+  const budgetUsd = budget.usd
   const maxRps = parseIntOption('max-rps', flags['max-rps'], { min: 1, max: 1000 })
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '3600', { min: 10, max: 7 * 24 * 3600 })
   const pollMs = ctx.pollMs ?? 5_000
@@ -262,13 +295,13 @@ export async function cmdScan(ctx, flags) {
     goal: goalParts.join('\n\n').slice(0, 8000),
     sourceMode: 'public',
     ...(tierRaw !== undefined ? { capabilityTier: tierRaw } : {}),
-    ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+    budgetUsd,
     ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
   }
   const created = await rpcCall(ctx, conn, 'createRun', runInput)
   const runId = created?.id
   if (!runId) throw new CliError('createRun returned no run id.')
-  log(`[kovo] Created run ${runId}; waiting for discovery to finish ...`)
+  log(`[kovo] Created run ${runId} with budget ${budgetLabel(budget)}; waiting for discovery to finish ...`)
 
   // 3. Approve scope once discovery lands in review (bounded wait).
   const deadline = ctx.now() + timeoutSec * 1000
@@ -298,14 +331,14 @@ export async function cmdScan(ctx, flags) {
       expectedScopeRevision: Number(data.run.scopeRevision ?? 0),
       consent: true,
       ...(tierRaw !== undefined ? { capabilityTier: tierRaw } : {}),
-      ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+      budgetUsd,
       ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
     })
     log(`[kovo] Approved ${assetIds.length} origin(s); scan started.`)
   }
 
   if (flags.wait === false) {
-    if (flags.json) ctx.out(JSON.stringify({ runId, projectId, url: `${conn.origin}/runs/${runId}` }, null, 2))
+    if (flags.json) ctx.out(JSON.stringify({ runId, projectId, budget, url: `${conn.origin}/runs/${runId}` }, null, 2))
     else ctx.out(runId)
     return 0
   }
@@ -342,9 +375,10 @@ export async function cmdScan(ctx, flags) {
   const summary = summarizeRun(data, reportable)
   const exitCode = determineExitCode(reportable, failOn, data?.run?.status)
   if (flags.json) {
-    ctx.out(JSON.stringify({ ...summary, failOn, exitCode, url: `${conn.origin}/runs/${runId}`, reports: written }, null, 2))
+    ctx.out(JSON.stringify({ ...summary, budget, failOn, exitCode, url: `${conn.origin}/runs/${runId}`, reports: written }, null, 2))
   } else {
     printSummary(ctx, summary)
+    ctx.out(`Budget    : ${budgetLabel(budget)}`)
     ctx.out('')
     for (const [kind, path] of Object.entries(written)) ctx.out(`${kind.padEnd(9)} : ${path}`)
     ctx.out(`View      : ${conn.origin}/runs/${runId}`)

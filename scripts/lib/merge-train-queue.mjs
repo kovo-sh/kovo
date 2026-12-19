@@ -326,7 +326,8 @@ function ticketLease({ lease, allowLedgers }) {
  * (merge-train-reslice.mts); a branch name alone never makes a ticket a slice.
  * Critical lane = fix-forwards only (`lane.admitTicketLane`, logged; else capped to high, stored as `laneAdmission`).
  * An orphan repair's enqueue (`ticket.repairBinding`) over a ticket an operator parked after the repair was
- * dispatched, or a moved-head requeue (`ticket.movedHeadBinding`) over a ticket no longer the failed, unparked
+ * dispatched, a dispatcher's remerge (`ticket.remergeBinding`, same shape and check) over a ticket an operator parked
+ * after that train first enqueued it, or a moved-head requeue (`ticket.movedHeadBinding`) over a ticket no longer the failed, unparked
  * generation it read, is refused unchanged: `{ ...cur, enqueued: false, refused: <why> }` (the caller ledgers it), and so is
  * a SHA another branch's ticket carries in flight / landed; a queued / failed one retires to this branch instead.
  * `ticket.rearm` (merge-train-head-refusal.mts `RearmRequest`, default `main-moved`): a `flake-retry` re-arms a failed
@@ -357,9 +358,12 @@ export function enqueueBranch(
   if (rearm !== MAIN_MOVED_REARM && rearm !== FLAKE_RETRY_REARM)
     throw new Error('enqueueBranch: rearm must be MAIN_MOVED_REARM or FLAKE_RETRY_REARM')
   const moved = ticket.movedHeadBinding ?? null
-  if (moved && (ticket.repairBinding || moved.branch !== branch))
+  if (ticket.repairBinding && ticket.remergeBinding)
+    throw new Error('enqueueBranch: repairBinding and remergeBinding are exclusive')
+  const parkBinding = ticket.repairBinding ?? ticket.remergeBinding ?? null
+  if (moved && (parkBinding || moved.branch !== branch))
     throw new Error(
-      'enqueueBranch: movedHeadBinding must bind this branch and excludes repairBinding',
+      'enqueueBranch: movedHeadBinding must bind this branch and excludes repair / remerge bindings',
     )
   return withQueue(file, q => {
     const at = now()
@@ -367,8 +371,8 @@ export function enqueueBranch(
     // A bound re-enqueue re-checks its park decision HERE, under the lock: an orphan repair dispatched before an
     // operator parked the ticket (merge-train-repair-binding), or a moved head read off a failed ticket an operator
     // dropped / parked since (merge-train-moved-head-binding), never re-arms it.
-    const refused = ticket.repairBinding
-      ? repairEnqueueRefusal(cur, ticket.repairBinding)
+    const refused = parkBinding
+      ? repairEnqueueRefusal(cur, parkBinding)
       : moved && movedHeadEnqueueRefusal(cur, moved)
     if (refused) return { ...cur, enqueued: false, refused }
     const standing = preEnqueueStanding(dirname(file), branch, sha)
@@ -662,6 +666,10 @@ export function markLanded(branch, sha, { file = queuePath(), landedSha = '', fr
   return withQueue(file, (q, landed) => settle(q, landed, branch, sha, patch, from))
 }
 
+/** Per-attempt facts a terminal real verdict clears: `infraFaults` > 0 on a failed ticket means its LAST attempt was an
+ *  infra fault (force-land's `no_verdict`), and `logPath` / `mainRed` are always the last attempt's. */
+const VERDICT_CLEARS_ATTEMPT = Object.freeze({ infraFaults: 0, logPath: null, mainRed: null })
+
 export function markFailed(
   branch,
   sha,
@@ -674,7 +682,16 @@ export function markFailed(
     mainSha,
     [],
   )
-  const patch = { state: 'failed', status, reason, failedMainSha: mainSha, failure }
+  // A real verdict: it replaces every per-attempt fact of an earlier attempt (an infra retry's `infraFaults` and gate
+  // log, a stale `mainRed`), so force-land never reads an earlier attempt's no-verdict as this verdict's.
+  const patch = {
+    state: 'failed',
+    status,
+    reason,
+    failedMainSha: mainSha,
+    failure,
+    ...VERDICT_CLEARS_ATTEMPT,
+  }
   // queuedOnly (merge-train-queued-recheck.mts): a ticket a consumer claimed meanwhile is never failed under it.
   return withQueue(file, (q, landed) =>
     settle(q, landed, branch, sha, patch, queuedOnly ? ['queued'] : LIVE),
@@ -729,12 +746,15 @@ function verdictPatch(r, attempts, infraFaults) {
     default:
       return assertNever(infra)
   }
-  if (!RETRY_STATUSES.includes(r.status)) return [{ ...base, state: 'failed' }, 'failed']
+  // A terminal real verdict clears an earlier attempt's infra faults (a re-queued one keeps the head's budget).
+  if (!RETRY_STATUSES.includes(r.status))
+    return [{ ...base, state: 'failed', infraFaults: 0 }, 'failed']
   if (attempts < MAX_ATTEMPTS) return [{ ...base, state: 'queued' }, 'requeued']
   return [
     {
       ...base,
       state: 'failed',
+      infraFaults: 0,
       reason: `re-queue budget exhausted after ${attempts} attempt(s): ${base.reason}`,
     },
     'failed',
@@ -1004,8 +1024,9 @@ function tryEnqueueBranch(ticket, o) {
 export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs }) {
   // ONE resolved queue dir: the ticket file and its consumer-liveness record (queueStandingConsumerPath) live under it.
   const file = queuePath(env)
-  /** branch -> { sha, opts } of its last enqueue (run-scoped: dropped with the train). */
+  /** branch -> { sha, opts, since } of its last enqueue; `since` = this train's first enqueue (run-scoped). */
   const tickets = new Map()
+  const startedAt = new Date().toISOString()
   let tick
   const kick = () => {
     tick ??= delay(COALESCE_MS)
@@ -1088,6 +1109,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       resliceOf = null,
     },
     rearm,
+    remerge,
   ) => {
     assertTrainHostLocal(dirname(file)) // off the train host: a typed refusal, never a ticket in a retired queue
     const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])
@@ -1112,8 +1134,13 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       landing,
       resliceOf,
     }
-    tickets.set(branch, { sha, opts })
-    const repairBinding = repairBindingFor(env, branch) // an orphan repair: bound to its ticket generation
+    const since = prior?.since ?? (remerge ? startedAt : new Date().toISOString())
+    tickets.set(branch, { sha, opts, since })
+    // An orphan repair is bound to its ticket generation; a remerge to the generation this train enqueued (since its
+    // first enqueue, else since the train started): enqueueBranch re-checks an operator park under the queue lock, so
+    // a drop / held decision landing while the auto-repair ran is never revived (merge-train-repair-binding.mts).
+    const repairBinding = repairBindingFor(env, branch)
+    const remergeBinding = remerge && !repairBinding ? { branch, dispatchedAt: since } : null
     // A busy queue flock is transient (a holder frozen mid-mutation): retry on the landing wait's poll cadence
     // within its lock budget, never settle the node on it. Only a real ticket (or the spent budget) is a result.
     const deadline = Date.now() + lockTimeoutMs
@@ -1129,6 +1156,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
           trainTooling,
           mainSha: mainHead(repo),
           repairBinding,
+          remergeBinding,
           rearm,
         },
         { file },
@@ -1158,14 +1186,14 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
     assertTrainHostLocal(dirname(file))
     const ticket = readQueue(file).entries.find(e => e.branch === branch) ?? null
     const facts = remergeFacts(branch, tickets.get(branch)?.opts ?? null, ticket, node)
-    if (facts.kind !== 'refused') return enqueueTip(branch, facts.opts, rearm)
+    if (facts.kind !== 'refused') return enqueueTip(branch, facts.opts, rearm, true)
     const { out: sha } = gitOut(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`])
     const rec = { branch, sha: sha || '', stream: facts.stream, message: facts.message }
     await recordRepairEnqueueRefusal(env, rec, say)
     return outcome(branch, MERGE_STATUS.DROPPED, 1, `remerge refused: ${facts.message}`)
   }
   return {
-    enqueue: async (branch, opts) => enqueueTip(branch, opts, MAIN_MOVED_REARM),
+    enqueue: async (branch, opts) => enqueueTip(branch, opts, MAIN_MOVED_REARM, false),
     /**
      * Re-merge after an auto-repair / red-main wait: re-enqueue at the branch's CURRENT tip with the first
      * enqueue's ticket facts (merge-train-remerge-facts.mts: this train's enqueue, else the queue ticket's recorded

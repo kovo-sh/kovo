@@ -798,7 +798,7 @@ function fakeSarif(findings: unknown[]) {
   return JSON.stringify({ version: '2.1.0', runs: [{ results }] })
 }
 
-function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[], finalStatus = 'complete') {
+function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[], finalStatus = 'complete', budgetUsd = 1.5) {
   let scoped = false
   let polls = 0
   return fakeKovo(t, {
@@ -812,7 +812,7 @@ function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[],
       assert.equal(data.projectId, PROJECT_ID)
       assert.equal(data.sourceMode, 'public')
       assert.equal(data.capabilityTier, 2)
-      assert.equal(data.budgetUsd, 1.5)
+      assert.equal(data.budgetUsd, budgetUsd)
       assert.equal(data.maxRpsPerOrigin, 3)
       assert.match(String(data.goal), /Source repository for context: https:\/\/github\.com\/acme\/app/)
       return { id: RUN_ID }
@@ -856,6 +856,7 @@ test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Mark
   const out = JSON.parse(r.stdout)
   assert.equal(out.exitCode, 2)
   assert.equal(out.failOn, 'high')
+  assert.deepEqual(out.budget, { kind: 'custom', preset: null, usd: 1.5 })
   assert.equal(out.url, `${fake.url}/runs/${RUN_ID}`)
   assert.equal(readFileSync(sarif, 'utf8'), fakeSarif([HIGH_CONFIRMED, HIGH_CANDIDATE]))
   assert.equal(readFileSync(markdown, 'utf8'), '# r\n')
@@ -899,6 +900,17 @@ test('kovo scan --no-wait returns the run id right after scope approval', async 
   assert.equal(r.stdout.trim(), RUN_ID)
   assert.ok(fake.calls.some(c => c.name === 'commandRun' && c.data.action === 'scope'))
   assert.ok(!fake.calls.some(c => c.name === 'exportSarifAction'))
+})
+
+test('kovo scan --budget deep sends $50 on createRun + scope and reports the preset in the JSON output', async t => {
+  const dir = tempDir(t)
+  const fake = await scanServer(t, [], 'complete', 50)
+  const args = ['scan', ...SCAN_ARGS.filter((_, i, a) => a[i] !== '--budget-usd' && a[i - 1] !== '--budget-usd'), '--budget', 'deep']
+  const r = await cli([...args, '--url', fake.url, '--token', TOKEN, '--dir', join(dir, 'home'), '--no-wait', '--json'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(JSON.parse(r.stdout).budget, { kind: 'preset', preset: 'deep', usd: 50 })
+  assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.budgetUsd, 50)
+  assert.equal(fake.calls.find(c => c.name === 'commandRun' && c.data.action === 'scope')?.data.budgetUsd, 50)
 })
 
 test('kovo login: mints a pairing link from the local stack session and saves session.json 0600', async t => {

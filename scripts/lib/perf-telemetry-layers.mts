@@ -19,11 +19,12 @@
  *   dispatch-lease-rules.mts (enqueue autofix)  `style(autofix): ...` bot commits
  * Dispatch-log lines may carry the dispatcher's `[kovo-dispatch] ` prefix; merge-log tokens match anywhere in a line.
  * Merge-log lines arrive already windowed by their producer time (merge-log-clock.mts); lines no producer clock dates
- * are passed apart, and any counted token among them makes the layer `invalid`.
+ * are passed apart and never counted: only their counted-token total is reported (`unclockedTokenLines`).
  *
- * Fail closed: `layerViolations` / `mergeTrainViolations` check every reduced layer against invariants (a pct within
- * 0..100, reuse hits <= gates, landings <= 2x the window's first-parent `main` commits); a violating layer is `invalid`
- * with the reason, and the digest evaluates no threshold on it.
+ * Fail closed per metric: `measuredSingle` / `mergeTrainViolations` check every reduced layer against invariants (a
+ * pct within 0..100, reuse hits <= gates, landings <= 2x the window's first-parent `main` commits); each violation
+ * names its inputs, and every metric built on one of them (`MERGE_TRAIN_INPUTS`) is `invalid` with the reason and
+ * evaluates no threshold. Metrics on other inputs (e.g. `trainTimeoutFlakePct` from the ledgers) still alert.
  */
 import { DISPATCH_DONE_MARKER } from './dispatch-summary-marker.mts'
 import { ENQUEUE_AUTOFIX_SUBJECT } from './enqueue-autofix.mts'
@@ -113,7 +114,7 @@ export interface MergeTrainHealth {
   readonly regenCommits: number | null
   readonly regenCommitSharePct: Pct
   readonly mergeInfraFaults: number
-  /** Counted-token lines in merge logs no producer clock dates (window membership unknown; non-zero = invalid). */
+  /** Counted-token lines in merge logs no producer clock dates (window membership unknown): dropped, reported only. */
   readonly unclockedTokenLines: number
 }
 
@@ -130,51 +131,124 @@ export const WARM_FARM_PHASES = ['boot', 'reseed', 'replay', 'teardown'] as cons
 export type WarmFarmPhase = (typeof WARM_FARM_PHASES)[number]
 
 /**
- * A layer is measured (`ok`), `invalid` (measured but an invariant broke: reported, never thresholded) or
- * `unavailable`; every reason is short and path-free.
+ * A layer is measured (`ok`) or `unavailable`. A measured layer lists its `invalid` metrics (metric -> reason): an
+ * invariant broke on one of the inputs the metric is built from, so it is reported, never thresholded. Every reason is
+ * short and path-free.
  */
 export type Layer<T> =
-  | { readonly status: 'ok'; readonly value: T }
-  | { readonly status: 'invalid'; readonly reason: string; readonly value: T }
+  | { readonly status: 'ok'; readonly value: T; readonly invalid: InvalidMetrics<T> }
   | { readonly status: 'unavailable'; readonly reason: string }
 
+export type InvalidMetrics<T> = Readonly<Partial<Record<keyof T & string, string>>>
+
+/** Each metric of a layer declares the inputs it is built from (every field, so none is left unattributed). */
+export type MetricInputs<T, I extends string> = { readonly [K in keyof T]-?: readonly I[] }
+
+/** A broken invariant and the inputs it implicates: it invalidates only metrics built on one of them. */
+export interface Violation<I extends string> {
+  readonly inputs: readonly I[]
+  readonly reason: string
+}
+
 /** Every `*Pct` field (nested objects included) must be `null` or a finite number within 0..100. */
-export function layerViolations(value: object): string[] {
+function pctViolations(value: object): string[] {
   const out: string[] = []
   for (const [k, v] of Object.entries(value)) {
-    if (typeof v === 'object' && v !== null) out.push(...layerViolations(v))
+    if (typeof v === 'object' && v !== null) out.push(...pctViolations(v))
     else if (k.endsWith('Pct') && v !== null && !(typeof v === 'number' && v >= 0 && v <= 100))
       out.push(`${k}=${String(v)} outside 0..100`)
   }
   return out
 }
 
+export type MergeTrainInput =
+  | 'mergeLogs'
+  | 'mainLandings'
+  | 'flakeLedger'
+  | 'queueFile'
+  | 'mainCommits'
+
+const LOGS = ['mergeLogs'] as const
+/** What each merge-train metric is read from (perf-telemetry-digest.mts sources). */
+export const MERGE_TRAIN_INPUTS = {
+  landings: LOGS,
+  avgBranchesPerLanding: ['mainLandings'],
+  batchAdaptOutcomes: LOGS,
+  batchAdaptSplitPct: LOGS,
+  soloFanouts: LOGS,
+  timeoutFlakeBatches: ['mainLandings', 'flakeLedger'],
+  trainTimeoutFlakePct: ['mainLandings', 'flakeLedger'],
+  queueWaitTickets: ['queueFile'],
+  trainQueueWaitP50Min: ['queueFile'],
+  trainQueueWaitP90Min: ['queueFile'],
+  gates: LOGS,
+  gateReuseHits: LOGS,
+  gateTreeCacheHitPct: LOGS,
+  gateDeltaReusePct: LOGS,
+  generatedResetFailures: LOGS,
+  regenCommits: ['mainCommits'],
+  regenCommitSharePct: ['mainCommits'],
+  mergeInfraFaults: LOGS,
+  unclockedTokenLines: LOGS,
+} as const satisfies MetricInputs<MergeTrainHealth, MergeTrainInput>
+
 /**
  * Merge-train invariants. Each landing fast-forwards `main` to a tip carrying >= 1 first-parent commit, so distinct
- * landings above 2x the window's first-parent commits (floor 1) mean lines from outside the window are counted.
- * `firstParentCommits: null` (no git) skips only that check.
+ * landings above 2x the window's first-parent commits (floor 1) mean merge-log lines from outside the window are
+ * counted (git history is the reference, so only the merge logs are implicated). `firstParentCommits: null` (no git)
+ * skips only that check. Unclocked lines are never counted, so their count (`unclockedTokenLines`) breaks nothing.
  */
 export function mergeTrainViolations(
   h: MergeTrainHealth,
   firstParentCommits: number | null,
-): string[] {
-  const out = layerViolations(h)
-  if (h.gateReuseHits > h.gates) out.push(`gateReuseHits=${h.gateReuseHits} > gates=${h.gates}`)
+): Violation<MergeTrainInput>[] {
+  const out: Violation<MergeTrainInput>[] = []
+  for (const k of Object.keys(MERGE_TRAIN_INPUTS) as (keyof MergeTrainHealth)[])
+    for (const reason of pctViolations({ [k]: h[k] }))
+      out.push({ inputs: MERGE_TRAIN_INPUTS[k], reason })
+  if (h.gateReuseHits > h.gates)
+    out.push({ inputs: LOGS, reason: `gateReuseHits=${h.gateReuseHits} > gates=${h.gates}` })
   if (firstParentCommits !== null && h.landings > 2 * Math.max(firstParentCommits, 1))
-    out.push(`landings=${h.landings} > 2x first-parent main commits=${firstParentCommits}`)
-  if (h.unclockedTokenLines > 0)
-    out.push(`${h.unclockedTokenLines} merge-log token line(s) carry no producer time`)
+    out.push({
+      inputs: LOGS,
+      reason: `landings=${h.landings} > 2x first-parent main commits=${firstParentCommits}`,
+    })
   return out
 }
 
-/** `ok` -> `invalid` when `violations` is non-empty; other layers pass through. */
-export function checkLayer<T>(
-  layer: Layer<T>,
-  violations: (value: T) => readonly string[],
-): Layer<T> {
-  if (layer.status !== 'ok') return layer
-  const v = violations(layer.value)
-  return v.length ? { status: 'invalid', reason: v.join('; '), value: layer.value } : layer
+/** The metrics built on an input some violation implicates, each with the joined reasons that hit it. */
+function invalidMetrics<T, I extends string>(
+  inputs: MetricInputs<T, I>,
+  violations: readonly Violation<I>[],
+): InvalidMetrics<T> {
+  const out: Partial<Record<keyof T & string, string>> = {}
+  for (const metric of Object.keys(inputs) as (keyof T & string)[]) {
+    const on = inputs[metric]
+    const why = violations.filter(v => v.inputs.some(i => on.includes(i))).map(v => v.reason)
+    if (why.length) out[metric] = why.join('; ')
+  }
+  return out
+}
+
+/** A measured layer with the metrics its `violations` invalidate. */
+export const measured = <T, I extends string>(
+  value: T,
+  inputs: MetricInputs<T, I>,
+  violations: readonly Violation<I>[],
+): Layer<T> => ({ status: 'ok', value, invalid: invalidMetrics(inputs, violations) })
+
+/** A single-input layer (one source feeds every metric): any violation invalidates all of its metrics. */
+export function measuredSingle<T extends object>(value: T): Layer<T> {
+  const why = pctViolations(value).join('; ')
+  const invalid: Partial<Record<keyof T & string, string>> = {}
+  if (why) for (const k of Object.keys(value) as (keyof T & string)[]) invalid[k] = why
+  return { status: 'ok', value, invalid }
+}
+
+/** A metric's value for the breach evaluator: `null` when its layer is unavailable or the metric is invalid. */
+export function validMetric<T, K extends keyof T & string>(layer: Layer<T>, key: K): T[K] | null {
+  if (layer.status === 'unavailable' || layer.invalid[key] !== undefined) return null
+  return layer.value[key]
 }
 
 export const pct = (num: number, den: number): Pct =>

@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -227,8 +228,10 @@ test('probeKvm opens /dev/kvm read-write and maps EACCES / ENOENT to plain reaso
   assert.deepEqual(await vm.probeKvm(ctx(world())), { kind: 'kvm' })
   const denied = await vm.probeKvm(ctx(world({ kvm: 'EACCES' })))
   assert.equal(denied.kind, 'no_kvm')
-  assert.match(denied.reason, /desktop session/)
-  assert.match(denied.reason, /usermod -aG kvm/)
+  const user = userInfo().username
+  assert.ok(denied.reason.includes(`\`sudo usermod -aG kvm ${user}\` once`), denied.reason)
+  assert.ok(denied.reason.includes(`start a new login shell (\`su - ${user}\`)`), denied.reason)
+  assert.doesNotMatch(denied.reason, /\$USER/)
   const absent = await vm.probeKvm(ctx(world({ kvm: 'ENOENT' })))
   assert.equal(absent.kind, 'no_kvm')
   assert.match(absent.reason, /virtualization/)

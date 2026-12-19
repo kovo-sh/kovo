@@ -59,6 +59,7 @@ describe('merge-batch rolling landing', () => {
     const fanout = runRollingFanout([1, 2, 3, 4, 5, 6], soloFanoutSlots(['w1', 'w2']), {
       now: clock.now,
       say: l => lines.push(l),
+      landed: () => {},
       gateOne: async (m, slot) => {
         inFlight += 1
         maxInFlight = Math.max(maxInFlight, inFlight)
@@ -97,6 +98,7 @@ describe('merge-batch rolling landing', () => {
       runRollingFanout([1], [], {
         now: clock.now,
         say: () => {},
+        landed: () => {},
         gateOne: async () => 1,
         isPass: () => true,
         roll: async () => {},
@@ -116,6 +118,7 @@ describe('merge-batch rolling landing', () => {
     const fanout = runRollingFanout([1, 2, 3, 4], soloFanoutSlots(['w1', 'w2']), {
       now: () => 0,
       say: () => {},
+      landed: () => {},
       gateOne: async m => {
         gated.push(m)
         if (m === 2) {

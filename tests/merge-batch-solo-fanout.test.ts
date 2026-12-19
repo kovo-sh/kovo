@@ -188,6 +188,29 @@ describe('merge-batch solo fan-out', () => {
     }
     assert.match(stderr, /^SOLO_FANOUT batch=6 nodes=3 passed=4 failed=2 wall_ms=\d+$/m)
     assert.match(stderr, /^ROLLING_LAND group=1 passers=\d+ wait_ms=\d+$/m)
+    // The same decisions land in the durable ledger (scripts/lib/merge-batch-decision-ledger.mts).
+    const ledger = readFileSync(join(env.stateDir, 'merge-batch-decisions.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l))
+    const kinds = ledger.map(r => r.kind)
+    assert.equal(kinds[0], 'batch_fail')
+    assert.equal(
+      kinds[1],
+      'triage_fallback',
+      'smart triage (no model in a hermetic run) falls back first',
+    )
+    assert.match(kinds[2], /^blame_(ambiguous|eject)$/)
+    const fan = ledger.find(r => r.kind === 'solo_fanout')
+    assert.deepEqual(fan.members, names)
+    assert.equal(fan.nodes.length, 3)
+    const solosRows = ledger.filter(r => r.kind === 'solo_result')
+    assert.deepEqual(solosRows.map(r => r.branch).sort(), names)
+    for (const r of solosRows) assert.equal(r.passed, !bad.has(r.branch))
+    const landedRows = ledger.filter(r => r.kind === 'rolling_land')
+    assert.deepEqual(landedRows.flatMap(r => r.branches).sort(), ['b1', 'b2', 'b4', 'b5'])
+    assert.ok(landedRows.every(r => /^[0-9a-f]{40}$/.test(r.landedSha)))
+    assert.ok(ledger.every(r => typeof r.batchId === 'string' && /^[0-9a-f]{40}$/.test(r.baseSha)))
   })
 
   test('passers red together: the later passer fails on its own rolling gate, the solo failure keeps its solo log', async t => {
@@ -256,6 +279,7 @@ describe('solo fan-out primitives', () => {
     const out = await runRollingFanout([1, 2, 3, 4, 5], soloFanoutSlots(['w1', 'w2']), {
       now: Date.now,
       say: () => {},
+      landed: () => {},
       gateOne: async (m, slot) => {
         inFlight += 1
         max = Math.max(max, inFlight)

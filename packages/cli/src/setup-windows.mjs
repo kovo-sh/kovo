@@ -142,7 +142,9 @@ async function frontLoadModelKey(ctx, flags, deps, home) {
   const direct = flags['key-stdin'] || String(ctx.env.OPENROUTER_API_KEY ?? '').trim()
   const prepared = direct
     ? await deps.prepareOpenRouter(ctx, { keyStdin: flags['key-stdin'], openUrl })
-    : await deps.browserSignIn(ctx, home, { sink: 'stage', conn: null, openUrl })
+    : await deps.browserSignIn(ctx, home, {
+        sink: 'stage', conn: null, openUrl, forceBrowser: Boolean(flags['browser-signin']),
+      })
   if (prepared.kind === 'prepared') {
     await deps.stageModel(ctx, home, prepared)
     return { kind: 'staged' }

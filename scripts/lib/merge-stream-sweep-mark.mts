@@ -7,8 +7,8 @@
  *          the full fast lane. Exit INFRA_FAULT_EXIT when the mark cannot be written (the caller reports the gate
  *          unavailable: a scoped landing never loses its sweep).
  *   landed --repo <dir> --base-ref <ref> --sha <sha>
- *          after the base fast-forwarded to <sha>: `scheduleFullSweepAfterLanding(..., 'owe_and_sweep')` ledgers and
- *          spawns the sweep a marked tip owes (an unmarked tip owes nothing).
+ *          after the base fast-forwarded to <sha>: `scheduleFullSweepAfterLanding` ledgers the sweep a marked tip owes
+ *          (an unmarked tip owes nothing); the hourly `kovo-merge-hourly-sweep.timer` runs it.
  */
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -38,7 +38,7 @@ function cli(argv: readonly string[]): number {
       return m.ok ? 0 : INFRA_FAULT_EXIT
     }
     case 'landed':
-      scheduleFullSweepAfterLanding(need('repo'), need('base-ref'), need('sha'), 'owe_and_sweep')
+      scheduleFullSweepAfterLanding(need('repo'), need('base-ref'), need('sha'))
       return 0
     default:
       throw new Error(`usage: merge-stream-sweep-mark.mts mark|landed ... (got '${cmd ?? ''}')`)

@@ -5,7 +5,8 @@
  * origin accepted the FAST_IMPACT_P0 tip but the local follow fails (another writer moved local <base>: BASE_MOVED),
  * the landing still settles `landed` with `localLag`, so the tip is on main. Its async full-suite sweep must still be
  * scheduled (`post-merge-full-sweep.jsonl` `scheduled` row), or suites outside the closure stay unverified on main.
- * Clean twin: the same landing whose follow succeeds schedules (and the detached runner records `passed`).
+ * Clean twin: the same landing whose follow succeeds schedules. No landing spawns a runner; the hourly timer's `run`
+ * (the real runner CLI here) sweeps the newest owed head, origin's included, and records `passed`.
  * Hermetic: real temp repo + real bare origin, real `fastForward` / `pushLanding` / sweep runner (`true` sweep cmd).
  */
 import { test, type TestContext } from 'node:test'
@@ -14,6 +15,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { type LandingStage, fastForward } from '../scripts/lib/merge-batch-landing.mts'
 import { createLandingPublisher, defaultRunHook } from '../scripts/lib/merge-batch-publish.mts'
 import { FAST_IMPACT_P0_LANE } from '../scripts/lib/post-merge-full-sweep.mts'
@@ -108,12 +110,24 @@ const ledger = (stateDir: string) => {
     .split('\n')
     .map(l => JSON.parse(l) as { event: string; sha: string })
 }
-async function settleRunner(stateDir: string, event: string) {
-  for (const t0 = Date.now(); Date.now() - t0 < 4000; await new Promise(r => setTimeout(r, 40))) {
-    const lock = join(stateDir, 'post-merge-full-sweep.lock')
-    if (ledger(stateDir).some(r => r.event === event) && !existsSync(lock)) return
-  }
-  assert.fail(`no ${event} record: ${JSON.stringify(ledger(stateDir))}`)
+const RUNNER = fileURLToPath(new URL('../scripts/lib/post-merge-full-sweep.mts', import.meta.url))
+/** The landing spawned no runner; the hourly timer's `run` then sweeps `tip` (passed) and settles it. */
+function timerRunSweeps(fx: { repo: string; stateDir: string }, tip: string) {
+  assert.deepEqual(
+    ledger(fx.stateDir).filter(r => r.event !== 'scheduled'),
+    [],
+    'no runner spawned by the landing',
+  )
+  const r = spawnSync(
+    process.execPath,
+    [RUNNER, 'run', '--repo', fx.repo, '--base', 'main', '--state-dir', fx.stateDir],
+    { cwd: fx.repo, encoding: 'utf8', env: process.env },
+  )
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(
+    ledger(fx.stateDir).some(row => row.event === 'passed' && row.sha === tip),
+    `tip ${tip.slice(0, 8)} not swept: ${JSON.stringify(ledger(fx.stateDir))}`,
+  )
 }
 
 const landing = (sha: string) => ({ group: 1, sha, branches: ['agents/p0-fix'], passedAt: 0 })
@@ -127,7 +141,7 @@ test('clean twin: a published FAST_IMPACT_P0 landing whose local follow succeeds
   assert.equal(fx.originMain(), fx.tip)
   assert.equal(fx.git('rev-parse', 'refs/heads/main'), fx.tip)
   assert.ok(ledger(fx.stateDir).some(r => r.event === 'scheduled' && r.sha === fx.tip))
-  await settleRunner(fx.stateDir, 'passed')
+  timerRunSweeps(fx, fx.tip)
 })
 
 test('a FAST_IMPACT_P0 landing origin accepted keeps its full sweep when the local follow hits BASE_MOVED', async t => {
@@ -149,5 +163,5 @@ test('a FAST_IMPACT_P0 landing origin accepted keeps its full sweep when the loc
     scheduled.includes(fx.tip),
     `published FAST_IMPACT_P0 tip ${fx.tip.slice(0, 8)} has no scheduled full sweep: ${JSON.stringify(ledger(fx.stateDir))}`,
   )
-  await settleRunner(fx.stateDir, 'scheduled')
+  timerRunSweeps(fx, fx.tip)
 })

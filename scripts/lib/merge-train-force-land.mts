@@ -13,14 +13,17 @@
  *   3. the head has a passing pre-enqueue receipt: its standing verdict row (pre-enqueue-deferral.mts
  *      `preEnqueueStanding`) is `passed` (`no_passing_receipt`);
  *   4. every failure of its last gate log is attributable (`no_gate_log`, `unattributable_phase`,
- *      `unattributable_test`, `no_failing_test`): each failing test either
+ *      `unattributable_failure`, `unattributable_test`, `no_failing_test`): no failure line names no test file
+ *      (merge-batch-flake-attribution `unnamedGateFailures`) and each failing test either
  *        - `base_red`: merge-batch classed it red on the base re-run (absent from the ticket's failure record's
  *          `failedTests`, which excludes base-red tests, for the same gate log),
  *        - `base_flaky`: the base re-run of that gate ledgered it FLAKY (a `flaky_test` row of that gate log), or
  *        - `flaky_unreachable`: merge-batch-flake-attribution.mts (open FLAKY record, the branch's import-graph
  *          closure never reaches it);
- *      or the gate returned no verdict (an infra fault on the ticket) with zero failing tests and no FAIL phase
- *      (`no_verdict`). Any failed gate phase other than the fast-test phase is unattributable.
+ *      or the gate returned no verdict (an infra fault on the ticket's LAST attempt: a real verdict clears
+ *      `infraFaults` and the gate log, merge-train-queue `markFailed` / `verdictPatch`) with zero failing tests, no
+ *      FAIL phase and no unnamed failure (`no_verdict`). Any failed gate phase other than the fast-test phase is
+ *      unattributable.
  * The landing then takes merge-batch's own path: `buildTip` (main + head), the landing publisher (flocked
  * `fastForward` with the main-red.lock check, plain non-force push when the train pushes) settling the ticket `landed`
  * with its `landedSha` inside `onLanded`, the moment the landing is final (the landing record red-revert bisects: the
@@ -54,6 +57,7 @@ import {
   memberDiff,
   nonTestGatePhases,
   testReachIn,
+  unnamedGateFailures,
 } from './merge-batch-flake-attribution.mts'
 import { announceMainLanding, fastForward } from './merge-batch-landing.mts'
 import { MAIN_RED_UNKNOWN, failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
@@ -147,8 +151,9 @@ function attributeGate(env: ForceLandEnv, t: ForceLandTicket, baseSha: string): 
   const recorded = gateLogFailedTests(logPath, []) // the parser the failure record's `failedTests` came from
   const failing = [...new Set([...failingTestFilesFromGateLog(text), ...recorded])].sort()
   const phases = nonTestGatePhases(text)
+  const unnamed = unnamedGateFailures(text) // a STALE entry / runner `FAIL:` no failing test accounts for
   if (!failing.length) {
-    const failPhase = phases.find(p => p.startsWith('FAIL '))
+    const failPhase = phases.find(p => p.startsWith('FAIL ')) ?? unnamed[0]
     if (infra && !failPhase)
       return { kind: 'eligible', ticket: t, attribution: [{ test: '-', kind: 'no_verdict' }] }
     return refused(
@@ -157,6 +162,7 @@ function attributeGate(env: ForceLandEnv, t: ForceLandTicket, baseSha: string): 
     )
   }
   if (phases.length) return refused('unattributable_phase', phases.join(' | '))
+  if (unnamed.length) return refused('unattributable_failure', unnamed.join(' | '))
   const f = t.failure
   const branchCaused =
     f && f.logPath === logPath && Array.isArray(f.failedTests)
