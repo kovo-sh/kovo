@@ -5,7 +5,8 @@
  * recursively (`.tar.gz`, a ZIP inside a ZIP), so a custody scan sees a secret a deflate stream hides from the raw bytes.
  *
  * One decrementing decoded-byte budget (the caller's registered ceiling) is shared by every member of one body, stored
- * members included, so a nested or self-similar archive terminates on the budget alone (no depth or ratio heuristic).
+ * members included, so a nested or self-similar archive terminates on the budget alone (no depth or ratio heuristic);
+ * the walk keeps its own explicit stack, so nesting depth never reaches the JS call stack.
  * A body that opens with an archive magic (or carries a readable ZIP directory) but cannot be read whole (corrupt
  * directory, encrypted entry, ZIP64, a codec other than stored / deflate, a corrupt or over-budget stream, a cut tar) is
  * `unscannable`: the caller must withhold its bytes, never mark them clean.
@@ -74,10 +75,22 @@ function membersOf(b: Uint8Array, w: Walk): readonly Uint8Array[] | null {
   return zipMembers(b, w)
 }
 
+/**
+ * Pre-order walk on an explicit stack: depth costs heap, never JS stack, so a self-reproducing archive (a gzip / ZIP
+ * quine decodes to itself on every level) runs until the shared budget throws `unscannable` instead of a `RangeError`.
+ */
 function walk(b: Uint8Array, w: Walk): void {
-  for (const view of membersOf(b, w) ?? []) {
+  const stack: { readonly members: readonly Uint8Array[]; next: number }[] = [
+    { members: membersOf(b, w) ?? [], next: 0 },
+  ]
+  for (let top = stack.at(-1); top; top = stack.at(-1)) {
+    const view = top.members[top.next++]
+    if (view === undefined) {
+      stack.pop()
+      continue
+    }
     w.views.push(view)
-    walk(view, w)
+    stack.push({ members: membersOf(view, w) ?? [], next: 0 })
   }
 }
 
