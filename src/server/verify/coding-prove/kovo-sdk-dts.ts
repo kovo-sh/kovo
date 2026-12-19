@@ -37,17 +37,9 @@ const REGISTRY_ROLES: ReadonlySet<string> = new Set(
   ORACLE_SPEC_REGISTRY.flatMap(s => s.modes.flatMap(m => modeRoles(m))),
 )
 
-/** `KovoMintCatalog` entry + the keyed `kovo.mint(kind, opts)` overload that references it. */
-function mintDecls(kind: string, m: SdkMintSpec, dialectIds: readonly string[]) {
-  const doc = [m.doc, ...(dialectIds.length > 0 ? [`Dialects: ${dialectIds.join(', ')}.`] : [])]
-  const k = JSON.stringify(kind)
-  return {
-    catalog: `${docComment(doc, '  ')}\n  ${kind}: { opts: ${m.opts}; returns: ${m.returns} }`,
-    overload:
-      `  (kind: ${k}, opts${m.optsRequired ? '' : '?'}: KovoMintCatalog[${k}]['opts']): ` +
-      `KovoMintCatalog[${k}]['returns']`,
-  }
-}
+/** `KovoMintCatalog` entry: the kind's `opts` / `returns` types (one generic `kovo.mint` signature reads them). */
+const mintCatalogEntry = (kind: string, m: SdkMintSpec): string =>
+  `${docComment([m.doc], '  ')}\n  ${kind}: { opts: ${m.opts}; returns: ${m.returns} }`
 
 /** The realm `archive` global (`installProveBinaryRealm`): byte-deterministic archives for upload bodies. */
 const ARCHIVE_DECLARATIONS = [
@@ -81,13 +73,8 @@ export function renderKovoSdkDts(): string {
   const timing = oracles
     .filter(r => r.canonical === 'timing_dose')
     .flatMap(r => r.dialects.map(d => d.mode))
-  const mints = Object.entries(SDK_SURFACE_SPEC.mints).map(([kind, m]) =>
-    mintDecls(
-      kind,
-      m,
-      dialects.filter(d => (d.mintKinds as readonly string[]).includes(kind)).map(d => d.id),
-    ),
-  )
+  const mintEntries = Object.entries(SDK_SURFACE_SPEC.mints)
+  const optsRequired = mintEntries.filter(([, m]) => m.optsRequired).map(([kind]) => kind)
   const members = Object.entries(SDK_SURFACE_SPEC.members).map(
     ([name, m]) =>
       `${docComment(m.doc, '  ')}\n  readonly ${name}${m.optional ? '?' : ''}: ${m.type}`,
@@ -111,16 +98,9 @@ export function renderKovoSdkDts(): string {
     '',
     'declare global {',
     lineDoc(
-      `Routable oracles and their aliases; contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md.`,
+      `Canonical \`kovo-run --prove <oracle>\` routes; contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md.`,
     ),
-    'interface KovoOracleCatalog {',
-    oracles
-      .map(r => `  readonly ${r.canonical}: { readonly aliases: ${unionOf(r.aliases)} }`)
-      .join('\n'),
-    '}',
-    '',
-    '/** Canonical `kovo-run --prove <oracle>` routes. */',
-    'type KovoCanonicalOracle = keyof KovoOracleCatalog',
+    `type KovoCanonicalOracle = ${unionOf(oracles.map(r => r.canonical))}`,
     '/** Every name `kovo-run --prove <oracle>` routes: canonical names plus their aliases / sub-oracles. */',
     `type KovoOracleName = KovoCanonicalOracle | ${unionOf(oracles.flatMap(r => r.aliases))}`,
     '/** Script modes (`--mode`) the dialect catalog and route defaults declare. */',
@@ -131,35 +111,35 @@ export function renderKovoSdkDts(): string {
     `type KovoTimingMechanism = ${unionOf(timing)}`,
     '',
     'interface KovoMintCatalog {',
-    mints.map(m => m.catalog).join('\n'),
+    mintEntries.map(([kind, m]) => mintCatalogEntry(kind, m)).join('\n'),
     '}',
     '',
     '/** Every `kovo.mint(kind)` kind the host admits. */',
     'type KovoMintKind = keyof KovoMintCatalog',
+    '/** Kinds the host rejects without `opts`. */',
+    `type KovoMintOptsRequired = ${unionOf(optsRequired)}`,
     '/**',
-    ' * `kovo.mint`: one keyed overload per kind + the typed `kovo.mint.*` methods below. The set is closed: never',
-    ' * invent a domain mint (`kovo.mint.invoice()` is not a function).',
+    ' * `kovo.mint(kind, opts)` (types from `KovoMintCatalog[kind]`) + the typed `kovo.mint.*` methods below. The set is',
+    ' * closed: never invent a domain mint (`kovo.mint.invoice()` is not a function).',
     ' */',
     'interface KovoMint {',
-    mints.map(m => m.overload).join('\n'),
+    '  <K extends KovoMintKind>(',
+    '    kind: K,',
+    "    ...opts: K extends KovoMintOptsRequired ? [opts: KovoMintCatalog[K]['opts']] : [opts?: KovoMintCatalog[K]['opts']]",
+    "  ): KovoMintCatalog[K]['returns']",
     Object.values(SDK_SURFACE_SPEC.typedMints)
       .map(t => `${docComment([t.doc], '  ')}\n  ${t.signature}`)
       .join('\n'),
     '}',
     '',
-    lineDoc('Role tags no oracle mode reads (host-sent and `kovo.bind` slots).'),
-    'interface KovoExchangeRoleCatalog {',
-    Object.entries(SDK_SURFACE_SPEC.exchangeRoles)
-      .filter(([role]) => !REGISTRY_ROLES.has(role))
-      .map(([role, doc]) => `${lineDoc(doc, '  ')}\n  ${role}: true`)
-      .join('\n'),
-    '}',
-    '',
     docComment([
       "Role tags the host settlements read (`kovo.http(..., { role })`). Each oracle mode's roles and their docs:",
-      `the "Role tags" section of /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md.`,
+      `the "Role tags" section of /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md. Tags no oracle mode reads:`,
+      ...Object.entries(SDK_SURFACE_SPEC.exchangeRoles)
+        .filter(([role]) => !REGISTRY_ROLES.has(role))
+        .map(([role, doc]) => `- \`${role}\`: ${doc}`),
     ]),
-    `type KovoExchangeRole = keyof KovoExchangeRoleCatalog | ${unionOf([...REGISTRY_ROLES].sort())}`,
+    `type KovoExchangeRole = ${unionOf([...new Set([...Object.keys(SDK_SURFACE_SPEC.exchangeRoles), ...REGISTRY_ROLES])].sort())}`,
     SDK_SURFACE_SPEC.supportDeclarations,
     ARCHIVE_DECLARATIONS,
     KOVO_PAGE_DECLARATIONS,
