@@ -260,6 +260,9 @@ export const SCRIPTS_JSON_TEST_ROUTING: Readonly<Record<string, ScriptsJsonRoute
   'scripts/lossless-binding-firewall-pending.json': scoped(
     'tests/lossless-binding-json-parse-rule.test.ts',
   ),
+  'scripts/lossless-binding-identity-keys-pending.json': scoped(
+    'tests/check-lossless-binding-firewall-identity-keys.test.ts',
+  ),
   'scripts/lossless-binding-pending.json': scoped('tests/check-lossless-binding-firewall.test.ts'),
   'scripts/mjs-legacy-baseline.json': scoped('tests/scripts-mts-guard-and-contracts.test.ts'),
   'scripts/obligation-ir-pending.json': scoped('tests/check-kernel-obligation-ir.test.ts'),
