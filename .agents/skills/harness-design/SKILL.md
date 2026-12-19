@@ -21,7 +21,7 @@ Load this skill before proposing, implementing, or reviewing any harness, engine
 Prompt caching is a 5–10× cost and latency multiplier, and verbatim conversation history is the model's working memory.
 
 - **Never rewrite, compact, truncate, or reorder prior turns or tool outputs autonomously.** Mutating the message prefix invalidates cached KV states and destroys exact IDs, cookies, route shapes, and hypotheses the model already established.
-- **Control context growth at call time, not retroactively.** Improve tool ergonomics (`rg`, `jq`, targeted line slices, clean `/kovo-scratch` spill pointers for large payloads) and right-size worker concurrency rather than lobotomizing history after the fact.
+- **Control context growth at call time, not retroactively.** Improve tool ergonomics (`rg`, `jq`, targeted line slices, clean `/kovo-scratch` spill pointers for large wire bodies) and right-size worker concurrency rather than lobotomizing history after the fact.
 
 ### 2. Depth Beats Fragmentation (Resource-Aware Concurrency)
 
