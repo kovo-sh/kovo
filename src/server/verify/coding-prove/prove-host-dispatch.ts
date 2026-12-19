@@ -188,6 +188,8 @@ export interface PreparedExchange {
   readonly plant: HopPlantProvenance
   /** The round jar session key the hop rides (the round's own, or one of its ephemeral anonymous control jars). */
   readonly sessionKey: string
+  /** The hop's settlement tag at send time: a host arm's own tag, or `probe` on a claimed `kovo.diff` probe hop. */
+  readonly hopRole: string | undefined
 }
 
 /**
@@ -308,6 +310,7 @@ export async function prepareExchange(
     ...{ ...resolved, disableAutoReauth: postRevocation || rideFrozen, wireArm: 'hop' as const },
     plant: hopPlantOf(state.canaries, urlHandles, usedHandles),
     sessionKey: state.session,
+    hopRole: role,
   }
 }
 
@@ -420,7 +423,8 @@ export function recordPreparedExchange(
     persona,
     usedHandles,
     status: res.status,
-    roleTag: rawReq.role ?? null,
+    // A claimed `kovo.diff` probe hop never plants an owner canary (its later `probe` binding is the same tag).
+    roleTag: p.hopRole ?? null,
     sentOrder: sent.sentOrder,
     doneOrder: sent.doneOrder,
     build: ({ exchangeId, seq }) => ({

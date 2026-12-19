@@ -283,7 +283,7 @@ const KOVO_WS_RECIPE: readonly string[] = [
   `Signature: ${KOVO_WS_USAGE}.`,
   "Recipe: `const out = await kovo.ws(a.id, { url: '/graphql', protocol: 'graphql-transport-ws', initMessage: " +
     "{ type: 'connection_init' }, subscribeMessage: { id: '1', type: 'subscribe', payload: { query } }, " +
-    "untilFirstNext: true, role: 'probe' })`",
+    'untilFirstNext: true }); kovo.bind({ probe: out })`',
   'then read `out.connected`, `out.graphqlWs?.nextCount` and `out.frames` (plain sockets: `messages: [...]`).',
   'Connect params ride `query: { k: v }` (appended to the same-origin upgrade URL); a `{ binaryBase64 }` message is ' +
     "one binary frame, and binary `out.frames` (`opcode: 'binary'`) carry base64 `data`.",
@@ -630,7 +630,6 @@ interface KovoWsRequest {
   /** Connect query params, URL-encoded onto the same-origin upgrade URL (mint handles resolved). */
   query?: Record<string, string>
   initMessage?: KovoWsMessage; subscribeMessage?: KovoWsMessage; messages?: KovoWsMessage[]
-  role?: KovoExchangeRole | (string & {})
   /** Stop a GraphQL-over-WS subscription after its first \`next\`. */
   untilFirstNext?: boolean
   timeoutMs?: number
@@ -648,6 +647,8 @@ interface KovoWsOutcome {
   readonly captureTruncated: boolean; readonly truncatedFrames: number; readonly truncatedBytes: number
   readonly originAttestation:
     | { readonly kind: 'same_origin' } | { readonly kind: 'host_minted_cross_site'; readonly canaryOrigin: string } | null
+  /** Pass to \`kovo.bind\` (\`kovo.bind({ probe: conv })\`). */
+  readonly exchangeId: string
 }
 
 interface KovoWs {

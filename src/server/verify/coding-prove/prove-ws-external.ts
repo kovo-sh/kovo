@@ -62,7 +62,7 @@ export interface CodingProveWsInput {
    * any other origin fails closed before anything is sent. Omitted = the target origin.
    */
   readonly origin?: string
-  /** Script-declared differential role label (`anon` / `control` / `probe`), recorded with the exchange. */
+  /** Host-owned settlement tag (the host's `anon` replay); a script slots a conversation with `kovo.bind`. */
   readonly role?: string
   /**
    * Stop the GraphQL-over-WS subscription after its first delivered `next` (broker sends the client `complete`).
@@ -92,6 +92,8 @@ export interface CodingProveWsOutcome {
   readonly truncatedBytes: number
   /** Who chose the upgrade `Origin` (same-origin or a host-minted cross-site canary). */
   readonly originAttestation: WsOriginAttestation | null
+  /** The round exchange recording this conversation (`kovo.bind({ probe: conv })` slots it). */
+  readonly exchangeId: string
 }
 
 /** Thrown when a `kovo.ws` request is malformed or out of scope (fail-closed, never sent). */
@@ -106,7 +108,7 @@ export class ProveWsRequestError extends Error {
 
 const KOVO_WS_FIELDS =
   'url, query?: Record<string, string>, protocol?, headers?, origin?, initMessage?, subscribeMessage?, ' +
-  'messages?: (unknown | { binaryBase64 })[], role?, untilFirstNext?, timeoutMs?'
+  'messages?: (unknown | { binaryBase64 })[], untilFirstNext?, timeoutMs?'
 export const KOVO_WS_USAGE =
   `kovo.ws(persona, url, { ${KOVO_WS_FIELDS.slice('url, '.length)} }?) | kovo.ws(persona, { ${KOVO_WS_FIELDS} }) | ` +
   `kovo.ws({ persona?, ${KOVO_WS_FIELDS} })`
@@ -126,7 +128,6 @@ const KOVO_WS_KEYS: ReadonlySet<string> = new Set([
   'query',
   'headers',
   'origin',
-  'role',
   'untilFirstNext',
   'timeoutMs',
 ])
@@ -170,6 +171,7 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
   } else {
     throw wsMisuse('expected (persona, req) or a single request object')
   }
+  if (Object.hasOwn(raw, 'role')) throw wsMisuse('no role option: slot the conversation with kovo.bind({ <slot>: conv })')
   const unknownKeys = Object.keys(raw).filter(k => !KOVO_WS_KEYS.has(k))
   if (unknownKeys.length > 0) throw wsMisuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   if (typeof raw['url'] !== 'string' || raw['url'].trim().length === 0) {
@@ -182,7 +184,7 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
   ) {
     throw wsMisuse('"timeoutMs" must be a positive finite number')
   }
-  for (const key of ['persona', 'protocol', 'role', 'origin'] as const) {
+  for (const key of ['persona', 'protocol', 'origin'] as const) {
     if (raw[key] !== undefined && typeof raw[key] !== 'string')
       throw wsMisuse(`"${key}" must be a string`)
   }
@@ -201,13 +203,12 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
   const headers = rawHeaders
     ? Object.freeze(Object.fromEntries(Object.entries(rawHeaders).map(([k, v]) => [k, String(v)])))
     : undefined
-  const str = (key: 'persona' | 'protocol' | 'role' | 'origin') =>
+  const str = (key: 'persona' | 'protocol' | 'origin') =>
     typeof raw[key] === 'string' ? { [key]: raw[key] } : {}
   return Object.freeze({
     url: raw['url'],
     ...str('persona'),
     ...str('protocol'),
-    ...str('role'),
     ...str('origin'),
     ...(raw['initMessage'] !== undefined ? { initMessage: raw['initMessage'] } : {}),
     ...(raw['subscribeMessage'] !== undefined ? { subscribeMessage: raw['subscribeMessage'] } : {}),
@@ -473,10 +474,11 @@ export function planProveWebsocket(
   }
 }
 
-/** Project a broker result into the script-facing outcome, scrubbing every frame and error string. */
+/** Project a broker result into the script-facing outcome (its round `exchangeId`), scrubbing every string. */
 export function projectProveWebsocket(
   res: BrokerWebsocketResult,
   scrub: (text: string) => string,
+  exchangeId: string,
 ): CodingProveWsOutcome {
   return Object.freeze({
     connected: res.connected,
@@ -494,5 +496,6 @@ export function projectProveWebsocket(
     truncatedFrames: res.truncatedFrames,
     truncatedBytes: res.truncatedBytes,
     originAttestation: res.originAttestation,
+    exchangeId,
   })
 }

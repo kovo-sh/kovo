@@ -117,7 +117,7 @@ export async function runProveWebsocket(
     usedHandles,
   )
   wsInputsOf(state).set(recorded.exchangeId, { ...input, persona })
-  return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state))
+  return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state), recorded.exchangeId)
 }
 
 /**
