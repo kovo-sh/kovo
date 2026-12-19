@@ -303,7 +303,6 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       gate,
       shards,
       batches: plan.batches,
-      timings: plan.timings,
       late,
       dir,
       signal: stopped.signal,

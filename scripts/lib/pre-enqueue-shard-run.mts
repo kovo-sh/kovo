@@ -42,6 +42,7 @@ import {
   gateTimingsPath,
   medianExpectedMs,
   planDynamicShards,
+  readGateTimings,
   readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
@@ -295,12 +296,7 @@ export function planPreEnqueueStream(
     parts: readonly (readonly string[])[],
   ) => { ok: boolean },
   repoRoot: string,
-): {
-  readonly heads: string[][]
-  readonly batches: string[][]
-  /** The placement timings the plan packed by (`runStreamedShards` sizes late-join batches with them). */
-  readonly timings: ReadonlyMap<string, number>
-} {
+): { readonly heads: string[][]; readonly batches: string[][] } {
   const path = gateTimingsPath()
   const capacities = [...held, ...Array.from({ length: slots }, () => Math.min(...held))]
   const timings = readPlacementTimings(path, repoRoot, process.env)
@@ -312,7 +308,7 @@ export function planPreEnqueueStream(
   }
   if (!verifyExactCover(tests, [...out.heads, ...out.batches]).ok)
     throw new Error('invalid pre-enqueue stream plan: heads + batches are not an exact cover')
-  return { ...out, timings }
+  return out
 }
 
 export interface StreamShard {
@@ -349,8 +345,6 @@ interface StreamRun {
   readonly gate: string
   readonly shards: readonly StreamShard[]
   readonly batches: readonly (readonly string[])[]
-  /** Placement timings of the plan (`planPreEnqueueStream`): late-join batch sizing. */
-  readonly timings: ReadonlyMap<string, number>
   readonly late: LateJoin | null
   /** `<dir>/shard-<k>.log` per shard. */
   readonly dir: string
@@ -397,7 +391,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     void launch.done.then(code => void (exits[i] = code))
   }
   shards.forEach(start)
-  const msOf = medianExpectedMs(run.timings)
+  const msOf = medianExpectedMs(readGateTimings(gateTimingsPath()))
   const running = () => exits.filter(e => e === null).length
   const live = () =>
     !failed && !run.signal.aborted && running() > 0 && dispatch.pending().length > 0
