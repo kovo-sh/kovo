@@ -58,6 +58,12 @@ import {
   sha256Hex,
 } from './broker-ephemeral-tokens.ts'
 import { BrokerH1ExchangeBase } from './broker-exchange-h1.ts'
+import {
+  REDEEMED_TOKEN_ADMITTED_EVENT,
+  type RedeemedTokenRegistration,
+  type RedeemedTokenScope,
+} from './broker-redeemed-tokens.ts'
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
 import { isJsonDocumentBody } from './broker-exchange-h2.ts'
 
@@ -592,6 +598,45 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       }
       runTokens.set(digest, { origin: input.url.origin, observedAt: now })
     }
+  }
+
+  /**
+   * Host registration of captured non-vault token digests (SHA-256 hex of the bare token) an anonymous caller may redeem
+   * as `Authorization: Bearer` on exactly `scope` (`round` = the round's broker session label, `req.session`). Digests
+   * of any vault credential of `grant` or the run are refused here and re-checked on every admission.
+   */
+  registerRedeemedTokenDigests(
+    scope: RedeemedTokenScope,
+    digests: readonly string[],
+    grant: Pick<Grant, 'personas' | 'secrets' | 'storage'>,
+  ): RedeemedTokenRegistration {
+    const runKey = normalizeRunKey(scope.runId)
+    const vault = [
+      ...(grant.personas ? personaSecrets(grant.personas) : []),
+      ...(grant.secrets ?? []),
+      ...this.getRegisteredSecrets(runKey),
+    ]
+    return this.redeemedTokens.register(runKey, scope, digests, vault, this.options.storage ?? grant.storage)
+  }
+
+  /**
+   * Anonymous-only redemption: the caller's bearer digest must be registered for this request's `(run, round, origin)`
+   * and must not match any vault custody value of the request; emits `broker.admission.redeemed_token_admitted`.
+   */
+  protected isRedeemedTokenAdmitted(
+    runKey: string,
+    tokenDigestSha256: string,
+    req: BrokerHttpRequest,
+    grant: Grant,
+  ): boolean {
+    const persona = req.persona ?? req.personaHandle
+    if (persona !== undefined && !isUnauthenticatedPersonaId(persona)) return false
+    if (!this.redeemedTokens.has(runKey, req.session, req.origin, tokenDigestSha256)) return false
+    if (this.collectVaultSecretDigests(req, grant).has(tokenDigestSha256)) return false
+    const store = this.options.storage ?? grant.storage
+    store?.event(runKey === 'default' ? null : runKey, REDEEMED_TOKEN_ADMITTED_EVENT,
+      'Captured artifact token redeemed on the anonymous caller plane.', { runId: runKey })
+    return true
   }
 
   protected async executePreparedHttp(

@@ -157,6 +157,12 @@ export interface AdmissionRequest {
    * signed caller JWS is denied.
    */
   isLedgerDerivedJws?: ((jwsSha256: string) => boolean) | undefined
+  /**
+   * `(run, round, origin)`-scoped predicate returning true ONLY when the SHA-256 of a caller-presented `Authorization:
+   * Bearer` token is a captured non-vault artifact digest the host registered for this request's run, round
+   * (`session`) and origin (`RequestBroker.registerRedeemedTokenDigests`). Absent = no redemption.
+   */
+  isRedeemedToken?: ((tokenDigestSha256: string) => boolean) | undefined
   runId?: string | undefined
   assignmentId?: string | undefined
 }
@@ -249,6 +255,7 @@ export interface ValidateCallerHeadersOptions {
   stripPseudoHeaders?: boolean
   isAuthorizedEphemeralBearer?: (tokenDigestSha256: string) => boolean
   isLedgerDerivedJws?: (jwsSha256: string) => boolean
+  isRedeemedToken?: (tokenDigestSha256: string) => boolean
 }
 
 export interface JsonRpcInspection {
