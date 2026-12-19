@@ -2,7 +2,7 @@
 // runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-jobs.mjs`).
 import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
-import { pendingKeyFile } from './openrouter-signin.mjs'
+import { isPidAlive, pendingKeyFile, readSignInState } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { SKIPPABLE_STEPS, statusData } from './setup-state.mjs'
 import { signInFailureMessage } from './signin-failure.mjs'
@@ -35,17 +35,30 @@ const modelKeyFixes = [
   SKIP_MODEL_KEY,
 ]
 
-export function modelOutcome(result) {
+/**
+ * The URL of a browser sign-in listener that is still waiting, else null.
+ * @param {string} home @param {number} nowMs @returns {string | null}
+ */
+export function liveSignInUrl(home, nowMs) {
+  const state = readSignInState(home)
+  if (state?.kind !== 'waiting' || state.expiresAt <= nowMs || !isPidAlive(state.pid)) return null
+  return state.url
+}
+
+/** @param {string | null} liveUrl a still-waiting browser sign-in link, offered when the result carries none */
+export function modelOutcome(result, liveUrl) {
   if (result.kind === 'ready') {
     // A low credit is still a saved key: the step is done and `model-credit.mjs` carries the warning.
     const { source, profileId, profileName, model, credit } = result
     return completed({ source, profileId, profileName, model, credit })
   }
   if (result.kind === 'needs_human') {
+    const url = result.url ?? liveUrl
+    const reason = result.url === null && url !== null ? `${result.reason} Or sign in to OpenRouter at ${url}` : result.reason
     return {
-      ...needsHuman(result.reason, result.action),
+      ...needsHuman(reason, result.action),
       fixes: modelKeyFixes,
-      data: { signInUrl: result.url },
+      data: { signInUrl: url },
     }
   }
   if (result.kind === 'remote') {

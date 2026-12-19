@@ -59,6 +59,7 @@ import {
   failed,
   FINISH_MODEL_KEY,
   localConnection,
+  liveSignInUrl,
   modelOutcome,
   needsHuman,
   normalizeRemediation,
@@ -443,7 +444,7 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
   // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
   if (finishSkipped && (state.steps.model_key.status === 'skipped' || creditWarning(state) !== null)) {
     show('model_key', true)
-    const outcome = modelOutcome(await connectModel(ctx, home, flags, deps))
+    const outcome = modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(home, ctx.now()))
     // A redo only records success: the skipped record keeps later steps valid until the key is saved.
     if (outcome.kind !== 'done')
       return emit(
@@ -508,7 +509,7 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
       case 'model_key': {
         outcome = flags['skip-model-key']
           ? { kind: 'skipped', reason: 'Skipped. Add an OpenRouter key later in the dashboard.' }
-          : modelOutcome(await connectModel(ctx, home, flags, deps))
+          : modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(home, ctx.now()))
         break
       }
       case 'app': {
@@ -588,12 +589,15 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
   if (revivedOnly) state = advance(home, 'ready', completed(state.steps.ready.details), ctx.now())
   const ready = state.steps.ready.details
   const fixes = [
-    ...(ready.delivered ? [] : [remediation('Get a fresh one-time sign-in link', 'kovo login')]),
+    ...(ready.delivered ? [] : [remediation('Get a fresh one-time sign-in link', 'kovo login --json')]),
     ...skippedFixes(state),
   ]
   return emit(
     'ok',
-    `Kovo is ready. Dashboard ${ready.dashboardUrl}`,
+    ready.delivered
+      ? `Kovo is ready. Dashboard ${ready.dashboardUrl}`
+      : `Kovo is ready, but the browser did not open, so the dashboard is not open. ${ready.dashboardUrl} alone ` +
+          'needs a one-time sign-in link: run `kovo login --json` and open its link.',
     { ...statusData(state), ...ready },
     fixes,
   )
