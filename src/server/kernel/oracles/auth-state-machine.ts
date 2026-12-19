@@ -48,6 +48,7 @@ import { extractWireLeafSet } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
+import { exchangeRefusal, isRefusedExchange } from '../support/canonical-refusal.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
 
 export interface AuthStateMachineClaim {
@@ -138,18 +139,13 @@ const isCleanOk = (ex: FactExchange): boolean =>
   !ex.isMasked &&
   !ex.isJobStub
 /**
- * Authorization denial only: a soft-200 error / invalid body is not a denied baseline or control. C70-W1A: a non-wire
- * refusal counts only on a matching structured-code basis, so English message text (even beside a typed `NOT_FOUND`)
- * never manufactures a denied baseline / control or excuses an in-window exchange.
+ * Refusal only through the canonical exchange reading (`canonical-refusal.ts`, c60-4dbb02aa5b): a soft-200 error on a
+ * write, message text, or a GraphQL partial-data mutation whose sibling root committed never manufactures a denied
+ * baseline / control or excuses an in-window exchange.
  */
-const isDenied = (ex: FactExchange): boolean =>
-  isHttpDeniedOrNotFound(ex.status) ||
-  ((ex.hasTypedDenialError || isHttp2xx(ex.status)) &&
-    ex.semanticOutcomeBasis === 'code' &&
-    (ex.semanticOutcome === 'denied' || ex.semanticOutcome === 'not_found'))
+const isDenied = isRefusedExchange
 /** BH51: B / N custody denial of an existing object; a not-found baseline is an absent object, never a delta. */
-const isAuthzDenied = (ex: FactExchange): boolean =>
-  isDenied(ex) && !isNotFoundOutcome(ex) && ex.semanticOutcome !== 'not_found'
+const isAuthzDenied = (ex: FactExchange): boolean => exchangeRefusal(ex) === 'auth_denied'
 /** Canonical request minus the flawed parameter (key or value) and `skip` headers: N must equal T but for the parameter.
  * `null` when the sealed body is unobserved or a query/form plane is unreadable (compare with `sigEq`: never matches). */
 function requestSig(sr: SealedReq, param: string, skip: ReadonlySet<string>): string | null {

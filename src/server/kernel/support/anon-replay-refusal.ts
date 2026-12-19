@@ -8,11 +8,10 @@
  *     request carries no credential header entry (forwarding vocabulary + broker-attested custody names), the fact
  *     builder saw no auth-shaped header, the broker recorded no credential fingerprint, and, when broker wire-auth
  *     custody reached the fact, no wire credential atom (header, cookie or query) rode the request.
- *   - Refusal: an exact status reading of the caller's {@link AnonRefusalScope}. A REST `2xx` on a state-changing arm is
- *     never a refusal (a soft denial page or envelope may still have run the handler); a typed structured denial
- *     (GraphQL / tRPC / JSON-RPC, no substantive payload) still is, and so is a side-effect-free read answered `2xx`
- *     with a code-attested (never message-text) denied / not-found bare envelope (no data beside the error) or a
- *     GraphQL result its own response grammar marks as producing no data. The GEN10-W1 state witness
+ *   - Refusal: an exact status reading of the caller's {@link AnonRefusalScope}; denied / not-found is the canonical
+ *     exchange reading (`canonical-refusal.ts`): a REST `2xx` on a state-changing arm is never a refusal, a typed
+ *     structured denial on one is only when nothing committed (a GraphQL partial-data result whose sibling root
+ *     committed fails closed), and a `2xx` read is only when it served nothing. The GEN10-W1 state witness
  *     ({@link anonStateRefused}) is the only path that
  *     credits a non-refusal status, and a `5xx` there is admitted only when the owner's read anchor is provably
  *     auth-gated: a credential-free anon replay of that read got a clean refusal and a non-owner principal was denied it.
@@ -21,19 +20,12 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import { ENVELOPE_SLOT_FOLD } from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
-import {
-  isAuthDenied,
-  isHttp2xx,
-  isNotFoundOutcome,
-  isSubstantiveMetaKey,
-  jsonSubstantiveness,
-} from '../fact-graph/predicates.ts'
+import { isAuthDenied } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { gqlCleanlyRefused } from '../fact-graph/bounded-json-walk.ts'
 import { anonStateRefused, type AnonStateRefusalInput } from './anon-refusal-witness.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from './clean-wire-refusal.ts'
+import { isRefusedExchange } from './canonical-refusal.ts'
 import { credentialHeaderEntries } from './request-credentials.ts'
 import {
   isMethodOverridden,
@@ -43,7 +35,7 @@ import {
 } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from './tenant-identity.ts'
 import type { TenancyCanaryExchange } from './tenancy-types.ts'
-import { foldStatus, outcomeIsDeniedOrNotFound, returnToRedirectResidue } from './typed-outcome.ts'
+import { foldStatus, returnToRedirectResidue } from './typed-outcome.ts'
 
 /** One anonymous replay arm: the caller's principal-label reading, the broker fingerprint, and the sequenced fact. */
 export interface AnonReplayArm {
@@ -107,61 +99,8 @@ export function isCredentialFreeAnon(a: AnonReplayArm): boolean {
   )
 }
 
-/**
- * A scalar member the REST envelope grammar reads as an envelope slot ({@link ENVELOPE_SLOT_FOLD}, case- and `_` / `-`
- * -insensitive: `msg`, `correlation_id`, `trace-id`), never under the payload member `data` (`data_` stays payload).
- */
-const envelopeSlotScalar = (k: string, v: unknown): boolean => {
-  const fold = k.toLowerCase().replaceAll('_', '').replaceAll('-', '')
-  return (
-    (typeof v === 'string' || typeof v === 'number') &&
-    fold !== 'data' &&
-    ENVELOPE_SLOT_FOLD.has(fold)
-  )
-}
-
-/**
- * A bare denial envelope: a JSON object whose every member is `null`, a scalar under a registered envelope-meta key or
- * an envelope slot ({@link envelopeSlotScalar}: a gateway's `{ code: 401, msg, correlation_id }`), or a nested value the
- * bounded walk proves `empty` (a `truncated` walk fails closed). Unlike the record-level substance reading, data riding
- * beside the error (`data`, `item`, a non-slot sibling scalar) is never hidden by the error carrier.
- */
-function bareDenialEnvelope(json: unknown): boolean {
-  if (json === null || typeof json !== 'object' || Array.isArray(json)) return false
-  return Object.entries(json).every(([k, v]) =>
-    v === null
-      ? true
-      : typeof v === 'object'
-        ? jsonSubstantiveness(v) === 'empty'
-        : isSubstantiveMetaKey(k) || envelopeSlotScalar(k, v),
-  )
-}
-
-/**
- * A GraphQL result the protocol itself marks as producing nothing: every (batch) item carries errors with no nested
- * path and `data` is absent / `null` / only error-named `null` roots ({@link gqlCleanlyRefused} over any error object).
- * The basis is the GraphQL response grammar, never the error message text.
- */
-const gqlNoDataResult = (f: FactExchange): boolean =>
-  f.transport === 'graphql' && gqlCleanlyRefused(f.responseJson, () => true)
-
-/**
- * Denied / not found: wire or typed structured, else a semantic denial. A non-`2xx` one must be code-basis. A `2xx`
- * one is credited only on a non-substantive read (a read handler that ran mutated nothing) answered with a code-basis
- * {@link bareDenialEnvelope} or a {@link gqlNoDataResult}; a state-changing `2xx` never is.
- */
-function deniedOrNotFound(f: FactExchange): boolean {
-  if (outcomeIsDeniedOrNotFound(foldStatus(f.status)) || isAuthDenied(f) || isNotFoundOutcome(f))
-    return true
-  if (!(f.semanticOutcome === 'denied' || f.semanticOutcome === 'not_found')) return false
-  if (!isHttp2xx(f.status)) return f.semanticOutcomeBasis === 'code'
-  return (
-    f.isReadOperation &&
-    !f.isSubstantive &&
-    ((f.semanticOutcomeBasis === 'code' && bareDenialEnvelope(f.responseJson)) ||
-      gqlNoDataResult(f))
-  )
-}
+/** Denied / not found: the canonical exchange refusal reading ({@link isRefusedExchange}). */
+const deniedOrNotFound = isRefusedExchange
 
 /** The sealed response envelope of `f` alone (`unobserved` when the seal refuses it). */
 function envelopeOf(f: FactExchange): ResponseEnvelope {
@@ -242,7 +181,7 @@ export function anonReplayRefusal(
   if (leaks) return gap('leaks')
   switch (scope.kind) {
     case 'auth_denied':
-      return isAuthDenied(f) ? STATUS : gap('not_refused')
+      return isAuthDenied(f) && isRefusedExchange(f) ? STATUS : gap('not_refused')
     case 'unauthenticated':
       return foldStatus(f.status).kind === 'unauthenticated' ? STATUS : gap('not_refused')
     case 'denied_or_not_found':
