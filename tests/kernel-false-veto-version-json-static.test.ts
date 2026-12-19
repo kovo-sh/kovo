@@ -3,9 +3,8 @@
  * P0 false-veto regressions (tenancy_canary `intervening_share_or_grant`), each with a rejecting FP pin that must still
  * veto beside the clean twin that must not (Rung-1, < 1s, zero LLM):
  *
- * 1. `bareObjectActionGet`: an API version segment (`v1`) is no ancestor id, and an empty JSON listing (`[]`,
- *    `{"items":[]}`) is a representation, not an acknowledgement; `{"ok":true}`, `{}`, `[true]` and a bodiless `204`
- *    still acknowledge.
+ * 1. `bareObjectActionGet`: an API version segment (`v1`) is no ancestor id; a content-free JSON body under the proof
+ *    object (`[]`, `{"errors":[]}`, `{"ok":true}`, `{}`, `[true]`) and a bodiless `204` still acknowledge (fail closed).
  * 2. `handsOverValue`: handed-over values come from parsed JSON leaves (never the `:1` of `"id":1`); transport headers
  *    (`Content-Type: application/json`) show nothing. Every floor-length leaf / header run still counts whatever its
  *    case: a lower-case invite code is indistinguishable from a word, so a read showing one the prober carries vetoes.
@@ -87,10 +86,15 @@ describe('1. bare GET action: version segments and empty listings', () => {
     assert.equal(hit('/api/v2.1/hooks', {}, '/api/v2.1/objects/42'), false)
   })
 
-  it('clean twin: an empty listing under the proof object is a representation', () => {
-    assert.equal(hit(`${V1_PROBE}/members`, listing([])), false)
-    assert.equal(hit(`${V1_PROBE}/members`, listing({ items: [] })), false)
-    assert.equal(hit(`${V1_PROBE}/members`, listing({ data: { rows: [] } })), false)
+  it('FP pin: an empty collection under the proof object is content-free and fails closed as an ack', () => {
+    assert.equal(hit(`${V1_PROBE}/enablelink`, listing({ errors: [] })), true)
+    assert.equal(hit(`${V1_PROBE}/members`, listing([])), true)
+    assert.equal(hit(`${V1_PROBE}/members`, listing({ items: [] })), true)
+    assert.equal(hit(`${V1_PROBE}/members`, listing({ data: { rows: [] } })), true)
+  })
+
+  it('clean twin: a JSON body carrying entity data under the proof object is a representation', () => {
+    assert.equal(hit(`${V1_PROBE}/members`, listing({ items: [{ id: 7 }] })), false)
   })
 })
 
