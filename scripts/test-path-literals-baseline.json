@@ -3,7 +3,6 @@
   "generator": "scripts/static-invariants/scripts-test-path-literals.mts",
   "files": {
     "scripts/add-parity-pin.mts": 1,
-    "scripts/check-no-brittle-test-timeouts.mts": 174,
     "scripts/check-quirk-ratchet.ts": 2,
     "scripts/check-worker-brief.mjs": 2,
     "scripts/check-zero-contention-registries.ts": 1,
