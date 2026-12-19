@@ -26,6 +26,7 @@ import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
@@ -112,7 +113,7 @@ function secondaryFkInput(
     probe = get('prb')
   const mutationCanary = CANARY_RE.exec(JSON.stringify(probe.requestBody))![0]
   const cited = new Set(['victim_teams', 'prb', 'before_tasks', 'after_tasks'])
-  return {
+  return withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: 'team_a_9f3c2a1b',
     mutationCanary,
@@ -150,7 +151,7 @@ function secondaryFkInput(
       uncertainEpoch: false,
     },
     ...edit(xs),
-  }
+  })
 }
 
 /** Live tenancy tap (the ONE production KIS wiring) into an in-memory store; returns the parsed persisted capsule. */

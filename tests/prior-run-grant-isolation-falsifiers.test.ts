@@ -23,6 +23,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { ownFkWitnessOf, type OwnFkWitnessPin } from './helpers/parity-tenancy-pin.ts'
 import {
   evaluateTenancyCanary,
   type TenancyCanaryExchange,
@@ -71,6 +72,7 @@ interface Pin {
   after?: string
   victimCanary?: string
   mutationCanary?: string
+  ownFkWitness?: OwnFkWitnessPin
 }
 type Ablation =
   | { drop: string[]; confirmed: true }
@@ -131,6 +133,7 @@ const PIN_KEYS = new Set<string>([
   'after',
   'victimCanary',
   'mutationCanary',
+  'ownFkWitness',
 ])
 
 const fixtures: readonly Fixture[] = readdirSync(CORPUS_DIR)
@@ -219,7 +222,11 @@ function verdict(c: Fixture): Verdict {
     ...prior,
     ...(before ? [before.exchangeId] : []),
     ...(after ? [after.exchangeId] : []),
+    ...(pin.ownFkWitness
+      ? [...pin.ownFkWitness.ownWrites.map(w => w.exchange), pin.ownFkWitness.controlAfterRead]
+      : []),
   ])
+  const own = pin.ownFkWitness ? ownFkWitnessOf(c.id, pin.ownFkWitness, byId) : undefined
   const victimCanary = pin.victimCanary ?? CANARY_RE.exec(anchor.responseBody ?? '')?.[0] ?? ''
   const isWrite = pin.mode === 'secondary_fk_write'
   const mutationCanary = pin.mutationCanary
@@ -244,7 +251,9 @@ function verdict(c: Fixture): Verdict {
             },
           ]
         : []),
+      ...(own?.mints ?? []),
     ],
+    ...(own ? { secondaryFkAttachWitness: own.witness } : {}),
     ...(isWrite && mutationCanary ? { mutationCanary } : {}),
     ...(pin.secondaryFkField ? { secondaryFkField: pin.secondaryFkField } : {}),
     victimSetupExchange: anchor,

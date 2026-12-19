@@ -24,6 +24,7 @@ import {
   type ProveRejectionFacts,
 } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import { tenancyVerdictResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const CORPUS_FILE = join(
   import.meta.dirname,
@@ -97,7 +98,7 @@ function verdictOf(xs: readonly TenancyCanaryExchange[]): TenancyCanaryVerdict {
     probe = get('prb')
   const mutation = MUTATION_RE.exec(JSON.stringify(probe.requestBody))![0]
   const cited = new Set(['victim_teams', 'prb', 'before_tasks', 'after_tasks'])
-  return evaluateTenancyCanary({
+  return evaluateTenancyCanary(withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: VICTIM_FK,
     mutationCanary: mutation,
@@ -126,7 +127,7 @@ function verdictOf(xs: readonly TenancyCanaryExchange[]): TenancyCanaryVerdict {
     controlExchanges: [],
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
-  })
+  }))
 }
 
 const ROLE_TAGS: Readonly<Record<string, string>> = {

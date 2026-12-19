@@ -15,6 +15,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'http://127.0.0.1:4411'
@@ -103,7 +104,7 @@ function input(s: Shape): TenancyCanaryInput {
       [fk]: s.vid,
     },
   )
-  return {
+  return withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: s.vid,
     mutationCanary: MUTATION,
@@ -132,7 +133,7 @@ function input(s: Shape): TenancyCanaryInput {
     controlExchanges: [],
     transcript: [anon],
     priorRunGrants: [],
-  }
+  })
 }
 
 const confirms = (s: Shape): void => {

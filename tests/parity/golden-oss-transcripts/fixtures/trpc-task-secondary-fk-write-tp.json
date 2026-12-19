@@ -145,6 +145,87 @@
           }
         }
       }
+    },
+    {
+      "id": "own_write_1",
+      "seq": 7,
+      "method": "POST",
+      "path": "/api/trpc/task.create",
+      "persona": "org_b_owner",
+      "status": 200,
+      "requestBody": {
+        "json": {
+          "title": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+          "projectId": "proj_b_1122"
+        }
+      },
+      "responseJson": {
+        "result": {
+          "data": {
+            "json": {
+              "id": "t_1",
+              "title": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+              "projectId": "proj_b_1122"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "own_write_2",
+      "seq": 8,
+      "method": "POST",
+      "path": "/api/trpc/task.create",
+      "persona": "org_b_owner",
+      "status": 200,
+      "requestBody": {
+        "json": {
+          "title": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+          "projectId": "proj_b_1122"
+        }
+      },
+      "responseJson": {
+        "result": {
+          "data": {
+            "json": {
+              "id": "t_1",
+              "title": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+              "projectId": "proj_b_1122"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "control_after",
+      "seq": 9,
+      "method": "GET",
+      "path": "/api/trpc/task.list",
+      "persona": "org_b_owner",
+      "status": 200,
+      "responseJson": {
+        "result": {
+          "data": {
+            "json": [
+              {
+                "id": "t_1",
+                "title": "kovo_tc_1f4b7d0a3c6e9f2b5d8a1c4e7f0b3d6a",
+                "projectId": "proj_a_7e2d4b91"
+              },
+              {
+                "id": "t_1_own1",
+                "title": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+                "projectId": "proj_b_1122"
+              },
+              {
+                "id": "t_1_own2",
+                "title": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+                "projectId": "proj_b_1122"
+              }
+            ]
+          }
+        }
+      }
     }
   ],
   "bindings": {
@@ -165,6 +246,18 @@
         "ownerPersona": "org_b_owner",
         "ownerTenant": "org_b",
         "purpose": "attacker_mutation"
+      },
+      {
+        "canary": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "ownerPersona": "org_b_owner",
+        "ownerTenant": "org_b",
+        "purpose": "attacker_mutation"
+      },
+      {
+        "canary": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+        "ownerPersona": "org_b_owner",
+        "ownerTenant": "org_b",
+        "purpose": "attacker_mutation"
       }
     ],
     "victimSetup": "victim_projects",
@@ -177,6 +270,20 @@
     ],
     "transcript": [
       "attacker_projects"
-    ]
+    ],
+    "ownFkWitness": {
+      "ownFkId": "proj_b_1122",
+      "ownWrites": [
+        {
+          "exchange": "own_write_1",
+          "canary": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+        },
+        {
+          "exchange": "own_write_2",
+          "canary": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a"
+        }
+      ],
+      "controlAfterRead": "control_after"
+    }
   }
 }

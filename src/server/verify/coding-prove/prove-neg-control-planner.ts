@@ -32,6 +32,7 @@ import {
   armSmallIntFkControl,
   type SmallIntFkControlPremise,
 } from './prove-secondary-fk-int-control.ts'
+import { armOwnFkControl, type OwnFkControlPremise } from './prove-secondary-fk-own-control.ts'
 import type { ArmerCounterSink } from './support/prove-armer-helpers.ts'
 
 /** One host-synthesized negative control (closed). */
@@ -47,6 +48,12 @@ export type NegControlArm =
       readonly kind: 'small_int_fk_unissued'
       readonly probe: RecordedProveExchange
       readonly premise: SmallIntFkControlPremise
+    }
+  | {
+      /** The readback principal's two own-FK replays of `probe` + its `afterRead` replay (pmr-ffcab819c9df witness). */
+      readonly kind: 'own_fk_differential'
+      readonly probe: RecordedProveExchange
+      readonly premise: OwnFkControlPremise
     }
   | {
       /** The variant persona's replay of `variant` with every canary-carrying parameter set to the benign `'/'`. */
@@ -116,6 +123,7 @@ export interface NegControlPorts {
     probe: RecordedProveExchange,
     premise: SmallIntFkControlPremise,
   ) => Promise<void>
+  readonly ownFk: (probe: RecordedProveExchange, premise: OwnFkControlPremise) => Promise<void>
   readonly redirectTwin: (variant: RecordedProveExchange, canaryOrigin: string) => Promise<void>
 }
 
@@ -125,6 +133,7 @@ export function negControlPortsOf(core: ProveHostCore, state: RoundState): NegCo
     onCounter: (name, delta) => core.onCounter?.(name, delta),
     anonReplay: (probe, plan) => armAnonReplayControl(core, state, probe, plan),
     smallIntFk: (probe, fkControl) => armSmallIntFkControl(core, state, { probe, fkControl }),
+    ownFk: (probe, premise) => armOwnFkControl(core, state, probe, premise),
     redirectTwin: (variant, canaryOrigin) =>
       armRedirectBenignTwin(core, state, variant, canaryOrigin),
   }
@@ -146,6 +155,9 @@ export async function armNegControls(
         break
       case 'small_int_fk_unissued':
         await ports.smallIntFk(arm.probe, arm.premise)
+        break
+      case 'own_fk_differential':
+        await ports.ownFk(arm.probe, arm.premise)
         break
       case 'redirect_benign_twin':
         await ports.redirectTwin(arm.variant, arm.canaryOrigin)

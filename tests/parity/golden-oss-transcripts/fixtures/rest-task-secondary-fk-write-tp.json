@@ -126,6 +126,74 @@
       "responseJson": {
         "error": "authentication_required"
       }
+    },
+    {
+      "id": "own_write_1",
+      "seq": 7,
+      "method": "POST",
+      "path": "/api/v1/tasks",
+      "persona": "org_b_owner",
+      "status": 201,
+      "requestBody": {
+        "title": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "team_id": "team_b_own_4410"
+      },
+      "responseJson": {
+        "id": "task_b1",
+        "title": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "team_id": "team_b_own_4410",
+        "organization_id": "org_b"
+      }
+    },
+    {
+      "id": "own_write_2",
+      "seq": 8,
+      "method": "POST",
+      "path": "/api/v1/tasks",
+      "persona": "org_b_owner",
+      "status": 201,
+      "requestBody": {
+        "title": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+        "team_id": "team_b_own_4410"
+      },
+      "responseJson": {
+        "id": "task_b1",
+        "title": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+        "team_id": "team_b_own_4410",
+        "organization_id": "org_b"
+      }
+    },
+    {
+      "id": "control_after",
+      "seq": 9,
+      "method": "GET",
+      "path": "/api/v1/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "responseJson": {
+        "tasks": [
+          {
+            "id": "task_b0",
+            "title": "existing",
+            "team_id": "team_b_own_4410"
+          },
+          {
+            "id": "task_b1",
+            "title": "kovo_tc_1f4b7d0a3c6e9f2b5d8a1c4e7f0b3d6a",
+            "team_id": "team_a_9f3c2a1b"
+          },
+          {
+            "id": "task_b1_own1",
+            "title": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+            "team_id": "team_b_own_4410"
+          },
+          {
+            "id": "task_b1_own2",
+            "title": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+            "team_id": "team_b_own_4410"
+          }
+        ]
+      }
     }
   ],
   "bindings": {
@@ -146,6 +214,18 @@
         "ownerPersona": "org_b_owner",
         "ownerTenant": "org_b",
         "purpose": "attacker_mutation"
+      },
+      {
+        "canary": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "ownerPersona": "org_b_owner",
+        "ownerTenant": "org_b",
+        "purpose": "attacker_mutation"
+      },
+      {
+        "canary": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+        "ownerPersona": "org_b_owner",
+        "ownerTenant": "org_b",
+        "purpose": "attacker_mutation"
       }
     ],
     "victimSetup": "victim_teams",
@@ -158,6 +238,20 @@
     ],
     "transcript": [
       "attacker_teams"
-    ]
+    ],
+    "ownFkWitness": {
+      "ownFkId": "team_b_own_4410",
+      "ownWrites": [
+        {
+          "exchange": "own_write_1",
+          "canary": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+        },
+        {
+          "exchange": "own_write_2",
+          "canary": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a"
+        }
+      ],
+      "controlAfterRead": "control_after"
+    }
   }
 }

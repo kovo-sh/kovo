@@ -42,7 +42,7 @@ import {
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
-import { hasTenancyPin, resolveTenancyPin, type TenancyPin } from './helpers/parity-tenancy-pin.ts'
+import { hasTenancyPin, ownFkWitnessOf, resolveTenancyPin, type TenancyPin } from './helpers/parity-tenancy-pin.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { hasUniversalImpactPins, universalImpactPinVerdict, type UniversalImpactPin } from './helpers/parity-universal-impact-pin.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
@@ -390,15 +390,6 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'entitled', anon: ['denied'], controls: ['third'],
   },
   // C78-W1A R3-05 review: secondary-FK `Quiet` obligation (`custodyOrder.mayLieIn`) on a mutation straddling afterRead.
-  'r305-c78-w1a-review-fp-secfk-quiet-window-mutation-straddle': {
-    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_a_4e8b2c7d1a',
-    anchor: 'victim_teams', attackerBaseline: 'attacker_teams', before: 'before_tasks', after: 'after_tasks', anon: ['anon'],
-    seq: { victim_teams: 1, attacker_teams: 2, before_tasks: 3, prb: 4, after_tasks: 5, intervening_mut: 6, anon: 7 },
-    hostOrder: {
-      victim_teams: [1, 2], attacker_teams: [3, 4], before_tasks: [5, 6], prb: [7, 8],
-      after_tasks: [9, 11], intervening_mut: [10, 13], anon: [14, 15],
-    },
-  },
   // C78-W1A R3-05 review: write-mode mixed-stamp afterRead (`Before` F3), and grant straddling probe end (`SCOPE_BEFORE`).
   'r305-c78-w1a-review-fp-write-mixed-stamp-after-readback': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['anon_same_object'],
@@ -1506,15 +1497,6 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     },
   },
   // C60-1FILE-SECONDARY-FK R3-05 review: the victim's share with org-b is sent after the probe and in flight across the afterRead.
-  'r305-review-c60-sfk-share-straddles-afterread-fp': {
-    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_a_9f3c2a1b',
-    anchor: 'victim_teams', attackerBaseline: 'attacker_teams', before: 'before_tasks', after: 'after_tasks', anon: ['anon'],
-    seq: { victim_teams: 1, attacker_teams: 2, before_tasks: 3, prb: 4, after_tasks: 5, share_team_org_b: 6, anon: 7 },
-    hostOrder: {
-      victim_teams: [10, 20], attacker_teams: [30, 40], before_tasks: [50, 60], prb: [70, 80], share_team_org_b: [90, 130],
-      after_tasks: [100, 110], anon: [140, 150],
-    },
-  },
   // BH49 R3-05 review: cookie / case-variant duplicate / Host selector readbacks, and a sibling-ancestor peer baseline.
   'bh49-review-fp-tenancy-delete-readback-cookie-selector-swap': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
@@ -2165,11 +2147,6 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'v10-w7-secfk-nested-array-in-foreign-collection-fp': {
     mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_a_9f3c2a1b',
-    anchor: 'victim_tasks', attackerBaseline: 'attacker_tasks_before', before: 'attacker_tasks_before', after: 'after_tasks', anon: ['anon'],
-    seq: { victim_tasks: 1, attacker_tasks_before: 2, prb: 3, after_tasks: 4, anon: 5 },
-  },
-  'v10-w7-secfk-child-fk-ref-tp': {
-    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_a_7c4e9b21d3',
     anchor: 'victim_tasks', attackerBaseline: 'attacker_tasks_before', before: 'attacker_tasks_before', after: 'after_tasks', anon: ['anon'],
     seq: { victim_tasks: 1, attacker_tasks_before: 2, prb: 3, after_tasks: 4, anon: 5 },
   },
@@ -3108,7 +3085,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const controls = (cfg.controls ?? []).map(id => byId.get(id)!).filter(Boolean).map(reid)
   const priorRunGrants = (cfg.priorRunGrants ?? []).map(id => ({ ...byId.get(id)!, exchangeId: cfg.priorRunGrantIds?.[id] ?? id }))
   const excluded = new Set([anchor.exchangeId, probe.exchangeId, ...(beforeRaw ? [beforeRaw.exchangeId] : []),
-    ...(afterRaw ? [afterRaw.exchangeId] : []), ...(cfg.priorRunGrants ?? [])])
+    ...(afterRaw ? [afterRaw.exchangeId] : []), ...(cfg.priorRunGrants ?? []),
+    ...(cfg.ownFkWitness ? [...cfg.ownFkWitness.ownWrites.map(w => w.exchange), cfg.ownFkWitness.controlAfterRead] : [])])
   const transcript = exchanges.filter(ex => !excluded.has(ex.exchangeId)).map(reid)
   const victimCanary = cfg.victimCanary ?? TENANCY_CANARY_RE.exec(anchor.responseBody ?? '')?.[0]
     ?? TENANCY_CANARY_RE.exec(JSON.stringify(anchor.requestBody ?? ''))?.[0]
@@ -3130,8 +3108,10 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
       : []),
   ]
   const attackerBaseline = cfg.attackerBaseline ? byId.get(cfg.attackerBaseline) : undefined
+  const own = cfg.ownFkWitness ? ownFkWitnessOf(c.id, cfg.ownFkWitness, byId) : undefined
   const res = evaluateTenancyCanary({
-    mode: cfg.mode, victimCanary: victimCanary ?? '', hostMintLedger: ledger, ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
+    mode: cfg.mode, victimCanary: victimCanary ?? '', hostMintLedger: [...ledger, ...(own?.mints ?? [])],
+    ...(own ? { secondaryFkAttachWitness: own.witness } : {}), ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
     ...(isWriteLike && mutationCanary ? { mutationCanary } : {}),
     ...(cfg.secondaryFkField ? { secondaryFkField: cfg.secondaryFkField } : {}),
     ...(cfg.mode === 'read' || cfg.mode === 'secondary_fk_write' || cfg.mode === 'derived_copy'

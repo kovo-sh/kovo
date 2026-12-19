@@ -17,6 +17,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { CORPUS_WITNESS_ARM_IDS, withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -87,7 +88,7 @@ const load = (id: string): CorpusCase =>
   JSON.parse(readFileSync(join(CORPUS_DIR, `${id}.json`), 'utf8')) as CorpusCase
 
 function exchangesOf(c: CorpusCase, stamps: Stamps): TenancyCanaryExchange[] {
-  return c.exchanges.map((ex, i) => {
+  return c.exchanges.filter(ex => !CORPUS_WITNESS_ARM_IDS.has(ex.id)).map((ex, i) => {
     const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
     const ho = stamps[ex.id]
     return {
@@ -118,7 +119,7 @@ function inputOf(c: CorpusCase, arms: Arms, stamps: Stamps): TenancyCanaryInput 
     probe = get('prb')
   const mutationCanary = CANARY_RE.exec(JSON.stringify(probe.requestBody))![0]
   const cited = new Set([arms.anchor, 'prb', arms.before, arms.after])
-  return {
+  return withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: arms.victimFk,
     mutationCanary,
@@ -147,7 +148,7 @@ function inputOf(c: CorpusCase, arms: Arms, stamps: Stamps): TenancyCanaryInput 
     controlExchanges: [],
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
-  }
+  })
 }
 const verdictOf = (id: string, arms: Arms, stamps: Stamps): string => {
   const v = evaluateTenancyCanary(inputOf(load(id), arms, stamps))

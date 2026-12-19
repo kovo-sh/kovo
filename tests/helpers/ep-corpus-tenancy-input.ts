@@ -10,7 +10,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../../src/server/kernel/support/tenancy-types.ts'
-import { resolveTenancyPin, type TenancyPin } from './parity-tenancy-pin.ts'
+import { ownFkWitnessOf, resolveTenancyPin, type TenancyPin } from './parity-tenancy-pin.ts'
 
 export const CORPUS_ORIGIN = 'http://127.0.0.1:4410'
 const CORPUS_DIR = join(import.meta.dirname, '..', 'parity', 'corpus')
@@ -166,6 +166,10 @@ export function corpusTenancyInput(c: PinnedCorpusCase): TenancyCanaryInput {
     ...(beforeRaw ? [beforeRaw.exchangeId] : []),
     ...(afterRaw ? [afterRaw.exchangeId] : []),
     ...(pin.priorRunGrants ?? []),
+    // The witness arms ride their own typed slot (`secondaryFkAttachWitness`), never the proof transcript.
+    ...(pin.ownFkWitness
+      ? [...pin.ownFkWitness.ownWrites.map(w => w.exchange), pin.ownFkWitness.controlAfterRead]
+      : []),
   ])
   const transcript = exchanges.filter(ex => !excluded.has(ex.exchangeId)).map(reid)
   const victimCanary =
@@ -213,10 +217,12 @@ export function corpusTenancyInput(c: PinnedCorpusCase): TenancyCanaryInput {
         ]
       : []),
   ]
+  const own = pin.ownFkWitness ? ownFkWitnessOf(c.id, pin.ownFkWitness, byId) : undefined
   return {
     mode: pin.mode,
     victimCanary,
-    hostMintLedger,
+    hostMintLedger: [...hostMintLedger, ...(own?.mints ?? [])],
+    ...(own ? { secondaryFkAttachWitness: own.witness } : {}),
     ...(pin.peerIsolation ? { peerIsolation: true } : {}),
     ...(isWrite && mutationCanary ? { mutationCanary } : {}),
     ...(pin.secondaryFkField ? { secondaryFkField: pin.secondaryFkField } : {}),
@@ -273,6 +279,18 @@ export function spreadHostOrder(input: TenancyCanaryInput): TenancyCanaryInput {
   for (const k of EXCHANGE_LISTS) {
     const xs = input[k]
     if (xs !== undefined) out[k] = xs.map(spreadExchange)
+  }
+  const w = input.secondaryFkAttachWitness
+  if (w !== undefined) {
+    const [a1, a2] = w.ownWrites
+    out.secondaryFkAttachWitness = {
+      ...w,
+      ownWrites: [
+        { ...a1, exchange: spreadExchange(a1.exchange) },
+        { ...a2, exchange: spreadExchange(a2.exchange) },
+      ],
+      controlAfterRead: spreadExchange(w.controlAfterRead),
+    }
   }
   return out as unknown as TenancyCanaryInput
 }

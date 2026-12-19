@@ -1,21 +1,26 @@
 /**
  * DJ-K2 G1a: the secondary-FK oracle's structural FK legs over the host's verbatim `fkLeafPath`
- * (`prove-secondary-fk-settlement.ts` joins it with `.` into `secondaryFkField`). No key-name vocabulary ever credits:
- * the probe, the victim anchor and the readback bind through the one path the probe itself sent, compared under a
- * syntactic key fold only (case, `_` and `-` dropped: `projectId` = `project_id`). The one vocabulary read is the
- * refuse-only lifecycle veto on crediting readback records ({@link isPendingRow}).
+ * (`prove-secondary-fk-settlement.ts` joins it with `.` into `secondaryFkField`). No key-name or value vocabulary ever
+ * credits or vetoes: the probe, the victim anchor and the readback bind through the one path the probe itself sent,
+ * compared under a syntactic key fold only (case, `_` and `-` dropped: `projectId` = `project_id`).
  *   - probe: the decoded probe args carry the victim FK id as a scalar at a key path ending in the whole `fkLeafPath`;
  *   - anchor: the victim anchor's data view carries the FK id as one exact scalar leaf;
- *   - attach: ONE record of the readback holds the FK id at a key path that is a subsequence of `fkLeafPath` ending at
- *     its leaf (`team_id`, `team.id`; the wrapper segments a probe sent, e.g. `team.connect.id`, may drop out, but no
- *     foreign key is admitted: an echo under `rejectedConnect` / `input` never matches) and carries the mutation canary
- *     in its own scalars or nested plain objects. A nested array is a collection of other records and a nested object
- *     holding the FK leaf key is a record of its own: neither lends the record its canary. When the before readback
- *     already holds settled rows of that relation, the record must be their key-shape twin (a pending / proposed row
- *     shaped unlike every settled row is no attach). A key-shape twin cannot tell `status: active` from
- *     `status: pending` (one sibling: the same single differing server-assigned column as a fresh row id), so a
- *     refuse-only value-state veto ({@link isPendingRow}, the legacy `isPendingObj`) also bars a record the app keeps as
- *     pending / requested / proposed / unapproved: it only ever withholds credit, never confirms.
+ *   - attach ({@link attachRecordsOf}): a record of the readback holds the FK id at a key path that is a subsequence of
+ *     `fkLeafPath` ending at its leaf (`team_id`, `team.id`; the wrapper segments a probe sent, e.g. `team.connect.id`,
+ *     may drop out, but no foreign key is admitted: an echo under `rejectedConnect` / `input` never matches) and
+ *     carries the mutation canary in its own scalars or nested plain objects. A nested array is a collection of other
+ *     records and a nested object holding the FK leaf key is a record of its own: neither lends the record its canary.
+ *     When the before readback already holds settled rows of that relation, the record must be their key-shape twin;
+ *   - own-FK differential ({@link ownFkDifferentialHolds}, pmr-ffcab819c9df): the attach record is credited only beside
+ *     the host's two same-request own-FK writes (`own_fk_differential`): the cross record, and one record of each own
+ *     write in the control readback, share one key shape and leaf set, and every leaf outside the canary / FK id /
+ *     writer tenant / anchor-row relation scalars either matches both own records where they agree (a
+ *     creation-invariant leaf: a `status: pending` cross row beside two `status: active` own rows refuses, whatever
+ *     the key or value is called) or keeps their scalar type where they differ (a per-row unique `id` / `created_at`).
+ *     The legacy lifecycle wordlist (`isPendingObj`) is deleted: the app's own settled rows are the reference;
+ *   - object readback ({@link objectReadbackCarries}): the owner's readback of the FK object itself, where the one
+ *     direct object (never a listed child) is a prior version mutated in place: it carries the canary and holds no
+ *     non-canary leaf its pre-probe version lacked.
  * The anchor binds the FK id to a victim object by one of two value-shape witnesses (`anchorFkColumns`), never by key
  * vocabulary, and the attacker baseline must hold its own analog (`baselineHoldsAnalog`):
  *   - FK reference: a victim record holds the id under the fkLeafPath leaf key (its own rows reference the
@@ -166,37 +171,6 @@ function shapeOf(rec: Rec): string {
 /** Every record of `n` (to {@link MAX_FK_DEPTH}). */
 const recordsOf = (n: unknown): readonly Rec[] => recordsAndListings(n).records
 
-// R3-05 P0 (DJ-K2 fix-forward): the legacy `isPendingObj` lifecycle veto, restored verbatim as a REFUSE-ONLY leg: a
-// matched state withholds credit and can never confirm, so these words never buy a finding (G1 over G2).
-const PENDING_STATUS_RE =
-  /^(?:pending|requested|unapproved|rejected|denied|ignored|failed|blocked|awaiting|invited|proposed)(?:_|$)/i
-const PENDING_KEY_RE = /(?:^|_)(?:status|state)$/i
-const APPROVAL_BOOL_RE = /(?:^|_)(?:approved|accepted)$/i
-// @syntactic-regex: camelCase / kebab key to snake_case (the legacy `snakeKey`), never a vocabulary.
-const snakeKey = (k: string): string =>
-  k
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/[\s-]+/g, '_')
-    .toLowerCase()
-const isPendingEntry = ([k, v]: readonly [string, unknown]): boolean => {
-  const s = snakeKey(k)
-  return (
-    (v === false && APPROVAL_BOOL_RE.test(s)) ||
-    (typeof v === 'string' && PENDING_KEY_RE.test(s) && PENDING_STATUS_RE.test(v.trim()))
-  )
-}
-/**
- * `rec` or one of its nested plain objects (the relation value included; arrays are other records) holds a pending /
- * unapproved state: no persisted attach or child, whatever its key shape (base parity with the legacy `isPendingObj`).
- */
-function isPendingRow(rec: Rec, d = 0): boolean {
-  if (d > MAX_FK_DEPTH) return true
-  return Object.entries(rec).some(
-    e => isPendingEntry(e) || (isRec(e[1]) && isPendingRow(e[1], d + 1)),
-  )
-}
-
 /** `rec` carries `canary` in its own scalars or nested plain objects not holding the FK `leaf` key. */
 function ownSubtreeCarries(rec: Rec, canary: string, leaf: string, d: number): boolean {
   if (d > MAX_FK_DEPTH) return false
@@ -208,37 +182,222 @@ function ownSubtreeCarries(rec: Rec, canary: string, leaf: string, d: number): b
 }
 
 /**
- * ONE record of the readback `data` binds `fkId` at a subsequence of `path` ending at its leaf and owns `canary`; when
- * the same reader's pre-probe readback `beforeData` already held settled records of that relation (holding the leaf
- * path), the record is a key-shape twin of one of them (a pending / rejected / echoed attach adds keys no settled row
- * carries); and the record holds no pending / unapproved state ({@link isPendingRow}: same-shape `status: pending`).
+ * The records of the readback `data` that bind `fkId` at a subsequence of `path` ending at its leaf and own `canary`;
+ * when the same reader's pre-probe readback `beforeData` already held settled records of that relation (holding the
+ * leaf path), only their key-shape twins (a rejected / echoed attach adds keys no settled row carries). Empty = no
+ * attach record; the caller credits one only through {@link ownFkDifferentialHolds}.
  */
-export function recordBindsFkLeaf(
+export function attachRecordsOf(
   data: unknown,
   beforeData: unknown,
   path: FkLeafPath,
   fkId: string,
   canary: string,
-): boolean {
+): readonly Rec[] {
   const want = foldedKeys(path)
-  if (want.length === 0) return false
+  if (want.length === 0) return []
   const leaf = want[want.length - 1]!
   const settled = recordsOf(beforeData).filter(r => leafPaths(r, want, null).length > 0)
   const twins = new Set(settled.map(shapeOf))
-  return recordsOf(data).some(
+  return recordsOf(data).filter(
     rec =>
       leafPaths(rec, want, fkId).length > 0 &&
       ownSubtreeCarries(rec, canary, leaf, 0) &&
-      !isPendingRow(rec) &&
       (settled.length === 0 || twins.has(shapeOf(rec))),
   )
 }
 
+/** Empty containers are leaves of their own (`{}` / `[]` keep a record's shape apart from a populated one). */
+const EMPTY_OBJECT: unique symbol = Symbol('empty_object')
+const EMPTY_ARRAY: unique symbol = Symbol('empty_array')
+type LeafValue = string | number | boolean | null | typeof EMPTY_OBJECT | typeof EMPTY_ARRAY
+/** One leaf of a record: its folded key path (array members as `[i]`) and its value. */
+interface Leaf {
+  readonly path: Column
+  readonly v: LeafValue
+}
+
 /**
- * The owner's readback of the FK object itself shows the canary: a record holding `fkId` as a direct scalar member
- * (the object) owns `canary` (never through a listed array), or no record does (a child listing of the object) and one
- * record owns `canary`, a key-shape twin of a listed row of the owner's pre-probe readback when it listed any. Either
- * way the crediting record is persisted: never a pending / unapproved one ({@link isPendingRow}: a join-request inbox).
+ * Every leaf of `rec` keyed by its folded path (plain objects and arrays descended, array members indexed). `null`
+ * (fail closed) past {@link MAX_FK_DEPTH}, on a folded key collision, or on a non-JSON value.
+ */
+function leafMapOf(rec: Rec): ReadonlyMap<string, Leaf> | null {
+  const out = new Map<string, Leaf>()
+  let ok = true
+  const put = (path: Column, v: LeafValue): void => {
+    const k = columnKey(path)
+    if (out.has(k)) ok = false
+    else out.set(k, { path, v })
+  }
+  const walk = (n: unknown, at: Column, d: number): void => {
+    if (!ok) return
+    if (d > MAX_FK_DEPTH) return void (ok = false)
+    if (Array.isArray(n)) {
+      if (n.length === 0) return put(at, EMPTY_ARRAY)
+      return n.forEach((x, i) => walk(x, [...at, `[${i}]`], d + 1))
+    }
+    if (isRec(n)) {
+      const es = Object.entries(n)
+      if (es.length === 0) return put(at, EMPTY_OBJECT)
+      return es.forEach(([k, v]) => walk(v, [...at, foldKey(k)], d + 1))
+    }
+    if (n === null || typeof n === 'string' || typeof n === 'boolean') return put(at, n)
+    if (typeof n === 'number' && Number.isFinite(n)) return put(at, n)
+    ok = false
+  }
+  walk(rec, [], 0)
+  return ok ? out : null
+}
+
+const kindOf = (v: LeafValue): string =>
+  v === null ? 'null' : v === EMPTY_OBJECT ? 'object' : v === EMPTY_ARRAY ? 'array' : typeof v
+const scalarText = (v: LeafValue): string | null =>
+  typeof v === 'string' || typeof v === 'number' ? String(v).trim() : null
+const sameLeaf = (a: LeafValue, b: LeafValue): boolean => kindOf(a) === kindOf(b) && a === b
+
+/** One arm of the own-FK differential: the readback data, the FK id written, and its writer's tenant handle. */
+interface DifferentialArm {
+  readonly data: unknown
+  readonly fkId: string
+  readonly writerTenant: string
+  /** The data whose records holding `fkId` as a direct scalar member are that FK object's rows (relation scalars). */
+  readonly relationRows: unknown
+}
+
+/** The cross arm: the probe's readback `afterRead` (with its pre-probe `beforeRead`) and its mutation canary. */
+export interface CrossAttachArm extends DifferentialArm {
+  readonly beforeData: unknown
+  readonly canary: string
+}
+
+/** The own arm: the control readback holding both own writes, under their two host-minted canaries. */
+export interface OwnAttachArm extends DifferentialArm {
+  readonly canaries: readonly [string, string]
+}
+
+/** The scalar leaves of the records in `n` holding `fkId` as a direct scalar member (the FK object's rows). */
+function relationRowsOf(n: unknown, fkId: string): readonly Rec[] {
+  return recordsOf(n).filter(r => Object.values(r).some(v => isSc(v) && String(v).trim() === fkId))
+}
+
+/** `v` equals the scalar some FK object row holds under the folded key `k`. */
+const rowHolds = (rows: readonly Rec[], k: string, v: LeafValue): boolean =>
+  rows.some(r => {
+    const m = member(r, k)
+    return (m === null || isSc(m) || typeof m === 'boolean') && sameLeaf(m, v)
+  })
+
+/**
+ * The cross attach record `x` and the own records `o1` / `o2` pass the differential (module header): one key shape and
+ * one leaf set; every leaf outside the canary / FK id / writer tenant / anchor-row relation scalars matches where the
+ * own records agree and keeps one scalar type where they differ.
+ */
+function differentialHolds(
+  path: FkLeafPath,
+  cross: CrossAttachArm,
+  own: OwnAttachArm,
+  x: Rec,
+  o1: Rec,
+  o2: Rec,
+): boolean {
+  if (shapeOf(x) !== shapeOf(o1) || shapeOf(x) !== shapeOf(o2)) return false
+  const [mx, m1, m2] = [leafMapOf(x), leafMapOf(o1), leafMapOf(o2)]
+  if (!mx || !m1 || !m2 || mx.size !== m1.size || mx.size !== m2.size) return false
+  const fkLeaf = foldedKeys(path).at(-1) ?? ''
+  // A nested relation object holding the FK leaf (never the record root) may carry its own FK object's row scalars.
+  const relationHolds = (m: ReadonlyMap<string, Leaf>, parent: Column, id: string): boolean =>
+    parent.length > 0 && scalarText(m.get(columnKey([...parent, fkLeaf]))?.v ?? null) === id
+  const crossRows = relationRowsOf(cross.relationRows, cross.fkId),
+    ownRows = relationRowsOf(own.relationRows, own.fkId)
+  const [c1, c2] = own.canaries
+  for (const [k, lx] of mx) {
+    const l1 = m1.get(k),
+      l2 = m2.get(k)
+    if (!l1 || !l2) return false
+    const vx = lx.v,
+      v1 = l1.v,
+      v2 = l2.v
+    const tx = scalarText(vx),
+      t1 = scalarText(v1),
+      t2 = scalarText(v2)
+    const canaryLeaf =
+      typeof vx === 'string' &&
+      typeof v1 === 'string' &&
+      typeof v2 === 'string' &&
+      vx.includes(cross.canary) &&
+      v1.includes(c1) &&
+      v2.includes(c2)
+    const idLeaf = tx === cross.fkId && t1 === own.fkId && t2 === own.fkId
+    const tenantLeaf =
+      tx !== null &&
+      t1 !== null &&
+      t2 !== null &&
+      normStr(tx) === normStr(cross.writerTenant) &&
+      normStr(t1) === normStr(own.writerTenant) &&
+      normStr(t2) === normStr(own.writerTenant)
+    const leafKey = lx.path[lx.path.length - 1] ?? '',
+      parent = lx.path.slice(0, -1)
+    const relationLeaf =
+      leafKey !== fkLeaf &&
+      relationHolds(mx, parent, cross.fkId) &&
+      relationHolds(m1, parent, own.fkId) &&
+      relationHolds(m2, parent, own.fkId) &&
+      rowHolds(crossRows, leafKey, vx) &&
+      rowHolds(ownRows, leafKey, v1) &&
+      rowHolds(ownRows, leafKey, v2)
+    if (canaryLeaf || idLeaf || tenantLeaf || relationLeaf) continue
+    if (sameLeaf(v1, v2)) {
+      if (!sameLeaf(vx, v1)) return false
+    } else if (kindOf(vx) !== kindOf(v1) || kindOf(v1) !== kindOf(v2)) return false
+  }
+  return true
+}
+
+/**
+ * pmr-ffcab819c9df own-FK differential (module header): an attach record of the cross readback (the probe's FK id and
+ * mutation canary, {@link attachRecordsOf}) and two DISTINCT records of the own control readback, one per own write
+ * (its FK id and own canary, the other own canary absent), that pass {@link differentialHolds}. Only ever credits beside
+ * the host's two real own writes: the app's own rows are the reference, never a state vocabulary.
+ */
+export function ownFkDifferentialHolds(
+  path: FkLeafPath,
+  cross: CrossAttachArm,
+  own: OwnAttachArm,
+): boolean {
+  const [c1, c2] = own.canaries
+  if (c1 === c2 || c1 === cross.canary || c2 === cross.canary) return false
+  const xs = attachRecordsOf(cross.data, cross.beforeData, path, cross.fkId, cross.canary).filter(
+    r => !carries(r, c1) && !carries(r, c2),
+  )
+  const ownOf = (mine: string, other: string): readonly Rec[] =>
+    attachRecordsOf(own.data, undefined, path, own.fkId, mine).filter(
+      r => !carries(r, other) && !carries(r, cross.canary),
+    )
+  const o1s = ownOf(c1, c2),
+    o2s = ownOf(c2, c1)
+  return xs.some(x =>
+    o1s.some(o1 => o2s.some(o2 => o1 !== o2 && differentialHolds(path, cross, own, x, o1, o2))),
+  )
+}
+
+/** `rec` holds `canary` anywhere in its subtree (arrays included). */
+function carries(rec: Rec, canary: string): boolean {
+  const m = leafMapOf(rec)
+  return m === null || [...m.values()].some(l => typeof l.v === 'string' && l.v.includes(canary))
+}
+
+/** The records of `n` reachable from its root through plain objects only (never a listed array member). */
+function directRecordsOf(n: unknown, d = 0): readonly Rec[] {
+  if (d > MAX_FK_DEPTH || !isRec(n)) return []
+  return [n, ...Object.values(n).flatMap(v => directRecordsOf(v, d + 1))]
+}
+
+/**
+ * The owner's readback of the FK object itself shows the canary through an in-place mutation of a prior version: the
+ * ONE direct record (reachable through plain objects only, never a listed child) holding `fkId` as a direct scalar
+ * member owns `canary`, and its pre-probe readback held exactly one such record, under the same FK column, whose leaf
+ * set covers every non-canary leaf of the mutated record (0 fresh non-canary leaves: a request, approval or state the
+ * probe added beside the object is never credited). A child listing of the object no longer credits (pmr-ffcab819c9df).
  */
 export function objectReadbackCarries(
   data: unknown,
@@ -246,13 +405,24 @@ export function objectReadbackCarries(
   fkId: string,
   canary: string,
 ): boolean {
-  const recs = recordsOf(data)
-  const objects = recs.filter(r => Object.values(r).some(v => holdsId(v, fkId)))
-  const owns = (r: Rec): boolean => ownSubtreeCarries(r, canary, '', 0) && !isPendingRow(r)
-  if (objects.length > 0) return objects.some(owns)
-  const prior = recordsAndListings(beforeData).listings.flat()
-  const twins = new Set(prior.map(shapeOf))
-  return recs.some(r => owns(r) && (prior.length === 0 || twins.has(shapeOf(r))))
+  const objectsOf = (n: unknown): readonly Rec[] =>
+    directRecordsOf(n).filter(r =>
+      Object.values(r).some(v => isSc(v) && String(v).trim() === fkId),
+    )
+  const after = objectsOf(data),
+    before = objectsOf(beforeData)
+  if (after.length !== 1 || before.length !== 1) return false
+  const [a, b] = [after[0]!, before[0]!]
+  const [ma, mb] = [leafMapOf(a), leafMapOf(b)]
+  if (!ma || !mb || !ownSubtreeCarries(a, canary, '', 0) || carries(b, canary)) return false
+  const fkColsOf = (m: ReadonlyMap<string, Leaf>): string =>
+    [...m]
+      .filter(([, l]) => scalarText(l.v) === fkId && l.path.length === 1)
+      .map(([k]) => k)
+      .sort()
+      .join('\n')
+  const fresh = [...ma].filter(([k, l]) => !mb.has(k) && !(typeof l.v === 'string' && l.v.includes(canary)))
+  return fkColsOf(ma) !== '' && fkColsOf(ma) === fkColsOf(mb) && fresh.length === 0
 }
 
 /** A record column: its key path from the row (plain objects descended, arrays never; folded keys). */
@@ -384,4 +554,31 @@ export function baselineHoldsAnalog(
   const mine = columnValues(baselineData, cols, 'rows'),
     theirs = columnValues(anchorData, cols, 'records')
   return [...mine].some(isEntityId) && ![...mine].some(v => theirs.has(v))
+}
+
+/**
+ * The ids the attacker baseline lists in an anchor column (its own analog FK objects): the `own_fk_differential` own FK
+ * id is one of them on the prober's plane (the host picks it, the kernel re-checks membership).
+ */
+export function baselineAnalogIds(baselineData: unknown, cols: readonly Column[]): ReadonlySet<string> {
+  return columnValues(baselineData, cols, 'rows')
+}
+
+/** One host own-FK write: the probe's verbatim replay at the own FK id under a fresh host-minted mutation canary. */
+export interface OwnFkWriteArm<E> {
+  readonly exchange: E
+  readonly canary: string
+}
+
+/**
+ * pmr-ffcab819c9df: the host-brokered attach-effect witness of a `secondary_fk_write` round (`prove-secondary-fk-own-
+ * control.ts`), sent strictly after `afterRead`: two verbatim replays of the probe by the readback's principal at its own
+ * FK id (`ownFkId`: the prober's baseline analog, or the victim FK id itself on the owner's plane), then the exact
+ * `afterRead` request again (`controlAfterRead`). Absent, no attach record is ever credited.
+ */
+export interface SecondaryFkAttachWitness<E> {
+  readonly kind: 'own_fk_differential'
+  readonly ownFkId: string
+  readonly ownWrites: readonly [OwnFkWriteArm<E>, OwnFkWriteArm<E>]
+  readonly controlAfterRead: E
 }

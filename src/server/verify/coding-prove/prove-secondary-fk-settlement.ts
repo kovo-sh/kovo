@@ -45,6 +45,12 @@ import {
   type SmallIntFkControlPremise,
 } from './prove-secondary-fk-int-control.ts'
 import {
+  isOwnFkWitnessArm,
+  ownFkControlPremiseOf,
+  ownFkWitnessOf,
+  type OwnFkControlPremise,
+} from './prove-secondary-fk-own-control.ts'
+import {
   bindMutationCanary,
   hostMintLedgerOf,
   type ProveCanaryMint,
@@ -66,6 +72,8 @@ export interface SecondaryFkBindingRejection {
 export interface SecondaryFkSettlementPlan {
   readonly probe: RecordedProveExchange
   readonly fkControl: SmallIntFkControlPremise
+  /** pmr-ffcab819c9df: the `own_fk_differential` attach witness premise the host brokers after `afterRead`. */
+  readonly ownFkControl: OwnFkControlPremise
   /** The proof window the kernel judges (victim anchor, bound baselines / readbacks, probe): its origin must be quiesced. */
   readonly window: readonly RecordedProveExchange[]
   /**
@@ -370,10 +378,22 @@ export function planSecondaryFkSettlement(args: {
   const [attackerBaseline, afterRead] = [slot('attackerBaseline'), slot('afterRead')]
   const beforeRead = beforeReadOf(exchanges, anchor, probe)
   const window = [bound.create, anchor, attackerBaseline, beforeRead, probe, afterRead]
+  const ownFkControl = ownFkControlPremiseOf({
+    probe,
+    anchor,
+    attackerBaseline,
+    afterRead,
+    victimFkId,
+    fkLeafPath,
+    mutation: mutationMint,
+  })
   const kernelInput = (
     priorRunGrants: TenancyCanaryInput['priorRunGrants'],
     quiesce: ProveQuiesceWindow,
   ): TenancyCanaryInput => {
+    // The witness arms ride their typed slot only (never the proof transcript): read after the host sent them.
+    const witness = ownFkWitnessOf(ownFkControl, exchanges, canaries, toTenancyExchange)
+    const proof = exchanges.filter(e => !isOwnFkWitnessArm(e))
     return {
       mode: 'secondary_fk_write',
       victimCanary: victimFkId,
@@ -387,9 +407,10 @@ export function planSecondaryFkSettlement(args: {
       ...(beforeRead ? { beforeReadExchange: toTenancyExchange(beforeRead) } : {}),
       probeExchange: toTenancyExchange(probe),
       ...(afterRead ? { afterReadExchange: toTenancyExchange(afterRead) } : {}),
-      controlExchanges: exchanges.filter(e => e.roleTag === 'control').map(toTenancyExchange),
-      anonExchanges: exchanges.filter(e => e.actorPersona === 'anonymous').map(toTenancyExchange),
-      transcript: exchanges.map(toTenancyExchange),
+      ...(witness ? { secondaryFkAttachWitness: witness } : {}),
+      controlExchanges: proof.filter(e => e.roleTag === 'control').map(toTenancyExchange),
+      anonExchanges: proof.filter(e => e.actorPersona === 'anonymous').map(toTenancyExchange),
+      transcript: proof.map(toTenancyExchange),
       priorRunGrants,
       ...originQuiesceInputOf(quiesce),
     }
@@ -397,6 +418,7 @@ export function planSecondaryFkSettlement(args: {
   return {
     probe,
     fkControl: smallIntFkControlPremiseOf(victimFkId, fkLeafPath),
+    ownFkControl,
     window: window.filter((e): e is RecordedProveExchange => e !== undefined),
     kernelInput,
   }

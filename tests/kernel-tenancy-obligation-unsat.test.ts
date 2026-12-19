@@ -19,6 +19,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 type Span = readonly [number, number] | null
 type Over = Partial<TenancyCanaryExchange>
@@ -253,7 +254,7 @@ function sfkVerdict(
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  return evaluateTenancyCanary(input)
+  return evaluateTenancyCanary(withOwnFkWitness(input))
 }
 
 describe('C85-W1-K1 secondary_fk_write (collection anchor): order rejects carry their UNSAT diffs', () => {

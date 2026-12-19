@@ -357,6 +357,7 @@
     "src/server/kernel/support/schemeful-site.ts",
     "src/server/kernel/support/scoped-capability-lattice.ts",
     "src/server/kernel/support/secondary-fk-leaf.ts",
+    "src/server/kernel/support/secondary-fk-own-witness.ts",
     "src/server/kernel/support/session-boundary.ts",
     "src/server/kernel/support/signed-url-exchange.ts",
     "src/server/kernel/support/signed-url-mint.ts",
@@ -5701,6 +5702,16 @@
     },
     {
       "file": "src/server/kernel/support/secondary-fk-leaf.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/secondary-fk-own-witness.ts",
       "reasons": [
         "call_graph_reachable"
       ],

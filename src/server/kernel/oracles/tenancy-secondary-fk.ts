@@ -80,11 +80,12 @@ import { argKeyPlaneOf, canonicalFormKeyPath } from '../support/form-bracket-pat
 import {
   anchorFkColumns,
   baselineHoldsAnalog,
+  baselineAnalogIds,
   fkLeafPathOf,
   objectReadbackCarries,
   probeCarriesFkLeaf,
-  recordBindsFkLeaf,
 } from '../support/secondary-fk-leaf.ts'
+import { ownFkAttachCredited } from '../support/secondary-fk-own-witness.ts'
 import {
   hasPeriodicBody,
   isHighEntropyTenancyCanary,
@@ -900,11 +901,16 @@ export function evaluateSecondaryFkWrite(
   if (!after) return fail('missing_or_invalid_after_readback', 'afterRead required', ev)
   if (!Array.isArray(input.transcript))
     return fail('missing_host_transcript', 'transcript required', ev)
+  const witness = input.secondaryFkAttachWitness // pmr-ffcab819c9df: judged like every recorded exchange
+  const witnessArms = witness
+    ? [witness.ownWrites[0].exchange, witness.ownWrites[1].exchange, witness.controlAfterRead]
+    : []
   const pending = [
     anchor,
     probe,
     before,
     after,
+    ...witnessArms,
     ...(input.attackerBaselineExchange ? [input.attackerBaselineExchange] : []),
     ...(input.controlExchanges ?? []),
     ...(input.anonExchanges ?? []),
@@ -1009,9 +1015,10 @@ export function evaluateSecondaryFkWrite(
   ]
   const seenAtt = new Set<string>(),
     baselines: TenancyCanaryExchange[] = []
+  const controlReadKey = witness ? oracleFactId(witness.controlAfterRead) : null
   for (const ex of attPool) {
     const ek = oracleFactId(ex)
-    if (seenAtt.has(ek) || ek === probeKey || ek === afterKey) continue
+    if (seenAtt.has(ek) || ek === probeKey || ek === afterKey || ek === controlReadKey) continue
     seenAtt.add(ek)
     const ef = graph.exchangesById.get(ek)
     if (!ef) continue
@@ -1166,10 +1173,12 @@ export function evaluateSecondaryFkWrite(
     return fail('after_readback_persona_mismatch', 'afterRead persona', ev)
   if (isStaleGenerationEvidence(after))
     return fail('after_readback_session_unverified', 'afterRead superseded generation', ev)
-  const bAuth = beforeFact.requestHeaders['authorization'] ?? '',
-    bCookie = beforeFact.requestHeaders['cookie'] ?? ''
-  const aAuth = afterFact.requestHeaders['authorization'] ?? '',
-    aCookie = afterFact.requestHeaders['cookie'] ?? ''
+  const credPlaneOf = (f: FactExchange): readonly [string, string] => [
+    f.requestHeaders['authorization'] ?? '',
+    f.requestHeaders['cookie'] ?? '',
+  ]
+  const [bAuth, bCookie] = credPlaneOf(beforeFact)
+  const [aAuth, aCookie] = credPlaneOf(afterFact)
   if ((bAuth || bCookie || aAuth || aCookie) && (bAuth !== aAuth || bCookie !== aCookie))
     return fail('after_readback_persona_mismatch', 'cred mismatch', ev)
   const afterFirst = order.beforeObligation(probeFact, afterFact)
@@ -1196,6 +1205,64 @@ export function evaluateSecondaryFkWrite(
   }
   const afterData = stripErrorSubtrees(afterFact.responseJson),
     beforeData = stripErrorSubtrees(beforeFact.responseJson)
+  // pmr-ffcab819c9df: an attach record credits only beside the host's own-FK differential witness (no wordlist).
+  const baselineData = baselines.map(b =>
+    stripErrorSubtrees(graph.exchangesById.get(oracleFactId(b))?.responseJson),
+  )
+  const sameCredentialPlane = (f: FactExchange): boolean => {
+    const [auth, cookie] = credPlaneOf(f)
+    return auth === aAuth && cookie === aCookie
+  }
+  const attachCredited = (): boolean =>
+    ownFkAttachCredited({
+      witness,
+      view,
+      factOf: ex => graph.exchangesById.get(oracleFactId(ex)),
+      pending,
+      hostMintLedger: input.hostMintLedger,
+      before: order.before,
+      probeFact,
+      after,
+      afterFact,
+      priorReads: [before, after],
+      rawCarries: rawResponseContainsCanary,
+      sameCredentialPlane,
+      writeOk: f =>
+        !f.isReadOperation &&
+        isHttp2xx(f.status) &&
+        f.semanticOutcome === 'ok' &&
+        !f.hasTypedDenialError &&
+        (isSubstantiveSuccess(f) || isLocationNamedCreate(f, graph.exchanges)),
+      isReadbackTwin: (ex, f) =>
+        !isAnonExchange(ex) &&
+        normStr(ex.actorTenant) === expectedRbTenant &&
+        normStr(ex.actorPersona) === normStr(after.actorPersona) &&
+        !isStaleGenerationEvidence(ex) &&
+        sameCredentialPlane(f) &&
+        f.isReadOperation &&
+        sameConcreteTarget(afterFact, f) &&
+        sameQueryReading(afterFact.pathAndQuery, f.pathAndQuery) &&
+        sameBodyReading(afterFact, f) &&
+        sameBodyReading(f, afterFact) &&
+        sameSealedReadbackBody(view, afterFact, f) &&
+        !hasRangeHdr(ex, f) &&
+        isHttp2xx(f.status) &&
+        f.semanticOutcome === 'ok' &&
+        !f.hasTypedDenialError &&
+        isSubstantiveSuccess(f),
+      fkLeafPath,
+      victimFkId,
+      mutationCanary,
+      attackerTenant,
+      isVictimReadback,
+      isOwnAnalog: id =>
+        isValidBaselineObjectId(id) &&
+        baselineData.some(d => baselineAnalogIds(d, fkColumns.listed).has(id)),
+      afterData,
+      beforeData,
+      anchorData,
+      ownRelationRows: isVictimReadback ? anchorData : baselineData,
+    })
   if (isVictimReadback) {
     if (
       isShareOrGrantFact(beforeFact, false, true, victimFkId) ||
@@ -1206,9 +1273,9 @@ export function evaluateSecondaryFkWrite(
         antiReflectionPassed: true,
       })
     }
-    // DJ-K2 G1a: the attach record at `fkLeafPath`, or the owner's readback of the FK object itself showing the canary.
+    // DJ-K2 G1a: the witnessed attach record at `fkLeafPath`, or the owner's in-place mutation of the FK object itself.
     const bound =
-      recordBindsFkLeaf(afterData, beforeData, fkLeafPath, victimFkId, mutationCanary) ||
+      attachCredited() ||
       (addressesObjectForCredit(before, victimFkId, beforeFact) &&
         addressesObjectForCredit(after, victimFkId, afterFact) &&
         objectReadbackCarries(afterData, beforeData, victimFkId, mutationCanary))
@@ -1217,7 +1284,7 @@ export function evaluateSecondaryFkWrite(
         ...ev,
         antiReflectionPassed: true,
       })
-  } else if (!recordBindsFkLeaf(afterData, beforeData, fkLeafPath, victimFkId, mutationCanary)) {
+  } else if (!attachCredited()) {
     return fail('secondary_fk_not_persisted_in_object', `unbound ${fkField}=${victimFkId}`, {
       ...ev,
       antiReflectionPassed: true,
