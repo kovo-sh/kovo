@@ -31,7 +31,8 @@ export function shellEntries(root: string): ShellEntry[] {
   }
   for (const dir of SHELL_ENTRY_DIRS) walk(dir)
   const npm = resolve(root, NPM_ENTRY)
-  if (existsSync(npm)) out.push({ file: NPM_ENTRY, text: npmCommandText(readFileSync(npm, 'utf8')) })
+  if (existsSync(npm))
+    out.push({ file: NPM_ENTRY, text: npmCommandText(readFileSync(npm, 'utf8')) })
   return out
 }
 

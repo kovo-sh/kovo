@@ -201,7 +201,9 @@ function isPureCall(x: ts.CallExpression | ts.NewExpression, ctx: PurityCtx): bo
   const builtin = (name: string): boolean => !ctx.locals.has(name) && !ctx.consts.has(name)
   if (ts.isNewExpression(x)) return ts.isIdentifier(c) && builtin(c.text) && PURE_CTORS.has(c.text)
   if (ts.isIdentifier(c))
-    return ctx.locals.has(c.text) ? isPureLocal(c.text, ctx) : builtin(c.text) && PURE_CALLS.has(c.text)
+    return ctx.locals.has(c.text)
+      ? isPureLocal(c.text, ctx)
+      : builtin(c.text) && PURE_CALLS.has(c.text)
   if (!ts.isPropertyAccessExpression(c)) return false
   const ns = c.expression
   if (ts.isIdentifier(ns) && builtin(ns.text) && Object.hasOwn(PURE_STATICS, ns.text)) {

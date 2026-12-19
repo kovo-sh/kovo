@@ -101,10 +101,21 @@ describe('shell/npm entrypoint seeds: executing text only', () => {
     const select = () => {
       const cli = spawnSync(
         process.execPath,
-        [join(REPO_ROOT, 'scripts/lib/test-impact.ts'), '--root', root, '--changed', 'scripts/target.mjs'],
+        [
+          join(REPO_ROOT, 'scripts/lib/test-impact.ts'),
+          '--root',
+          root,
+          '--changed',
+          'scripts/target.mjs',
+        ],
         {
           encoding: 'utf8',
-          env: { ...process.env, KOVO_GATE_FULL: '0', KOVO_CACHE_DIR: cacheDir, KOVO_FAST_TEST_JOBS: '2' },
+          env: {
+            ...process.env,
+            KOVO_GATE_FULL: '0',
+            KOVO_CACHE_DIR: cacheDir,
+            KOVO_FAST_TEST_JOBS: '2',
+          },
           timeout: 30_000,
         },
       )
@@ -158,16 +169,24 @@ describe('repo guards: literal ledger dir and literal dynamic imports', () => {
     const root = makeFixture(t)
     const cacheDir = tempRoot(t)
     for (const [rel, text] of Object.entries(files)) write(root, rel, text)
-    const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { stdio: 'ignore' })
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', root, ...args], { stdio: 'ignore' })
     git('init', '-q')
     git('add', '-A')
     git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'fixture')
-    return repoGuardTests(root, { ...process.env, KOVO_CACHE_DIR: cacheDir, KOVO_FAST_TEST_JOBS: '2' })
+    return repoGuardTests(root, {
+      ...process.env,
+      KOVO_CACHE_DIR: cacheDir,
+      KOVO_FAST_TEST_JOBS: '2',
+    })
   }
 
   test('loadRepoMoveLedger folds to the scripts/path-moves.d edge, never a repo-root walk', t => {
     const g = scan(t, {
-      'scripts/lib/path-aliases.ts': readFileSync(join(REPO_ROOT, 'scripts/lib/path-aliases.ts'), 'utf8'),
+      'scripts/lib/path-aliases.ts': readFileSync(
+        join(REPO_ROOT, 'scripts/lib/path-aliases.ts'),
+        'utf8',
+      ),
       'scripts/path-moves.json': '{"version":1,"moves":[]}\n',
       'scripts/path-moves.d/a.json': '{"version":1,"moves":[]}\n',
       'tests/ledger.test.ts': T(
