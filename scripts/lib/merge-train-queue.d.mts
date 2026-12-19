@@ -5,6 +5,7 @@ import type { OperatorHold } from './merge-train-operator.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
 import type { CoalesceOpts, CoalesceResult } from './merge-train-coalesce.mts'
 import type { DeclaredNodeTicket } from './merge-train-remerge-facts.mts'
+import type { SameShaHolder } from './merge-train-reslice.mts'
 export interface MergeTrainOutcome {
   readonly exit: number
   readonly status: string
@@ -92,7 +93,7 @@ export declare const QUEUE_LOCK_BUSY: string
 export declare function enqueueBranch(
   ticket: { readonly branch: string; readonly sha: string } & Readonly<Record<string, unknown>>,
   opts?: { readonly file?: string; readonly env?: Record<string, string | undefined> },
-): MergeTrainTicket & { readonly refused?: string }
+): MergeTrainTicket & { readonly refused?: string; readonly sameSha?: SameShaHolder }
 /** Queued tickets plus in-flight tickets whose claimant pid is dead. */
 export declare function claimableCount(file?: string): number
 export {

@@ -49,3 +49,13 @@ export function classifyFailedLogRead({
   const missing = failed.filter(name => !logged.has(name))
   return missing.length > 0 ? unreadable('job_missing', missing) : { kind: 'readable' }
 }
+
+/**
+ * Does an unreadable read still let the runner_lost dossier stand? A runner that lost its job before any step failed
+ * writes NO `--log-failed` line: an `empty` read of a run whose failed jobs report no failed step is exactly the
+ * runner_lost signature (buildDossier), not a partial log that could hide a real regression. Every other unreadable
+ * read clears the transient verdict. Pure.
+ */
+export function keepsRunnerLost(read: CiLogRead, transientReason: string | null): boolean {
+  return read.kind === 'unreadable' && read.reason === 'empty' && transientReason === 'runner_lost'
+}
