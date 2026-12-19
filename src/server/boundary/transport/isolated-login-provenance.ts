@@ -84,7 +84,8 @@ function scalarLeaves(doc: Record<string, unknown>): string[] {
   while (pending.length > 0) {
     const value = pending.pop()
     if (typeof value === 'string') out.push(value.trim())
-    else if (typeof value === 'number' || typeof value === 'boolean') out.push(JSON.stringify(value))
+    else if (typeof value === 'number' || typeof value === 'boolean')
+      out.push(JSON.stringify(value))
     else if (Array.isArray(value)) pending.push(...value)
     else if (value !== null && typeof value === 'object') pending.push(...Object.values(value))
   }
@@ -111,7 +112,10 @@ export function personaHopAccountCustody(input: {
   const ridesExactly =
     minted.size > 0 && riding.length === minted.size && riding.every(s => minted.has(s.value))
   if (!ridesExactly) return SHARED_IMMUTABLE_ACCOUNT
-  const generationEntries = new Set<NamedSecret>([...generation.ownSecrets, ...generation.loginObserved])
+  const generationEntries = new Set<NamedSecret>([
+    ...generation.ownSecrets,
+    ...generation.loginObserved,
+  ])
   const foreign = new Set<string>()
   for (const secret of input.hostCustody) {
     const value = secret.value.trim()
@@ -131,7 +135,12 @@ export function personaHopAccountCustody(input: {
   }
   return Object.freeze({
     kind: 'isolated_generation',
-    login: Object.freeze({ kind: 'round_isolated_login', ownValues, principalIds, foreignPrincipalIds }),
+    login: Object.freeze({
+      kind: 'round_isolated_login',
+      ownValues,
+      principalIds,
+      foreignPrincipalIds,
+    }),
   })
 }
 

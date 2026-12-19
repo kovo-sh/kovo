@@ -554,8 +554,8 @@ export class IsolatedSessionCache {
         this.loginsByRun.set(input.runId, logins)
         const ordinal = logins.get(key) ?? 0
         logins.set(key, ordinal + 1)
-        const loginObserved = raw?.loginResponseValues ?? []
-        const generation = mintSessionGeneration({ ordinal, personaHandle: input.personaHandle, mintedAt: Date.now(), headers, loginObserved })
+        const { personaHandle } = input, loginObserved = raw?.loginResponseValues ?? []
+        const generation = mintSessionGeneration({ ordinal, personaHandle, mintedAt: Date.now(), headers, loginObserved })
         const entry: StoredIsolatedSession = { headers, mintedAt: generation.mintedAt, principal, generation }
         // Guard against race with `disposeRun` while mint was in flight.
         if (this.inFlightByRun.get(input.runId)?.get(key) === task) {

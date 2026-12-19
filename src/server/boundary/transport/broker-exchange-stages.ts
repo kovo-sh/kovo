@@ -391,13 +391,22 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     const personaHandle = s.personaHandle ?? ''
     if (carriesPersona)
       return personaHopAccountCustody({
-        generation: isolatedKey && personaHandle
-          ? this.isolatedSessions.generationOf(runKey, isolatedKey, personaHandle, s.initialOrigin)
-          : null,
+        generation:
+          isolatedKey && personaHandle
+            ? this.isolatedSessions.generationOf(
+                runKey,
+                isolatedKey,
+                personaHandle,
+                s.initialOrigin,
+              )
+            : null,
         ...{ personaHandle, sessionHeaders, hostCustody: this.hopHostCustody(s, req, grant) },
         sharedPrincipalIds: this.authCustody.selfPrincipals.attestedPrincipalIds(runKey),
       })
-    const shared = this.authCustody.selfPrincipals.sharedPrincipalAddressedBy(runKey, s.url.pathname)
+    const shared = this.authCustody.selfPrincipals.sharedPrincipalAddressedBy(
+      runKey,
+      s.url.pathname,
+    )
     return unboundRequestAccountCustody(request, this.hopHostCustody(s, req, grant), shared)
   }
 

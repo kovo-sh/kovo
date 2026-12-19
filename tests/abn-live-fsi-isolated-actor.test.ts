@@ -91,16 +91,23 @@ test('admitted: hint-free isolated logout and own-login values / own-principal u
   const h = harness()
   t.after(h.dispose)
   const json = { 'content-type': 'application/json' }
-  const reqs: readonly Pick<BrokerHttpRequest, 'method' | 'pathAndQuery' | 'body' | 'headers'>[] =
-    [
-      { method: 'POST', pathAndQuery: '/auth/logout' },
-      { method: 'POST', pathAndQuery: `/auth/logout?sid=${own.observedSid}` },
-      { method: 'POST', pathAndQuery: '/auth/logout', body: JSON.stringify({ refresh: own.refresh }), headers: json },
-      { method: 'DELETE', pathAndQuery: `/api/sessions/${own.observedSid}` },
-      { method: 'POST', pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: ISO_PRINCIPAL })}` },
-      { method: 'POST', pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: ISO_PRINCIPAL }, 'None')}` },
-      { method: 'POST', pathAndQuery: '/auth/logout', headers: { 'X-Session-Token': own.refresh } },
-    ]
+  const reqs: readonly Pick<BrokerHttpRequest, 'method' | 'pathAndQuery' | 'body' | 'headers'>[] = [
+    { method: 'POST', pathAndQuery: '/auth/logout' },
+    { method: 'POST', pathAndQuery: `/auth/logout?sid=${own.observedSid}` },
+    {
+      method: 'POST',
+      pathAndQuery: '/auth/logout',
+      body: JSON.stringify({ refresh: own.refresh }),
+      headers: json,
+    },
+    { method: 'DELETE', pathAndQuery: `/api/sessions/${own.observedSid}` },
+    { method: 'POST', pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: ISO_PRINCIPAL })}` },
+    {
+      method: 'POST',
+      pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: ISO_PRINCIPAL }, 'None')}`,
+    },
+    { method: 'POST', pathAndQuery: '/auth/logout', headers: { 'X-Session-Token': own.refresh } },
+  ]
   for (const req of reqs) {
     const res = await h.send('a1', { ...req, ...ROUND })
     assert.equal(res.status, 200, JSON.stringify(req))
@@ -115,8 +122,14 @@ test('denied (0 FP): sibling / arbitrary / foreign-principal / bulk carriers nev
   const h = harness()
   t.after(h.dispose)
   // The actor round mints login 1; the sibling round then mints login 2, whose values are host custody of the run.
-  assert.equal((await h.send('a1', { method: 'GET', pathAndQuery: '/api/me', ...ROUND })).status, 200)
-  assert.equal((await h.send('a2', { method: 'GET', pathAndQuery: '/api/me', ...SIBLING_ROUND })).status, 200)
+  assert.equal(
+    (await h.send('a1', { method: 'GET', pathAndQuery: '/api/me', ...ROUND })).status,
+    200,
+  )
+  assert.equal(
+    (await h.send('a2', { method: 'GET', pathAndQuery: '/api/me', ...SIBLING_ROUND })).status,
+    200,
+  )
   const denied: readonly Pick<BrokerHttpRequest, 'method' | 'pathAndQuery' | 'body' | 'headers'>[] =
     [
       { method: 'POST', pathAndQuery: '/auth/logout?sid=sibling_sess_cccccccc' },
@@ -128,9 +141,19 @@ test('denied (0 FP): sibling / arbitrary / foreign-principal / bulk carriers nev
       { method: 'POST', pathAndQuery: '/api/logout', body: JSON.stringify({ all: true }) },
       { method: 'POST', pathAndQuery: '/users/42/logout' },
       { method: 'POST', pathAndQuery: `/api/logout-all?sid=${own.observedSid}` },
-      { method: 'POST', pathAndQuery: '/auth/logout', headers: { 'X-Session-Id': sibling.observedSid } },
-      { method: 'POST', pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: 'usr_other_0001' })}` },
-      { method: 'POST', pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: 'usr_sibling_2' })}` },
+      {
+        method: 'POST',
+        pathAndQuery: '/auth/logout',
+        headers: { 'X-Session-Id': sibling.observedSid },
+      },
+      {
+        method: 'POST',
+        pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: 'usr_other_0001' })}`,
+      },
+      {
+        method: 'POST',
+        pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: 'usr_sibling_2' })}`,
+      },
       {
         method: 'POST',
         pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: ISO_PRINCIPAL, sid: sibling.observedSid })}`,
@@ -143,7 +166,11 @@ test('denied (0 FP): sibling / arbitrary / foreign-principal / bulk carriers nev
   }
   assert.deepEqual(h.wire, ['/api/me', '/api/me'], 'no denied end reached the app')
   // Clean twin: the actor's own login value is still admitted after the sibling minted.
-  const res = await h.send('a1', { method: 'POST', pathAndQuery: `/auth/logout?sid=${own.observedSid}`, ...ROUND })
+  const res = await h.send('a1', {
+    method: 'POST',
+    pathAndQuery: `/auth/logout?sid=${own.observedSid}`,
+    ...ROUND,
+  })
   assert.equal(res.status, 200)
 })
 
@@ -151,13 +178,20 @@ test('denied: the shared vault persona session and an unisolatable persona never
   const h = harness()
   t.after(h.dispose)
   // The round's isolated login exists, but the request rides the SHARED persona session (no round session).
-  assert.equal((await h.send('a1', { method: 'GET', pathAndQuery: '/api/me', ...ROUND })).status, 200)
+  assert.equal(
+    (await h.send('a1', { method: 'GET', pathAndQuery: '/api/me', ...ROUND })).status,
+    200,
+  )
   for (const pathAndQuery of ['/auth/logout', `/auth/logout?sid=${own.observedSid}`])
     await assert.rejects(h.send('a1', { method: 'POST', pathAndQuery }), BrokerDenied, pathAndQuery)
   const u = harness(undefined, false)
   t.after(u.dispose)
   for (const pathAndQuery of ['/auth/logout', `/auth/logout?sid=${own.observedSid}`])
-    await assert.rejects(u.send('a1', { method: 'POST', pathAndQuery, ...ROUND }), BrokerDenied, pathAndQuery)
+    await assert.rejects(
+      u.send('a1', { method: 'POST', pathAndQuery, ...ROUND }),
+      BrokerDenied,
+      pathAndQuery,
+    )
   assert.deepEqual(h.wire, ['/api/me'])
   assert.deepEqual(u.wire, [])
 })
@@ -172,7 +206,11 @@ test('denied: an unsigned JWT whose principal collides with the shared vault per
     BrokerDenied,
   )
   // The round's own login value is still proven (it collides with no foreign custody value).
-  const res = await h.send('a1', { method: 'POST', pathAndQuery: `/auth/logout?sid=${own.observedSid}`, ...ROUND })
+  const res = await h.send('a1', {
+    method: 'POST',
+    pathAndQuery: `/auth/logout?sid=${own.observedSid}`,
+    ...ROUND,
+  })
   assert.equal(res.status, 200)
   assert.deepEqual(h.wire, [`/auth/logout?sid=${own.observedSid}`])
 })
