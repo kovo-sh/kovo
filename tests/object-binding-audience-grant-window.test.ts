@@ -114,6 +114,8 @@ function verdictOf(sc: Scenario): ObjectBindingVerdict {
         ? ({ kind: 'absent' } as const)
         : ({ kind: 'host_attested', tier: a.who.tier } as const),
     origin: ORIGIN,
+    generation: 'current' as const,
+    responseHeaderValues: null,
     request: {
       method: a.method,
       target: a.target,

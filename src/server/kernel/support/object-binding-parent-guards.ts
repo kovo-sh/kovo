@@ -1,0 +1,225 @@
+/**
+ * OB-B1: the earlier-parent-mint guards of the bound-object selector (`selectBoundObjectLeg`'s arm 3, the host-custody
+ * successor of the legacy `roundParentMinted`), plus the structural helpers the selector shares with them. Every guard
+ * reads host custody structurally (sealed wire, host order, broker generation), never key or value vocabulary, and
+ * every guard is veto polarity: it can only refuse a promotion, never buy one.
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
+ */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import type { AttestedObjectId } from '../../../shared/brands.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { carriesToken, isDecimalIntKey } from './carries-token.ts'
+import { foldIdentityText } from './entity-handle.ts'
+import type { PrincipalCustodyKey } from './first-sight.ts'
+import { jsonRecordsHolding } from './object-binding-containment.ts'
+import type { JsonRecord } from './object-binding-containment.ts'
+import { requestPathSegments } from './object-address.ts'
+import type { AddressRequest } from './object-address-planes.ts'
+import { resolveScopedAddress, responseShowsKey } from './object-binding-scope.ts'
+import type { ScopedAddress } from './object-binding-scope.ts'
+import {
+  isSuccess,
+  requestCarries,
+  responseCarries,
+  responseTextOf,
+  statusOf,
+  surelyBefore,
+} from './object-binding-types.ts'
+import type { BindingExchange, BindingView } from './object-binding-types.ts'
+import { isValidBaselineObjectId } from './value-provenance.ts'
+
+/** The host custody the parent guards read (a structural subset of `ObjectBindingLegsCase`). */
+export interface ParentGuardCase {
+  readonly view: BindingView
+  readonly ledger: readonly BindingExchange[]
+  readonly probe: BindingExchange
+  readonly owner: PrincipalCustodyKey
+  readonly nodeMint: BindingExchange | null
+  readonly shows: readonly BindingExchange[]
+}
+
+/** `x` ran under the current broker generation: only such an exchange credits a mint or an issued id. */
+export const credits = (x: BindingExchange): boolean => x.generation === 'current'
+
+/** `x` is a 2xx owner exchange of a non-replay-safe method: a create or other write (never a read). */
+export const isOwnerWrite = (c: ParentGuardCase, x: BindingExchange): boolean =>
+  x.principal === c.owner &&
+  !isReplaySafeReadMethod(x.request.method) &&
+  isSuccess(statusOf(c.view, x))
+
+/** The address carries the container as a path slot whose static prefix is exactly `mint`'s request path (`same`). */
+export function collectionOf(
+  at: ScopedAddress,
+  mint: BindingExchange,
+): 'same' | 'other' | 'unplaced' {
+  const prefix = at.target.plane === 'path' ? at.target.fullStaticPrefix : null
+  const path = requestPathSegments(mint.request.target)
+  if (prefix === null || path === null) return 'unplaced'
+  return path.length === prefix.length && path.every((s, i) => s === prefix[i]) ? 'same' : 'other'
+}
+
+/**
+ * `at` places `v` under `mint`'s own collection; a high-entropy id the address carries off the path plane (a GraphQL or
+ * JSON body argument) has no collection to compare and cannot collide across collections, so it is placed too.
+ */
+const placedUnderMint = (at: ScopedAddress, v: string, mint: BindingExchange): boolean => {
+  const placed = collectionOf(at, mint)
+  return placed === 'same' || (placed === 'unplaced' && isValidBaselineObjectId(v))
+}
+
+/** The owner exchanges that credit custody before the probe: current generation, surely before the probe. */
+const ownerIssuers = (c: ParentGuardCase): readonly BindingExchange[] =>
+  c.ledger.filter(x => x.principal === c.owner && credits(x) && surelyBefore(c.view, x, c.probe))
+
+/**
+ * Arm 3 guards (legacy `roundParentMinted`, every guard read structurally, never from key or value vocabulary):
+ *   - the parent mint is a current-generation owner 2xx write (a read never mints, a superseded one never credits);
+ *   - the node's own owner create addresses the parent under the parent mint's collection (`anchorNestsUnder`: a
+ *     create inside the parent, never a server-attached FK);
+ *   - same collection (small-int cross-collection, echo-not-a-mint): the probe carries `v` as a path slot whose static
+ *     prefix is exactly the mint's own request path (`POST /lists` -> `/lists/<v>`);
+ *   - own created record (echo-not-a-mint, public / shared parent mint): ONE record of the mint's JSON response holds
+ *     `v`, and every other scalar leaf of that record is one the owner's create request sent;
+ *   - clean custody (pre-anchor parent mutation, public settings readback, unseen before): no exchange not surely after
+ *     the probe, bar the mint, the node's mint / `shows` exchanges and the probe, carries `v`;
+ *   - attested probe records (`probeRecordsAttested`): the probe's own records of `v` declare nothing the owner did not;
+ *   - issued probe ids (unissued / shared parent FK): every other probe value slot and query key is one a current owner
+ *     exchange surely before the probe sent or was served (token-exact for a decimal value).
+ */
+export function roundParentSound(
+  c: ParentGuardCase,
+  v: string,
+  key: AttestedObjectId,
+  mint: BindingExchange,
+  at: ScopedAddress,
+): boolean {
+  return (
+    isOwnerWrite(c, mint) &&
+    credits(mint) &&
+    anchorNestsUnder(c, key, v, mint) &&
+    placedUnderMint(at, v, mint) &&
+    ownCreatedRecord(c, v, mint) &&
+    cleanParentCustody(c, v, mint) &&
+    probeRecordsAttested(c, v) &&
+    issuedProbeSlots(c, v, at)
+  )
+}
+
+/** The node's own owner create addresses the parent `key` under the parent mint's collection (legacy anchor guard). */
+function anchorNestsUnder(
+  c: ParentGuardCase,
+  key: AttestedObjectId,
+  v: string,
+  mint: BindingExchange,
+): boolean {
+  if (c.nodeMint === null || !isOwnerWrite(c, c.nodeMint)) return false
+  const at = resolveScopedAddress(c.nodeMint.request, key, [])
+  return at.kind === 'scoped' && placedUnderMint(at, v, mint)
+}
+
+/** The ONE record of `mint`'s JSON response holding `v` carries no scalar leaf beside `v` its request did not send. */
+function ownCreatedRecord(c: ParentGuardCase, v: string, mint: BindingExchange): boolean {
+  const holders = jsonRecordsHolding(c.view, mint.ref, v)
+  if (holders === null || holders.length !== 1) return false
+  let defaulted = false
+  const walk = walkJsonBounded(
+    holders[0],
+    leafVisitor(leaf => {
+      const text = String(leaf)
+      defaulted ||= foldIdentityText(text) !== v && requestCarries(mint.request, text) !== 'present'
+    }),
+  )
+  return walk.kind === 'complete' && !defaulted
+}
+
+/** No exchange not surely after the probe, bar the mint, the node's mint / `shows` and the probe, carries `v`. */
+function cleanParentCustody(c: ParentGuardCase, v: string, mint: BindingExchange): boolean {
+  const exempt = new Set([mint.ref, c.probe.ref, ...c.shows.map(x => x.ref)])
+  if (c.nodeMint !== null) exempt.add(c.nodeMint.ref)
+  return c.ledger.every(
+    x =>
+      exempt.has(x.ref) ||
+      surelyBefore(c.view, c.probe, x) ||
+      (requestCarries(x.request, v) === 'absent' && responseCarries(c.view, x, v) === 'absent'),
+  )
+}
+
+const pairKey = (key: string, value: unknown): string =>
+  `${typeof value}\u0000${key}\u0000${String(value)}`
+
+/** Every `(key, scalar)` pair of one complete unique-key JSON text (`null`: no lossless reading, or a cut walk). */
+function jsonPairs(text: string): ReadonlySet<string> | null {
+  const doc = parseWireJsonText(text)
+  if (doc.kind !== 'unique') return null
+  const pairs = new Set<string>()
+  const walk = walkJsonBounded(
+    doc.value,
+    leafVisitor((value, k) => void pairs.add(pairKey(k, value))),
+  )
+  return walk.kind === 'complete' ? pairs : null
+}
+
+/** The `(key, scalar)` pairs `x` sent in its JSON request body or was served in its JSON response body. */
+function exchangePairs(c: ParentGuardCase, x: BindingExchange): ReadonlySet<string> {
+  const body = responseTextOf(c.view, x)
+  const sent = typeof x.request.body === 'string' ? jsonPairs(x.request.body) : null
+  const served = body.kind === 'text' ? jsonPairs(body.text) : null
+  return new Set([...(sent ?? []), ...(served ?? [])])
+}
+
+/**
+ * Every `(key, scalar)` pair of every record of the probe's JSON response holding `v` was sent or served by a current
+ * owner exchange surely before the probe (the `ownCreatedRecord` doctrine on the probe side): a probe record that
+ * declares an attribute the owner never wrote or saw (a server-defaulted visibility, say) is an audience the kernel
+ * cannot read, so it never promotes. A bodiless probe declares nothing; any other probe body without a complete
+ * lossless JSON reading vetoes.
+ */
+function probeRecordsAttested(c: ParentGuardCase, v: string): boolean {
+  if (responseTextOf(c.view, c.probe).kind === 'absent') return true
+  const holders = jsonRecordsHolding(c.view, c.probe.ref, v)
+  if (holders === null) return false
+  const attested = new Set(ownerIssuers(c).flatMap(x => [...exchangePairs(c, x)]))
+  return holders.every(r => directPairs(r).every(p => attested.has(p)))
+}
+
+/** The direct scalar `(key, value)` pairs of one record. */
+const directPairs = (r: JsonRecord): string[] =>
+  Object.entries(r).flatMap(([k, s]) =>
+    s === null || typeof s === 'string' || typeof s === 'number' || typeof s === 'boolean'
+      ? [pairKey(k, s)]
+      : [],
+  )
+
+/** The raw request planes of `req` carry the decimal `token` bounded as a whole token (`false`: unreadable). */
+function requestCarriesToken(req: AddressRequest, token: string): boolean {
+  if (req.headers.kind === 'duplicate_key' || (req.body !== null && typeof req.body !== 'string'))
+    return false
+  const planes = [
+    req.target,
+    ...(req.body === null ? [] : [req.body]),
+    ...req.headers.entries.values(),
+  ]
+  return planes.some(p => carriesToken(p, token))
+}
+
+/** `x` sent or was served `value`: token-exact (the int-key plane) for a decimal value, any encoding otherwise. */
+function issuedBy(c: ParentGuardCase, x: BindingExchange, value: string): boolean {
+  if (isDecimalIntKey(value))
+    return requestCarriesToken(x.request, value) || responseShowsKey(c.view, x, value) === 'present'
+  return (
+    requestCarries(x.request, value) === 'present' ||
+    responseCarries(c.view, x, value) === 'present'
+  )
+}
+
+/** Every probe value slot and query key other than `v` was sent or served by a current owner exchange before the probe. */
+function issuedProbeSlots(c: ParentGuardCase, v: string, at: ScopedAddress): boolean {
+  const owned = ownerIssuers(c)
+  const values = [
+    ...at.slots.map(s => ({ folded: s.folded, exact: s.exact })),
+    ...at.queryKeys.map(k => ({ folded: k, exact: k })),
+  ]
+  return values.every(s => s.folded === v || owned.some(x => issuedBy(c, x, s.exact)))
+}
