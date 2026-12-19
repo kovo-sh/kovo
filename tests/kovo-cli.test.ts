@@ -846,12 +846,21 @@ function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[],
 
 const SCAN_ARGS = ['--origin', 'http://target.test/some/path', '--tier', '2', '--budget-usd', '1.5', '--max-rps', '3', '--repo', 'https://github.com/acme/app']
 
+/** `http://target.test` is a live app (no lab record): record the user's staging permission first. */
+async function confirmedHome(dir: string) {
+  const home = join(dir, 'home')
+  const r = await cli(['target', 'confirm', 'http://target.test', '--environment', 'staging', '--owner-confirmed', '--dir', home])
+  assert.equal(r.code, 0, r.stderr)
+  return home
+}
+
 test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Markdown, exit 2 on verified >= --fail-on', async t => {
   const dir = tempDir(t)
+  const home = await confirmedHome(dir)
   const fake = await scanServer(t, [HIGH_CONFIRMED, HIGH_CANDIDATE])
   const sarif = join(dir, 'reports', 'kovo.sarif')
   const markdown = join(dir, 'reports', 'kovo.md')
-  const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', join(dir, 'home'), '--sarif', sarif, '--markdown', markdown, '--json'])
+  const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--sarif', sarif, '--markdown', markdown, '--json'])
   assert.equal(r.code, 2, r.stderr)
   const out = JSON.parse(r.stdout)
   assert.equal(out.exitCode, 2)
@@ -871,7 +880,8 @@ test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Mark
 
 test('kovo scan --fail-on: 0 when verified findings are below threshold; 2 when at/above; 1 when incomplete', async t => {
   const dir = tempDir(t)
-  const base = (url: string) => ['scan', ...SCAN_ARGS, '--url', url, '--token', TOKEN, '--dir', join(dir, 'home')]
+  const home = await confirmedHome(dir)
+  const base = (url: string) => ['scan', ...SCAN_ARGS, '--url', url, '--token', TOKEN, '--dir', home]
   const below = await scanServer(t, [MEDIUM_CONFIRMED, HIGH_CANDIDATE])
   const pass = await cli(base(below.url))
   assert.equal(pass.code, 0, pass.stderr)
@@ -894,8 +904,9 @@ test('kovo scan --fail-on: 0 when verified findings are below threshold; 2 when 
 
 test('kovo scan --no-wait returns the run id right after scope approval', async t => {
   const dir = tempDir(t)
+  const home = await confirmedHome(dir)
   const fake = await scanServer(t, [])
-  const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', join(dir, 'home'), '--no-wait'])
+  const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait'])
   assert.equal(r.code, 0, r.stderr)
   assert.equal(r.stdout.trim(), RUN_ID)
   assert.ok(fake.calls.some(c => c.name === 'commandRun' && c.data.action === 'scope'))
@@ -904,9 +915,10 @@ test('kovo scan --no-wait returns the run id right after scope approval', async 
 
 test('kovo scan --budget deep sends $50 on createRun + scope and reports the preset in the JSON output', async t => {
   const dir = tempDir(t)
+  const home = await confirmedHome(dir)
   const fake = await scanServer(t, [], 'complete', 50)
   const args = ['scan', ...SCAN_ARGS.filter((_, i, a) => a[i] !== '--budget-usd' && a[i - 1] !== '--budget-usd'), '--budget', 'deep']
-  const r = await cli([...args, '--url', fake.url, '--token', TOKEN, '--dir', join(dir, 'home'), '--no-wait', '--json'])
+  const r = await cli([...args, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait', '--json'])
   assert.equal(r.code, 0, r.stderr)
   assert.deepEqual(JSON.parse(r.stdout).budget, { kind: 'preset', preset: 'deep', usd: 50 })
   assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.budgetUsd, 50)

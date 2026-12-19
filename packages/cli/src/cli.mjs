@@ -2,6 +2,7 @@
 //   0 = success; 1 = error / timeout / auth failure / failed checks; 2 = scan found verified findings >= --fail-on.
 import { parseArgs } from 'node:util'
 import { runDoctor } from './doctor.mjs'
+import { cmdTargetClear, cmdTargetConfirm, cmdTargetShow } from './live-target.mjs'
 import { cmdMcp } from './mcp.mjs'
 import { cmdRunExportToRepo, cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
 import { cmdLabBoot, cmdLabDown, cmdSetup, cmdSetupStatus, cmdUninstall, onboardingCommand } from './setup.mjs'
@@ -36,6 +37,7 @@ Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
 Scanning (Web-RPC against the running server):
   scan      Create a project + run for --origin URLs and wait for results
   runs      list | inspect <run-id> | export <run-id>
+  target    confirm <url> | show | clear: record the user's permission to scan a live staging/production app
   run       export <run-id>: write the readable results into <repo>/.kovo/runs/<run-id>/
 
 Coding agents:
@@ -189,8 +191,12 @@ Create a project and run on the running Kovo server, approve the requested origi
 run to finish, and gate on verified findings. When the run's app is a local repo Kovo booted, the
 readable results (report.md, findings.json, findings.sarif, run.json) go to <repo>/.kovo/runs/<run-id>/.
 
+A live app (any origin that is not a lab Kovo booted) needs the user's permission first: the first scan stops with
+needs_human (exit 3) and a question to relay, answered with \`kovo target confirm\`. Live scans default to
+--max-rps 10 and --budget quick; production scans run read-only and refuse --tier 3.
+
 Options:
-  --origin <url>        Origin to scan (repeatable)
+  --origin <url>        Origin to scan (repeatable; at most one live app)
   --project <id>        Reuse an existing project (new --origin values are added to it)
   --name <text>         Project name for a new project
   --repo <url>          Source repository URL recorded as run context
@@ -198,7 +204,7 @@ Options:
   --tier <0-3>          Capability tier
   --budget <preset>     Spend cap: quick ($10), standard ($25, default) or deep ($50)
   --budget-usd <n>      Custom spend cap in USD (0.1-500; not with --budget)
-  --max-rps <n>         Max requests per second per origin
+  --max-rps <n>         Max requests per second per origin (live apps: default 10)
   --no-wait             Print the run id and return immediately
   --timeout <sec>       Overall timeout (default 3600); the run is stopped on timeout
   --sarif <path>        Write a SARIF report
@@ -208,7 +214,8 @@ Options:
   --url, --token        Server and session (default: saved session / KOVO_URL / KOVO_TOKEN)
 
 Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified findings >= --fail-on ·
-            1 error, timeout, auth failure, or incomplete run · 8 unknown --budget, or --budget with --budget-usd`,
+            1 error, timeout, auth failure, or incomplete run · 3 live app not confirmed yet ·
+            8 unknown --budget, or --budget with --budget-usd`,
   },
   runs: {
     subcommands: {
@@ -237,6 +244,26 @@ out of git. Full evidence stays in the Kovo server. Without --repo, Kovo writes 
 booted for the run's project (the setup app or the current git repo) and skips URL apps.
 
 Common options: --url <url>, --token <hex>, --dir <path>`,
+  },
+  target: {
+    subcommands: {
+      confirm: {
+        options: { ...DIR, environment: str, 'owner-confirmed': bool, 'staging-unavailable': str, json: bool },
+        run: cmdTargetConfirm,
+      },
+      show: { options: { ...DIR, json: bool }, run: cmdTargetShow },
+      clear: { options: { ...DIR, json: bool }, run: cmdTargetClear },
+    },
+    help: `Usage:
+  kovo target confirm <url> --environment staging|production --owner-confirmed [--staging-unavailable <reason>] [--json]
+  kovo target show [--json]
+  kovo target clear [--json]
+
+Record the user's own answer before Kovo scans a live app (not a lab Kovo booted). Only run confirm after the user
+said, in their own words, that the app is staging or production and that they own it or have written permission
+to test it. Production also needs their reason why staging is not available (--staging-unavailable).
+One app is confirmed at a time: confirming another URL replaces it. Scans then default to 10 requests per second
+and the quick spend preset; production scans run read-only.`,
   },
   mcp: {
     options: { ...DIR, ...CONN },
