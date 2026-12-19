@@ -299,14 +299,29 @@ app uses, and mount the seed read-only:
 services:
   emulate:
     build: ./emulate
-    command: ["start", "--host", "0.0.0.0", "--seed", "/cfg/emulate.config.json", "--service", "github,stripe"]
+    command:
+      [
+        'start',
+        '--host',
+        '0.0.0.0',
+        '--seed',
+        '/cfg/emulate.config.json',
+        '--service',
+        'github,stripe',
+      ]
     volumes:
       - ./emulate.config.json:/cfg/emulate.config.json:ro
     read_only: true
     cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ['no-new-privileges:true']
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4001/rate_limit').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4001/rate_limit').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
       interval: 2s
       retries: 30
   app:
@@ -338,8 +353,12 @@ the seed is a made-up fake, never a real credential:
       { "login": "mallory", "name": "Mallory Other", "email": "mallory@example.test" }
     ],
     "oauth_apps": [
-      { "client_id": "Iv1.labclient", "client_secret": "lab_fake_secret", "name": "Lab App",
-        "redirect_uris": ["http://app:3000/callback/github"] }
+      {
+        "client_id": "Iv1.labclient",
+        "client_secret": "lab_fake_secret",
+        "name": "Lab App",
+        "redirect_uris": ["http://app:3000/callback/github"]
+      }
     ]
   },
   "stripe": {
@@ -348,7 +367,9 @@ the seed is a made-up fake, never a real credential:
     "strict_scopes": true,
     "api_keys": ["sk_test_emulated"],
     "products": [{ "id": "prod_lab", "name": "Lab Widget" }],
-    "prices": [{ "id": "price_lab", "product_name": "Lab Widget", "currency": "usd", "unit_amount": 1500 }]
+    "prices": [
+      { "id": "price_lab", "product_name": "Lab Widget", "currency": "usd", "unit_amount": 1500 }
+    ]
   }
 }
 ```
