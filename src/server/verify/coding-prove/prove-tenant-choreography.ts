@@ -8,12 +8,12 @@
  *   - probe selection: the settlement probe is exactly the ONE exchange the script tagged `role: 'probe'` (or bound
  *     via `kovo.bind({ probe })`), judged verbatim whatever its persona. The host never picks, substitutes, or
  *     retags a probe: with no tag it rejects and lists the candidate steps; two or more tags reject as ambiguous;
- *   - seed binding: a default `kovo_tc_` seed and a 128-bit formatted `kovo.mint('victimCanary', { format })` secret
- *     (host draw stamped on its ledger record) bind alike in read / write / delete ({@link isSeedVictimMint});
+ *   - seed binding: a default `kovo_tc_` seed and a seed-bar formatted `kovo.mint('victimCanary', { format })` secret
+ *     (128-bit slug / email / httpsUrl or 122-bit uuid; host draw stamped on its ledger record) bind alike in read /
+ *     write / delete ({@link isSeedVictimMint});
  *   - baseline victim binding (read mode, no seed mint): only explicit host-custody values bind as a
  *     `victim_baseline_id` — a script-declared `adoptRecordedValue` value anchored on the exact exchange it came from, or a
- *     formatted secret the probe itself addresses (or a uuid, below the seed bar) anchored on the owner exchange that
- *     sent it. The host never scans responses to guess a victim id.
+ *     formatted secret the probe itself addresses anchored on the owner exchange that sent it. The host never scans responses to guess a victim id.
  *
  * Attribution reads attested host values only (credential fingerprint + configured tenant), never role labels.
  * Owner / cross-tenant probe slots are typed {@link AuthenticatedPersona}: an unauthenticated persona id can only
@@ -169,7 +169,7 @@ export function bindVictimCanary(
   const firstProbe = Math.min(...exchanges.filter(e => e.roleTag === 'probe').map(e => e.seq))
   const preProbe = exchanges.filter(e => e.seq < firstProbe)
   for (const ex of [...preferred, ...owners.filter(e => !preferred.includes(e))]) {
-    // A seed-bar formatted mint binds like a default seed (CFVC); a uuid stays a read baseline (`isSeedVictimMint`).
+    // A seed-bar formatted mint (a uuid included) binds like a default seed (CFVC, `isSeedVictimMint`).
     const mint = canaries.find(c => isSeedVictimMint(c) && ex.usedHandles.includes(c.handle))
     if (!mint || !deferredCreateProven(preProbe, ex, mint)) continue
     bindMintToExchange(mint, ex)

@@ -72,6 +72,7 @@ import {
   outcomeIsRedirect,
   type CreatedLocation,
 } from '../support/typed-outcome.ts'
+import { formattedMintTokenOf, reservedDomainMintsIn } from '../support/formatted-canary-custody.ts'
 import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 
@@ -269,38 +270,20 @@ const seedCanary = (value: string): HostCanary => ({
 })
 
 /**
- * The host's reserved formatted-mint grammar (`prove-mint-formats.ts` `shapeCanaryFormat`; the pure kernel may not
- * import it, `tests/missing-auth-prg-formatted-mints.test.ts` pins this mirror to it): an `email` (`<hex>@<domain>`) or
- * `httpsUrl` / `url` (`https://<hex>.<domain>/cb`) mint, the hex a 32- or 34-char lowercase draw. The RFC 6761
- * `.invalid` domain is never deliverable or resolvable, so like the seed prefix it is a spelling no server mints on
- * its own: only a write of the probe's value can put it in a read.
- */
-// @syntactic-regex: wire-grammar
-const EMAIL_MINT_RE = /(?<![\w.-])([0-9a-f]{32}(?:[0-9a-f]{2})?)@kovo-mint\.invalid(?![\w.-])/g
-// @syntactic-regex: wire-grammar
-const URL_MINT_RE =
-  /(?<![\w.-])https:\/\/([0-9a-f]{32}(?:[0-9a-f]{2})?)\.kovo-mint\.invalid\/cb(?![\w.-])/g
-
-/**
- * Every high-entropy `email` / `url` formatted mint in a decoded request plane ({@link decodedPlaneSpellings}). The hex
- * body clears the same entropy floor as a seed canary's body. A bare `slug` or `uuid` mint carries no reserved marker
- * and its shape is one servers mint natively (tokens, record ids), so it is credited only through the host canary
- * ledger ({@link ledgerMints}), never by grammar alone (fail closed).
+ * Every high-entropy whole-token `email` / `url` formatted mint in a decoded request plane
+ * ({@link decodedPlaneSpellings}), found through the one kernel mint grammar (`formatted-canary-custody.ts`
+ * `reservedDomainMintsIn`: `<hex>@kovo-mint.invalid` / `https://<hex>.kovo-mint.invalid/cb`, the hex a 32- or 34-char
+ * lowercase draw). The RFC 6761 `.invalid` domain is never deliverable or resolvable, so like the seed prefix it is a
+ * spelling no server mints on its own: only a write of the probe's value can put it in a read. The hex body clears the
+ * same entropy floor as a seed canary's body. A bare `slug` or `uuid` mint carries no reserved marker and its shape is
+ * one servers mint natively (tokens, record ids), so it is credited only through the host canary ledger
+ * ({@link ledgerMints}), never by grammar alone (fail closed).
  */
 function formattedMints(plane: string): readonly HostCanary[] {
-  const found = new Map<string, HostCanary>()
-  for (const m of [...plane.matchAll(EMAIL_MINT_RE), ...plane.matchAll(URL_MINT_RE)]) {
-    const body = m[1]
-    if (body !== undefined && isHighEntropyTenancyCanary(`kovo_tc_${body}`))
-      found.set(m[0], { value: m[0], body })
-  }
-  return [...found.values()]
+  return reservedDomainMintsIn(plane).flatMap(t =>
+    isHighEntropyTenancyCanary(`kovo_tc_${t.hexBody}`) ? [{ value: t.value, body: t.hexBody }] : [],
+  )
 }
-
-// @syntactic-regex: wire-grammar
-const SLUG_MINT_RE = /^[0-9a-f]{32}(?:[0-9a-f]{2})?$/
-// @syntactic-regex: wire-grammar
-const UUID_MINT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 /**
  * Every host-attested bare `slug` / `uuid` formatted mint (`hostMints`: the plaintexts of the round's host canary
@@ -313,11 +296,8 @@ const UUID_MINT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0
  */
 function ledgerMints(plane: string, hostMints: readonly string[]): readonly HostCanary[] {
   return [...new Set(hostMints)].flatMap(value => {
-    const body = SLUG_MINT_RE.test(value)
-      ? value
-      : UUID_MINT_RE.test(value)
-        ? value.replaceAll('-', '')
-        : null
+    const token = formattedMintTokenOf(value)
+    const body = token?.format === 'slug' || token?.format === 'uuid' ? token.hexBody : null
     return body !== null &&
       isHighEntropyTenancyCanary(`kovo_tc_${body}`) &&
       containsToken(plane, value)

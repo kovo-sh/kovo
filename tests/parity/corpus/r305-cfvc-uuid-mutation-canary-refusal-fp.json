@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "r305-cfvc-formatted-canary-custody",
-  "description": "CFVC uuid mutation refusal pin: the cross-tenant PATCH writes a v4-UUID-shaped mutation canary. A v4 UUID carries 122 random bits (fixed version + variant nibbles; formattedDrawRandomBits), below the 128-bit bar every attacker_mutation must clear, so the host refuses uuid mutation mints and the kernel never credits one as a proven write (mutation_canary_missing_or_weak).",
+  "description": "CFVC uuid mutation refusal pin (sign-off R2, non-vacuous): the cross-tenant PATCH writes a host-drawn v4-UUID mutation canary whose attacker_mutation record carries its uuid draw (mutationDraw), so admitsSeedCanary reaches the entropy comparison: a v4 UUID carries 122 random bits (formattedDrawRandomBits), below the 128-bit bar every attacker_mutation must clear (a victim_seed admits 122), so the kernel rejects mutation_canary_missing_or_weak. Twin r305-cfvc-slug-mutation-canary-write-tp (same write, a 128-bit slug draw) confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/formatted-canary-custody.ts",
@@ -139,6 +139,7 @@
       "prb": 2,
       "after": 3,
       "anon": 4
-    }
+    },
+    "mutationDraw": "uuid"
   }
 }
