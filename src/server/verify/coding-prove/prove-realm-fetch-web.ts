@@ -52,7 +52,8 @@ export async function proveFormSnapshotOf(
   bytes: Uint8Array,
   contentType: string | null,
 ): Promise<ProveFormSnapshot> {
-  const headers: Record<string, string> = contentType === null ? {} : { 'content-type': contentType }
+  const headers: Record<string, string> =
+    contentType === null ? {} : { 'content-type': contentType }
   const form = await new Response(new Uint8Array(bytes), { headers }).formData()
   const entries: ProveFormEntry[] = []
   for (const [name, value] of form) {
@@ -88,7 +89,9 @@ export const isRealmBodyStream = (v: unknown): boolean =>
 const REALM_HEADERS_OF_SHIM = new WeakMap<object, readonly (readonly [string, string])[]>()
 
 /** The `[name, value]` pairs of a realm `Headers` (`undefined` for any other value). */
-export const realmHeadersPairsOf = (v: unknown): readonly (readonly [string, string])[] | undefined =>
+export const realmHeadersPairsOf = (
+  v: unknown,
+): readonly (readonly [string, string])[] | undefined =>
   v !== null && typeof v === 'object' ? REALM_HEADERS_OF_SHIM.get(v) : undefined
 
 const REALM_FETCH_WEB_SOURCE = String.raw`'use strict';
@@ -269,6 +272,8 @@ const REALM_FETCH_WEB_SOURCE = String.raw`'use strict';
       if (key !== KEY) throw new TypeError('Illegal constructor: a ReadableStream here is a response body (res.body)')
       this.#s = { pull, rest: undefined, state: 'readable', error: undefined, disturbed: false, reader: null }
       stateOf.set(this, this.#s)
+      // An identity shim the host may hold by reference: no script-added own member (getter) ever reaches host code.
+      Object.freeze(this)
     }
     get locked() { return this.#s.reader !== null }
     async cancel(reason = undefined) {
@@ -377,7 +382,13 @@ interface RealmFetchWeb {
   readonly bindForm: (formData: unknown, file: unknown) => void
   readonly newForm: () => object
   readonly appendText: (form: object, name: string, value: string) => void
-  readonly appendFile: (form: object, name: string, bytes: unknown, filename: string, type: string) => void
+  readonly appendFile: (
+    form: object,
+    name: string,
+    bytes: unknown,
+    filename: string,
+    type: string,
+  ) => void
 }
 
 /** What the realm membrane needs to turn the fetch markers into realm values. */
@@ -393,7 +404,10 @@ export interface ProveFetchWebRealm {
   /** Make a copied response view's `bodyUsed` a live read of its `body` stream (before the copy is frozen). */
   readonly defineBodyUsed: (view: object) => void
   /** Bind the bridge (once the membrane exists) and the realm `FormData` / `File` classes; returns the `Headers` global. */
-  readonly bind: (membrane: ProveRealmMembrane, classes: Record<string, unknown>) => { Headers: unknown }
+  readonly bind: (
+    membrane: ProveRealmMembrane,
+    classes: Record<string, unknown>,
+  ) => { Headers: unknown }
 }
 
 /** Compile the realm fetch pieces once per realm (before any script runs). */

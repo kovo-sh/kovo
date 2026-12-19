@@ -357,8 +357,13 @@ describe('pure SDK v2 live renders', () => {
   it('KovoResponse extends DOM Response (helpers may type (res: Response)) and declares body / bodyUsed / formData', () => {
     const dts = renderKovoSdkDts()
     const block =
-      /^\/\*\*\n((?: \*.*\n)+?) \*\/\ninterface KovoResponse extends Response \{\n([\s\S]*?)^\}/m.exec(dts)
-    assert.ok(block !== null, 'kovo.d.ts declares a documented interface KovoResponse extends Response')
+      /^\/\*\*\n((?: \*.*\n)+?) \*\/\ninterface KovoResponse extends Response \{\n([\s\S]*?)^\}/m.exec(
+        dts,
+      )
+    assert.ok(
+      block !== null,
+      'kovo.d.ts declares a documented interface KovoResponse extends Response',
+    )
     const [, doc, body] = block
     assert.match(doc!, /\(res: Response\)/)
     assert.match(doc!, /\(res: KovoResponse\)/)

@@ -28,7 +28,11 @@ const MULTIPART =
   `Content-Type: text/plain\r\n\r\nhello\r\n--${BOUNDARY}--\r\n`
 
 const ROUTES: Record<string, RuntimeHttpResponse> = {
-  '/json': { status: 200, headers: { 'content-type': 'application/json', 'x-b': '2' }, body: '{"a":1}' },
+  '/json': {
+    status: 200,
+    headers: { 'content-type': 'application/json', 'x-b': '2' },
+    body: '{"a":1}',
+  },
   '/empty': { status: 204, headers: {}, body: '' },
   '/multipart': {
     status: 200,
@@ -145,6 +149,18 @@ describe('res.body / bodyUsed / formData() are the standard Response members', (
       locked: 'TypeError',
       empty: [null, false],
     })
+  })
+
+  test('a response and its body stream log and cross into host capabilities without running script code', async () => {
+    const { value } = await explore(`
+      const r = await alice.fetch('/json')
+      console.log('res', r)
+      console.log('body', r.body)
+      let added = 'frozen'
+      try { Object.defineProperty(r.body, 'x', { get() { return 1 } }); added = 'added' } catch (e) { added = e.name }
+      return [added, Object.isFrozen(r.body), await r.text()]
+    `)
+    assert.deepEqual(value, ['TypeError', true, '{"a":1}'])
   })
 
   test('formData() parses multipart and url-encoded bodies natively; a JSON body rejects with TypeError', async () => {
