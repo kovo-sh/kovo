@@ -476,7 +476,13 @@ describe('PGT5-K6 canary-less write settlement (settleCanarylessCausalWrite)', (
     )
     const state = { ...r.state, exchanges, mints: new Map(), canaries } as unknown as RoundState
     const probe = exchanges.find(e => e.exchangeId === 'probe')!
-    const settled = await settleCanarylessCausalWrite(r.core, state, TENANCY_WRITE_CALL, probe, ITEM)
+    const settled = await settleCanarylessCausalWrite(
+      r.core,
+      state,
+      TENANCY_WRITE_CALL,
+      probe,
+      ITEM,
+    )
     return { settled, captured: r.captured }
   }
 

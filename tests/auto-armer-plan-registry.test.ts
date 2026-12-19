@@ -69,7 +69,10 @@ test('anon gate parity: armed iff a same-kernel +anon contract settles on a host
           reason: 'kernel_consumes_no_anon_control',
         })
       else if (!hostReplays.includes(r.settlement))
-        assert.deepEqual(plan.anonControl, { kind: 'declined', reason: 'script_binds_anon_control' })
+        assert.deepEqual(plan.anonControl, {
+          kind: 'declined',
+          reason: 'script_binds_anon_control',
+        })
       else assert.deepEqual(plan.anonControl, { kind: 'armed', modes: anon.map(m => m.mode) })
     }
   }
@@ -111,13 +114,16 @@ test('anon gate: script-bound and unrouted controls are never advertised as host
   })
   const [line] = autoArmerPreflightLines({ oracle: 'temporal_revocation' }, () => {})
   assert.match(line!, /settles on kernel v8 family temporal_revocation; script-bound control role /)
-  assert.match(line!, /anonControl\); no host anonymous control \(unrouted_script_bound_controls\)$/)
+  assert.match(
+    line!,
+    /anonControl\); no host anonymous control \(unrouted_script_bound_controls\)$/,
+  )
 })
 
 test('preflight: the delete anonymous-control premise names only live victim custody', () => {
   const lines = autoArmerPreflightLines({ oracle: 'cross_tenant_write', mode: 'delete' }, () => {})
   const del = lines.find(l => l.includes('delete_anon_control'))
-  assert.ok(del?.includes('adoptRecordedValue-bound'), del)
+  assert.ok(del?.includes('adoptRecordedValue-bound'), del ?? 'no delete_anon_control line')
   assert.ok(!lines.some(l => l.includes('firstSight')), lines.join('\n'))
 })
 

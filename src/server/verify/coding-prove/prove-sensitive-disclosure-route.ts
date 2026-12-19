@@ -195,8 +195,7 @@ export async function settleSensitiveDisclosureRound(
         : null,
     )
   // The producer cites each exposure's latest anonymous replay after the victim arm (the host records it here).
-  for (const exposure of claim.exposures)
-    await armPlannedAnonReplay(core, state, input, exposure)
+  for (const exposure of claim.exposures) await armPlannedAnonReplay(core, state, input, exposure)
   const settled = await settleSensitiveDisclosureCausal(core, state, claim.spec)
   const probePath = normalizePathTemplate(claim.exposures[0]!.path)
   if (settled.kind === 'unarmed')

@@ -128,7 +128,14 @@ describe('dispatchCanarylessRound', () => {
     const tagged = { kind: 'probe', probe } as const
     // A read with no host string mint planted by another persona is no disclosure claim (host custody untouched).
     for (const mode of ['read', 'delete'] as const) {
-      const out = await dispatchCanarylessRound(untouchableCore, state, CALL, mode, tagged, '/d/:id')
+      const out = await dispatchCanarylessRound(
+        untouchableCore,
+        state,
+        CALL,
+        mode,
+        tagged,
+        '/d/:id',
+      )
       assert.deepEqual(out, { kind: 'not_applicable' }, mode)
     }
     const untagged = { kind: 'missing_probe_tag', candidates: [probe] } as const

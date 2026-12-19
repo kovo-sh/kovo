@@ -186,7 +186,11 @@ describe('planNegControls', () => {
       { oracle: 'field_scope_rls', mode: 'secret_mint' },
       { oracle: 'temporal_revocation', mode: 'same_surface_reuse' },
     ])
-      assert.deepEqual(planNegControls({ family: 'anon_replay', call, probe, plan }), [], call.oracle)
+      assert.deepEqual(
+        planNegControls({ family: 'anon_replay', call, probe, plan }),
+        [],
+        call.oracle,
+      )
   })
 
   test('planning is deterministic and its arms are frozen', () => {
